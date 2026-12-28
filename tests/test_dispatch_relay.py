@@ -1,0 +1,329 @@
+"""The runner's take, push and answers for a run_in job with no GitHub login (ADR-0184), through real git and the job script behind a fake wsl."""
+
+import clean_env  # noqa: F401  # isort: skip
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import dispatch_iso, dispatch_job, dispatch_relay  # noqa: E402
+from tasks.dispatch_env import Files  # noqa: E402
+from tasks.dispatch_hub import HubError  # noqa: E402
+from tasks.dispatch_iso import RunIn  # noqa: E402
+from tasks.dispatch_unpushed import BODY_FILE  # noqa: E402
+from tests.dispatch_fakes import completed, make_config  # noqa: E402
+
+SCRIPT = REPO_ROOT / "deploy" / "llmorc-job.sh"
+FAKE_WSL = """
+import os, subprocess, sys
+args = sys.argv[1:]
+rest = args[args.index("llmorc-job") + 1:]
+sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "MSYS_NO_PATHCONV": "1"}}).returncode)
+"""
+OWNER = ("Owner", "owner@example.com")
+
+
+class Hub:
+    """The pull request calls the relay makes, recorded."""
+
+    def __init__(self, existing=()):
+        self.existing, self.calls = list(existing), []
+
+    def for_branch(self, branch):
+        return self.existing
+
+    def create(self, branch, title, body, base, labels):
+        self.calls.append(("create", branch, title, body, base, labels))
+        return 12
+
+    def edit_text(self, number, title, body):
+        self.calls.append(("edit", number, title, body))
+
+
+class Taken(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.host, self.origin = self.root / "trees" / "host", self.root / "origin.git"
+        self.host.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "dev", str(self.host)], check=True)
+        for key, value in zip(("user.name", "user.email"), OWNER):
+            self.git(self.host, "config", key, value)
+        (self.host / "a.txt").write_text("a\n", encoding="utf-8")
+        self.git(self.host, "add", "a.txt")
+        self.git(self.host, "commit", "-q", "-m", "chore: seed")
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(self.origin)], check=True)
+        self.git(self.host, "remote", "add", "origin", str(self.origin))
+        self.git(self.host, "checkout", "-q", "-b", "dispatch/x")
+        self.start = self.git(self.host, "rev-parse", "HEAD")
+        fake = self.root / "fake" / "wsl.py"
+        fake.parent.mkdir()
+        fake.write_text(FAKE_WSL.format(script=str(SCRIPT)), encoding="utf-8")
+        patches = (mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))),
+                   mock.patch.object(dispatch_relay.stop_writes, "reason", return_value=None))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.rec = {"item": "x", "round": 1, "branch": "dispatch/x", "model": "m", "effort": "low", "safety": False, "kind": "task"}
+        self.hub = Hub()
+        self.make(1)
+
+    def make(self, cap_mb=64, run=subprocess.run):
+        run_in = RunIn("distro", "job-distro", (), (self.root / "clones").as_posix(), user="job", max_bundle_mb=cap_mb)
+        self.cfg = make_config(self.root, run_in=run_in, warm_pool=None, repo=self.host)
+        files = Files(self.root / "s.json", None, self.root / "d.json")
+        job = dispatch_iso.start(self.cfg, self.rec, self.host, dispatch_job.argv(self.cfg, self.rec, files), subprocess.run)
+        self.clone = Path(job.clone)
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.host, job, self.hub, run)
+
+    @staticmethod
+    def git(cwd, *args, env=None):
+        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True,
+                              env={**os.environ, **(env or {})}).stdout.strip()
+
+    def commit(self, message="feat(x): add b", name="b.txt", data=b"b\n", env=None, *flags):
+        (self.clone / name).write_bytes(data)
+        self.git(self.clone, "add", name)
+        self.git(self.clone, *flags, "commit", "-q", "-m", message, env=env)
+        return self.git(self.clone, "rev-parse", "HEAD")
+
+    def origin_head(self):
+        out = subprocess.run(["git", "-C", str(self.origin), "rev-parse", "--verify", "--quiet", "refs/heads/dispatch/x"],
+                             capture_output=True, text=True, check=False)
+        return out.stdout.strip()
+
+    def test_the_clone_has_no_remote_and_carries_the_owners_name_and_email(self):
+        self.assertEqual(self.git(self.clone, "remote"), "")
+        self.assertEqual((self.git(self.clone, "config", "user.name"), self.git(self.clone, "config", "user.email")), OWNER)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.start)
+
+    def test_a_commit_is_taken_checked_brought_into_the_host_tree_and_pushed(self):
+        seen = []
+
+        def run(argv, *a, **kw):
+            seen.append(argv)
+            return subprocess.run(argv, *a, **kw)
+        self.relay.run = run
+        tip = self.commit()
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), (tip, tip))
+        scratch = [a for a in seen if a[0] == "git" and any("core.hooksPath=" in x for x in a)]
+        self.assertTrue(scratch)
+        self.assertTrue(all("transfer.fsckObjects=true" in a for a in scratch))
+        self.assertFalse([a for a in seen if str(self.clone) in " ".join(a) and a[0] == "git"])
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), tip)
+
+    def test_a_second_commit_is_a_fast_forward_of_the_first_and_pushed_too(self):
+        first = self.commit()
+        self.assertEqual(self.relay.sync(), "")
+        second = self.commit("feat(x): add c", "c.txt")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD~1")), (second, first))
+
+    def test_a_commit_by_another_author_or_committer_is_refused_and_nothing_is_pushed(self):
+        for name, env, flags in (("author", None, ("-c", "user.name=Mallory", "-c", "user.email=m@example.com")),
+                                 ("committer", {"GIT_COMMITTER_NAME": "Mallory"}, ()),
+                                 ("mail", {"GIT_AUTHOR_EMAIL": "m@example.com"}, ())):
+            with self.subTest(name):
+                self.commit(f"feat(x): by {name}", f"{name}.txt", b"x", env, *flags)
+                why = self.relay.sync()
+                self.assertIn("not by the owner Owner <owner@example.com>", why)
+                self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
+
+    def test_a_message_the_text_rules_hit_is_refused(self):
+        self.commit("feat(x): add b \u2014 and c")
+        why = self.relay.sync()
+        self.assertIn("text finding", why)
+        self.assertIn("em dash", why)
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+
+    def test_a_rewrite_of_commits_already_taken_is_not_a_fast_forward(self):
+        self.commit()
+        self.assertEqual(self.relay.sync(), "")
+        self.git(self.clone, "reset", "-q", "--hard", self.start)
+        self.commit("feat(x): add other", "other.txt")
+        why = self.relay.sync()
+        self.assertIn("not a fast-forward", why)
+        self.assertNotEqual(self.origin_head(), self.git(self.clone, "rev-parse", "HEAD"))
+
+    def test_a_bundle_past_the_size_cap_is_refused_while_it_streams(self):
+        self.commit("feat(x): add big", "big.bin", os.urandom(2 * 2**20))
+        why = self.relay.sync()
+        self.assertIn("over the 1 MB cap", why)
+        self.assertEqual(self.origin_head(), "")
+
+    def test_a_bundle_holding_another_branch_or_a_tag_is_refused(self):
+        tip = self.commit()
+        self.git(self.clone, "branch", "other")
+        self.git(self.clone, "tag", "v1")
+        for refs in (["refs/heads/dispatch/x", "refs/heads/other"], ["refs/heads/dispatch/x", "refs/tags/v1"], ["refs/heads/other"]):
+            with self.subTest(refs=refs):
+                data = subprocess.run(["git", "-C", str(self.clone), "bundle", "create", "-", *refs, f"^{self.start}"],
+                                      capture_output=True, check=True).stdout
+                with mock.patch.object(dispatch_relay, "read_capped", return_value=(0, data, "")):
+                    self.assertIn("must hold refs/heads/dispatch/x alone", self.relay.sync())
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), tip)
+
+    def test_a_hook_in_the_clone_never_runs_on_the_host(self):
+        marker = self.root / "ran"
+        hook = self.clone / ".git" / "hooks" / "pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch '{marker.as_posix()}'\n", encoding="utf-8")
+        self.git(self.clone, "config", "core.hooksPath", str(self.clone / ".git" / "hooks"))
+        self.git(self.clone, "config", "alias.push", "!touch " + marker.as_posix())
+        self.commit()
+        self.assertEqual(self.relay.sync(), "")
+        self.assertFalse(marker.exists())
+
+    def test_a_clone_with_no_new_commit_has_nothing_to_push(self):
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), "")
+        self.assertIn("nothing to push", self.relay._sync())
+
+    def test_a_push_the_host_refuses_is_the_answer_and_the_commits_stay_taken(self):
+        self.commit()
+        with mock.patch.object(dispatch_relay.dispatch_push, "push", return_value=(None, "pre-push hook: precheck failed")):
+            why = self.relay.sync()
+        self.assertIn("the push of", why)
+        self.assertIn("precheck failed", why)
+        self.assertEqual(self.origin_head(), "")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), self.git(self.clone, "rev-parse", "HEAD"))
+
+    def test_the_end_pushes_what_the_job_left_and_a_report_job_pushes_nothing(self):
+        tip = self.commit()
+        self.assertEqual(self.relay.end(), "")
+        self.assertEqual(self.origin_head(), tip)
+        self.rec["report"] = True
+        self.assertEqual(self.relay.end(), "")
+        with mock.patch.object(dispatch_relay.stop_writes, "reason", return_value="STOP_WRITES is set"):
+            self.rec["report"] = False
+            self.assertIn("writes are stopped", self.relay.end())
+
+    def asked(self, *args):
+        """One request made as the job makes it, with the runner answering it from here; (exit code, its output)."""
+        env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "120"}
+        asking = subprocess.Popen(["sh", str(SCRIPT), "ask", self.clone.as_posix(), *args], stdout=subprocess.PIPE, env=env)
+        for _ in range(300):
+            if self.relay.serve_once():
+                break
+            time.sleep(0.1)
+        out, _ = asking.communicate(timeout=120)
+        return asking.returncode, out.decode("utf-8")
+
+    def test_a_push_request_is_answered_with_the_push(self):
+        tip = self.commit()
+        code, said = self.asked("push")
+        self.assertEqual((code, self.origin_head()), (0, tip))
+        self.assertIn(f"pushed {tip[:7]} to dispatch/x", said)
+
+    def test_a_request_is_refused_with_the_guards_reasons(self):
+        self.commit()
+        for args, why in ((("push", "extra"), "push takes no argument"), (("frobnicate",), "no request 'frobnicate'"),
+                          (("text",), "text takes the pull request's title")):
+            with self.subTest(args=args):
+                code, said = self.asked(*args)
+                self.assertEqual(code, 1)
+                self.assertIn(why, said)
+        self.assertEqual(self.origin_head(), "")
+        with mock.patch.object(dispatch_relay.stop_writes, "reason", return_value="STOP_WRITES is set"):
+            code, said = self.asked("push")
+        self.assertEqual((code, self.origin_head()), (1, ""))
+        self.assertIn("writes are stopped", said)
+        self.rec["report"] = True
+        self.assertIn("this job pushes nothing", self.asked("wait")[1])
+
+    def test_a_text_request_pushes_then_opens_the_draft_or_edits_the_text_under_the_hosts_login(self):
+        tip = self.commit()
+        (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+        code, said = self.asked("text", "feat(x): add b")
+        self.assertEqual((code, self.origin_head()), (0, tip))
+        self.assertIn("#12 is open as a draft", said)
+        self.assertEqual(self.hub.calls, [("create", "dispatch/x", "feat(x): add b", "The body.\n", self.cfg.trunk, [])])
+        self.hub.existing, self.hub.calls = [12], []
+        code, said = self.asked("text", "feat(x): add b again")
+        self.assertEqual(code, 0)
+        self.assertIn("the text of #12 is updated", said)
+        self.assertEqual(self.hub.calls, [("edit", 12, "feat(x): add b again", "The body.\n")])
+
+    def test_a_text_request_with_no_body_a_held_text_or_a_runner_owned_pull_request_is_refused(self):
+        self.commit()
+        self.assertIn(f"write the pull request body to {BODY_FILE}", self.asked("text", "feat(x): add b")[1])
+        (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+        held = HubError("the text held for a person, nothing posted: 1 text findings")
+        with mock.patch.object(self.hub, "create", side_effect=held):
+            code, said = self.asked("text", "feat(x): add b")
+        self.assertEqual(code, 1)
+        self.assertIn("held", said)
+        for change in ({"safety": True}, {"batch": "b"}, {"kind": "fix"}):
+            with self.subTest(change=change):
+                self.rec.update(change)
+                self.assertIn("the runner opens and updates this job's pull request itself", self.asked("text", "feat(x): add b")[1])
+                for key in change:
+                    self.rec.pop(key)
+                self.rec.update(safety=False, kind="task")
+
+    def test_a_wait_request_pushes_then_runs_the_hosts_ci_wait_on_the_head(self):
+        tip = self.commit()
+        ran = []
+
+        def run(argv, *a, **kw):
+            if "ci-wait" in argv:
+                ran.append(argv)
+                return completed("all green", 0)
+            return subprocess.run(argv, *a, **kw)
+        self.relay.run = run
+        code, said = self.asked("wait")
+        self.assertEqual(code, 0)
+        self.assertIn("CI is green", said)
+        self.assertEqual((ran[0][ran[0].index("--sha") + 1], ran[0][ran[0].index("--branch") + 1], self.origin_head()), (tip, "dispatch/x", tip))
+        self.assertIn("--block", ran[0])
+        for exit_code, words in ((1, "CI is red"), (2, "had not finished")):
+            with self.subTest(exit_code=exit_code):
+                self.relay.run = lambda argv, *a, code=exit_code, **kw: completed("nope", code) if "ci-wait" in argv else subprocess.run(argv, *a, **kw)
+                code, said = self.asked("wait")
+                self.assertEqual(code, 1)
+                self.assertIn(words, said)
+
+    def test_a_request_that_cannot_be_read_as_one_is_left_alone_not_looped_on(self):
+        d = self.clone / ".git" / "llmorc"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "request").write_text("not an id!\npush\n", encoding="utf-8")
+        self.assertFalse(self.relay.serve_once())
+        self.assertFalse(self.relay.serve_once())
+        (d / "request").write_text("x" * 9000, encoding="utf-8")
+        self.assertFalse(self.relay.serve_once())
+
+
+class Isolating(unittest.TestCase):
+    """The Isolate's end and wall push go through the relay; a job it never started pushes nothing."""
+
+    def test_an_isolate_that_never_started_the_client_has_nothing_to_end_or_push(self):
+        iso = dispatch_iso.Isolate(mock.Mock(), {}, Path("."), None, lambda proc: None, hub=None)
+        iso.end()
+        self.assertFalse(iso.push())
+        self.assertEqual(iso.refused, "")
+
+    def test_a_refusal_at_the_end_is_added_to_the_note_of_the_work_left_in_the_clone(self):
+        iso = dispatch_iso.Isolate(mock.Mock(), {}, Path("."), None, lambda proc: None)
+        iso.job, iso.refused = dispatch_iso.Job([], {}, "/c", "n"), "commit abc1234 is by Mallory"
+        with mock.patch.object(dispatch_iso, "left", return_value="the job's clone /c holds commit abc1234"):
+            self.assertEqual(iso.left(None), "the job's clone /c holds commit abc1234 (the runner did not take it: commit abc1234 is by Mallory)")
+        with mock.patch.object(dispatch_iso, "left", return_value=None):
+            self.assertIsNone(iso.left(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

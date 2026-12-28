@@ -7,9 +7,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+HERE = Path(__file__).resolve().parent
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -28,8 +31,8 @@ import json, os, sys
 from pathlib import Path
 here = Path(__file__).parent
 args = sys.argv[1:]
-step = next((a for a in ("prepare", "run", "push", "stop") if a in args), None)
-data = sys.stdin.read() if step == "run" else ""
+step = next((a for a in ("prepare", "run", "have", "request", "stop") if a in args), None)
+data = sys.stdin.read() if step in ("run", "prepare") else ""
 with open(here / "calls.jsonl", "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": args, "env": dict(os.environ), "stdin": data}) + "\\n")
 if step == "prepare" and (here / "refuse").exists():
@@ -55,12 +58,24 @@ class Parse(unittest.TestCase):
         self.assertEqual((got.mode, got.user, got.root), ("distro", "job", "/srv/llmorc/clones"))
         self.assertIsNone(dispatch_iso.parse({"docker": {"image": "llmorc-job:1", "secrets": self.secrets}}).wsl)
         self.assertIsNone(dispatch_iso.parse(None))
+        self.assertEqual(got.max_bundle_mb, dispatch_iso.BUNDLE_MB)
+
+    def test_no_secret_is_needed_and_a_project_may_still_name_one(self):
+        for block in ({"docker": {"wsl": "d", "image": "i"}}, docker_block({}), {"distro": {"wsl": "d", "user": "job"}}):
+            with self.subTest(block=block):
+                self.assertEqual(dispatch_iso.parse(block).secrets, ())
+        named = dispatch_iso.parse(docker_block({"OTHER": self.secrets["GH_TOKEN"]}, max_bundle_mb=8))
+        self.assertEqual((named.secrets, named.max_bundle_mb), ((("OTHER", self.secrets["GH_TOKEN"]),), 8))
+        self.assertEqual(dispatch_iso.environ(dispatch_iso.parse({"docker": {"wsl": "d", "image": "i"}}), {}, {"PATH": "p", "WSLENV": "x"}),
+                         {"PATH": "p"})
 
     def test_a_bad_block_is_refused_naming_the_shape(self):
         bad = (
             {**docker_block(self.secrets), "distro": {}},
             docker_block(self.secrets, mounts=["/mnt"]),
-            docker_block({"OTHER": self.secrets["GH_TOKEN"]}),
+            docker_block(["GH_TOKEN"]),
+            docker_block(self.secrets, max_bundle_mb=0),
+            docker_block(self.secrets, max_bundle_mb=True),
             docker_block({"GH_TOKEN": "relative/token"}),
             docker_block({**self.secrets, "lower": self.secrets["GH_TOKEN"]}),
             docker_block(self.secrets, uid=0),
@@ -107,7 +122,11 @@ class Isolated(unittest.TestCase):
 
     def run_fake(self, code=0, err=""):
         def run(argv, *a, **kw):
-            self.calls.append((argv, kw.get("env")))
+            self.calls.append((argv, kw.get("env"), kw.get("input")))
+            if argv[0] == "git" and "config" in argv:
+                return completed("Owner\n" if "user.name" in argv else "owner@example.com\n")
+            if argv[0] == "git" and "bundle" in argv:
+                return completed("BUNDLE")
             if argv[0] == "git":
                 return completed("a" * 40 + "\n")
             return completed("", code, err)
@@ -116,15 +135,21 @@ class Isolated(unittest.TestCase):
     def command(self, cfg):
         return dispatch_job.argv(cfg, self.rec, Files(self.root / "settings.json", self.root / "mcp.json", self.root / "deny.json"))
 
+    def non_git(self):
+        return [call for call in self.calls if call[0][0] != "git"]
+
     def test_docker_mounts_only_the_clone_and_passes_the_secrets_by_name(self):
         cfg = self.cfg()
         with mock.patch.dict("os.environ", {"GH_TOKEN": "owner-token", "LLMORCH_RECORDS_DIR": "X:/records", "WSLENV": "OWNER/u"}):
             job = dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), self.run_fake())
-        mkdir, prepare = [argv for argv, _ in self.calls if argv[0] != "git"]
+        (mkdir, _, _), (have, _, _), (prepare, _, bundle) = self.non_git()
         host = ["-d", "Ubuntu-26.04", "--cd", "/", "--exec"]
         self.assertEqual(mkdir[1:], [*host, "mkdir", "-p", "/srv/llmorc/clones/dispatch-pool.0"])
-        self.assertEqual(prepare[-8:], ["llmorc-job:1", "llmorc-job", "prepare", "/work", "https://github.com/o/demo.git",
-                                        "dispatch/iso-spike", "a" * 40, "build"])
+        self.assertEqual(have[-4:], ["llmorc-job", "have", "/work", "a" * 40])
+        self.assertEqual(prepare[prepare.index("prepare"):], ["prepare", "/work", "dispatch/iso-spike", "a" * 40, "Owner", "owner@example.com", "build"])
+        self.assertNotIn("github.com", " ".join(prepare))
+        self.assertIn("-i", prepare)
+        self.assertEqual(bundle, b"BUNDLE")
         for argv in (prepare, job.argv):
             words = " ".join(argv)
             self.assertIn("--mount type=bind,src=/srv/llmorc/clones/dispatch-pool.0,dst=/work", words)
@@ -145,15 +170,17 @@ class Isolated(unittest.TestCase):
         self.assertEqual(job.env["CLIENT_TOKEN"], "client-token")
         self.assertEqual(job.env["WSLENV"], "CLIENT_TOKEN/u:GH_TOKEN/u")
         self.assertNotIn("LLMORCH_RECORDS_DIR", job.env)
-        self.assertTrue(all(env == job.env for argv, env in self.calls if argv[0] != "git"))
+        self.assertTrue(all(env == job.env for _, env, _ in self.non_git()))
 
     def test_the_fallback_distro_runs_as_its_user_with_no_docker(self):
         cfg = self.cfg("distro", "llmorc-job")
         job = dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), self.run_fake())
-        (prepare,) = [argv for argv, _ in self.calls if argv[0] != "git"]
+        (have, _, _), (prepare, _, _) = self.non_git()
+        self.assertEqual(have[1:], ["-d", "llmorc-job", "-u", "job", "--cd", "/", "--exec", "llmorc-job", "have",
+                                    "/srv/llmorc/clones/dispatch-pool.0", "a" * 40])
         self.assertEqual(prepare[1:], ["-d", "llmorc-job", "-u", "job", "--cd", "/", "--exec", "llmorc-job", "prepare",
-                                       "/srv/llmorc/clones/dispatch-pool.0", "https://github.com/o/demo.git", "dispatch/iso-spike",
-                                       "a" * 40, "build"])
+                                       "/srv/llmorc/clones/dispatch-pool.0", "dispatch/iso-spike", "a" * 40, "Owner",
+                                       "owner@example.com", "build"])
         self.assertEqual(job.argv[1:12], ["-d", "llmorc-job", "-u", "job", "--cd", "/", "--exec", "llmorc-job", "run",
                                           "/srv/llmorc/clones/dispatch-pool.0", "agent"])
         self.assertNotIn("docker", job.argv)
@@ -163,8 +190,33 @@ class Isolated(unittest.TestCase):
         job = dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), self.run_fake())
         self.assertEqual(Path(job.argv[0]).stem, "docker")
         self.assertNotIn("WSLENV", job.env)
-        mkdir = [argv for argv, _ in self.calls if argv[0] != "git"][0]
+        mkdir = self.non_git()[0][0]
         self.assertEqual([Path(mkdir[0]).stem, *mkdir[1:]], ["mkdir", "-p", "/srv/llmorc/clones/dispatch-pool.0"])
+
+    def test_a_clone_that_holds_the_head_gets_no_bundle_and_one_that_lags_gets_the_difference(self):
+        cfg = self.cfg("distro", "llmorc-job")
+        inner = self.run_fake()
+
+        def run(argv, *a, **kw):
+            if argv[0] != "git" and "have" in argv:
+                return completed(self.have)
+            return inner(argv, *a, **kw)
+        for self.have, bundled, edge in (("c" * 40 + "\nyes\n", False, None), ("c" * 40 + "\nno\n", True, "^" + "c" * 40), ("\nno\n", True, None)):
+            with self.subTest(have=self.have):
+                self.calls.clear()
+                dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), run)
+                made = [argv for argv, _, _ in self.calls if argv[0] == "git" and "bundle" in argv]
+                self.assertEqual(bool(made), bundled)
+                self.assertEqual(bool(made) and made[0][-1].startswith("^") and made[0][-1], edge or False)
+                self.assertEqual(self.non_git()[-1][2], b"BUNDLE" if bundled else b"")
+
+    def test_a_host_without_a_git_name_and_email_starts_no_job(self):
+        cfg = self.cfg("distro", "llmorc-job")
+        inner = self.run_fake()
+        run = lambda argv, *a, **kw: completed("", 1) if argv[0] == "git" and "config" in argv else inner(argv, *a, **kw)  # noqa: E731
+        with self.assertRaisesRegex(IsoError, "user.name and user.email are not both set"):
+            dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), run)
+        self.assertEqual(self.non_git(), [])
 
     def test_a_missing_secret_or_a_refused_prepare_blocks_the_job_before_the_client(self):
         cfg = self.cfg()
@@ -185,7 +237,7 @@ class Isolated(unittest.TestCase):
             dispatch_iso.read_secrets(cfg.run_in)
         self.assertEqual(started, [])
 
-    def test_push_and_stop_go_through_the_clone(self):
+    def test_stop_goes_through_the_clone_and_the_job_has_no_push_step(self):
         for mode, stop in (("docker", ["docker", "kill", "llmorc-demo-iso-spike-1"]),
                            ("distro", ["llmorc-job", "stop", "/srv/llmorc/clones/dispatch-pool.0"])):
             with self.subTest(mode=mode):
@@ -193,15 +245,13 @@ class Isolated(unittest.TestCase):
                 cfg = self.cfg(mode)
                 job = dispatch_iso.Job(["wsl.exe"], {"GH_TOKEN": "job-token"}, dispatch_iso.clone_dir(cfg.run_in, self.tree),
                                        "llmorc-demo-iso-spike-1")
-                self.assertTrue(dispatch_iso.push(cfg, job, "dispatch/iso-spike", self.run_fake()))
-                self.assertEqual(self.calls[-1][0][-3:], ["push", job.clone if mode == "distro" else "/work", "dispatch/iso-spike"])
-                if mode == "docker":
-                    self.assertIn("llmorc-demo-iso-spike-1-push", self.calls[-1][0])
                 killed = []
                 dispatch_iso.killer(cfg, job, killed.append, self.run_fake())("proc")
                 self.assertEqual(self.calls[-1][0][-len(stop):], stop)
                 self.assertEqual(killed, ["proc"])
-                self.assertFalse(dispatch_iso.push(cfg, job, "dispatch/iso-spike", self.run_fake(1)))
+        self.assertFalse(hasattr(dispatch_iso, "push"))
+        self.assertNotIn("push)", (REPO_ROOT / "deploy" / "llmorc-job.sh").read_text(encoding="utf-8"))
+        self.assertNotIn("origin", (REPO_ROOT / "deploy" / "llmorc-job.sh").read_text(encoding="utf-8").replace("origin's", ""))
 
     def test_an_isolate_with_no_started_job_pushes_nothing_and_kills_as_the_runner(self):
         killed = []
@@ -226,8 +276,9 @@ class Isolated(unittest.TestCase):
             out = dispatch_job.run_client(cfg, self.rec, "dispatch1", self.tree, "the brief", self.root / "log" / "x.log", files,
                                           run=run, poll_s=0.01, **iso.client_args())
         calls = [json.loads(line) for line in (fake.parent / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.assertEqual([c["argv"][c["argv"].index("llmorc-job:1") + 2] for c in calls if "llmorc-job:1" in c["argv"]], ["prepare", "run"])
-        ran = calls[-1]
+        steps = [c["argv"][c["argv"].index("llmorc-job:1") + 2] for c in calls if "llmorc-job:1" in c["argv"]]
+        self.assertEqual([s for s in steps if s != "request"], ["have", "prepare", "run"])
+        ran = next(c for c in calls if "llmorc-job:1" in c["argv"] and c["argv"][c["argv"].index("llmorc-job:1") + 2] == "run")
         self.assertEqual(ran["stdin"], "the brief")
         self.assertEqual(ran["env"]["GH_TOKEN"], "job-token")
         self.assertNotIn("LLMORCH_RECORDS_DIR", ran["env"])
@@ -260,6 +311,10 @@ class CloneEnds(Base):
             self.calls.append(args)
             if args[0] != "git":
                 return completed(state if "state" in args else body if "body" in args else "")
+            if "config" in args:
+                return completed("Owner\n" if "user.name" in args else "owner@example.com\n")
+            if "bundle" in args:
+                return completed("BUNDLE")
             if "add" in args:
                 Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
             if args[3:] == ["rev-parse", "HEAD"]:
@@ -284,6 +339,7 @@ class CloneEnds(Base):
         self.assertEqual(out["state"], "blocked")
         self.assertIn("the job's clone /srv/llmorc/clones/", out["note"])
         self.assertIn(f"in Ubuntu-26.04 holds commit {CLONE[:7]}, which origin's branch lacks", out["note"])
+        self.assertIn("the runner did not take it: nothing new on the job's branch", out["note"])
         self.assertFalse(self.removed())
         self.assertTrue(any("state" in c for c in self.calls if c[0] != "git"))
 
@@ -305,56 +361,105 @@ class CloneEnds(Base):
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("git"), "needs sh and git")
 class JobScript(unittest.TestCase):
-    """deploy/llmorc-job.sh against a local origin: the clone made and moved, cleaned but for its build folders, refused with
-    uncommitted work, and pushed."""
+    """deploy/llmorc-job.sh against a local repository: the clone made from a bundle with no remote and the owner's identity,
+    moved, cleaned but for its build folders, refused with uncommitted work, its commits read out as a bundle, and its requests
+    asked and answered."""
 
     def git(self, cwd, *args):
         return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True).stdout.strip()
 
-    def step(self, *args):
+    def step(self, *args, data=None, wait=None):
         env = {**os.environ, "MSYS_NO_PATHCONV": "1"}  # trap: Git Bash turns the script's "/build/" into a Windows path
-        return subprocess.run(["sh", str(REPO_ROOT / "deploy" / "llmorc-job.sh"), *args], capture_output=True, text=True, check=False,
-                              env=env)
+        if wait is not None:
+            env["LLMORC_ASK_WAIT_S"] = str(wait)
+        return subprocess.run(["sh", str(REPO_ROOT / "deploy" / "llmorc-job.sh"), *args], capture_output=True, check=False, env=env,
+                              input=data if data is not None else b"")
 
-    def test_prepare_push_and_the_refusal(self):
+    def text(self, out):
+        return out.stdout.decode("utf-8")
+
+    def test_prepare_from_a_bundle_the_bundle_out_the_refusals_and_the_requests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            seed, origin, clone = root / "seed", root / "origin.git", (root / "clones" / "dispatch-pool.0").as_posix()
+            seed, clone = root / "seed", (root / "clones" / "dispatch-pool.0").as_posix()
             subprocess.run(["git", "init", "-q", "-b", "dev", str(seed)], check=True)
-            for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
+            for key, value in (("user.name", "Owner"), ("user.email", "owner@example.com")):
                 self.git(seed, "config", key, value)
             (seed / "a.txt").write_text("a\n", encoding="utf-8")
             self.git(seed, "add", "a.txt")
             self.git(seed, "commit", "-q", "-m", "a")
             sha = self.git(seed, "rev-parse", "HEAD")
-            subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(origin)], check=True)
-            url = origin.as_posix()
-            self.assertEqual(self.step("prepare", clone, url, "dispatch/x", sha, "build").returncode, 0)
+            bundle = subprocess.run(["git", "-C", str(seed), "bundle", "create", "-", "HEAD"], capture_output=True, check=True).stdout
+            self.assertEqual(self.text(self.step("have", clone, sha)), "\nno\n")
+            self.assertEqual(self.step("prepare", clone, "dispatch/x", sha, "Owner", "owner@example.com", "build", data=bundle).returncode, 0)
             self.assertEqual((self.git(clone, "rev-parse", "--abbrev-ref", "HEAD"), self.git(clone, "rev-parse", "HEAD")), ("dispatch/x", sha))
+            self.assertEqual((self.git(clone, "config", "user.name"), self.git(clone, "config", "user.email")), ("Owner", "owner@example.com"))
+            self.assertEqual(self.git(clone, "remote"), "")
+            self.assertEqual(self.text(self.step("have", clone, sha)), f"{sha}\nyes\n")
             Path(clone, "build").mkdir()
             Path(clone, "build", "kept.o").write_text("o", encoding="utf-8")
             Path(clone, "junk.txt").write_text("j", encoding="utf-8")
-            self.assertEqual(self.step("prepare", clone, url, "dispatch/y", sha, "build").returncode, 0)
+            self.assertEqual(self.step("prepare", clone, "dispatch/y", sha, "Owner", "owner@example.com", "build").returncode, 0)
             self.assertTrue(Path(clone, "build", "kept.o").exists())
             self.assertFalse(Path(clone, "junk.txt").exists())
             Path(clone, "a.txt").write_text("changed\n", encoding="utf-8")
-            refused = self.step("prepare", clone, url, "dispatch/z", sha, "build")
+            refused = self.step("prepare", clone, "dispatch/z", sha, "Owner", "owner@example.com")
             self.assertEqual(refused.returncode, 3)
-            self.assertIn("uncommitted work", refused.stderr)
+            self.assertIn("uncommitted work", refused.stderr.decode("utf-8"))
             self.assertEqual(self.git(clone, "rev-parse", "--abbrev-ref", "HEAD"), "dispatch/y")
-            for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
-                self.git(clone, "config", key, value)
             self.git(clone, "commit", "-q", "-am", "b")
-            self.assertEqual(self.step("push", clone, "dispatch/y").returncode, 0)
-            self.assertEqual(self.git(origin, "rev-parse", "dispatch/y"), self.git(clone, "rev-parse", "HEAD"))
-            Path(clone, ".dispatch-body.md").write_text("the body\n", encoding="utf-8")
-            state = self.step("state", clone)
-            self.assertEqual(state.returncode, 0)
-            self.assertEqual(state.stdout.splitlines()[0], self.git(clone, "rev-parse", "HEAD"))
-            self.assertIn("?? .dispatch-body.md", state.stdout.splitlines()[1:])
-            self.assertEqual(self.step("body", clone, ".dispatch-body.md").stdout, "the body\n")
-            self.assertEqual((self.step("body", clone, "absent.md").returncode, self.step("body", clone, "absent.md").stdout), (0, ""))
-            self.assertEqual(self.step("prepare", clone, url, "dispatch/w", "f" * 40).returncode, 4)
+            tip = self.git(clone, "rev-parse", "HEAD")
+            self.assertEqual((self.git(clone, "log", "-1", "--format=%an <%ae> %cn <%ce>"), ), ("Owner <owner@example.com> Owner <owner@example.com>",))
+            made = self.step("bundle", clone, sha, "dispatch/y")
+            self.assertEqual(made.returncode, 0)
+            (root / "out.bundle").write_bytes(made.stdout)
+            self.assertEqual(self.git(seed, "bundle", "list-heads", str(root / "out.bundle")), f"{tip} refs/heads/dispatch/y")
+            self.assertNotEqual(self.step("bundle", clone, tip, "dispatch/y").returncode, 0)
+            Path(clone, ".dispatch-body.md").write_bytes(b"the body\n")
+            state = self.text(self.step("state", clone)).splitlines()
+            self.assertEqual(state[0], tip)
+            self.assertIn("?? .dispatch-body.md", state[1:])
+            self.assertEqual(self.text(self.step("body", clone, ".dispatch-body.md")), "the body\n")
+            absent = self.step("body", clone, "absent.md")
+            self.assertEqual((absent.returncode, absent.stdout), (0, b""))
+            self.assertEqual(self.step("prepare", clone, "dispatch/w", "f" * 40, "Owner", "owner@example.com").returncode, 4)
+
+    def test_ask_waits_for_the_runner_answer_and_ends_with_its_verdict(self):
+        env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "60"}
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp) / "c"
+            subprocess.run(["git", "init", "-q", str(clone)], check=True)
+            script = str(REPO_ROOT / "deploy" / "llmorc-job.sh")
+            for verdict, code in (("ok", 0), ("refused", 1)):
+                with self.subTest(verdict=verdict):
+                    asking = subprocess.Popen(["sh", script, "ask", clone.as_posix(), "text", "feat(x): a title"], stdout=subprocess.PIPE,
+                                              stderr=subprocess.PIPE, env=env)
+                    seen = b""
+                    for _ in range(150):
+                        seen = self.step("request", clone.as_posix()).stdout
+                        if seen:
+                            break
+                        time.sleep(0.2)
+                    rid, kind, *args = seen.decode("utf-8").splitlines()
+                    self.assertEqual((kind, args), ("text", ["feat(x): a title"]))
+                    self.assertEqual(self.step("answer", clone.as_posix(), rid, data=f"{verdict}\nthe answer\n".encode()).returncode, 0)
+                    out, _ = asking.communicate(timeout=60)
+                    self.assertEqual((asking.returncode, out.decode("utf-8")), (code, "the answer\n"))
+                    self.assertEqual(self.step("request", clone.as_posix()).stdout, b"")
+            self.assertEqual(self.step("answer", clone.as_posix(), "../x", data=b"ok\n").returncode, 2)
+            silent = self.step("ask", clone.as_posix(), "push", wait=0)
+            self.assertEqual(silent.returncode, 124)
+
+    def test_check_names_each_thing_the_machine_has_or_lacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run(["sh", str(REPO_ROOT / "deploy" / "llmorc-job.sh"), "check", Path(tmp).as_posix(), "no-such-client-xyz"],
+                                 capture_output=True, text=True, check=False, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+            lines = out.stdout.splitlines()
+            self.assertIn("ok: git on the path", lines)
+            self.assertIn("missing: the client no-such-client-xyz on the path", lines)
+            self.assertTrue(any(x.startswith("ok: the clones folder") for x in lines))
+            self.assertEqual(out.returncode, 1)
+            self.assertTrue(all(x.startswith(("ok: ", "missing: ")) for x in lines))
 
 
 if __name__ == "__main__":
