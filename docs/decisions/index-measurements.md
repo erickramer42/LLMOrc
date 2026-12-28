@@ -101,15 +101,16 @@ The measurements M-61 to M-64 and M-75: each prediction as registered, the resul
 - A Leaner Base Context for Lanes and the Coordinator, Tokens per Task (M-64)
 - The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 
-## [Measurements 65 to 69](measurements-61-on.md)
+## [Measurements 65 to 69, and 87](measurements-61-on.md)
 
-The measurements M-65 to M-69: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69 and M-87: each prediction as registered, the result and the decision.
 
 - The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item (M-65)
 - Do Concerns Demoted After the First Posted Review Hold? (M-66)
 - A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy (M-67)
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
+- The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out (M-87)
 
 ## [Measurements 70, 71, 77 and 79](measurements-70-71.md)
 
