@@ -108,10 +108,14 @@ Progress since M-41, from recorded entries:
   stores 21 of 43 valid blockers (49%) at a mean recall of 0.309 over 45
   runs. Its ship rule (50% and 0.35) is not met, so it is not a
   candidate.
+- With a plain count claim and gates that read the base files
+  ([M-76](docs/decisions/measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2))
+  it stores 23 of 37 valid blockers (62%) at a mean recall of 0.364 over
+  45 runs and meets M-72's ship rule, so it is a candidate for corpus v3.
 
-Corpus v2 is now the tuning set: M-72's fixes were fitted on it, so its
-numbers are tuned-on evidence. Corpus v3 stays unopened for one held-out
-score.
+Corpus v2 is now the tuning set: M-72's and M-76's fixes were fitted on
+it, so its numbers are tuned-on evidence. Corpus v3 stays unopened for
+one held-out score.
 
 The development fixture is a refactor of Havne's Qt bridge (the fixtures'
 revisions use its earlier name, `QtTune`). The rules were built on it, so
