@@ -77,10 +77,10 @@ def mark_dropped(manifest_file: Path, names: Set[str], where: str) -> None:
         state_backup_record.write(manifest_file, manifest)
 
 
-def find_openssl() -> Optional[str]:
+def find_openssl(windows: Optional[bool] = None) -> Optional[str]:
     """openssl on the PATH, else on Windows the one Git for Windows keeps beside git (its install puts only Git\\cmd on the PATH)."""
     found = shutil.which("openssl")
-    if found or os.name != "nt":
+    if found or not (os.name == "nt" if windows is None else windows):
         return found
     git = shutil.which("git")
     if not git:

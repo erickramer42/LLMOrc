@@ -413,11 +413,11 @@ class PureTest(unittest.TestCase):
             (root / "cmd/git.exe").write_text("")
             (root / "usr/bin/openssl.exe").write_text("")
             which = {"git": str(root / "cmd/git.exe")}
-            with mock.patch.object(state_transcripts.os, "name", "nt"), \
-                    mock.patch.object(state_transcripts.shutil, "which", side_effect=lambda n: which.get(n)):
-                self.assertEqual(state_transcripts.find_openssl(), str(root / "usr/bin/openssl.exe"))
+            with mock.patch.object(state_transcripts.shutil, "which", side_effect=lambda n: which.get(n)):
+                self.assertEqual(state_transcripts.find_openssl(windows=True), str(root / "usr/bin/openssl.exe"))
+                self.assertIsNone(state_transcripts.find_openssl(windows=False))
                 (root / "usr/bin/openssl.exe").unlink()
-                self.assertIsNone(state_transcripts.find_openssl())
+                self.assertIsNone(state_transcripts.find_openssl(windows=True))
 
     def test_a_transcript_name_is_safe_unique_and_reversible_to_its_file_name(self):
         a, b = state_transcripts.remote_name("p/a.jsonl"), state_transcripts.remote_name("p~a.jsonl")
