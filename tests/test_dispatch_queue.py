@@ -17,7 +17,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from plugin.hooks import deny_rules  # noqa: E402
-from tasks import dispatch_config, dispatch_job, dispatch_queue, dispatch_state, pool_live  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_config,
+    dispatch_job,
+    dispatch_queue,
+    dispatch_resume,
+    dispatch_retry,
+    dispatch_run,
+    dispatch_state,
+    pool_live,
+)
 from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
@@ -172,6 +181,75 @@ class Holds(unittest.TestCase):
         self.assertIn("max_open 2", got["one"])
         got, _ = self.blockers([], free_gb=3.0, min_free_gb=8.0)
         self.assertIn("min_free_gb", got["one"])
+
+    def test_a_report_line_starts_with_every_job_slot_and_open_slot_taken_but_not_under_memory_or_quiet_hours(self):
+        items, _ = dispatch_queue.parse(["- print it [ready: sonnet high report]", "- two [ready: sonnet low]",
+                                         "- three [ready: sonnet low report]"])
+        full = [rec("r1"), rec("r2", state="draft", pr=2)]
+        running_report = dict(rec("rep"), report=True)
+        cases = [("every slot taken", full, {}, None),
+                 ("a running report job takes no slot", [running_report], {}, None),
+                 ("memory", full, dict(free_gb=3.0, min_free_gb=8.0), "min_free_gb"),
+                 ("quiet hours", full, dict(machine="inside quiet hours 23:00-04:00: no job starts"), "quiet hours")]
+        for what, records, kw, why in cases:
+            with self.subTest(what):
+                entries, _ = dispatch_queue.plan(items, records, **{"max_jobs": 1, "max_open": 1, "live": lambda r: True, **kw})
+                got = {e.item.id: e.blocker for e in entries}
+                for report in ("print-it", "three"):
+                    if why is None:
+                        self.assertIsNone(got[report])
+                    else:
+                        self.assertIn(why, got[report])
+                if what == "a running report job takes no slot":
+                    self.assertIsNone(got["two"])
+                elif why is None:
+                    self.assertIn("job slots", got["two"])
+        live = lambda r: True  # noqa: E731
+        self.assertEqual(dispatch_state.slots_taken([rec("r1"), running_report, rec("u", state="unreadable")], live), 2)
+
+    def test_a_report_jobs_later_round_passes_the_job_slot_check_with_every_slot_taken(self):
+        """A resume, a kept answer and an answer or resume by hand of a report job go through the start gate, which counted
+        max_jobs against them though the first start through plan did not."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        real = dispatch_run.start_gate
+
+        def gate(cfg, records, free=None, machine=None, job=None):
+            return real(cfg, records, lambda: None, lambda c: None, **({"job": job} if job is not None else {}))
+
+        def resume(cfg, job, said):
+            return dispatch_resume.resume_all(cfg, None, [rec("r1"), job], None, said.append, free=lambda: None,
+                                              machine=lambda c: None)
+
+        def queued(cfg, job, said):
+            dispatch_retry.start_queued(cfg, [rec("r1"), job], said.append, None, None, lambda: None, lambda c: None)
+
+        def by_hand(cfg, job, said):
+            for r in (rec("r1"), job):
+                dispatch_state.write(cfg.state_dir, r)
+            said.append(dispatch_retry._new_round(cfg, job, None, "note", "answer", answer="yes"))
+
+        kept = str(root / "kept")
+        Path(kept).mkdir()
+        rows = [("a resume of a lost job", dict(state="lost", fault="lost"), resume),
+                ("a kept answer", dict(state="question", question="which?", worktree=kept,
+                                       queued={"verb": "answer", "text": "yes"}), queued),
+                ("an answer by hand", dict(state="question", question="which?", worktree=kept), by_hand)]
+        for what, fields, call in rows:
+            for report in (True, False):
+                with self.subTest(what, report=report), \
+                        mock.patch.object(dispatch_run, "start_gate", gate), \
+                        mock.patch("tasks.dispatch_run.stop_writes.reason", return_value=None), \
+                        mock.patch.object(dispatch_state, "live", lambda r: r["state"] == "running"), \
+                        mock.patch.object(dispatch_resume, "refusal", return_value=""), \
+                        mock.patch.object(dispatch_resume, "resume_one", return_value="started"), \
+                        mock.patch.object(dispatch_retry, "_round", return_value="started"):
+                    cfg = make_config(root / f"{what}-{report}", max_jobs=1)
+                    said = []
+                    call(cfg, dict(rec("rep"), report=report, **fields), said)
+                    self.assertEqual(any("job slots are in use" in line for line in said), not report, said)
+                    self.assertEqual("started" in said, report, said)
 
     def test_a_running_record_with_a_dead_runner_holds_no_slot(self):
         entries, _ = dispatch_queue.plan(self.items, [rec("r1"), rec("r2")], 2, 4, live=lambda r: False)

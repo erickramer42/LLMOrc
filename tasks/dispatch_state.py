@@ -321,6 +321,17 @@ def holds(rec: dict, live_of: Callable[[dict], bool]) -> bool:
     return rec["state"] == "unreadable" or (rec["state"] == "running" and live_of(rec))
 
 
+def takes_slot(rec: dict) -> bool:
+    """Whether a live record counts against max_jobs: every job but a report job (no build, no test, no pull request); a
+    record that cannot be read counts."""
+    return not (rec.get("report") is True and rec["state"] != "unreadable")
+
+
+def slots_taken(records: List[dict], live_of: Callable[[dict], bool]) -> int:
+    """The job slots the live records take, report jobs left out (takes_slot)."""
+    return sum(1 for r in records if live_of(r) and takes_slot(r))
+
+
 def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
     if rec["state"] == "unreadable":
         return True

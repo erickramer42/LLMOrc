@@ -144,7 +144,7 @@ class GitHub:
         self.repo, self._token, self._run = repo, (None if user else token), run
         self._down: Optional[Tuple[str, float]] = None
 
-    def _call(self, args: List[str], data: Optional[bytes] = None, user: bool = False):
+    def _call(self, args: List[str], data: Optional[bytes] = None, user: bool = False, sub: Tuple[str, ...] = ("api",)):
         """gh's answer, within GH_TIMEOUT_S. A timeout, or a refusal for a rate limit, makes
         every call of this client for GH_BACKOFF_S a TaskError that runs no gh, so a pass
         ends or moves on without asking GitHub again and the next pass tries."""
@@ -155,7 +155,7 @@ class GitHub:
         if self._token is not None and not user:
             env["GH_TOKEN"] = self._token
         try:
-            out = self._run(["gh", "api", *args], input=data, capture_output=True, env=env,
+            out = self._run(["gh", *sub, *args], input=data, capture_output=True, env=env,
                             check=False, timeout=GH_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             self._down = (f"gh timed out after {GH_TIMEOUT_S:g} s", time.monotonic() + GH_BACKOFF_S)
@@ -469,6 +469,18 @@ class GitHub:
             "autoMergeRequest")
         if not got:
             raise TaskError(f"GitHub did not arm auto-merge on #{number}")
+
+    def merge(self, number: int, method: str, head: str) -> None:
+        """Merges the pull request now as the user's own login with the repository's merge method, only while the head is still
+        `head` (gh's --match-head-commit); raises on any gh error, so a refusal merges nothing."""
+        stop_writes.check("github merge", repo=self.repo)
+        if method not in ("merge", "squash", "rebase"):
+            raise TaskError(f"merge method {method!r} is not merge, squash or rebase")
+        out = self._call([str(int(number)), "--repo", self.repo, f"--{method}", "--match-head-commit", head],
+                         user=True, sub=("pr", "merge"))
+        if out.returncode != 0:
+            detail = (out.stderr or b"").decode("utf-8", "replace").strip()[:300]
+            raise TaskError(f"gh pr merge #{number} failed: {detail}")
 
     def armed_at(self, number: int) -> Optional[str]:
         """When GitHub says the pull request's standing auto-merge was enabled, or None when it names no time or no arm."""

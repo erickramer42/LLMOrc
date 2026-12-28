@@ -169,7 +169,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     those started in this fill reach `per_area`, a number or a mapping of an area to its number with "default" for the rest.
     An area's forming batch counts as one of its jobs: with `per_area` above 1 and room left, an item that cannot join the
     batch starts as a job of its own, in a batch of its own when batching is on. An item tagged trunk (it fixes a red
-    trunk) is planned ahead of the rest. A batch at the fold cap `caps` takes no item. `fill_holds` is the fill holds by key
+    trunk) is planned ahead of the rest. A report item (no build, no test, no pull request) takes no job slot and counts
+    against no max_open, running or starting; free memory and the machine gate (quiet hours) still hold it. A batch at the fold cap `caps` takes no item. `fill_holds` is the fill holds by key
     (dispatch_fill_holds.read): a batch whose pull request text is held for a person is named in its area's wait."""
     items = sorted(items, key=lambda i: not i.trunk)
     have = {r["item"] for r in records}
@@ -177,6 +178,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     ended = {r["item"]: r["state"] for r in dispatch_state.latest_per_item(records) if r["state"] in NO_MERGE}
     known = have | {i.id for i in items} | known
     busy = [r for r in records if dispatch_state.holds(r, live)]
+    slots = sum(1 for r in busy if dispatch_state.takes_slot(r))
     forming = dispatch_batch.forming(records)
     inside = {id(r) for rows in forming.values() for r in rows}
     by_area = {rows[0].get("area"): (batch, rows) for batch, rows in forming.items()}
@@ -208,9 +210,9 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = f"free memory {free_gb:.1f} GB is under min_free_gb {min_free_gb:g}"
         elif machine:
             blocker = machine
-        elif len(busy) + started >= max_jobs:
+        elif not item.report and slots + started >= max_jobs:
             blocker = f"all {max_jobs} job slots are in use"
-        elif not join and opens + opened >= max_open:
+        elif not join and not item.report and opens + opened >= max_open:
             blocker = f"{opens + opened} job pull requests are open or on the way (max_open {max_open})"
         elif held:
             blocker = _area_wait(item.area, areas[item.area] + taken[item.area], limit)
@@ -223,7 +225,7 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = admit(item, peers) if peers else admit(item)
         batch = None
         if blocker is None:
-            started += 1
+            started += 0 if item.report else 1
             opened += 0 if join or item.report else 1
             if item.area:
                 taken[item.area] += 1

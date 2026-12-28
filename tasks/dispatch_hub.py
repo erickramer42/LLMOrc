@@ -14,7 +14,7 @@ from agent_tools import person_review, prose_tells
 from tasks import dispatch_acts, dispatch_env, stop_writes
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
-          "reviewDecision,statusCheckRollup,author")
+          "reviewDecision,statusCheckRollup,author,mergeStateStatus")
 FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
 PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
 STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
@@ -128,7 +128,8 @@ def _pull(raw: dict) -> Pull:
                 labels=[lab["name"] for lab in raw.get("labels") or []], body=raw.get("body") or "",
                 armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")),
                 armed_at=(raw.get("autoMergeRequest") or {}).get("enabledAt"), mergeable=raw.get("mergeable"),
-                review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [], author=_login(raw.get("author")))
+                review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [], author=_login(raw.get("author")),
+                merge_state=raw.get("mergeStateStatus") or "UNKNOWN")
 
 
 class Hub:

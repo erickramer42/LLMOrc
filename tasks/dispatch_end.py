@@ -167,6 +167,22 @@ def _review_items(cfg: Config, pull: Pull) -> List[str]:
     return [f"{i.severity} {i.file}:{i.line}: {' '.join(i.claim.split())[:CLAIM_CHARS]}" for i in holding]
 
 
+def clean_approved(cfg: Config, pull: Pull) -> bool:
+    """Whether the pull request is approved, green and mergeable: GitHub's merge state is CLEAN (no conflict, every status
+    passing) and the reviewer account's APPROVE stands at the head on pr-watch's record of it, as arm on approval reads it;
+    ReviewUnread when that record cannot be read."""
+    if pull["state"] != "OPEN" or pull["draft"] or pull.get("merge_state") != "CLEAN":
+        return False
+    try:
+        path = pr_review.record_path(Board(records_dir() / "tasks"), cfg.github, pull["number"], pull["head"])
+        record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        record = record if isinstance(record, dict) else {}
+        return ((record.get("review") or {}).get("event") == pr_review.APPROVE and not record.get("attribution_hold")
+                and not text_stand_in.held(record))
+    except UNREAD as exc:
+        raise ReviewUnread(f"the review record at the head: {exc}") from None
+
+
 def held_problem(cfg: Config, pull: Pull) -> Optional[str]:
     """held, with the first items quoted, when a review item holds at the head; None otherwise."""
     items = held_items(cfg, pull)
