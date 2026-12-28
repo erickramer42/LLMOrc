@@ -91,6 +91,19 @@ class Report(unittest.TestCase):
         self.assertIn("pushed #2 push (github: 1 commit no job pushed, from bbbbbbb) | cause: merged", said)
         self.assertNotIn("aaaaaaa", said)
 
+    def test_batch_members_on_one_pull_request_read_each_others_commits_as_the_jobs_and_a_strangers_as_a_push(self):
+        self.put(rec("first", ago=8, pr=5, head="a" * 40), rec("second", ago=3, pr=5, head="b" * 40))
+        hub = FakeHub(raw_pull(number=5))
+        hub.commit_lists = {5: [self.commit("a", 8.2), self.commit("b", 3.2)]}
+        said = self.go(hub)
+        self.assertNotIn("first #5", said)
+        self.assertNotIn("second #5", said)
+        self.out.clear()
+        hub.commit_lists[5].append(self.commit("c", 1))
+        said = self.go(hub)
+        self.assertIn("first #5 push (github: 1 commit no job pushed, from ccccccc)", said)
+        self.assertIn("second #5 push (github: 1 commit no job pushed, from ccccccc)", said)
+
     def test_the_log_adds_steps_by_its_stamp_and_names_a_step_on_an_item_with_no_job_in_the_window(self):
         self.put(rec("hand", ago=3, pr=1), rec("quiet", ago=60, pr=2))
         self.log.write_text("\n".join([

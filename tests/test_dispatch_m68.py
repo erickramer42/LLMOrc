@@ -166,6 +166,15 @@ class Steps(unittest.TestCase):
                 self.assertEqual(dispatch_m68.push_steps("x", rounds, [commit("9", 6)], NOW), [])
                 self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("8", 6)], NOW)), 1)
 
+    def test_a_siblings_round_under_another_pull_request_adds_neither_its_head_nor_its_span(self):
+        groups = {"x": [rec("x", 0, hour=1, pr=5, head="1" * 40)],
+                  "y": [rec("y", 0, hour=3, pr=5, head="2" * 40), rec("y", 1, hour=6, pr=7, head="3" * 40)]}
+        rounds = dispatch_m68.on_pr(groups, "x", 5)
+        self.assertEqual([r["head"] for r in rounds], ["1" * 40, "2" * 40])
+        self.assertEqual(dispatch_m68.push_steps("x", rounds, [commit("2", 9)], NOW), [])
+        self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("3", 9)], NOW)), 1)
+        self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("8", 6.2)], NOW)), 1)
+
     def test_a_round_with_no_end_is_open_to_now(self):
         rounds = [rec("x", 0, hour=1, ended=None, state="running")]
         self.assertEqual(dispatch_m68.push_steps("x", rounds, [commit("a", 40)], NOW), [])
