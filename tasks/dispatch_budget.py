@@ -8,6 +8,8 @@ import subprocess
 import sys
 from typing import Callable, Dict, NamedTuple, Optional
 
+from tasks.client_adapter import CACHE_READ, PRICED, USAGE
+
 PR_SET_PDEATHSIG = 1
 KILL = getattr(signal, "SIGKILL", 9)
 REPEAT = 8
@@ -16,10 +18,6 @@ PAUSE_SHARE = 0.9
 PAUSE_LEAD_MIN = 5.0
 PAUSE_MARK = "budget pause:"
 SUBAGENT_TOOLS = ("Task", "Agent")
-USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
-CACHE_READ = "cache_read_input_tokens"
-PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACHE_READ,
-          "cache_creation": "cache_creation_input_tokens"}
 
 
 PERSON = "person"
