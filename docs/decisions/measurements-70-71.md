@@ -184,9 +184,11 @@ proposed, with n=5 per fixture and the early stop, as the owner decided 2026-12-
 `gemma4-12b-ctx24k`, `gpt-oss:20b` and `qwen3-coder:30b` was taken (9 reads each, unlabeled and unscored) and its 27 records are
 lost, with only a summary row per read left; the other seven registered models and the six added have no read. Those 27 reads are
 taken again, once, as the three models' smoke: the new reads alone decide their drop and count toward the 45, whatever the
-summaries say, and the lost ones enter no figure.
+summaries say, and the lost ones enter no figure. A third amendment the same day (owner's ask 2026-12-28), before any read of the
+ten models it names, caps their CPU threads (CPU threads, below).
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
 Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f
+Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: pending
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
@@ -213,6 +215,15 @@ Added models (amendment, owner approval 2026-12-28), each through a 24576-token 
 6. `inkling-2-mini:26b-a5b-iq4_NL` (Ollama library; 19 GB by `ollama list` on 2026-12-28; [card](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF); Apache 2.0): a looped mixture of experts, 26.2B with 3.4B active by its card.
 
 All but Mellum2.1 offload weights to system RAM (64 GB since 2026-12-27). A model that Ollama cannot load is listed in the result as not run, with the reason, and no other quant or model takes its place. The prediction, ship rule, control, configuration, two stages, drop rules and selection below stay as registered and apply to the added models. One change, made by this amendment and applying to every model with no read yet: other jobs may use the CPU during the runs, which slows an offloaded model, so the smoke of every model with no read yet (laguna's, the six added models' and the other registered models' with none) records whether other jobs ran, and a drop on the 225 s median alone for a read taken beside other jobs is repeated once with the machine idle before it stands.
+
+CPU threads (amendment 2026-12-28): the ten models whose weights do not fit the GPU read through a variant with `num_thread 4` and
+nothing else changed, named after the model with `-t4` (`laguna-xs-2.1-t4`, `qwen4-35b-a3b-ctx24k-t4`), so builds and tests can use the
+rest of the CPU; Ollama's own choice here is 8. The six that fit (`gemma4-12b-ctx24k` and the variants of Mellum2.1, `mimo-v2.6:9b`,
+`qwen3.5:9b`, `ministral-3:14b` and `granite4.2:8b`) keep the default. The weights that do not fit stay in RAM either way, and the CPU
+computes them there. Measured on 2026-12-28 with one made-up prompt of about 3,500 tokens and a 500-token cap, one reply per setting,
+beside builds, no fixture read: at 8, 4 and 2 threads laguna wrote 48.6, 48.6 and 42.1 tokens per second and Qwen4 28.1, 26.2 and 17.2,
+the model process using about as many logical CPUs as it had threads; Mellum2.1, all on the GPU, wrote 128 at each and used 1. The
+thread count sets speed, not the weights, the prompt or the sampling. The 225 s line and laguna's own reads are taken at 4 threads.
 
 Control: the records of
 [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)

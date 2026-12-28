@@ -10,6 +10,7 @@ M-80 and M-81 have run and after this entry merges; the squash commit on origin/
 a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-28 (below): pooled valid hedge-demoted items 0.020
 per labeled run, the 0.15 trigger not reached. The arms have no sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
+Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: pending
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
@@ -42,7 +43,8 @@ extra, retries excluded, `docs/fixtures/corpus_v2.json`), 200 reads in all:
 One dev commit for both, the one the run starts from. Versions are byte-identical within an arm and, apart from the arm's own prompt label,
 across arms: pack `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-state-hosted-refuted`, checked from each record's metadata.
 The rest as M-76: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone, gates G1+G2, the M-41 first stage, hosted check off, laguna-xs-2.1,
-each kept record showing `files_read` above 0. Order: interleaved by fixture, the control read then the arm read alternating, so the 60
+each kept record showing `files_read` above 0; both arms read through `laguna-xs-2.1-t4`, the same model at 4 CPU threads (amendment
+2026-12-28, before any sample of the arms), as M-80. Order: interleaved by fixture, the control read then the arm read alternating, so the 60
 `loader_count` reads per arm are spread through the run and a window that closes early leaves the arms matched. Cost: 200 reads at M-72's
 median of 75 s is about 4.2 h of GPU (the 110 extra reads are about 2.3 h); the interleave
 leaves the arms matched at any break. Labels: as M-80, one pass over the pooled shuffled
@@ -156,7 +158,7 @@ and no exemption is drawn. The arms wait on their GPU window; the replay's numbe
 Status: Registered 2026-12-27, before any sample, and amended 2026-12-28, also before any sample (the hours below); [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
 successor, in place of a rerun with the note inside the bug read; the prompt and the runner are unbuilt. No sample yet.
 Registered: d414fbd3e3d904b0cf200be45a5d098d5b0cb6ac
-Amended: pending
+Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 
 Question: with the note inside the bug read, M-75 met its flag lines and recall over the known bugs fell from 5 of 11 to 1 of 11. Here the
 note leaves the bug prompt: a separate short read runs only on a diff that touches a UI-copy source (`prose.ui_sources` in
