@@ -22,7 +22,7 @@ class ReadyTests(RoadmapCase):
         self.assertEqual(self.by_id()["one"]["ready"], "sonnet low area=docs")
         self.assertIn("ready: sonnet low area=docs", self.run_cmd("list")[1].splitlines()[0])
         self.assertEqual(self.run_cmd("check")[0], 0)
-        status, out, _ = self.run_cmd("ready", "one", "--clear", "--coordinator")
+        status, out, _ = self.run_cmd("ready", "one", "--clear", "--coordinator", "--why", "replaced by another item")
         self.assertEqual((status, out.strip(), "ready" in self.by_id()["one"]), (0, "one: not queued", False))
         self.assertEqual(self.run_cmd("check")[0], 0)
 

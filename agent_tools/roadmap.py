@@ -16,7 +16,7 @@ from tasks import dispatch_queue, dispatch_suggest, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
-FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready")
+FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves")
 LANE_FIELDS = ("state", "lane", "sha", "taken_utc", "done_utc")
 SIZES = ("S", "S-M", "M", "M-L", "L")
 LOCK_WAIT_S = 15.0
@@ -153,6 +153,7 @@ def item_problems(item, at: int) -> list[str]:
         out.append(f"{name}: tags is a list of non-empty strings")
     if item.get("size") not in SIZES:
         out.append(f"{name}: size is one of {', '.join(SIZES)}")
+    out += [f"{name}: {field} is a non-empty string when present" for field in ("source", "moves") if field in item and not _text(item[field])]
     if "ready" in item:
         out += [f"{name}: the ready tag queues nothing ({why}): {ASK}" for why in ready_problems(item)]
     if item.get("state") not in STATES:
@@ -338,13 +339,28 @@ def _area_of(item: dict, tag: str, records: list[dict]) -> str | None:
     return next((t for t in item.get("tags") or [] if t in known), None)
 
 
-def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = None, notes: list[str] | None = None) -> dict:
+def guarded(item: dict, guard, notes: list[str] | None) -> None:
+    """The intake rules on an item (roadmap_intake): a refusal stops the change, a warning goes to notes."""
+    if guard is None:
+        return
+    warnings, refusals = guard(item)
+    if refusals:
+        raise RoadmapError(refusal("the item is refused, so nothing was changed", refusals + warnings))
+    if notes is not None:
+        notes.extend(warnings)
+
+
+def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = None, notes: list[str] | None = None,
+          guard=None, extra: dict | None = None, why: str = "", warn: list[str] | None = None) -> dict:
     """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
-    tag clears it. A tag with no model takes the model and effort the item's area and size most often merged with, from at
-    least three jobs without a fault; a hand tag that costs more than that gets the suggestion named beside it, in notes."""
+    tag clears it, which needs a reason (`why`). A tag with no model takes the model and effort the item's area and size most
+    often merged with, from at least three jobs without a fault; a hand tag that costs more than that gets the suggestion
+    named beside it, in notes. `extra` sets the item's source and moves fields; `guard` is the intake rules."""
     def change(items):
         item = _item(items, key)
         if tag is None:
+            if not why.strip():
+                raise RoadmapError(f'clearing the tag drops {key} from the queue and needs a reason: pass --why "<text>"')
             item.pop("ready", None)
             return dict(item)
         if item["state"] != "open":
@@ -371,24 +387,32 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
             if beside:
                 notes.append(beside)
         item["ready"] = words
+        item.update({k: v for k, v in (extra or {}).items() if v})
+        guarded(item, guard, warn)
         return dict(item)
     return _mutate(cfg, change, coordinator=True)
 
 
-def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
+def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str, detail: str = "", extra: dict | None = None) -> dict:
     if any(i["id"] == key for i in items):
         raise RoadmapError(f"{key} exists: pick a new id")
     fresh = {"id": key, "rank": rank, "title": title, "tags": tags, "size": size, "state": "open",
              "lane": None, "sha": None, "taken_utc": None, "done_utc": None}
     if detail:
         fresh["detail"] = detail
+    fresh.update({k: v for k, v in (extra or {}).items() if v})
     _place(items, fresh, rank)
     items.append(fresh)
     return dict(fresh)
 
 
-def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
-    return _mutate(cfg, lambda items: _insert(items, key, title, rank, tags, size, detail), coordinator=True)
+def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, detail: str = "", extra: dict | None = None,
+        guard=None, warn: list[str] | None = None) -> dict:
+    def change(items):
+        fresh = _insert(items, key, title, rank, tags, size, detail, extra)
+        guarded(fresh, guard, warn)
+        return fresh
+    return _mutate(cfg, change, coordinator=True)
 
 
 def slug(title: str) -> str:
@@ -406,7 +430,8 @@ def same_title(title: str) -> str:
     return " ".join(words)
 
 
-def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key: str = "", rank: int = 0) -> dict:
+def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key: str = "", rank: int = 0, extra: dict | None = None,
+           guard=None, warn: list[str] | None = None) -> dict:
     """An owner's ask as a new open item: an id from the title, the last rank unless given; a duplicate id or title is refused."""
     def change(items):
         name = key or slug(title)
@@ -418,7 +443,9 @@ def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key
                                    f"differently")
         if any(i["id"] == name for i in items):
             raise RoadmapError(f"{name} exists: pass a new id as the first argument, or extend that item")
-        return _insert(items, name, title, rank or 1 + max((i["rank"] for i in items), default=0), tags, size, detail)
+        fresh = _insert(items, name, title, rank or 1 + max((i["rank"] for i in items), default=0), tags, size, detail, extra)
+        guarded(fresh, guard, warn)
+        return fresh
     return _mutate(cfg, change, coordinator=True)
 
 
@@ -467,7 +494,28 @@ def _need_coordinator(args) -> None:
         raise RoadmapError(f"roadmap {args.action} is the coordinator's: {ASK}, who passes --coordinator")
 
 
-def _run(args, cfg: Config, project: str = "") -> tuple[object, list[str]]:
+def intake_guard(cfg: Config, project: str):
+    """The intake rules for the project (roadmap_intake), as the function add, intake and ready call on an item: (warnings,
+    refusals). None when the project is unnamed. Pull request states come from the dispatch records, the trunk's log and GitHub."""
+    if not project:
+        return None
+    from agent_tools import roadmap_intake, roadmap_stale
+    state_of = None
+    with contextlib.suppress(ProjectError):
+        github = load_project(project).github
+        if github:
+            from tasks.dispatch_hub import Hub
+            state_of = Hub(github).state
+    facts = roadmap_intake.Facts(cfg.root, cfg.trunk or lane_status.trunk(cfg.root), history(project), state_of)
+    return roadmap_intake.Intake(project, facts, roadmap_stale.other_projects(project),
+                                 foreign=frozenset(roadmap_stale.foreign_names(project))).split
+
+
+def _extra(args) -> dict:
+    return {"source": (args.source or "").strip(), "moves": (args.moves or "").strip()}
+
+
+def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) -> tuple[object, list[str]]:
     action = args.action
     if action == "list":
         found = listing(read(cfg.file), args.state)
@@ -484,11 +532,11 @@ def _run(args, cfg: Config, project: str = "") -> tuple[object, list[str]]:
     _need_coordinator(args)
     if action == "add":
         item = add(cfg, args.id, args.title, args.rank, [t for t in args.tags.split(",") if t], args.size,
-                   args.detail or "")
+                   args.detail or "", _extra(args), intake_guard(cfg, project), warn)
         return item, [f"added {line(item)}"]
     if action == "intake":
         item = intake(cfg, args.title, args.size, [t.strip() for t in args.tags.split(",") if t.strip()],
-                      args.detail or "", args.id or "", args.rank or 0)
+                      args.detail or "", args.id or "", args.rank or 0, _extra(args), intake_guard(cfg, project), warn)
         return item, [f"added {line(item)}"]
     if action == "rank":
         item = move(cfg, args.id, args.rank)
@@ -497,7 +545,8 @@ def _run(args, cfg: Config, project: str = "") -> tuple[object, list[str]]:
         if not args.clear and not (args.tag or "").strip():
             raise RoadmapError(f'roadmap ready needs a tag, "{TAG_FORM}", or --clear')
         notes: list[str] = []
-        item = ready(cfg, args.id, None if args.clear else args.tag, history(project) if not args.clear else None, notes)
+        item = ready(cfg, args.id, None if args.clear else args.tag, history(project) if not args.clear else None, notes,
+                     None if args.clear else intake_guard(cfg, project), _extra(args), args.why or "", warn)
         return item, [f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued", *notes]
     count = snapshot(cfg)
     return count, [f"snapshot saved: {count} items"]
@@ -522,10 +571,13 @@ def main(args) -> int:
                    if getattr(args, n, None) in (None, "")]
         if missing:
             raise RoadmapError(f"roadmap {args.action} needs {', '.join(missing)}")
-        payload, lines = _run(args, cfg, proj.name)
+        warned: list[str] = []
+        payload, lines = _run(args, cfg, proj.name, warned)
     except (RoadmapError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
         return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready") else 2
+    for warning in warned:
+        print(warning, file=sys.stderr)
     if args.json:
         print(json.dumps({"version": VERSION, "project": proj.name, "action": args.action, "result": payload},
                          indent=1))
