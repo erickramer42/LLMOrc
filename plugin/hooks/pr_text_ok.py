@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from plugin.hooks import deny_narrow, job_hints, shell_commands, shell_text
+from plugin.hooks import shell_commands, shell_text
 
 REDIRECT = re.compile(r"2>&1")
 GH_WORD = re.compile(r"(?i)(?:.*[\\/])?gh(?:\.exe)?")
@@ -120,6 +120,7 @@ def _read_after(separator: str, segment: str) -> bool:
 def _companion(separator: str, segment: str) -> bool:
     """Whether a part after the edit is one a job runs with it: the tail or head of its output, or a read (a git read or a
     push, a grep, a cat, a gh pr view, checks, status, list or diff, or this runtime's ci-wait)."""
+    from plugin.hooks import deny_narrow, job_hints
     segment = deny_narrow.QUIET.sub(" ", segment).strip()
     if _read_after(separator, segment):
         return True
@@ -151,6 +152,7 @@ def _own_tree(segment: str, cwd: str) -> bool:
 def _edit(parts: List[str], cwd: str) -> Optional[Tuple[int, tuple]]:
     """(the index of the part that is the edit, its number and body file) when the call is the edit with only a cd into the
     tree before it; None when there is none, more than one, or anything else before it."""
+    from plugin.hooks import deny_narrow
     found = []
     for i in range(0, len(parts), 2):
         words = [w for w in shlex.split(deny_narrow.QUIET.sub(" ", parts[i]), posix=True) if not REDIRECT.fullmatch(w)]

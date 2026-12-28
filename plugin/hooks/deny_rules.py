@@ -9,17 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import (
-    common,
-    deny_narrow,
-    dispatch_live,
-    job_hints,
-    last_good,
-    pr_text_ok,
-    shell_commands,
-    shell_text,
-    web_mark,
-)
+from plugin.hooks import common, dispatch_live, last_good, pr_text_ok, shell_commands, shell_text, web_mark
 from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
@@ -801,7 +791,10 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
         found.append(DEEP if reading.deep else UNREAD)
     found = [r for r in found if not (r.unless_pr_text and pr_text_ok.passes(given, common.text(data.get("cwd"))))]
     found = [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
-    return [r for r in found if not (shell and deny_narrow.clears(r.id, given, lines, powershell, common.text(data.get("cwd"))))]
+    if not (shell and found):
+        return found
+    from plugin.hooks import deny_narrow
+    return [r for r in found if not deny_narrow.clears(r.id, given, lines, powershell, common.text(data.get("cwd")))]
 
 
 def answer(found: List[Rule], note: str = "", data: Optional[dict] = None) -> int:
@@ -811,6 +804,7 @@ def answer(found: List[Rule], note: str = "", data: Optional[dict] = None) -> in
     a working form (plugin/hooks/job_hints.py) adds it, the call rewritten with the job's own scratch folder filled in."""
     tail = f" [{note}]" if note else ""
     if found:
+        from plugin.hooks import job_hints
         ids = f" (rule {', '.join(dict.fromkeys(r.id for r in found))})" if os.environ.get(JOB_ENV, "").strip() else ""
         told = [h for h in dict.fromkeys(job_hints.hint(r.id, data or {}) for r in found) if h]
         print("denied: " + "; ".join([r.message for r in found] + told) + ids + tail, file=sys.stderr)
