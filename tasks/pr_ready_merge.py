@@ -1,0 +1,298 @@
+"""A draft's head merged with the current trunk and run through the project's ready_check commands before it is made ready (ADR-0193)."""
+
+import hashlib
+import json
+import re
+import tempfile
+from pathlib import Path
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+
+from agent_tools import preland, turn
+from tasks import main_precheck, pr_ci, pr_notify
+from tasks.board import Board, TaskError, _now
+from tasks.projects import Project, ProjectError
+
+BY = "ready-check"
+SECTION = "ready_check"
+KNOWN = ("main", "tree", "tmp", "trunk", "head")
+TIMEOUT = 900
+PASS, FAIL, CONFLICT = "pass", "fail", "conflict"
+FILES_SHOWN = 12
+Fix = Callable[[Board, Project, int, str, str], str]
+
+
+class ReadyCheckError(Exception):
+    """The ready_check section does not load, or the build slot it names cannot be read."""
+
+
+class Step(NamedTuple):
+    name: str
+    argv: List[str]
+    build: bool
+
+
+class Config(NamedTuple):
+    steps: List[Step]
+    env: Dict[str, str]
+    timeout: int
+    fail_patterns: Tuple[re.Pattern, ...]
+    slot: Optional[str]
+    digest: str
+
+
+def _bad(what: str) -> ReadyCheckError:
+    return ReadyCheckError(f"lanes.json {SECTION}.{what}")
+
+
+def _step(i: int, raw) -> Step:
+    if not isinstance(raw, dict) or not isinstance(raw.get("name"), str) or not raw["name"]:
+        raise _bad(f"steps[{i}] is an object with a name, a run list and an optional build flag")
+    if not preland._argv(raw.get("run")):
+        raise _bad(f"steps[{i}].run is a non-empty list of strings: the command")
+    build = raw.get("build", False)
+    if not isinstance(build, bool):
+        raise _bad(f"steps[{i}].build is true or false: whether the step takes the build slot")
+    return Step(raw["name"], list(raw["run"]), build)
+
+
+def _patterns(section: dict) -> Tuple[re.Pattern, ...]:
+    fails = section.get("fail_patterns", [])
+    if not isinstance(fails, list) or not all(isinstance(f, str) and f for f in fails):
+        raise _bad("fail_patterns is a list of regexes")
+    try:
+        return tuple(re.compile(f, re.M) for f in fails)
+    except re.error as exc:
+        raise _bad(f"fail_patterns has a bad regex: {exc}") from None
+
+
+def config(section) -> Optional[Config]:
+    """lanes.json's ready_check section, checked; None when it is absent or `on` is not true, the default."""
+    if section is None:
+        return None
+    if not isinstance(section, dict) or not isinstance(section.get("on", False), bool):
+        raise _bad("on is true or false (the section is an object)")
+    if not section.get("on"):
+        return None
+    raw = section.get("steps")
+    if not isinstance(raw, list) or not raw:
+        raise _bad("steps is a non-empty list: the commands run on the merged tree")
+    steps = [_step(i, s) for i, s in enumerate(raw)]
+    if len({s.name for s in steps}) != len(steps):
+        raise _bad("steps names each step once")
+    env = section.get("env", {})
+    if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
+        raise _bad("env is an object of strings")
+    timeout = section.get("timeout_s", TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
+        raise _bad("timeout_s is a whole number of seconds")
+    slot = section.get("slot")
+    if slot is not None and not (isinstance(slot, str) and slot):
+        raise _bad("slot is the name of the build slot a build step takes")
+    words = [w for s in steps for w in s.argv] + list(env.values())
+    unknown = [p for w in words for p in preland.PLACE.findall(w) if p not in KNOWN]
+    if unknown:
+        raise _bad(f"names {{{unknown[0]}}}; the placeholders are {', '.join('{' + k + '}' for k in KNOWN)}")
+    digest = hashlib.sha256(json.dumps(section, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    return Config(steps, dict(env), timeout, _patterns(section), slot, digest)
+
+
+def read_config(profile: Optional[Path]) -> Optional[Config]:
+    """The profile's ready_check setting; None when the profile has no lanes.json or the setting is off."""
+    path = None if profile is None else Path(profile) / "lanes.json"
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ReadyCheckError(f"cannot read lanes.json: {exc}") from None
+    return config(data.get(SECTION) if isinstance(data, dict) else None)
+
+
+def merged_tree(proj: Project, where: Path, trunk: str, head: str) -> List[str]:
+    """The head merged with the trunk, checked out in a scratch repo at where over the clone's objects; the conflicted
+    files, empty when it merged. ProjectError when git cannot make the tree."""
+    main_precheck.scratch(proj, where)
+    code, out = main_precheck._git(where, "merge-tree", "--write-tree", "--name-only", "--no-messages", trunk, head,
+                                   ok=(0, 1))
+    rows = out.splitlines()
+    if not rows or not pr_ci.SHA.match(rows[0]):
+        raise ProjectError(f"git merge-tree gave no tree: {out[:200]}")
+    if code == 1:
+        return list(dict.fromkeys(r for r in rows[1:] if r.strip())) or ["(git named no file)"]
+    _, commit = main_precheck._git(where, "commit-tree", rows[0], "-p", trunk, "-p", head, "-m", "ready check")
+    main_precheck._git(where, "update-ref", "HEAD", commit)
+    main_precheck._git(where, "read-tree", commit)
+    main_precheck._git(where, "checkout-index", "--all", "--force")
+    return []
+
+
+def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, step=preland.run_step,
+              build=None) -> List[Tuple[str, List[str]]]:
+    """Each failing step's name and lines (its exit and last lines, as pre-land judges a step); empty when every step
+    passed. A step marked build runs holding the build slot."""
+    places = {"main": Path(proj.root).as_posix(), "tree": where.as_posix(), "tmp": tempfile.gettempdir(),
+              "trunk": trunk, "head": head}
+    env = dict(zip(cfg.env, preland.expand(list(cfg.env.values()), places)))
+    failed = []
+    for s in cfg.steps:
+        argv = preland.expand(s.argv, places)
+        slot = build if s.build else None
+        with preland._slot(slot, argv):
+            code, out = step(argv, str(where), env if slot is None else slot.child_env(env), cfg.timeout)
+        code, why = preland.judge(code, out, cfg)
+        if code:
+            failed.append((s.name, why))
+    return failed
+
+
+def _cap(lines: List[str]) -> str:
+    from agent_tools import brief_pr
+    out: List[str] = []
+    for line in lines:
+        room = brief_pr.NOTE_LIMIT - len("\n".join(out)) - 1
+        if len(line) > room:
+            if not out:
+                out.append(line[:room])
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def note(number: int, head: str, base: str, trunk: str, failed: List[Tuple[str, List[str]]],
+         conflicts: List[str]) -> str:
+    """The fix note: a head line naming the merge and what to do, then the conflicted files or each failed step's lines,
+    within `dispatch fix --note`'s limit."""
+    where = f"#{number}'s head {head[:7]} merged with {base} at {trunk[:7]}"
+    if conflicts:
+        return _cap([f"{where} conflicts in {len(conflicts)} file(s), so it stays a draft: merge {base} into the branch, "
+                     "resolve them, run the checks and push."] + conflicts[:FILES_SHOWN])
+    lines = [f"The ready check ran {where}, and {', '.join(n for n, _ in failed)} failed, so it stays a draft: merge "
+             f"{base} into the branch, fix what each names and push."]
+    for name, why in failed:
+        lines += [f"{name}:"] + [f"  {w}" for w in why]
+    return _cap(lines)
+
+
+def trunk_sha(proj: Project, base: str) -> str:
+    """The remote's current head of the base branch, its objects fetched when the clone lacks them; empty when unread."""
+    return main_precheck.trunk_head(proj, "", base)
+
+
+def state_path(board: Board, project: str) -> Path:
+    return pr_ci._file(board, project, "ready_check.json")
+
+
+def _save(where: Path, number: int, entry: dict) -> None:
+    state = pr_ci.read_json(where)
+    state[str(number)] = entry
+    where.parent.mkdir(parents=True, exist_ok=True)
+    pr_ci.write_file(where, json.dumps(state, indent=2, ensure_ascii=False))
+
+
+def _report(board: Board, proj: Project, number: int, head: str, text: str) -> str:
+    line = pr_notify.note(board, proj.name, f"#{number} {head} ready-check-tree", f"#{number} {head[:8]} | {text}")
+    return text + (f"; {line}" if line else "")
+
+
+def _build(proj: Project, where: Path, cfg: Config):
+    if not any(s.build for s in cfg.steps):
+        return None
+    try:
+        return turn.project_build_lock(proj, str(where), slot=cfg.slot)
+    except turn.TurnError as exc:
+        raise ReadyCheckError(str(exc)) from None
+
+
+def _judge(proj: Project, cfg: Config, number: int, head: str, base: str, trunk: str, step,
+           build_of) -> Tuple[str, str, str]:
+    """(result, fix note, why) of one check of the merged tree; ProjectError when the tree cannot be made."""
+    with tempfile.TemporaryDirectory(prefix="ready_check_", ignore_cleanup_errors=True) as tmp:
+        where = Path(tmp)
+        conflicts = merged_tree(proj, where, trunk, head)
+        if conflicts:
+            return (CONFLICT, note(number, head, base, trunk, [], conflicts),
+                    f"{head[:7]} conflicts with {base} at {trunk[:7]} in {', '.join(conflicts[:3])}")
+        build = (build_of or _build)(proj, where, cfg)
+        if build is not None and not build.free_now():
+            raise _Busy(f"the ready check waits for the build slot ({build.what()}); it runs at a later pass")
+        failed = run_steps(proj, where, cfg, trunk, head, step, build)
+    if not failed:
+        return PASS, "", ""
+    return (FAIL, note(number, head, base, trunk, failed, []),
+            f"the ready check of {head[:7]} on {base} at {trunk[:7]} failed: {', '.join(n for n, _ in failed)}")
+
+
+class _Busy(Exception):
+    """The build slot is taken now: the check waits for a later pass rather than hold the pass past its silent limit."""
+
+
+def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project, str], str] = trunk_sha,
+            step=preland.run_step, build_of=None, fix: Optional[Fix] = None) -> Optional[str]:
+    """None when the ready may go on: the setting is off, or the head merged with the trunk's current head passed (kept
+    by head, trunk and setting, so a pass is not run again). Else why the draft stays one, for after `not ready: `: a
+    failure or a conflict, its fix note sent once to the pull request's job (fix), or a tree that cannot be made, which
+    is reported and checked again at the next pass."""
+    try:
+        cfg = read_config(proj.profile)
+    except ReadyCheckError as exc:
+        return f"the ready check setting does not load: {exc}"
+    if cfg is None:
+        return None
+    number, head, base = pull["number"], pull["head"], pull.get("base_ref") or "main"
+    trunk = trunk_of(proj, base)
+    if not trunk:
+        return _report(board, proj, number, head, f"{base}'s head could not be read, so no merged tree was made")
+    where = state_path(board, proj.name)
+    key = {"head": head, "trunk": trunk, "config": cfg.digest}
+    got = pr_ci.read_json(where).get(str(number)) or {}
+    if not all(got.get(k) == v for k, v in key.items()):
+        try:
+            result, text, why = _judge(proj, cfg, number, head, base, trunk, step, build_of)
+        except _Busy as exc:
+            return str(exc)
+        except (ProjectError, ReadyCheckError, OSError) as exc:
+            return _report(board, proj, number, head, f"the merged tree of {head[:7]} and {base} at {trunk[:7]} could "
+                                                      f"not be made or checked: {' '.join(str(exc).split())[:200]}")
+        got = {**key, "result": result, "at": _now(), **({"note": text, "why": why} if result != PASS else {})}
+        if result == PASS:
+            _save(where, number, got)
+            return None
+    if got.get("result") == PASS:
+        return None
+    if got.get("sent"):
+        return f"{got['why']}; fix note sent at {got['sent']}"
+    try:
+        said = (fix or send_fix)(board, proj, number, head, got["note"])
+        got.update(sent=_now(), said=" ".join(said.split())[:300])
+    except TaskError as exc:
+        said = f"fix note not sent, tried again next pass: {exc}"
+        got.pop("sent", None)
+    _save(where, number, got)
+    return f"{got['why']}; {said}"
+
+
+def send_fix(board: Board, proj: Project, number: int, head: str, text: str) -> str:
+    """The note to the pull request's job: a fix round through `dispatch fix --note` (started_by ready-check) for a
+    dispatcher's job, report_to alone for a safety job's, whose fix rounds are the owner's, else the project's inbox
+    once per head. TaskError when it was not taken. The dispatch modules are imported here: they import pr-watch's."""
+    from tasks import dispatch, dispatch_config, dispatch_state
+    from tasks.dispatch_hub import HubError
+    try:
+        cfg = dispatch_config.load(proj.name, board.projects_file)
+        rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
+    except dispatch_config.NoDispatch:
+        cfg, rec = None, None
+    except (dispatch_config.DispatchError, OSError) as exc:
+        raise TaskError(f"the dispatcher's records cannot be read: {exc}") from None
+    try:
+        if rec is None:
+            line = pr_notify.note(board, proj.name, f"#{number} {head} {BY}", f"#{number} {head[:8]} | {text}")
+            if line.startswith("notify:"):
+                raise TaskError(line)
+            return "fix note to the project's inbox: " + ("sent" if line else "no inbox, or sent before")
+        if rec.get("safety"):
+            return dispatch.notifier(cfg)(f"dispatch:{rec['item']}:{rec['round']}:{BY}",
+                                          f"{rec['item']} #{number} is a safety pull request, so no fix round starts: {text}")
+        return "fix note: " + dispatch.pre_fix(cfg, number, text, by=BY)
+    except (dispatch_config.DispatchError, HubError, OSError) as exc:
+        raise TaskError(str(exc)) from None
