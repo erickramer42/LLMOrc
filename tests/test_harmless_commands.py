@@ -255,7 +255,10 @@ class ClearStale(unittest.TestCase):
         try:
             os.symlink(self.target, path, target_is_directory=True)
         except (OSError, NotImplementedError):
-            self.skipTest("this account cannot make a directory symlink")
+            made = os.name == "nt" and subprocess.run(["cmd", "/c", "mklink", "/J", str(path), str(self.target)],
+                                                      capture_output=True).returncode == 0
+            if not made:
+                self.skipTest("this account can make neither a directory symlink nor a junction")
         return path
 
     def proc(self, name="git.exe", command="git status", pid=4242):
