@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from llmorch import debate, decisions, profiles, step_journal
+from llmorch import debate, decisions, pack_facts, profiles, step_journal
 from llmorch.adjudication import (
     APPROVED_FOR_MERGE,
     APPROVED_WITH_OPEN_QUESTIONS,
@@ -220,8 +220,9 @@ def prune_journals(board: Board, records_dir: Path) -> None:
 
 
 def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Path,
-             index: Optional[Path], run: Callable = debate.run_debate) -> dict:
-    """Claims the read and answers it from a debate; on a failure, an
+             index: Optional[Path], run: Callable = debate.run_debate_facts_on_request) -> dict:
+    """Claims the read and answers it from a debate (the pack's computed
+    facts only with LLMORCH_PACK_FACTS=1); on a failure, an
     exception or a verdict with no answer it sends nothing and releases the
     claim. An answer the board sends back for a retry is not sent again,
     but for its unread blockers (_resend): the board finishes the read on it,
@@ -287,7 +288,8 @@ def eligibility(board: Board, project: str, task: dict, profile: profiles.Profil
     try:
         index = base_index(board, project, task, profile, records_dir)
         check = debate.check_input(proposal_of(task), diff_of(board, task), "",
-                                   index_path=str(index) if index else None, profile=profile)
+                                   index_path=str(index) if index else None, profile=profile,
+                                   facts=pack_facts.REQUESTED)
     except (ProjectError, OSError, KeyError, ValueError) as exc:
         return False, None, f"{type(exc).__name__}: {exc}"
     if check["verdict"] is not None:
@@ -329,7 +331,7 @@ def _withdrawn(board: Board, row: dict, why: str) -> dict:
 
 
 def run_once(board: Board, project: str, records_dir: Optional[Path] = None,
-             run: Callable = debate.run_debate) -> dict:
+             run: Callable = debate.run_debate_facts_on_request) -> dict:
     """Answers the first held read whose base can be indexed and whose diff,
     with that index's pack, passes the debate's input check; a read that
     fails either is left unclaimed, a shadow copy withdrawn, and listed with

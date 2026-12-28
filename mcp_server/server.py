@@ -27,7 +27,7 @@ from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from llmorch import adjudication, debate
+from llmorch import adjudication, debate, pack_facts
 from llmorch.config import MAX_DEBATE_ROUNDS
 from llmorch.retrieval import CONTEXT_PATH
 from mcp_server import __version__
@@ -391,9 +391,9 @@ class Tribunal:
         if idempotency_key is not None and not IDEMPOTENCY_KEY.fullmatch(idempotency_key):
             raise ToolError("idempotency_key: 1-128 letters, digits, dots, underscores "
                             "or hyphens")
-        check = debate.check_input(proposal, diff, context, header, index_path)
+        check = debate.check_input(proposal, diff, context, header, index_path, facts=pack_facts.REQUESTED)
         if check["verdict"] is not None:
-            result = debate.run_debate(
+            result = debate.run_debate_facts_on_request(
                 proposal, diff, context, header_artifact=header, index_path=index_path,
                 records_dir=tenant_dir(self.settings.records_dir, tenant),
                 interface={**self.interface, "caller": caller, "tenant": tenant,

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from eval_harness.common import load_records, read_input
-from llmorch import debate
+from llmorch import debate, retrieval, reviewer_prompt
 from llmorch.agent_client import JSON_CORRECTION, SCHEMA_PREFIX, schema_correction, send_once
 from llmorch.config import MODELS
 from llmorch.gpu_run import live_run
@@ -151,14 +151,16 @@ def rebuild(record: dict, attempt: int) -> Tuple[List[dict], float, str]:
     if not 0 <= attempt < len(calls):
         raise SystemExit(f"ERROR: the record has {len(calls)} attempt(s)")
     diff, index_path = fixture_for(record)
+    sent_format = (meta.get("repo_context_pack") or {}).get("format_version", retrieval.PACK_FORMAT_BASE)
+    facts = sent_format != retrieval.PACK_FORMAT_BASE
     setup = debate._prepare(diff, "", record["inputs"].get("header_artifact", False),
-                            index_path)
+                            index_path, facts=facts)
     fingerprint = debate._run_settings(setup, debate.MEASUREMENT_MODE, 1, {})["prompt_fingerprint"]
-    if (debate.PROMPT_VERSION, fingerprint) != (meta.get("prompt_version"),
-                                                meta.get("prompt_fingerprint")):
+    version = reviewer_prompt.prompt_version(setup.facts)
+    if (version, fingerprint) != (meta.get("prompt_version"), meta.get("prompt_fingerprint")):
         raise SystemExit(f"ERROR: the record was sent at {meta.get('prompt_version')} "
                          f"({meta.get('prompt_fingerprint')}); today's prompt is "
-                         f"{debate.PROMPT_VERSION} ({fingerprint})")
+                         f"{version} ({fingerprint})")
     transcript = debate._render_transcript(record["inputs"]["proposal"],
                                            setup, 1)
     messages = [{"role": "system", "content": setup.reviewer_prompt},
@@ -184,7 +186,7 @@ def repro(path: str, attempt: int, runs: int) -> List[Path]:
         rec = {"metadata": {"debate_id": rid, "mode": REPRO_MODE,
                             "timestamp": datetime.now(timezone.utc).isoformat(),
                             "source_record": source, "source_attempt": attempt,
-                            "prompt_version": debate.PROMPT_VERSION,
+                            "prompt_version": record["metadata"].get("prompt_version"),
                             "prompt_fingerprint": fingerprint,
                             "judge_version": debate.JUDGE_VERSION,
                             "model": MODELS["code_reviewer"]},

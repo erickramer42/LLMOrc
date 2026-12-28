@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from llmorch import pack_facts
 from llmorch.adjudication import (
     JUDGE_VERSION,
     demote_hedged_blockers,
@@ -23,7 +24,7 @@ from llmorch.adjudication import (
 from llmorch.config import MODELS, TEMPERATURE_RETRY
 from llmorch.debate import review_round1
 from llmorch.review_fixtures import ABI_TYPE_LEAK, CANFD_BUFFER_OVERFLOW, CLEAN_ABI_HEADER
-from llmorch.reviewer_prompt import PROMPT_VERSION
+from llmorch.reviewer_prompt import prompt_version
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # Verbatim reviewer blockers from labeled records, with the judge outcome
@@ -172,7 +173,7 @@ def run_golden_tests() -> dict:
     for tc in TEST_CASES:
         entry = review_round1(GOLDEN_PROPOSAL, code_context=tc["snippet"],
                               header_artifact=tc.get("header", False),
-                              temperature=GOLDEN_TEMPERATURE)
+                              temperature=GOLDEN_TEMPERATURE, facts=pack_facts.REQUESTED)
         results.append({
             "test_name": tc["name"],
             **score_fixture(entry["reviewer"], tc.get("expected_to_block", False)),
@@ -182,7 +183,7 @@ def run_golden_tests() -> dict:
         })
 
     passed = sum(r["test_passed"] for r in results)
-    summary = {"metadata": {"prompt_version": PROMPT_VERSION,
+    summary = {"metadata": {"prompt_version": prompt_version(pack_facts.REQUESTED),
                             "judge_version": JUDGE_VERSION,
                             "model": MODELS["code_reviewer"],
                             "temperature": GOLDEN_TEMPERATURE,

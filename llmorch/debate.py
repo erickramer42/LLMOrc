@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from llmorch import blocker_gates, config, decisions, hosted_check, profiles, step_journal, ui_copy_prompt
+from llmorch import blocker_gates, config, decisions, hosted_check, pack_facts, profiles, step_journal, ui_copy_prompt
 from llmorch.adjudication import (
     AGENT_FAILURE_VERDICT,
     INPUT_TOO_LARGE_VERDICT,
@@ -51,9 +51,8 @@ from llmorch.config import (
     TEMPERATURE_RETRY,
 )
 from llmorch.diff_reader import diff_paths
-from llmorch.pack_facts import PROMPT_SUFFIX
 from llmorch.profiles import Profile
-from llmorch.retrieval import CONTEXT_PATH, PACK_FORMAT_VERSION, build_context_pack
+from llmorch.retrieval import CONTEXT_PATH, build_context_pack, format_version
 from llmorch.reviewer_prompt import PROMPT_VERSION
 from llmorch.transcript_text import (
     CONTEXT_CHAR_LIMIT,
@@ -158,9 +157,12 @@ def _recorded_index_path(path: Path) -> str:
 
 
 def _retrieve_pack(code_diff: str,
-                   index_path: Optional[str] = None) -> Tuple[str, dict, frozenset]:
+                   index_path: Optional[str] = None, facts: bool = pack_facts.ENABLED,
+                   clone: Optional[Path] = None) -> Tuple[str, dict, frozenset]:
     """(pack_text, pack_report, index symbols) for the diff, from the
-    index at index_path (default: the checked-in one next to retrieval.py).
+    index at index_path (default: the checked-in one next to retrieval.py),
+    with the computed facts on or off; their base files come from
+    LLMORCH_PACK_FACTS_REPO, else from clone, the reviewed project's.
     The report names the file read as index_file. Never raises: retrieval
     is an aid, so a missing, corrupt or malformed index degrades the
     debate to no retrieval, with the reason in report['error'], and no
@@ -171,7 +173,8 @@ def _retrieve_pack(code_diff: str,
     if "_load_error" in repo_index:
         return "", {"error": repo_index["_load_error"], "index_file": recorded}, frozenset()
     try:
-        pack_text, report = build_context_pack(code_diff, repo_index)
+        pack_text, report = build_context_pack(code_diff, repo_index, facts=facts,
+                                               read_base=pack_facts.env_reader(clone) if facts else None)
     except Exception as exc:  # malformed index content, e.g. an entry without "name"
         return "", {"error": f"malformed index: {type(exc).__name__}: {exc}",
                     "index_file": recorded}, frozenset()
@@ -201,23 +204,30 @@ class _Setup(NamedTuple):
     symbols: frozenset              # the index's type and constant names, for linkage
     profile: Profile
     gates: Optional[blocker_gates.GateContext] = None
+    facts: bool = pack_facts.ENABLED
 
 
 def _prepare(code_diff: str, code_context: str, header_artifact: bool,
-             index_path: Optional[str] = None, profile: Optional[Profile] = None) -> _Setup:
+             index_path: Optional[str] = None, profile: Optional[Profile] = None,
+             facts: Optional[bool] = None) -> _Setup:
     """Retrieve the context pack and build the static transcript sections.
     header_artifact selects the header-scoped reviewer prompt (interface
     definitions) instead of implementation standards. index_path names
     the repo context index to retrieve from; by default the checked-in
     one, built from the bridge fixture's base. A corpus fixture passes
     the index of its own base. profile gives the prompts and layers
-    (profiles/havne by default); one without an index gets no pack."""
+    (profiles/havne by default); one without an index gets no pack.
+    facts turns the pack's computed facts on or off (default: the local
+    reader's, pack_facts.ENABLED; the other readers pass
+    pack_facts.REQUESTED); a profile with no index has no pack, so its
+    reads are labeled with the facts off."""
     profile = profile or profiles.load()
+    facts =(pack_facts.ENABLED if facts is None else facts) and bool(profile.index)
     reviewer_prompt = profile.reviewer_prompt(header_artifact)
 
     # Context pack retrieval
     pack_text, pack_report, symbols = (
-        _retrieve_pack(code_diff, index_path or profile.index_file) if profile.index else
+        _retrieve_pack(code_diff, index_path or profile.index_file, facts, profile.repo) if profile.index else
         ("", {"skipped": f"profile {profile.name} uses no repo index"}, frozenset()))
     if pack_report.get("error"):
         log.warning(f"WARNING: repo context retrieval unavailable "
@@ -252,7 +262,7 @@ def _prepare(code_diff: str, code_context: str, header_artifact: bool,
     return _Setup(reviewer_prompt, static_section, pack_text, pack_report,
                   file_path, layer, layer_note,
                   evidence_sources(code_diff, shown_context),
-                  hunk_identifiers(code_diff), symbols, profile, gates)
+                  hunk_identifiers(code_diff), symbols, profile, gates, facts)
 
 
 def _render_transcript(proposal: str, setup: _Setup, round_num: int,
@@ -364,7 +374,7 @@ def _run_settings(setup: _Setup, mode: str, max_rounds: int,
             setup.layer_note,
             CRITIQUES_TEMPLATE,
             # the pack's template and format, not its input-derived text
-            REPO_CONTEXT_TEMPLATE + PACK_FORMAT_VERSION if setup.pack_text else "",
+            REPO_CONTEXT_TEMPLATE + format_version(setup.facts) if setup.pack_text else "",
             *([decisions.SECTION] if setup.profile.decisions.text else [])),
     }
 
@@ -385,12 +395,14 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
               records_dir: Optional[Path] = None,
               interface: Optional[dict] = None,
               profile: Optional[Profile] = None,
-              corpus_manifest: Optional[str] = None) -> _Run:
+              corpus_manifest: Optional[str] = None,
+              facts: Optional[bool] = None) -> _Run:
     """What every entry point shares: setup, the input check, the record.
     rounds_fn(setup) runs only on accepted input and returns (rounds, arms,
     agent_failures, verdict); refused input gets its verdict and no round.
-    corpus_manifest, when given, is stamped as metadata.corpus_manifest."""
-    setup = _prepare(code_diff, code_context, header_artifact, index_path, profile)
+    corpus_manifest, when given, is stamped as metadata.corpus_manifest;
+    facts is _prepare's."""
+    setup = _prepare(code_diff, code_context, header_artifact, index_path, profile, facts)
     check = _input_check(setup, proposal, code_diff, code_context)
     rounds, arms, failures, verdict = [], {}, [], check["verdict"]
     if verdict is None:
@@ -405,7 +417,7 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
         round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir,
-        prompt_version=setup.profile.prompt_version + PROMPT_SUFFIX + ui_copy_prompt.suffix()
+        prompt_version=setup.profile.prompt_version + pack_facts.prompt_suffix(setup.facts) + ui_copy_prompt.suffix()
         + (decisions.SUFFIX if setup.profile.decisions.text else ""))
     return _Run(setup, check, rounds, arms, failures, verdict, record)
 
@@ -413,12 +425,13 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
 def check_input(proposal: str, code_diff: str = "", code_context: str = "",
                 header_artifact: bool = False,
                 index_path: Optional[str] = None,
-                profile: Optional[Profile] = None) -> dict:
+                profile: Optional[Profile] = None,
+                facts: Optional[bool] = None) -> dict:
     """The input check a debate of this input would make, without a
     model call or a record: the size estimate, 'verdict' and 'reason' when
     the input would be refused, and any retrieval error or index base
-    mismatch."""
-    setup = _prepare(code_diff, code_context, header_artifact, index_path, profile)
+    mismatch. facts is _prepare's."""
+    setup = _prepare(code_diff, code_context, header_artifact, index_path, profile, facts)
     check = _input_check(setup, proposal, code_diff, code_context)
     return _with_diagnostics(dict(check), [], setup, check)
 
@@ -481,7 +494,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
                resume_rounds: Optional[List[dict]] = None,
                on_round: Optional[Callable[[List[dict]], None]] = None,
                profile: Optional[Profile] = None,
-               journal_path: Optional[str] = None) -> dict:
+               journal_path: Optional[str] = None,
+               facts: Optional[bool] = None) -> dict:
     """Orchestrates the full debate loop. Returns structured decision
     with audit trail. header_artifact selects the header-scoped reviewer
     prompt (interface definitions) instead of implementation standards.
@@ -504,6 +518,8 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
     blind resamples (ADR-0002 erratum).
 
     Input that _input_check refuses gets its verdict without any round.
+    facts is _prepare's: the MCP server and the tribunal worker pass
+    pack_facts.REQUESTED.
     """
     if debate_id is None:
         debate_id = new_debate_id()
@@ -517,7 +533,7 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
     run = _run_mode(DEBATE_MODE, debate_id, MAX_DEBATE_ROUNDS, rounds_fn, proposal,
                     code_diff, code_context, header_artifact, index_path,
                     records_dir=records_dir, interface=dict(interface or {"name": "cli"}),
-                    profile=profile)
+                    profile=profile, facts=facts)
     result = {
         "debate_id": debate_id,
         "final_verdict": run.verdict,
@@ -526,6 +542,14 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         "critique_summary": _critique_summary(run.rounds),
     }
     return _with_diagnostics(result, run.agent_failures, run.setup, run.check)
+
+
+def run_debate_facts_on_request(*args, **kwargs) -> dict:
+    """run_debate for a reader other than the local one (the MCP server,
+    the tribunal worker): the pack's computed facts only with
+    LLMORCH_PACK_FACTS=1, as before M-81, which measured the local reader
+    alone (ADR-0069)."""
+    return run_debate(*args, **{"facts": pack_facts.REQUESTED, **kwargs})
 
 
 def _run_round(setup: _Setup, proposal: str, round_num: int,
@@ -697,7 +721,8 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
                       header_artifact: bool = False,
                       index_path: Optional[str] = None,
                       profile: Optional[Profile] = None,
-                      corpus_manifest: Optional[str] = None) -> dict:
+                      corpus_manifest: Optional[str] = None,
+                      facts: Optional[bool] = None) -> dict:
     """One reviewer call on the transcript a debate's first round sends,
     for measurements, which score round-1 reviewer blockers. The round-1
     reviewer never sees the engineer, so this samples the same output as
@@ -709,7 +734,8 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
     verdict MEASUREMENT_VERDICT (AGENT_FAILURE_VERDICT if every attempt
     failed), and no engineer entry in its one round. Refused input, as in
     a debate, gets its verdict and no round. A corpus run names its
-    manifest in corpus_manifest, stamped in the record's metadata."""
+    manifest in corpus_manifest, stamped in the record's metadata; facts
+    is _prepare's (a facts-off arm passes False)."""
     measurement_id = _new_id("round1")
 
     def rounds_fn(setup: _Setup):
@@ -720,7 +746,7 @@ def run_round1_review(proposal: str, code_diff: str = "", code_context: str = ""
 
     run = _run_mode(MEASUREMENT_MODE, measurement_id, 1, rounds_fn, proposal,
                     code_diff, code_context, header_artifact, index_path, profile=profile,
-                    corpus_manifest=corpus_manifest)
+                    corpus_manifest=corpus_manifest, facts=facts)
     result = {
         "measurement_id": measurement_id,
         "final_verdict": run.verdict,
@@ -779,12 +805,14 @@ def run_round1_engineer(proposal: str, code_diff: str = "", code_context: str = 
 def review_round1(proposal: str, code_diff: str = "", code_context: str = "",
                   header_artifact: bool = False,
                   temperature: Optional[float] = None,
-                  profile: Optional[Profile] = None) -> dict:
+                  profile: Optional[Profile] = None,
+                  facts: Optional[bool] = None) -> dict:
     """A debate's round-1 reviewer call with both guardrails, as its
     round_history entry, saved nowhere: the golden suite's path (backlog
     #14), so a fixture is reviewed as a debate reviews it. No input check:
-    the fixtures are fixed and small."""
-    setup = _prepare(code_diff, code_context, header_artifact, profile=profile)
+    the fixtures are fixed and small. facts is _prepare's; the golden
+    suite passes pack_facts.REQUESTED."""
+    setup = _prepare(code_diff, code_context, header_artifact, profile=profile, facts=facts)
     return _run_round(setup, proposal, 1, with_engineer=False,
                       temperature=temperature)
 

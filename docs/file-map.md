@@ -18,7 +18,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `step_journal.py` | The step journal of a paid multi-step job: finished steps under an input hash, replayed after a restart ([ADR-0110](decisions/review-pipeline-checks.md)) |
 | `hosted_check.py` | The hosted check of each stored blocker, off by default; the one module that starts a hosted model ([ADR-0091](decisions/review-pipeline-checks.md)) |
 | `diff_reader.py` | The one unified-diff reader |
-| `pack_facts.py`, `pack_arith.py`, `pack_guards.py` | The pack's computed DIFF FACTS section, off by default ([ADR-0069](decisions/pr-reviews.md)) |
+| `pack_facts.py`, `pack_arith.py`, `pack_guards.py` | The pack's computed DIFF FACTS section, on by default for the local reader ([ADR-0069](decisions/pr-reviews.md)) |
 | `pack_flow.py` | The lean pack's count-before-status and running-total facts ([ADR-0166](decisions/pr-reviews.md)) |
 | `local_reader.py` | The combined local-reader setting: lean facts, the class checklist and the comment-tolerant quote match, off by default ([ADR-0166](decisions/pr-reviews.md)) |
 | `ui_copy_prompt.py` | The UI-copy note at the end of the reviewer prompt, off by default (M-67) |

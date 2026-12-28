@@ -1,6 +1,7 @@
-"""Tests of the pack's computed facts (ADR-0069): each extractor on its target fixture, on inline cases, and the flag's wiring."""
+"""Tests of the pack's computed facts (ADR-0069): each extractor on its target fixture, on inline cases, the flag's wiring (on unless 0 for the local reader, M-81) and where the base files come from."""
 
 import clean_env  # noqa: F401  # isort: skip
+import dataclasses
 import json
 import os
 import subprocess
@@ -8,8 +9,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from llmorch import diff_reader, pack_facts, retrieval
+from llmorch import debate, diff_reader, pack_facts, profiles, retrieval
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "docs" / "fixtures"
@@ -231,14 +233,19 @@ class Wiring(unittest.TestCase):
         self.diff, self.index = fixture("backoff_tristate_808ee49")
         self.index["files"] = self.index.get("files") or []
 
-    def test_off_by_default_the_pack_is_unchanged(self):
+    def test_on_by_default_for_the_local_reader(self):
         default, report = retrieval.build_context_pack(self.diff, self.index)
-        off, off_report = retrieval.build_context_pack(self.diff, self.index, facts=False)
-        self.assertEqual(default, off)
-        self.assertNotIn("DIFF FACTS", default)
+        on, on_report = retrieval.build_context_pack(self.diff, self.index, facts=True)
+        self.assertEqual((pack_facts.ENABLED, pack_facts.REQUESTED), (True, False))
+        self.assertEqual((default, report), (on, on_report))
+        self.assertEqual(report["format_version"], "f6-diff-facts")
+        self.assertEqual(debate._prepare(self.diff, "", False).facts, True)
+
+    def test_off_the_pack_is_unchanged(self):
+        off, report = retrieval.build_context_pack(self.diff, self.index, facts=False)
+        self.assertNotIn("DIFF FACTS", off)
         self.assertEqual(report["format_version"], "f3-diff-authoritative")
         self.assertNotIn("facts", report["sections"])
-        self.assertEqual(report, off_report)
 
     def test_on_adds_a_section_after_the_modified_files_and_a_format_version(self):
         text, report = retrieval.build_context_pack(self.diff, self.index, facts=True)
@@ -255,13 +262,88 @@ class Wiring(unittest.TestCase):
         self.assertEqual(report["sections"]["facts"], 0)
 
     def test_versions_follow_the_flag(self):
-        code = "from llmorch import retrieval, reviewer_prompt; print(retrieval.PACK_FORMAT_VERSION, reviewer_prompt.PROMPT_VERSION)"
-        for flag, expected in (("", "f3-diff-authoritative v11.4-marked-intent"),
-                               ("1", "f6-diff-facts v11.4-marked-intent+diff-facts2")):
+        """Unset, blank and 1 give the labels M-81 measured; 0 gives the off ones. The other readers' labels
+        (the MCP server's checkpoint versions, the golden suite's) stay off unless the flag is 1."""
+        code = ("import json; from llmorch import debate, pack_facts, retrieval, reviewer_prompt; "
+                "from mcp_server import jobs; "
+                "d = 'diff --git a/core/x.cpp b/core/x.cpp\\n--- a/core/x.cpp\\n+++ b/core/x.cpp\\n@@ -1 +1 @@\\n-a\\n+b\\n'; "
+                "pack = retrieval.build_context_pack(d, {'files': [{'path': 'core/x.cpp', 'purpose': 'x'}]}); "
+                "print(json.dumps([retrieval.PACK_FORMAT_VERSION, reviewer_prompt.PROMPT_VERSION, pack[1]['format_version'], "
+                "jobs.versions()['pack'], jobs.versions()['prompt'], pack_facts.REQUESTED]))")
+        on = ["f6-diff-facts", "v11.4-marked-intent+diff-facts2", "f6-diff-facts"]
+        off = ["f3-diff-authoritative", "v11.4-marked-intent", "f3-diff-authoritative"]
+        for flag, expected in ((None, on + off[:2] + [False]), ("", on + off[:2] + [False]),
+                               ("1", on + on[:2] + [True]), ("0", off + off[:2] + [False])):
             with self.subTest(flag):
-                env = {**os.environ, "LLMORCH_PACK_FACTS": flag}
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("LLMORCH_", "LLMORC_"))}
+                if flag is not None:
+                    env[pack_facts.ENV] = flag
                 out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
-                self.assertEqual(out.stdout.strip(), expected)
+                self.assertEqual(json.loads(out.stdout), expected)
+
+    def test_zero_gives_the_off_bytes_exactly(self):
+        code = ("import json, sys; from llmorch import retrieval; "
+                "d, i = json.loads(sys.stdin.read()); t, r = retrieval.build_context_pack(d, i); "
+                "print(json.dumps([t, r]))")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LLMORCH_", "LLMORC_"))}
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**env, pack_facts.ENV: "0"},
+                             input=json.dumps([self.diff, self.index]), capture_output=True, text=True,
+                             encoding="utf-8", check=True)
+        off = retrieval.build_context_pack(self.diff, self.index, facts=False)
+        self.assertEqual(json.loads(out.stdout), json.loads(json.dumps(list(off))))
+        self.assertNotIn("DIFF FACTS", off[0])
+
+
+class RepositoryFallback(unittest.TestCase):
+    """The facts' base files come from LLMORCH_PACK_FACTS_REPO, else from the --project clone, else none."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.clone, self.other = root / "clone", root / "other"
+        blobs = []
+        for repo, text in ((self.clone, GuardFacts.SIBLING_BASE), (self.other, "int other;\n")):
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            repo.mkdir()
+            subprocess.run(git + ["init", "-q"], check=True)
+            (repo / "x.cpp").write_text(text, encoding="utf-8")
+            subprocess.run(git + ["add", "x.cpp"], check=True)
+            blobs.append(subprocess.run(git + ["rev-parse", ":x.cpp"], capture_output=True, text=True,
+                                        check=True).stdout.strip())
+        self.blob = blobs[0]
+        self.diff = make_diff([(" ", "    use();"), ("-", "    if (sched_mode && t->rx_id == 0) {"),
+                               ("-", "        return QT_ERR_NO_TRANSPORT;"), ("-", "    }"), ("+", "    use(2);")],
+                              path="x.cpp").replace("index 1111111..", f"index {self.blob[:7]}..")
+        self.index = root / "index.json"
+        self.index.write_text(json.dumps({"files": [{"path": "x.cpp", "layer": "core", "purpose": "Parses."}],
+                                          "types": [], "constants": [], "callsites": []}), encoding="utf-8")
+
+    def pack(self, repo_env, clone):
+        profile = dataclasses.replace(profiles.load(), repo=clone)
+        env = {k: v for k, v in os.environ.items() if k != pack_facts.REPO_ENV}
+        if repo_env is not None:
+            env[pack_facts.REPO_ENV] = repo_env
+        with mock.patch.dict(os.environ, env, clear=True):
+            return debate._prepare(self.diff, "", False, str(self.index), profile).pack_text
+
+    def test_the_clone_supplies_the_base_file_when_the_variable_is_unset(self):
+        self.assertIn("guard kept in parse_query", self.pack(None, self.clone))
+        self.assertIn("guard kept in parse_query", self.pack("", self.clone))
+
+    def test_the_variable_wins_over_the_clone(self):
+        self.assertNotIn("guard kept in parse_query", self.pack(str(self.other), self.clone))
+        self.assertIn("guard kept in parse_query", self.pack(str(self.clone), None))
+
+    def test_with_neither_the_base_file_facts_are_left_out(self):
+        pack = self.pack(None, None)
+        self.assertNotIn("guard kept in parse_query", pack)
+        self.assertIn("x.cpp", pack)
+
+    def test_the_combined_setting_never_reads_the_clone(self):
+        with mock.patch.object(pack_facts, "LEAN", True):
+            self.assertIsNone(pack_facts.env_reader(self.clone))
+        self.assertIsNotNone(pack_facts.env_reader(self.clone))
 
 
 if __name__ == "__main__":

@@ -131,7 +131,9 @@ def units(sets: List[str], repo: Optional[str], fetch: Fetch = git_diff) -> List
 
 
 def sample(unit: dict, arm: str, run: int, measure: Measure) -> dict:
-    kwargs = {"index_path": unit["index"]} if unit.get("index") else {}
+    """One read; both arms with the pack's computed facts off, as M-67 and M-75 registered them, since the local
+    reader has them on by default since M-81 (the flag is read at import, so the read is told, not the variable)."""
+    kwargs = {"facts": False, **({"index_path": unit["index"]} if unit.get("index") else {})}
     if unit.get("manifest") is not None:
         kwargs["corpus_manifest"] = unit["manifest"]
     with arm_env(arm):

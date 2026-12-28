@@ -27,6 +27,7 @@ SEEDED = {f["id"]: f for f in json.loads(m67.SEEDED.read_text(encoding="utf-8"))
 
 def version_in_subprocess(on: bool) -> str:
     env = {k: v for k, v in os.environ.items() if k != ui_copy_prompt.ENV}
+    env["LLMORCH_PACK_FACTS"] = "0"
     if on:
         env[ui_copy_prompt.ENV] = "1"
     code = "from llmorch import reviewer_prompt as r; print(r.PROMPT_VERSION)"
@@ -56,10 +57,12 @@ class RunTests(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.out = self.dir / "runs.jsonl"
         self.seen = []
+        self.facts = []
 
     def measure(self, status_attempt=0, items=("a nit",)):
         def measure(proposal, diff, ctx, header_artifact=False, **kw):
             self.seen.append((os.environ.get(ui_copy_prompt.ENV), diff[:12]))
+            self.facts.append(kw.get("facts"))
             path = self.dir / f"rec{len(self.seen)}.json"
             reply = {"blockers": [], "questions": [], "nits": list(items)}
             entry = {"reviewer": reply, "telemetry": {"reviewer": [{"attempt": status_attempt}]}}
@@ -77,6 +80,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual({s for s, _ in self.seen[:20]}, {None})
         self.assertEqual({s for s, _ in self.seen[20:]}, {"1"})
         self.assertNotIn(ui_copy_prompt.ENV, os.environ)
+
+    def test_both_arms_read_with_the_facts_off_as_registered(self):
+        self.go(self.measure())
+        self.assertEqual(set(self.facts), {False})
 
     def test_a_rerun_resumes_and_a_failed_row_runs_again(self):
         self.assertEqual(self.go(self.measure())["written"], 40)
