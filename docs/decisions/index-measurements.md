@@ -145,6 +145,7 @@ The measurements from M-82: each prediction as registered, the result and the de
 - The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
 - The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
 - The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
+
 ## Measurements
 
 The eval harness runs ADR-0002's measurements; each module's `--help` lists its subcommands.
