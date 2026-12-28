@@ -465,9 +465,9 @@ def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
 
 @contextlib.contextmanager
 def claim_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
-    """`claim.lock`, held by a runner only for the read and the write of its claim on a record. Launch, which holds the
-    start lock across the spawn, never takes it, and a runner never takes the start lock while holding it, so neither
-    waits on the other."""
+    """`claim.lock`, held only for a read and a write of a record's runner pid: a runner's claim, and launch's write of the
+    pid it spawned. Launch takes it after the spawn, under the start lock, and a runner never takes the start lock while
+    holding it, so the claim never waits on the start lock."""
     with os_lock(state_dir / "claim.lock", wait_s, "another runner is claiming its record; run again in a minute"):
         yield
 

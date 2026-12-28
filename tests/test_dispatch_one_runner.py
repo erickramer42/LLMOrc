@@ -85,6 +85,22 @@ class OneRunner(unittest.TestCase):
                 with mock.patch("tasks.dispatch_state.runner_alive", return_value=True):
                     self.started()
 
+    def test_a_hand_claim_between_launchs_writes_keeps_its_pid_and_the_spawned_runner_is_refused(self):
+        rec = self.record()
+
+        def spawn(*args, **kw):
+            """A hand-typed `dispatch job` claims the pid-less record while launch spawns; the real runner is this process."""
+            with mock.patch.object(dispatch_run.os, "getpid", return_value=OTHER):
+                dispatch_run.claim(self.cfg, self.record())
+            return SimpleNamespace(pid=os.getpid())
+
+        with mock.patch("tasks.dispatch_state.runner_alive", return_value=True):
+            self.assertTrue(dispatch_run.launch(self.cfg, rec, mock.Mock(side_effect=spawn)))
+            self.assertEqual((dispatch_state.on_disk(self.cfg.state_dir, rec)["runner_pid"], rec["runner_pid"]), (OTHER, OTHER))
+            with self.assertRaises(dispatch_run.RunnerTaken):
+                dispatch_run.claim(self.cfg, self.record())
+        self.assertEqual(dispatch_state.on_disk(self.cfg.state_dir, rec)["runner_pid"], OTHER)
+
     def test_a_resume_and_a_dead_runners_record_still_start(self):
         dispatch_state.write(self.cfg.state_dir, self.record(state="lost", runner_pid=OTHER, fault="lost"))
         resume = self.record(1, resumes=1)

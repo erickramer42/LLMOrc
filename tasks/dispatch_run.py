@@ -112,10 +112,23 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
                    **({"transient": True} if isinstance(exc, dispatch_runtime.PinError) else {}))
         dispatch_state.write(cfg.state_dir, rec)
         return False
-    dispatch_state.write(cfg.state_dir, rec)
+    _write_pid(cfg, rec)
     if rec.get("runtime"):
         dispatch_runtime.prune(cfg, dispatch_state.read_all(cfg.state_dir), keep=[Path(rec["runtime"])])
     return True
+
+
+def _write_pid(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None) -> None:
+    """Launch's write of the spawned pid, under the claim lock as claim's check and write are: launch wrote the record with
+    no runner pid, so a pid on disk now under a live runner is a claim made since (the spawned runner's own, or a hand-typed
+    `dispatch job`'s), and the record is left as that runner wrote it, so the spawned runner meets the claim and refuses
+    unless it is that runner. Only the copy in memory takes the claimed pid."""
+    with dispatch_state.claim_lock(cfg.state_dir):
+        now = dispatch_state.on_disk(cfg.state_dir, rec) or {}
+        if now.get("state") == "running" and now.get("runner_pid") and (alive or dispatch_state.runner_alive)(now):
+            rec.update(runner_pid=now["runner_pid"], runner_start=now.get("runner_start"))
+            return
+        dispatch_state.write(cfg.state_dir, rec)
 
 
 def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None,
@@ -439,10 +452,11 @@ class RunnerTaken(DispatchError):
 
 def claim(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None) -> None:
     """The record written as running under this process, the check and the write one step under the claim lock
-    (dispatch_state.claim_lock, which waits on no start lock); RunnerTaken, with nothing written, when the record on disk
-    is running under another live runner (alive). The normal start passes: launch writes the record with no runner pid
-    and then the pid spawn gave, which names this process or the middle process dispatch_detach started it through (its
-    parent), and this process may read the record before or after that write. A dead runner's record passes too."""
+    (dispatch_state.claim_lock, which waits on no start lock); RunnerTaken, with the record and the logs unchanged, when the
+    record on disk is running under another live runner (alive). The normal start passes: launch writes the record with no
+    runner pid and then, under the same lock, the pid spawn gave unless a live runner claimed the record first (_write_pid).
+    That pid names this process, or a launcher parent of it when sys.executable re-executes Python (a venv `python.exe`
+    shim), which is why os.getppid() is exempt too. A dead runner's record passes too."""
     me = os.getpid()
     with dispatch_state.claim_lock(cfg.state_dir):
         now = dispatch_state.on_disk(cfg.state_dir, rec) or {}
