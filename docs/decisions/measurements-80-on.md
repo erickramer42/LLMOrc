@@ -254,7 +254,7 @@ the trigger. `HEDGE_PATTERNS`, the j6 rule and the hedge units are not changed i
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
 Status: Registered 2026-12-27, before any sample; [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
-successor, in place of the plan its Decision proposed; the prompt and runner are unbuilt and the run waits on them. No sample yet.
+successor, replacing its Decision's plan (the commit filling Registered adds that to M-75's Decision and Status); prompt, runner unbuilt.
 Registered: pending
 
 Question: with the note inside the bug read, M-75 met its flag lines and recall over the known bugs fell from 5 of 11 to 1 of 11. Here the
