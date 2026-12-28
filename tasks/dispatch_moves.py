@@ -31,7 +31,9 @@ SLOTS, MEMORY, MACHINE, ROUND_CAP, FIX_ROUNDS = "slots", "memory", "machine", "r
 CANARY, SAFETY, OVERLAP = "canary", "safety", "overlap"
 CHECKS: Dict[str, str] = {
     STOP_WRITES: "the stop-writes switch (ADR-0103)",
-    FILL_HOLD: "the fill hold on the scheduled, webhook and exit fills (`dispatch hold-fill`); a fill by hand runs under it",
+    FILL_HOLD: "the fill hold (`dispatch hold-fill`) on the scheduled, webhook and exit fills and on an event's job recovery, which "
+               "under it starts and pushes nothing but still settles its own merged or closed pull request; a fill by hand and "
+               "`dispatch fix` by hand run despite it",
     ARM_HOLD: "the arm hold and `arm: hold`",
     START_LOCK: "the start lock",
     START_GATE: "dispatch_run.start_gate: the stop-writes switch, job slots, memory and the machine gate",
@@ -72,17 +74,21 @@ FIX_CHECKS = (*GATED, FIX_ROUNDS)
 
 
 def _starts(src, writer, cause, acts, checks, by=(FILL, EVENT), fill_pass=True) -> Tuple[Move, ...]:
-    """One start row per pass that reaches the writer; a fill's row carries the fill hold, an event's carries what its path checks."""
-    return tuple(Move(src, "running", b, writer, cause, acts, (*checks, FILL_HOLD) if b == FILL else checks, True, fill_pass)
+    """One start row per pass that reaches the writer; a fill's row and an event's recovery row (a fill pass) carry the fill hold,
+    an event's other row carries what its path checks."""
+    return tuple(Move(src, "running", b, writer, cause, acts, (*checks, FILL_HOLD) if b == FILL or (b == EVENT and fill_pass) else checks,
+                      True, fill_pass)
                  for b in by)
 
 
 RECHECK_CHECKS = (STOP_WRITES, START_LOCK)
 
 
-def _retry_pass(src, dst, writer, cause, acts=(), checks=()) -> Tuple[Move, ...]:
-    """One row per pass that runs the retry pass (dispatch_retry.retry_all): a fill's, and an event's recovery (dispatch._recover)."""
-    return tuple(Move(src, dst, b, writer, cause, acts, checks) for b in (FILL, EVENT))
+def _retry_pass(src, dst, writer, cause, acts=(), checks=(), settles=False) -> Tuple[Move, ...]:
+    """One row per pass that runs the retry pass (dispatch_retry.retry_all): a fill's, and an event's recovery (dispatch._recover).
+    Both obey the fill hold, except that an event under it still settles its own merged or closed pull request (settles)."""
+    return tuple(Move(src, dst, b, writer, cause, acts, checks if b == EVENT and settles else (*checks, FILL_HOLD))
+                 for b in (FILL, EVENT))
 
 
 MOVES: Tuple[Move, ...] = (
@@ -198,8 +204,8 @@ MOVES: Tuple[Move, ...] = (
     *_retry_pass(PAUSED, "unfinished", "dispatch_retry._continue", "the trunk changed the files the job changed: a person decides"),
     *_retry_pass(RETRY_ENDS, "blocked", "dispatch_retry._push_retries", "a push-only retry whose push, tried again by "
                  "dispatch_batch_run.recheck, still does not land", (PUSH,), RECHECK_CHECKS),
-    *_retry_pass(DISPOSABLE, "merged", "dispatch_retry.dispose", "the sweep finds the pull request merged"),
-    *_retry_pass(DISPOSABLE, "closed", "dispatch_retry.dispose", "the sweep finds the pull request closed"),
+    *_retry_pass(DISPOSABLE, "merged", "dispatch_retry.dispose", "the sweep finds the pull request merged", settles=True),
+    *_retry_pass(DISPOSABLE, "closed", "dispatch_retry.dispose", "the sweep finds the pull request closed", settles=True),
     *_retry_pass(RETRY_ENDS, "dropped", "dispatch_batch_run._settle", "a push-only retry round settled under the blocked round its "
                  "recheck finished, with or without the push", (PUSH,), RECHECK_CHECKS),
     Move(RETRY_ENDS, "dropped", PERSON, "dispatch_batch_run._settle", "`dispatch recheck <item>` (by_hand) settles the retry round "
@@ -220,16 +226,9 @@ COMPUTED: Dict[str, Tuple[str, ...]] = {
     "dispatch_retry.dispose": ("merged", "closed"),
 }
 
-_EVENT_PASS = ("an event's recovery (dispatch._recover) runs the fill's retry pass under a fill hold that the scheduled, "
-               "webhook and exit fills and `dispatch resume-lost` obey; decide whether the hold covers it")
 FOLLOW_UPS: Dict[str, str] = {
     "dead end: no move leaves unreadable": "an unreadable record holds its slot until a person fixes or removes the file; no "
                                            "pass says so beyond status",
-    "start skips fill_hold: dispatch_resume.resume_one by event (lost -> running)": _EVENT_PASS,
-    "start skips fill_hold: dispatch_retry._continue by event (stopped, unfinished, lost, failed, blocked -> running)": _EVENT_PASS,
-    "start skips fill_hold: dispatch_retry.start by event (lost, failed, blocked, stopped -> running)": _EVENT_PASS,
-    "start skips fill_hold: dispatch_run._fix_locked by event (draft, ready, held, armed, merge-ready, blocked, stopped, "
-    "unfinished -> running)": _EVENT_PASS + " (its kept fix_due rounds)",
 }
 
 

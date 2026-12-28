@@ -537,6 +537,16 @@ def _settled(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, say:
     return True
 
 
+def settle_pull(cfg: Config, hub: Hub, records: List[dict], number: int, notify: dispatch_run.Notify, say: Say,
+                run: Callable = subprocess.run) -> bool:
+    """The one faulted or paused job whose pull request is `number`, settled when that pull request is merged or closed and
+    nothing else done (no retry, no start, no push): what an event's recovery still does under the fill hold; whether it settled."""
+    for rec in [*faulted(records), *paused(records)]:
+        if rec.get("pr") == number and _settled(cfg, hub, rec, notify, say, run, records):
+            return True
+    return False
+
+
 def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: dispatch_run.Notify, say: Say,
               popen: Callable = subprocess.Popen, run: Callable = subprocess.run,
               free: Callable = dispatch_job.free_gb,
