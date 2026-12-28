@@ -17,6 +17,7 @@ FOLDER = "hand_reads"
 SERIOUS, MINOR, FALSE = "serious", "minor", "false"
 MAX_FINDINGS = 20
 DIFF_CHARS = 120000
+CLAIM_WAIT_S = 5.0
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 RUNNING, DONE, FAILED, SKIPPED = "running", "done", "failed", "skipped"
 ACTIONS = ("hand-read", "hand-read-record", "hand-read-show", "hand-read-report")
@@ -112,9 +113,9 @@ def spent(cfg: Config) -> float:
 
 def stopped(cfg: Config, pr: int, now: Optional[datetime] = None) -> str:
     """Why no read of this pull request may start, from the registered stop (20 pull requests, 21 days, the spend cap):
-    empty when one may."""
+    empty when one may. A skipped read (the client never called) counts towards neither the pull requests nor the days."""
     hand = cfg.hand_read or HandRead()
-    reads = [r for r, _ in records(cfg) if r]
+    reads = [r for r, _ in records(cfg) if r and r.get("state") != SKIPPED]
     if pr not in {r["pr"] for r in reads} and len({r["pr"] for r in reads}) >= hand.max_pulls:
         return f"{hand.max_pulls} pull requests are read already"
     began = [datetime.fromisoformat(r["at"]) for r in reads if r.get("at")]
@@ -194,7 +195,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         settings = settings_of(cfg, pr, head, run)
     except (DispatchError, OSError) as exc:
         return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
-    started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
+    started, cost, adapter = time.monotonic(), None, client_adapter.of(cfg)
     try:
         obj = (client or dispatch_preread.run_client)(argv(cfg, hand, settings), prompt, tree, hand.timeout_min * 60.0)
         cost = adapter.cost(obj)
@@ -202,8 +203,10 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
         found, dropped = checked(dispatch_preread.parse(adapter.text(obj)))
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
-        return {**out, "state": FAILED, "cost": round(cost, 4), "secs": round(time.monotonic() - started, 1),
-                "note": f"failed: {' '.join(str(exc).split())[:200]}"}
+        note = f"failed: {' '.join(str(exc).split())[:200]}"
+        if cost is None and not isinstance(exc, OSError):
+            cost, note = hand.max_cost_usd, f"{note} (cost not read: the cap ${hand.max_cost_usd:.2f} is counted)"
+        return {**out, "state": FAILED, "cost": round(cost or 0.0, 4), "secs": round(time.monotonic() - started, 1), "note": note}
     return {**out, "state": DONE, "findings": found, "dropped": dropped, "cost": round(cost, 4),
             "secs": round(time.monotonic() - started, 1),
             "note": f"{len(found)} finding(s) kept" if found else "no finding"}
@@ -213,7 +216,9 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
          client: Optional[Client] = None, packet: Optional[Packet] = None) -> Tuple[Optional[dict], str]:
     """The read of this head made and written sealed: (record, "") or (None, why not). One read stands at a head: its file
     is made first by an exclusive create, so a second starter finds it and is refused; a failed read, or a running one whose
-    process ended, is read again and its cost carried in `earlier_cost`."""
+    process ended, or one skipped before the client was called, is read again and its cost carried in `earlier_cost`. The
+    claim and the retake are made under a lock of the head's own, so of two starters that find the same old record one
+    takes it and the other finds its running mark."""
     hand = cfg.hand_read
     if hand is None:
         return None, "dispatch.hand_read is not set"
@@ -226,14 +231,18 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     mark = {"pr": pr, "head": head, "item": rec.get("item"), "state": RUNNING, "pid": os.getpid(), "at": dispatch_state.stamp(),
             "cost": 0.0}
     earlier = 0.0
-    if not _claim(path, mark):
-        old = _load(path)
-        pid = int(old.get("pid") or 0)
-        gone = old.get("state") == RUNNING and not (pid and dispatch_state.alive_pid(pid))
-        if not (old.get("state") == FAILED or gone):
-            return None, f"a read at {head[:7]} exists ({old.get('state') or 'unreadable'})"
-        earlier = float(old.get("cost") or 0.0) + float(old.get("earlier_cost") or 0.0)
-        _write(path, {**mark, "earlier_cost": round(earlier, 4)})
+    try:
+        with dispatch_state.os_lock(path.with_suffix(".lock"), CLAIM_WAIT_S, "another read of this head is starting"):
+            if not _claim(path, mark):
+                old = _load(path)
+                pid = int(old.get("pid") or 0)
+                gone = old.get("state") == RUNNING and not (pid and dispatch_state.alive_pid(pid))
+                if not (old.get("state") in (FAILED, SKIPPED) or gone):
+                    return None, f"a read at {head[:7]} exists ({old.get('state') or 'unreadable'})"
+                earlier = float(old.get("cost") or 0.0) + float(old.get("earlier_cost") or 0.0)
+                _write(path, {**mark, "earlier_cost": round(earlier, 4)})
+    except TimeoutError:
+        return None, f"another read at {head[:7]} is starting"
     got = read(cfg, rec, pr, head, tree, run, client, packet)
     if earlier:
         got["earlier_cost"] = round(earlier, 4)
@@ -255,7 +264,7 @@ def not_ready(cfg: Config, done: dict) -> str:
     pre = done.get("pre_read") or {}
     if pre.get("state") == dispatch_preread.FINDINGS and done.get("started_by") != dispatch_preread.BY:
         return "the pre-read's fix round is not over"
-    if any(r["pr"] == done["pr"] for r, _ in records(cfg) if r):
+    if any(r["pr"] == done["pr"] for r, _ in records(cfg) if r and r.get("state") != SKIPPED):
         return "this pull request is read already"
     return ""
 
@@ -280,11 +289,14 @@ def after_round(cfg: Config, done: dict, notify: Optional[Notify] = None, run: C
 
 
 def _head_of(cfg: Config, pr: int, head: Optional[str]) -> Optional[str]:
-    """The head asked for, or the newest head of the pull request that has a read or the coordinator's record."""
+    """The head asked for, a full id or the start of one (the 7 characters every message prints), of those the pull request has
+    a read or the coordinator's record at; else the newest such head. DispatchError for a start that fits two heads."""
+    found = [str((a or b)["head"]) for a, b in records(cfg) if (a or b).get("pr") == pr]
     if head:
-        return head
-    found = [a or b for a, b in records(cfg) if (a or b).get("pr") == pr]
-    return str(found[-1]["head"]) if found else None
+        found = [h for h in found if h.startswith(head.lower())]
+        if len(found) > 1:
+            raise DispatchError(f"#{pr}: {head} fits {len(found)} heads ({', '.join(h[:12] for h in found)}): name more of it")
+    return found[-1] if found else None
 
 
 def _lines(items: List[dict]) -> List[str]:
@@ -356,10 +368,12 @@ def record(cfg: Config, pr: int, head: Optional[str], path: Optional[str], cost:
 
 def show(cfg: Config, pr: int, head: Optional[str], say: Callable[[str], None]) -> int:
     """`dispatch hand-read-show <pr> [--head <sha>]`: both lists once the coordinator's findings for the head are recorded;
-    until then it says only that a read exists, nothing of what it found."""
+    until then it says only that a read exists, nothing of what it found. The head may be the start of one the pull request
+    has a record at (the 7 characters the messages print)."""
+    asked = head
     head = _head_of(cfg, pr, head)
     if not head:
-        say(f"#{pr}: no headless read is kept")
+        say(f"#{pr}: no headless read is kept" + (f" at {asked[:12]}" if asked else ""))
         return 1
     mine, theirs = _load(read_path(cfg, pr, head)), _load(coordinator_path(cfg, pr, head))
     if not mine:
@@ -448,7 +462,7 @@ def report(cfg: Config, say: Callable[[str], None], labels_file: Optional[str]) 
     if not isinstance(labels, dict):
         raise DispatchError("the labels file is an object: finding id to serious, minor or false")
     got = counts(cfg, labels)
-    cost = {"headless": spent(cfg), "coordinator": sum(float(b.get("cost_usd") or 0.0) for _, b in pairs)}
+    cost = {"headless": sum(float(a.get("cost") or 0.0) + float(a.get("earlier_cost") or 0.0) for a, _ in pairs), "coordinator": sum(float(b.get("cost_usd") or 0.0) for _, b in pairs)}
     unpriced = sum(1 for _, b in pairs if b.get("cost_usd") is None)
     for src, c in got.items():
         say(f"{src}: valid serious {len(c[SERIOUS])}, valid minor {len(c[MINOR])}, false {c[FALSE]}, "

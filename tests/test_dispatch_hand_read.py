@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -131,6 +132,16 @@ class Read(Base):
         got, _, _ = self.keep(subprocess.TimeoutExpired("agent", 1), pr=9, head="e" * 40, run=git_run("e" * 40))
         self.assertEqual(got["state"], "failed")
 
+    def test_a_failed_read_whose_cost_was_not_read_counts_the_cap_unless_the_client_never_ran(self):
+        cases = [("no client", FileNotFoundError("agent"), 0.0), ("timeout", subprocess.TimeoutExpired("agent", 1), 2.0),
+                 ("not json", ValueError("no json"), 2.0)]
+        for n, (name, exc, cost) in enumerate(cases):
+            with self.subTest(name):
+                head = str(n) * 40
+                got, _, _ = self.keep(exc, pr=20 + n, head=head, run=git_run(head))
+                self.assertEqual((got["state"], got["cost"]), ("failed", cost))
+        self.assertEqual(hr.spent(self.cfg), 4.0)
+
     def test_no_settings_flag_runs_no_client(self):
         self.cfg = self.cfg._replace(settings_flag="")
         got, _, client = self.keep()
@@ -162,6 +173,45 @@ class OneReadPerHead(Base):
         got, why, _ = self.keep(answer([found()], cost=1.0))
         self.assertEqual((why, got["state"], got["cost"], got["earlier_cost"]), ("", "done", 1.0, 0.5))
         self.assertEqual(hr.spent(self.cfg), 1.5)
+
+    def test_two_starters_that_find_one_failed_read_start_one_client(self):
+        self.keep(answer([], cost=0.5, subtype="error_max_budget_usd", is_error=True))
+        gate, calls, rec = threading.Barrier(2), [], self.job()
+        real = hr._write
+
+        def write(path, obj):
+            if obj.get("state") == "running":
+                try:
+                    gate.wait(timeout=0.5)
+                except threading.BrokenBarrierError:
+                    pass
+            real(path, obj)
+
+        def start():
+            calls.append(self.keep(answer([found()], cost=1.0), rec=rec))
+
+        with mock.patch.object(hr, "_write", write):
+            threads = [threading.Thread(target=start) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(sorted(got is not None for got, _, _ in calls), [False, True])
+        self.assertEqual(sum(len(client.calls) for _, _, client in calls), 1)
+        self.assertEqual(hr.spent(self.cfg), 1.5)
+
+    def test_a_skipped_read_is_read_again_and_counts_for_no_pull_request(self):
+        got, _, client = self.keep(head=OTHER, run=git_run(head=HEAD))
+        self.assertEqual((got["state"], client.calls), ("skipped", []))
+        self.assertEqual(hr.not_ready(self.cfg, self.job(state="ready", head=OTHER)), "")
+        self.assertEqual(hr.stopped(self.cfg, 7), "")
+        for n in range(3):
+            self.keep(answer([], cost=0.1), pr=10 + n, head=str(n) * 40, run=git_run(str(n) * 40))
+        self.assertEqual(hr.stopped(self.cfg, 7), "3 pull requests are read already")
+        self.cfg = self.cfg._replace(hand_read=self.cfg.hand_read._replace(max_pulls=4))
+        got, why, _ = self.keep(head=OTHER, run=git_run(OTHER))
+        self.assertEqual((why, got["state"]), ("", "done"))
+        self.assertEqual(hr.not_ready(self.cfg, self.job(state="ready", head=OTHER)), "this pull request is read already")
 
     def test_a_running_marker_of_a_live_process_holds_and_a_dead_one_is_taken(self):
         path = hr.read_path(self.cfg, 7, HEAD)
@@ -269,6 +319,18 @@ class Seal(Base):
         self.assertIn("coordinator:", text)
         self.assertIn("src/a.py:5", text)
 
+    def test_show_takes_the_start_of_a_head_the_pull_request_has_and_refuses_an_ambiguous_one(self):
+        self.keep()
+        self.record()
+        self.keep(head="b" * 7 + "c" * 33, run=git_run("b" * 7 + "c" * 33))
+        for asked, code in ((HEAD, 0), (HEAD[:12], 0), ("b" * 8, 0), ("d" * 7, 1)):
+            with self.subTest(asked=asked):
+                self.said.clear()
+                self.assertEqual(hr.show(self.cfg, 7, asked, self.said.append), code)
+        self.assertIn("no headless read is kept at ddddddd", self.said[0])
+        with self.assertRaises(DispatchError):
+            hr.show(self.cfg, 7, "b" * 7, self.said.append)
+
     def test_no_read_no_show(self):
         self.assertEqual(hr.show(self.cfg, 7, None, self.said.append), 1)
         self.assertIn("no headless read", self.said[0])
@@ -341,6 +403,18 @@ class Report(Base):
         self.assertIn("headless: valid serious 1, valid minor 1, false 1, unlabeled 0, cost $0.50", text)
         self.assertIn("coordinator: valid serious 2, valid minor 0, false 0, unlabeled 0, cost $0.40", text)
         self.assertIn("together: 2; only the headless read's 0, only the coordinator's 1", text)
+
+    def test_the_side_cost_covers_the_paired_heads_and_the_header_every_read(self):
+        self.both(7, HEAD, [found()], [found(line=4)])
+        self.keep(answer([], cost=0.7), rec=self.job(pr=8, head=OTHER), pr=8, head=OTHER, run=git_run(OTHER))
+        ident = {f["claim"]: i for i, _, f in hr.blind(*hr._paired(self.cfg)[0])}
+        path = self.root / "labels.json"
+        path.write_text(json.dumps({i: "serious" for i in ident.values()}), encoding="utf-8")
+        hr.report(self.cfg, self.said.append, str(path))
+        text = "\n".join(self.said)
+        self.assertIn("headless spend $1.20 of", text)
+        self.assertIn("cost $0.50", text)
+        self.assertNotIn("cost $1.20", text)
 
     def test_an_unlabeled_finding_is_counted_apart_and_a_bad_repeat_refused(self):
         self.both(7, HEAD, [found(claim="a")], [found(claim="b", line=4)])
