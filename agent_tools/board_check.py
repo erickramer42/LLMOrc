@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -12,6 +13,7 @@ from agent_tools import board_rows, bounded, lane_config, lane_status
 
 DATE = re.compile(r"\((\d{4}-\d{2}-\d{2})")
 SUFFIX = re.compile(r"\s*\(.*\)$")
+LINE_NO = re.compile(r"^line \d+: ")
 CLAUSE = "; "
 
 
@@ -86,8 +88,9 @@ def size_problems(text: str, r: Rules) -> list[str]:
 
 
 def same_heading(line: str, heading: str) -> bool:
-    """The line is the heading, a trailing "(...)" aside."""
-    return SUFFIX.sub("", line).rstrip() == heading
+    """The line is the heading as written, or the heading is the short name of a line with a trailing "(...)"."""
+    line = line.rstrip()
+    return line == heading.rstrip() or SUFFIX.sub("", line).rstrip() == heading.rstrip()
 
 
 def heading_ok(line: str, r: Rules) -> bool:
@@ -97,7 +100,12 @@ def heading_ok(line: str, r: Rules) -> bool:
 
 def shape_problems(text: str, r: Rules, today: date) -> list[str]:
     """Size, headings, the dated section's age and the table's columns."""
-    out = size_problems(text, r)
+    return size_problems(text, r) + form_problems(text, r, today)
+
+
+def form_problems(text: str, r: Rules, today: date) -> list[str]:
+    """Shape without size: headings, the dated section's age and the table's columns."""
+    out = []
     lines = text.splitlines()
     if r.headings or r.heading_patterns:
         out += [f"line {n}: heading '{line}' is not one of the fixed sections"
@@ -106,6 +114,21 @@ def shape_problems(text: str, r: Rules, today: date) -> list[str]:
         out += _age(lines, r, today)
     if r.columns:
         out += _column_problems(lines, r)
+    return out
+
+
+def new_form_problems(old: str, new: str, r: Rules, today: date | None = None) -> list[str]:
+    """The shape problems `new` has that `old` did not, matched without their line numbers so a problem that only
+    moved down a line is not new; a problem the board already had never blocks an unrelated edit."""
+    today = today or date.today()
+    held = Counter(LINE_NO.sub("", p) for p in form_problems(old, r, today))
+    out = []
+    for problem in form_problems(new, r, today):
+        key = LINE_NO.sub("", problem)
+        if held[key] > 0:
+            held[key] -= 1
+        else:
+            out.append(problem)
     return out
 
 

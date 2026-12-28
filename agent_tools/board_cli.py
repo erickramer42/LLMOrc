@@ -79,7 +79,7 @@ def edit(args, proj) -> int:
             return 1
         done = board_edit.apply(path, r, lambda t: board_edit.set_row(t, r, args.key, args.text, given))
     elif args.board_command == "add-line":
-        done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, args.section, args.text))
+        done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, args.section, args.text), form=True)
         done.lines = [x for x in done.lines if not x.startswith("ok: ")]
     else:
         done = board_edit.apply(path, r, lambda t: board_edit.replace_once(t, args.old, args.new))

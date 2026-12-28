@@ -128,6 +128,40 @@ class EditTests(unittest.TestCase):
                 call_it()
 
 
+class HeadingAndFormTests(unittest.TestCase):
+    def test_a_heading_matches_as_written_or_by_its_short_name(self):
+        for name, line, heading, want in (("as written", "## Open (havne1)", "## Open (havne1)", True),
+                                          ("short name", "## Open (havne1)", "## Open", True),
+                                          ("bare", "## Open", "## Open", True),
+                                          ("another suffix", "## Open (havne2)", "## Open (havne1)", False),
+                                          ("a longer name", "## Opened", "## Open", False)):
+            with self.subTest(name):
+                self.assertEqual(board_check.same_heading(line, heading), want)
+
+    def test_add_line_takes_the_heading_as_written_and_the_full_one_picks_its_own(self):
+        text = "# Coordination (local)\n## Open (a)\n- one\n## Open (b)\n- two\n"
+        for section in ("Open (b)", "## Open (b)"):
+            with self.subTest(section):
+                self.assertEqual(board_edit.add_line(text, section, "- new").split("\n")[5], "- new")
+        self.assertEqual(board_edit.add_line(text, "Open", "- new").split("\n")[3], "- new")
+        with self.assertRaises(board_edit.BoardEditError):
+            board_edit.add_line(text, "Open (c)", "- new")
+
+    def test_an_added_line_that_reads_as_a_bad_heading_is_refused_and_an_old_problem_does_not_block(self):
+        r = rules()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b.md"
+            path.write_text(BOARD, encoding="utf-8")
+            done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, "Owner", "#603 opened"), form=True)
+            self.assertEqual(done.status, 1)
+            self.assertIn("heading '#603 opened' is not one of the fixed sections", done.lines[0])
+            self.assertEqual(path.read_text(encoding="utf-8"), BOARD)
+            path.write_text(BOARD + "## Notes\n", encoding="utf-8")
+            done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, "Owner", "- #603 opened"), form=True)
+            self.assertEqual((done.status, done.written), (0, True))
+            self.assertIn("- #603 opened", path.read_text(encoding="utf-8"))
+
+
 class ConcurrentEditTests(unittest.TestCase):
     def test_two_lanes_editing_at_once_both_keep_their_row(self):
         r = rules()

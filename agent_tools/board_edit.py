@@ -26,7 +26,9 @@ class Outcome:
 
 
 def _bounds(lines: list[str], heading: str) -> tuple[int, int] | None:
-    start = next((i for i, line in enumerate(lines) if board_check.same_heading(line, heading)), None)
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == heading.rstrip()), None)
+    if start is None:
+        start = next((i for i, line in enumerate(lines) if board_check.same_heading(line, heading)), None)
     if start is None:
         return None
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
@@ -67,6 +69,7 @@ def add_line(text: str, section: str, line: str) -> str:
     """The text with `line` appended under the `## section` heading, after that section's last non-blank line."""
     if "\n" in line or "\r" in line or not line.strip():
         raise BoardEditError("the line is one non-empty line: join it")
+    section = section.strip()
     heading = section if section.startswith("## ") else f"## {section}"
     lines = text.split("\n")
     bounds = _bounds(lines, heading)
@@ -174,16 +177,17 @@ def locked(path: Path, wait: float = LOCK_WAIT_S, stale: float = LOCK_STALE_S):
             lock.unlink()
 
 
-def apply(path: Path, r: board_check.Rules, edit) -> Outcome:
-    """The edit written when it adds no broken limit after trimming; the file is untouched otherwise."""
+def apply(path: Path, r: board_check.Rules, edit, form: bool = False) -> Outcome:
+    """The edit written when it adds no broken limit after trimming, and with `form` no shape problem the old board
+    did not have; the file is untouched otherwise."""
     try:
         with locked(path):
-            return _apply(path, r, edit)
+            return _apply(path, r, edit, form)
     except BlockingIOError as exc:
         return Outcome(1, [f"refused: {exc}: retry"])
 
 
-def _apply(path: Path, r: board_check.Rules, edit) -> Outcome:
+def _apply(path: Path, r: board_check.Rules, edit, form: bool) -> Outcome:
     try:
         text, eol = read(path)
     except OSError:
@@ -197,7 +201,7 @@ def _apply(path: Path, r: board_check.Rules, edit) -> Outcome:
     lines = [f"trimmed from {r.trim}: {c}" for c in cut]
     if new is None:
         return Outcome(1, lines + [f"refused: still over {r.max_bytes} bytes, file unchanged"])
-    added = sorted(_limits(new, r) - before)
+    added = sorted(_limits(new, r) - before) + (board_check.new_form_problems(text, new, r) if form else [])
     if added:
         return Outcome(1, lines + ["refused, file unchanged: " + "; ".join(added)])
     if new == text:
