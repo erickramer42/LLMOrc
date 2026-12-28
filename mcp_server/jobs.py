@@ -13,11 +13,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from llmorch import agent_client, debate
+from llmorch import agent_client, debate, pack_facts, retrieval, reviewer_prompt
 from llmorch.adjudication import JUDGE_VERSION
 from llmorch.config import MODELS, ROLE_PROVIDERS
-from llmorch.retrieval import PACK_FORMAT_VERSION
-from llmorch.reviewer_prompt import PROMPT_VERSION
 from mcp_server.job_store import LEASE_FIELDS, JobStore
 from mcp_server.tokens import LOCAL_TENANT
 
@@ -67,8 +65,10 @@ def marker_path(records_dir: Path, record_id: str) -> Path:
 
 
 def versions() -> dict:
-    """What a checkpoint must match to be resumed."""
-    return {"prompt": PROMPT_VERSION, "judge": JUDGE_VERSION, "pack": PACK_FORMAT_VERSION,
+    """What a checkpoint must match to be resumed: the server's debates
+    have the pack's facts only on request (debate.run_debate_facts_on_request)."""
+    return {"prompt": reviewer_prompt.prompt_version(pack_facts.REQUESTED), "judge": JUDGE_VERSION,
+            "pack": retrieval.format_version(pack_facts.REQUESTED),
             "models": dict(MODELS), "providers": dict(ROLE_PROVIDERS)}
 
 
@@ -104,7 +104,8 @@ def take_slot(records_dir: Path):
 
 
 class ReviewQueue:
-    """run is debate.run_debate or a stand-in with its signature; interface
+    """run is debate.run_debate_facts_on_request (run_debate with the pack's
+    facts only on request) or a stand-in with its signature; interface
     is stamped into every record; on_finish(job, result) sees each finished
     job, and on_trace(job, events, started_ns, ended_ns, result) each one
     this server ran, with the (time_ns, round, agent) of each agent call.
@@ -117,7 +118,7 @@ class ReviewQueue:
 
     def __init__(self, records_dir: Path, interface: dict,
                  max_pending: int = 4,
-                 run: Callable[..., dict] = debate.run_debate,
+                 run: Callable[..., dict] = debate.run_debate_facts_on_request,
                  on_finish: Optional[Callable[[dict, Optional[dict]], None]] = None,
                  on_trace: Optional[Callable[..., None]] = None,
                  holder: Optional[str] = None, lease_seconds: float = LEASE_SECONDS,

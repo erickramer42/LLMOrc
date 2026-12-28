@@ -249,7 +249,7 @@ Status: Recorded; every prediction held; target recall is under 0.30, so nothing
 Registered: e697572d702d4fe3d3cdfd4bf57a01f9933c942c
 
 Question: in M-44 Opus found five corpus v2 bugs the local reviewer found in none of its runs.
-[ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-off-by-default) adds an optional `DIFF FACTS` pack section,
+[ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader) adds an optional `DIFF FACTS` pack section,
 one computed line per fact. Do they lift the local reviewer's recall without new false blockers? M-41's first-stage setup with
 `LLMORCH_PACK_FACTS=1` (pack `f5-diff-facts`), 9 fixtures by 5 runs, 45 first attempts. Baseline, M-41's first stage as rescored in
 M-44: 12 of 38 stored blockers valid (32%), mean recall 0.164, no run finding any of the five targets (`backoff_overshoot`,
