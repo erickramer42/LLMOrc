@@ -1,4 +1,4 @@
-"""A test line's second place and each test turn's own temp folder, as lanes.json's `turn.queues.<q>.tests` names them: the count is read again each time a run asks, a second place needs the CPU idle share at the floor, and a reading that fails means one place."""
+"""A test line's second place and each test turn's own temp folder, as lanes.json's `turn.queues.<q>.tests` names them: the count is read again each time a run asks, a second place needs the CPU idle share at the floor (the processes `ignore` names counted as idle), and a reading that fails means one place."""
 
 import json
 import os
@@ -14,7 +14,7 @@ from pathlib import Path
 from agent_tools import MACHINE_TMP, build_lock
 
 KEY = "tests"
-KEYS = ("count", "min_idle_pct", "settle_s", "env")
+KEYS = ("count", "min_idle_pct", "settle_s", "env", "ignore")
 MIN_IDLE_PCT = 40.0
 SETTLE_S = 20.0
 SAMPLE_S = 5.0
@@ -37,12 +37,13 @@ class PlacesError(build_lock.TurnError, ValueError):
 class Rule:
     """One queue's setting: `count` test runs at once, each one past the first only at `min_idle_pct` of CPU idle and
     `settle_s` after the last run took its place, `env` set on each test run where the variable is unset; `on` when
-    the queue has the setting at all."""
+    the queue has the setting at all; the CPU time of each process `ignore` names counts as idle."""
     count: int = 1
     min_idle_pct: float = MIN_IDLE_PCT
     env: dict = field(default_factory=dict)
     on: bool = False
     settle_s: float = SETTLE_S
+    ignore: tuple = ()
 
 
 def parse(value, queue: str) -> Rule:
@@ -72,7 +73,12 @@ def parse(value, queue: str) -> Rule:
     if bad:
         raise PlacesError(f"{at}.env names {{{bad[0]}}}; the placeholders are "
                           f"{', '.join('{' + k + '}' for k in PLACES)}")
-    return Rule(count, float(idle), dict(env), True, float(settle))
+    ignore = value.get("ignore", [])
+    if not isinstance(ignore, list) or not all(isinstance(n, str) and n.strip() and not re.search(r"[/\\:]", n)
+                                               for n in ignore):
+        raise PlacesError(f'{at}.ignore is a list of process names without a path, such as ["llama-server"]: the '
+                          f"processes whose CPU time counts as idle")
+    return Rule(count, float(idle), dict(env), True, float(settle), tuple(n.strip() for n in ignore))
 
 
 def rule_of(queues: dict, queue: str) -> Rule:
@@ -128,27 +134,117 @@ def _windows_times() -> tuple[float, float] | None:
             return None
     except (OSError, AttributeError, ImportError):
         return None
-
-    def ticks(stamp) -> float:
-        return float((stamp.dwHighDateTime << 32) | stamp.dwLowDateTime)
-
-    return ticks(idle), ticks(kernel) + ticks(user)
+    return _ticks(idle), _ticks(kernel) + _ticks(user)
 
 
-def idle_pct(sample_s: float = SAMPLE_S, times=cpu_times, sleep=time.sleep) -> float | None:
-    """The share of CPU time the machine sat idle over `sample_s` seconds, 0 to 100; None when a reading fails or the
-    two readings do not move forward."""
+def _ticks(stamp) -> float:
+    return float((stamp.dwHighDateTime << 32) | stamp.dwLowDateTime)
+
+
+def _base(name: str) -> str:
+    """A process name as `ignore` matches it: lower case, without `.exe`."""
+    name = name.strip().lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def process_times(names, proc: Path = Path("/proc"), windows: bool = os.name == "nt") -> dict:
+    """`{(pid, start time): kernel plus user CPU time}` of each running process whose executable's base name is one of
+    `names`, in the unit of `cpu_times` (Windows `GetProcessTimes` over a process snapshot, Linux `/proc/<pid>/stat`);
+    a process that cannot be read is left out, and nothing is found where neither reads."""
+    wanted = {_base(n) for n in names}
+    if not wanted:
+        return {}
+    if windows:
+        return _windows_process_times(wanted)
+    found = {}
+    try:
+        entries = [p for p in proc.iterdir() if p.name.isdigit()]
+    except OSError:
+        return {}
+    for entry in entries:
+        try:
+            text = (entry / "stat").read_text(encoding="utf-8")
+            comm = _base(text[text.index("(") + 1:text.rindex(")")])
+            rest = text[text.rindex(")") + 2:].split()
+            used, began = float(rest[11]) + float(rest[12]), rest[19]
+        except (OSError, ValueError, IndexError):
+            continue
+        if comm in wanted or (len(comm) == 15 and any(w.startswith(comm) for w in wanted)):
+            found[(int(entry.name), began)] = used
+    return found
+
+
+def _windows_process_times(wanted: set) -> dict:
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", wintypes.WCHAR * 260)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle, stamp, entry_p = wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(Entry)
+        k32.CreateToolhelp32Snapshot.restype, k32.CreateToolhelp32Snapshot.argtypes = handle, [wintypes.DWORD] * 2
+        for walk in (k32.Process32FirstW, k32.Process32NextW):
+            walk.restype, walk.argtypes = wintypes.BOOL, [handle, entry_p]
+        k32.OpenProcess.restype, k32.OpenProcess.argtypes = handle, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.GetProcessTimes.restype, k32.GetProcessTimes.argtypes = wintypes.BOOL, [handle] + [stamp] * 4
+        k32.CloseHandle.restype, k32.CloseHandle.argtypes = wintypes.BOOL, [handle]
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+        if not snap or snap == wintypes.HANDLE(-1).value:
+            return {}
+        pids = []
+        try:
+            entry = Entry()
+            entry.dwSize = ctypes.sizeof(Entry)
+            more = k32.Process32FirstW(snap, ctypes.byref(entry))
+            while more:
+                if _base(entry.szExeFile) in wanted:
+                    pids.append(entry.th32ProcessID)
+                more = k32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            k32.CloseHandle(snap)
+        found = {}
+        for pid in pids:
+            opened = k32.OpenProcess(0x1000, False, pid)
+            if not opened:
+                continue
+            try:
+                made, ended, kernel, user = (wintypes.FILETIME() for _ in range(4))
+                if k32.GetProcessTimes(opened, ctypes.byref(made), ctypes.byref(ended), ctypes.byref(kernel),
+                                       ctypes.byref(user)):
+                    found[(pid, _ticks(made))] = _ticks(kernel) + _ticks(user)
+            finally:
+                k32.CloseHandle(opened)
+        return found
+    except (OSError, AttributeError, ImportError, ValueError):
+        return {}
+
+
+def idle_pct(sample_s: float = SAMPLE_S, times=cpu_times, sleep=time.sleep, ignore=(),
+             procs=process_times) -> float | None:
+    """The share of CPU time the machine sat idle over `sample_s` seconds, 0 to 100, the CPU time the processes
+    `ignore` names used over the same sample counted as idle; None when a reading fails or the two readings do not
+    move forward. A named process that starts, ends or cannot be read during the sample adds nothing, and a pid is the
+    same process only when its start time matches; with no `ignore` no process is read."""
     first = times()
     if first is None:
         return None
+    before = procs(ignore) if ignore else {}
     sleep(sample_s)
     second = times()
     if second is None:
         return None
+    after = procs(ignore) if ignore else {}
     idle, total = second[0] - first[0], second[1] - first[1]
     if total <= 0 or idle < 0:
         return None
-    return min(100.0, 100.0 * idle / total)
+    left = sum(max(0.0, used - before[key]) for key, used in after.items() if key in before)
+    return min(100.0, 100.0 * (idle + left) / total)
 
 
 def _text(path: Path) -> str:
@@ -178,6 +274,7 @@ class Gate:
     base: Path | None = None
     seen: list = field(default_factory=lambda: [None, None])
     why: str = ""
+    read_with: tuple = ()
 
     def rule(self) -> Rule:
         return read(self.source, self.queue)
@@ -201,8 +298,9 @@ class Gate:
         """Whether a place beside the live holders may be taken now: each of them runs in a temp folder of its own
         (its lock folder names it in `tmp`), the newest of them took its place `settle_s` ago or more, so its load
         shows in the reading and one reading never admits two runs, and the CPU idle share, read over SAMPLE_S after
-        that holder took its place and kept for FRESH_S, is at the floor; a share that cannot be read admits nobody.
-        `why` holds the refusal."""
+        that holder took its place and kept for FRESH_S (read again when `ignore` changed), is at the floor, the CPU
+        time of the processes `ignore` names counted as idle; a share that cannot be read admits nobody. `why` holds
+        the refusal."""
         if any(not _text(Path(folder) / TMP_FILE) for folder in holders):
             self.why = "no further test place beside a run without a temp folder of its own"
             return False
@@ -213,15 +311,17 @@ class Gate:
             self.why = f"no further test place for {rule.settle_s - age:.0f} s: a test run just took its place"
             return False
         when = self.seen[0]
-        if when is None or when < newest or not 0 <= self.clock() - when < FRESH_S:
-            value = self.idle()
-            self.seen = [self.clock(), value]
+        if (when is None or when < newest or not 0 <= self.clock() - when < FRESH_S
+                or self.read_with != rule.ignore):
+            value = self.idle(ignore=rule.ignore) if rule.ignore else self.idle()
+            self.seen, self.read_with = [self.clock(), value], rule.ignore
         value = self.seen[1]
         if value is None:
             self.why = "no further test place: the CPU idle share cannot be read"
             return False
         if value < rule.min_idle_pct:
-            self.why = f"no further test place: CPU {value:.0f}% idle, {rule.min_idle_pct:g} needed"
+            left = f" with {', '.join(rule.ignore)} left out" if rule.ignore else ""
+            self.why = f"no further test place: CPU {value:.0f}% idle{left}, {rule.min_idle_pct:g} needed"
             return False
         return True
 
