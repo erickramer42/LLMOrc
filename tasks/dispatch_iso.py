@@ -339,7 +339,10 @@ class Isolate:
         """The job's end: its commits taken out and pushed first (end), then the note for what the clone still holds."""
         self.end()
         note = left(self.cfg, self.job, self.tree, pushed, self.run) if self.job else None
-        return f"{note} (the runner did not take it: {self.refused})" if note and self.refused else note
+        if note:
+            return f"{note} (the runner did not take it: {self.refused})" if self.refused else note
+        held = self.relay.unpushed() if self.refused and self.relay else ""
+        return f"{held}: {self.refused}" if held else None
 
     def client_args(self) -> dict:
         return {"popen": self.popen, "kill": self.kill, "push": self.push}

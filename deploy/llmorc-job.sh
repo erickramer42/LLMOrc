@@ -14,8 +14,9 @@ if [ "${1:-}" = check ]; then
     need "$([ "$(id -u)" != 0 ] && echo ok || echo no)" "a job user that is not root (this one is $(id -un))"
     need "$(if id -nG | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin|root'; then echo no; else echo ok; fi)" "the job user in no sudo, wheel, admin or root group"
     need "$(if sudo -n true >/dev/null 2>&1; then echo no; else echo ok; fi)" "no sudo for the job user"
-    need "$(if grep -qE ' (drvfs|9p) ' /proc/mounts 2>/dev/null; then echo no; else echo ok; fi)" "no Windows drive mounted (automount off in /etc/wsl.conf)"
-    need "$(if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop-late ]; then echo no; else echo ok; fi)" "no Windows interop (interop off in /etc/wsl.conf)"
+    # trap: WSL2 keeps its own 9p mount (/usr/lib/wsl/drivers) with automount off, and the binfmt entry is kernel-wide
+    need "$(if awk '$3=="drvfs" || ($3=="9p" && ($2 ~ /^\/mnt\/[a-zA-Z](\/|$)/ || $4 ~ /aname=drvfs/)) {f=1} END {exit !f}' /proc/mounts 2>/dev/null; then echo no; else echo ok; fi)" "no Windows drive mounted (automount off in /etc/wsl.conf)"
+    need "$(if [ -n "${WSL_INTEROP:-}" ] || ls /run/WSL/*_interop >/dev/null 2>&1; then echo no; else echo ok; fi)" "no Windows interop (interop off in /etc/wsl.conf)"
     need "$(if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || [ -e "$HOME/.config/gh/hosts.yml" ]; then echo no; else echo ok; fi)" "no GitHub login or token for the job user"
     need "$(if [ -n "$(git config --global --get-regexp '^credential\.' 2>/dev/null || true)" ]; then echo no; else echo ok; fi)" "no git credential helper for the job user"
     need "$([ -d "$root" ] && [ -w "$root" ] && echo ok || echo no)" "the clones folder $root there and writable by the job user"

@@ -212,6 +212,28 @@ class Taken(unittest.TestCase):
             self.rec["report"] = False
             self.assertIn("writes are stopped", self.relay.end())
 
+    def test_the_wall_push_takes_and_pushes_nothing_for_a_report_job_or_while_the_switch_is_on(self):
+        tip = self.commit()
+        for label, report, reason, said in (("report job", True, None, "this job pushes nothing"),
+                                            ("switch on", False, "STOP_WRITES is set", "writes are stopped")):
+            with self.subTest(label), mock.patch.object(dispatch_relay.stop_writes, "reason", return_value=reason):
+                self.rec["report"] = report
+                self.assertIn(said, self.relay.sync(quick=True, wait_s=1))
+                self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+        self.rec["report"] = False
+        self.assertEqual(self.relay.sync(quick=True, wait_s=1), "")
+        self.assertEqual(self.origin_head(), tip)
+
+    def test_an_end_whose_push_fails_after_a_good_take_is_named_by_the_isolates_note(self):
+        tip = self.commit()
+        iso = dispatch_iso.Isolate(self.cfg, self.rec, self.host, None, lambda proc: None, hub=self.hub)
+        iso.job, iso.relay = self.relay.job, self.relay
+        with mock.patch.object(dispatch_relay.dispatch_push, "push", return_value=(None, "pre-push hook: precheck failed")):
+            note = iso.left(None)
+        self.assertEqual(self.git(self.host, "rev-parse", "HEAD"), tip)
+        self.assertIn(f"took commit {tip[:7]} into the host tree", note)
+        self.assertIn("precheck failed", note)
+
     def asked(self, *args):
         """One request made as the job makes it, with the runner answering it from here; (exit code, its output)."""
         env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "120"}

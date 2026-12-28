@@ -119,11 +119,9 @@ class Relay:
         switch is on, and only the job's own branch is ever pushed (the request names no ref)."""
         if kind not in KINDS:
             raise Refused(f"no request {kind!r}: the kinds are push, text and wait")
-        if self.rec.get("report"):
-            raise Refused("this job pushes nothing: it is a report job")
-        why = stop_writes.reason(project=self.cfg.project, repo=self.cfg.github)
-        if why:
-            raise Refused(f"writes are stopped ({why}): nothing is pushed while the switch is on")
+        barred = self._barred()
+        if barred:
+            raise Refused(barred)
         if kind == "text":
             return self.text(args)
         if args:
@@ -131,6 +129,20 @@ class Relay:
         if kind == "push":
             return self._sync()
         return self.wait()
+
+    def _barred(self) -> str:
+        """The push guard's one refusal for every way out (a request, the wall push, the end), empty when a push may go."""
+        if self.rec.get("report"):
+            return "this job pushes nothing: it is a report job"
+        why = stop_writes.reason(project=self.cfg.project, repo=self.cfg.github)
+        return f"writes are stopped ({why}): nothing is pushed while the switch is on" if why else ""
+
+    def unpushed(self) -> str:
+        """Empty, or the note for commits the host tree took from the clone that origin's branch still lacks."""
+        head = dispatch_readback.head_of(self.tree, self.run)
+        if not head or head == self.start or dispatch_readback.holds(self.tree, self.rec["branch"], head, self.run):
+            return ""
+        return f"the runner took commit {head[:7]} into the host tree {self.tree} but did not push it"
 
     def text(self, args: List[str]) -> str:
         """The branch pushed, then its pull request opened as a draft or its text edited, from the title asked for and the body
@@ -180,7 +192,11 @@ class Relay:
         raise Refused(f"CI {'is red' if out.returncode == 1 else 'had not finished'} at {head[:7]}: {tail}")
 
     def sync(self, quick: bool = False, wait_s: float = LOCK_S) -> str:
-        """Empty when the clone's commits are out of it and pushed (or there are none), else why not."""
+        """Empty when the clone's commits are out of it and pushed (or there are none), else why not; nothing is taken or
+        pushed for a report job or while the stop-writes switch is on."""
+        barred = self._barred()
+        if barred:
+            return barred
         try:
             self._sync(quick, wait_s)
             return ""
@@ -192,10 +208,7 @@ class Relay:
     def end(self) -> str:
         """The job is over: its commits taken out and pushed, as for a request; a report job pushes nothing, and writes stopped
         by the switch leave them in the clone. Empty when it went through."""
-        if self.rec.get("report"):
-            return ""
-        why = stop_writes.reason(project=self.cfg.project, repo=self.cfg.github)
-        return f"writes are stopped ({why})" if why else self.sync()
+        return "" if self.rec.get("report") else self.sync()
 
     def _sync(self, quick: bool = False, wait_s: float = LOCK_S) -> str:
         if not self._lock.acquire(timeout=wait_s):
