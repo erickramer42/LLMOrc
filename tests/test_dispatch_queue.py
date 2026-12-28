@@ -173,6 +173,31 @@ class Holds(unittest.TestCase):
         got, _ = self.blockers([], free_gb=3.0, min_free_gb=8.0)
         self.assertIn("min_free_gb", got["one"])
 
+    def test_a_report_line_starts_with_every_job_slot_and_open_slot_taken_but_not_under_memory_or_quiet_hours(self):
+        items, _ = dispatch_queue.parse(["- print it [ready: sonnet high report]", "- two [ready: sonnet low]",
+                                         "- three [ready: sonnet low report]"])
+        full = [rec("r1"), rec("r2", state="draft", pr=2)]
+        running_report = dict(rec("rep"), report=True)
+        cases = [("every slot taken", full, {}, None),
+                 ("a running report job takes no slot", [running_report], {}, None),
+                 ("memory", full, dict(free_gb=3.0, min_free_gb=8.0), "min_free_gb"),
+                 ("quiet hours", full, dict(machine="inside quiet hours 23:00-04:00: no job starts"), "quiet hours")]
+        for what, records, kw, why in cases:
+            with self.subTest(what):
+                entries, _ = dispatch_queue.plan(items, records, **{"max_jobs": 1, "max_open": 1, "live": lambda r: True, **kw})
+                got = {e.item.id: e.blocker for e in entries}
+                for report in ("print-it", "three"):
+                    if why is None:
+                        self.assertIsNone(got[report])
+                    else:
+                        self.assertIn(why, got[report])
+                if what == "a running report job takes no slot":
+                    self.assertIsNone(got["two"])
+                elif why is None:
+                    self.assertIn("job slots", got["two"])
+        live = lambda r: True  # noqa: E731
+        self.assertEqual(dispatch_state.slots_taken([rec("r1"), running_report, rec("u", state="unreadable")], live), 2)
+
     def test_a_running_record_with_a_dead_runner_holds_no_slot(self):
         entries, _ = dispatch_queue.plan(self.items, [rec("r1"), rec("r2")], 2, 4, live=lambda r: False)
         self.assertIsNone(entries[0].blocker)

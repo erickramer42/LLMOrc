@@ -1,4 +1,4 @@
-"""Arm on approval: pr-watch arms auto-merge on a non-safety pull request once the reviewer account's APPROVE stands at the head, every check passed and nothing holds it, so it waits for no sweep. The arm is the user's own login, as the dispatcher arms its own job pull requests, and is on the dispatcher's action record first and confirmed after, so ADR-0108 does not read it as a person's."""
+"""Arm on approval: pr-watch arms auto-merge on a non-safety pull request once the reviewer account's APPROVE stands at the head, every check passed and nothing holds it, so it waits for no sweep. The arm is the user's own login, as the dispatcher arms its own job pull requests, and is on the dispatcher's action record first and confirmed after, so ADR-0108 does not read it as a person's. When GitHub refuses the arm because the pull request is already clean, it merges now at the checked head instead, on the same record."""
 
 import contextlib
 import json
@@ -10,6 +10,7 @@ from tasks.pr_github import GitHub
 from tasks.projects import Project, _glob
 
 SAFETY_LABELS = ("safety", "abi")
+CLEAN = "is in clean status"
 
 
 def _safety(cfg: Config, gh: GitHub, pull: dict) -> str:
@@ -70,7 +71,7 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     """The pass's suffix for an approved head with no auto-merge: arms it once under the user's own login when the project has a
     dispatcher whose arm is not held, the pull request is no draft and no safety one, every check passed and no review
     item is open, recorded on the dispatcher's action record and on the head's review record so it is never armed twice;
-    says nothing for a project with no dispatcher, an armed pull request or a head the reviewer account does not
+    merges it now instead when GitHub refuses the arm as clean (_merge_now); says nothing for a project with no dispatcher, an armed pull request or a head the reviewer account does not
     approve."""
     if pull.get("auto_merge"):
         return ""
@@ -102,7 +103,38 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     except OSError as exc:
         return f"; not armed: the arm could not be put on the dispatcher's action record: {exc}"
     except TaskError as exc:
-        return f"; not armed: {exc}"
+        return _merge_now(gh, cfg, number, head, path, record) if CLEAN in str(exc) else f"; not armed: {exc}"
     record["armed_on_approval"] = {"utc": _now(), "head": head}
     pr_review._save(path, record)
     return f"; armed: auto-merge armed at {head[:12]} on approval"
+
+
+def _merge_now(gh: GitHub, cfg: Config, number: int, head: str, path, record: dict) -> str:
+    """GitHub refused the arm because every requirement is already met (clean status) after every check above passed at
+    this head, so the pull request merges now with the project's merge method, only while the head is still the one checked,
+    the merge on the dispatcher's action record first like an arm. A head that moved since, or any gh error, merges
+    nothing: the merge line is voided unless GitHub reads the pull request merged, and left live when it cannot be read."""
+    refused = "GitHub refused the arm as clean"
+    try:
+        stop_writes.check("pr merge", cfg.project, gh.repo)
+        fresh = gh.pull(number)
+        if fresh["state"] != "open" or fresh["draft"] or fresh["head"] != head or fresh["auto_merge"]:
+            return f"; not merged: {refused}, and the pull request moved while it was checked"
+        with dispatch_acts.arm_lock(cfg.state_dir, number):
+            mark = dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.MERGE)
+            try:
+                gh.merge(number, cfg.merge_method, head)
+            except TaskError:
+                with contextlib.suppress(TaskError):
+                    if not gh.pull(number)["merged"]:
+                        dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.VOID, ref=mark)
+                raise
+    except stop_writes.WritesStopped as exc:
+        return f"; not merged: {refused}; writes stopped: {exc}"
+    except OSError as exc:
+        return f"; not merged: {refused}; the merge could not be put on the dispatcher's action record: {exc}"
+    except TaskError as exc:
+        return f"; not merged: {refused}; {exc}"
+    record["merged_on_approval"] = {"utc": _now(), "head": head}
+    pr_review._save(path, record)
+    return f"; merged: {refused}, so {head[:12]} merged now with {cfg.merge_method} on approval"

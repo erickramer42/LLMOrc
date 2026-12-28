@@ -537,7 +537,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run, records):
             continue
         starts = bool(pause(rec)) or not retried(records, rec) or lock_due(rec)
-        if starts and sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
+        if starts and dispatch_state.takes_slot(rec) and dispatch_state.slots_taken(records, dispatch_state.live) >= cfg.max_jobs:
             say(f"{rec['item']}: its retry waits for a free job slot")
             continue
         room = free()

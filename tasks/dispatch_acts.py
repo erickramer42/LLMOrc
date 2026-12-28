@@ -15,8 +15,8 @@ from tasks.dispatch_config import NoDispatch
 FILE = "own-actions.jsonl"
 LOCK = "own-actions.lock"
 ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT = "arm", "disarm", "void", "ready", "create", "label", "close", "edit"
-BEGIN, CONFIRM = "begin", "confirm"
-ACTIONS = (ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT, BEGIN, CONFIRM)
+BEGIN, CONFIRM, MERGE = "begin", "confirm", "merge"
+ACTIONS = (ARM, DISARM, VOID, READY, CREATE, LABEL, CLOSE, EDIT, BEGIN, CONFIRM, MERGE)
 SKEW_S = 300.0
 LOCK_WAIT_S = 10.0
 ARM_LOCK_WAIT_S = 30.0

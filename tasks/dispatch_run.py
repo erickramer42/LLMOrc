@@ -119,7 +119,7 @@ def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Opt
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return why
-    if sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
+    if dispatch_state.slots_taken(records, dispatch_state.live) >= cfg.max_jobs:
         return f"all {cfg.max_jobs} job slots are in use"
     if cfg.min_free_gb:
         try:

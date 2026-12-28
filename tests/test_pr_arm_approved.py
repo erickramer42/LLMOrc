@@ -192,5 +192,116 @@ class NeverArmedTests(ArmCase):
             self.never("; not armed: the pull request moved while it was checked")
 
 
+CLEAN_REFUSAL = b"gh: Pull request Pull request is in clean status"
+
+
+class CleanGh(ArmGh):
+    """ArmGh whose arm GitHub refuses as clean, as it does when every requirement is already met, and which answers
+    `gh pr merge`: refused when --match-head-commit names a head that is no longer the pull request's."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.arm_error, self.merges, self.merge_error = CLEAN_REFUSAL, [], None
+        self.move_after_arm = self.move_at_merge = None
+
+    def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
+        if args[1:3] == ["pr", "merge"]:
+            self.merges.append((args, env))
+            if self.move_at_merge:
+                self.pull["head"]["sha"] = self.move_at_merge
+            wanted = args[args.index("--match-head-commit") + 1]
+            if self.merge_error or wanted != self.pull["head"]["sha"]:
+                why = self.merge_error or b"gh: Head branch was modified. Review and try the merge again."
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=why)
+            self.pull.update(state="closed", merged_at="2026-12-28T03:14:20Z")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        if args[2] == "graphql" and "enablePullRequestAutoMerge" in args[4] and self.arm_error:
+            self.armed.append((args[4], args[-3], args[-1], env))
+            if self.move_after_arm:
+                self.pull["head"]["sha"] = self.move_after_arm
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=self.arm_error)
+        return super().__call__(args, input, capture_output, env, check, timeout)
+
+
+class CleanMergeTests(ArmCase):
+    """GitHub refuses an arm with `Pull request is in clean status` when the pull request could merge now (Havne #577 and
+    #584, 12-27): where the arm step would have armed, it merges at the head it checked, recorded like an arm."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = CleanGh(self.head, self.main_tip)
+        self.gh = pr_github.GitHub("owner/demo", token="t", run=self.fake)
+
+    def test_a_clean_refusal_merges_where_the_arm_would_have_armed_and_never_otherwise(self):
+        self.approved_not_armed()
+        moved = "f" * 40
+        safety_files = dispatch_config.load("demo", self.projects)._replace(safety_globs=("core/**",))
+        rows = [
+            ("a safety label", lambda: self.fake.pull.update(labels=[{"name": "safety"}]),
+             lambda: self.fake.pull.update(labels=[]), "; not armed: it is a safety pull request", 0, []),
+            ("a safety file", lambda: self.cfg_patch(safety_files), self.cfg_unpatch,
+             "; not armed: it changes a safety file", 0, []),
+            ("a held pull request", lambda: pr_watch.hold(self.board, "demo", 5, "owner reads it first"),
+             lambda: pr_watch.hold(self.board, "demo", 5, None), "#5 held: owner reads it first", 0, []),
+            ("arm on hold", lambda: self.hold_patch("held by the project: release"), self.hold_unpatch,
+             "; not armed: arming held by the project: release", 0, []),
+            ("a red head", lambda: self.fake.status.update(statuses=[{"context": "ci-result", "state": "failure"}]),
+             lambda: self.fake.status.update(statuses=[{"context": "ci-result", "state": "success"}]),
+             "; not armed: the checks at", 0, []),
+            ("another arm refusal", lambda: setattr(self.fake, "arm_error", b"gh: Resource not accessible"),
+             lambda: setattr(self.fake, "arm_error", CLEAN_REFUSAL), "; not armed: gh api graphql arm #5 failed", 0,
+             ["arm", "void"]),
+            ("the head moved after the arm call", lambda: setattr(self.fake, "move_after_arm", moved),
+             lambda: self.unmove("move_after_arm"),
+             "; not merged: GitHub refused the arm as clean, and the pull request moved while it was checked", 0,
+             ["arm", "void"]),
+            ("the head moved between the read and the merge", lambda: setattr(self.fake, "move_at_merge", moved),
+             lambda: self.unmove("move_at_merge"), "; not merged: GitHub refused the arm as clean; gh pr merge #5 failed: "
+             "gh: Head branch was modified", 1, ["arm", "void", "merge", "void"]),
+            ("a gh error on the merge", lambda: setattr(self.fake, "merge_error", b"gh: HTTP 502"),
+             lambda: setattr(self.fake, "merge_error", None), "; not merged: GitHub refused the arm as clean; "
+             "gh pr merge #5 failed: gh: HTTP 502", 1, ["arm", "void", "merge", "void"]),
+            ("the clean refusal", lambda: None, lambda: None,
+             f"; merged: GitHub refused the arm as clean, so {self.head[:12]} merged now with squash on approval", 1,
+             ["arm", "void", "merge"]),
+        ]
+        for what, change, undo, says, merges, lines in rows:
+            with self.subTest(what):
+                before, self.fake.merges = len(self.acts()), []
+                change()
+                try:
+                    line = self.watch()
+                finally:
+                    undo()
+                self.assertIn(says, line)
+                self.assertEqual(len(self.fake.merges), merges)
+                self.assertEqual(self.acts()[before:], lines)
+                self.assertEqual(self.fake.pull["state"], "closed" if what == "the clean refusal" else "open")
+        args, env = self.fake.merges[0]
+        self.assertEqual(args, ["gh", "pr", "merge", "5", "--repo", "owner/demo", "--squash", "--match-head-commit", self.head])
+        self.assertEqual([k for k in env if k in pr_github.USER_DROPS], [])
+        acts = dispatch_acts.read(self.state)
+        self.assertEqual((acts[-1]["action"], acts[-1]["head"]), ("merge", self.head))
+        self.assertNotIn(pr_watch.READY, line)
+
+    def cfg_patch(self, cfg):
+        self._cfg = mock.patch.object(dispatch_config, "load", return_value=cfg)
+        self._cfg.start()
+
+    def cfg_unpatch(self):
+        self._cfg.stop()
+
+    def hold_patch(self, why):
+        self._hold = mock.patch.object(dispatch_hold, "arm_held", return_value=why)
+        self._hold.start()
+
+    def hold_unpatch(self):
+        self._hold.stop()
+
+    def unmove(self, name):
+        setattr(self.fake, name, None)
+        self.fake.pull["head"]["sha"] = self.head
+
+
 if __name__ == "__main__":
     unittest.main()
