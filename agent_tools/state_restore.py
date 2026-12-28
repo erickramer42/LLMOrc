@@ -80,7 +80,7 @@ def extract(path: Path, dest: Path) -> int:
 def decrypt(path: Path, key: Path, dest: Path) -> None:
     """A transcript's CMS file decrypted with the private key and gunzipped to dest."""
     plain = path.with_name("plain.gz")
-    argv = ["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", str(path), "-inkey", str(key), "-out", str(plain)]
+    argv = [state_transcripts.find_openssl() or "openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", str(path), "-inkey", str(key), "-out", str(plain)]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=state_transcripts.OPENSSL_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:

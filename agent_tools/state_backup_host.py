@@ -45,10 +45,15 @@ class SshTransport:
             raise StateBackupError(f"ssh to {self.host} could not run: {exc}") from None
         try:
             write(proc.stdin)
-        except OSError:
+        except ConnectionError:
             pass
-        finally:
-            out, err = proc.communicate()
+        except BaseException as exc:
+            proc.kill()
+            proc.communicate()
+            if isinstance(exc, OSError):
+                raise StateBackupError(f"reading the local file to send to {self.host} failed: {exc}") from None
+            raise
+        out, err = proc.communicate()
         return self.result(proc.returncode, out, err)
 
     def fetch(self, command: str, sink: IO[bytes]) -> Result:

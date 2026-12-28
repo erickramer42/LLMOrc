@@ -14,7 +14,17 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_acts, pr_github, pr_open_items, pr_ready, pr_review, pr_rules, pr_watch, stop_writes  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_acts,
+    pr_github,
+    pr_open_items,
+    pr_ready,
+    pr_ready_merge,
+    pr_review,
+    pr_rules,
+    pr_watch,
+    stop_writes,
+)
 from tasks.board import TaskError  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tasks.pr_github import Checks  # noqa: E402
@@ -290,6 +300,14 @@ class DraftFlowTests(PullTestCase):
         with mock.patch.object(pr_open_items, "open_items", side_effect=TaskError("no threads")):
             self.assertIn("; not ready: the review items open at this head could not be read: no threads",
                           self.watch()[0])
+        self.assertEqual(self.fake.readied, [])
+        self.assertIn("; ready: made ready", self.watch()[0])
+
+    def test_a_failed_ready_check_on_the_merge_with_the_trunk_holds_the_ready(self):
+        self.read_answered()
+        with mock.patch.object(pr_ready_merge, "refusal", return_value="the ready check of abc on main failed: abi"):
+            line, = self.watch()
+        self.assertIn("; not ready: the ready check of abc on main failed: abi", line)
         self.assertEqual(self.fake.readied, [])
         self.assertIn("; ready: made ready", self.watch()[0])
 

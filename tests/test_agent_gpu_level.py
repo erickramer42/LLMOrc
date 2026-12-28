@@ -322,7 +322,7 @@ class HavneProfile(unittest.TestCase):
         section = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))["turn"]
         rule = build_slots.parse(section["slots"], section["queues"])["build"]
         tests = section["queues"]["verify"]["tests"]
-        self.assertEqual((rule.count, rule.idle_count, tests["min_idle_pct"], "gpu_idle" in tests), (2, 3, 40, False))
+        self.assertEqual((rule.count, rule.idle_count, tests["min_idle_pct"], "gpu_idle" in tests), (2, 3, 25, False))
 
 
 if __name__ == "__main__":

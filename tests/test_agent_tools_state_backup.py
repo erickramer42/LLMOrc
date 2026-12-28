@@ -147,6 +147,24 @@ class StateBackupTest(unittest.TestCase):
         self.assertIn("nothing was copied", "\n".join(lines))
         self.assertFalse((self.home / "backups").exists())
 
+    def test_a_dry_run_says_when_apply_would_refuse_for_free_space(self):
+        with mock.patch.dict(os.environ, {"FAKE_SSH_FREE_KB": "100"}):
+            code, lines = self.run_apply(apply=False, cfg=parse(block(min_free_gb=200), "demo", self.root))
+        self.assertEqual(code, 0)
+        self.assertIn("would refuse", "\n".join(lines))
+        self.assertNotIn("would refuse", "\n".join(self.run_apply(apply=False)[1]))
+
+    def test_a_local_read_error_while_sending_fails_the_put_and_commits_nothing(self):
+        def broken(out):
+            out.write(b"some bytes")
+            raise PermissionError("read failed part-way")
+
+        with self.assertRaises(StateBackupError) as ctx:
+            self.host.put("transcripts", "t-x-12345678.gz.cms", broken)
+        self.assertIn("read failed", str(ctx.exception))
+        left = self.folder("transcripts")
+        self.assertEqual([p for p in (left.iterdir() if left.exists() else []) if not p.name.endswith(".part")], [])
+
     def test_a_part_that_fails_its_test_is_deleted_and_never_renamed(self):
         with self.assertRaises(StateBackupError):
             size = self.host.put("state", "state-demo-20261228T011500Z.tar.gz", lambda out: out.write(b"not gzip at all"))
@@ -290,6 +308,20 @@ class PureTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("llmorch state-backup demo", out.getvalue())
         self.assertIn("state-backup.crt", out.getvalue())
+
+    def test_openssl_is_found_beside_git_when_the_path_has_only_git_cmd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "Git"
+            for sub in ("cmd", "usr/bin"):
+                (root / sub).mkdir(parents=True)
+            (root / "cmd/git.exe").write_text("")
+            (root / "usr/bin/openssl.exe").write_text("")
+            which = {"git": str(root / "cmd/git.exe")}
+            with mock.patch.object(state_transcripts.os, "name", "nt"), \
+                    mock.patch.object(state_transcripts.shutil, "which", side_effect=lambda n: which.get(n)):
+                self.assertEqual(state_transcripts.find_openssl(), str(root / "usr/bin/openssl.exe"))
+                (root / "usr/bin/openssl.exe").unlink()
+                self.assertIsNone(state_transcripts.find_openssl())
 
     def test_a_transcript_name_is_safe_unique_and_reversible_to_its_file_name(self):
         a, b = state_transcripts.remote_name("p/a.jsonl"), state_transcripts.remote_name("p~a.jsonl")

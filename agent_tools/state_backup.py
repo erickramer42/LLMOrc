@@ -1,4 +1,4 @@
-"""agent_tools state-backup: the state outside git copied to the backup host over ssh, a dry run unless --apply (ADR-0193)."""
+"""agent_tools state-backup: the state outside git copied to the backup host over ssh, a dry run unless --apply (ADR-0194)."""
 
 import sys
 from datetime import datetime, timezone
@@ -90,13 +90,17 @@ def execute(cfg: Config, apply: bool, host: Host, records: Path, now: datetime,
     lines = [f"state-backup {cfg.project} -> {cfg.host}:{cfg.folder}: " + ("applying" if apply else "dry run (pass --apply to copy)"),
              f"  host: {human(free)} free, {human(used)} used of the {human(cfg.cap_bytes)} cap; this run reads at most "
              f"{human(estimate)} ({len(entries)} state files, {len(items)} of {total} transcripts to copy)"]
+    short = free - estimate < cfg.min_free_bytes
     if not apply:
         lines += _taken_lines(state_archive.survey(entries, cfg.max_file_bytes))
         if cfg.transcripts and cfg.transcripts.public_key is None:
             lines += list(KEY_NOTES)
+        if short:
+            lines.append(f"  would refuse: copying up to {human(estimate)} would leave {human(max(free - estimate, 0))} free, "
+                         f"under the {human(cfg.min_free_bytes)} minimum; --apply would copy nothing")
         return 0, lines + _drop_lines(state_retention.plan(listing, cfg.project, cfg.keep_daily, cfg.keep_weekly,
                                                            cfg.cap_bytes), False)
-    if free - estimate < cfg.min_free_bytes:
+    if short:
         return 1, lines + [f"  refused: copying up to {human(estimate)} would leave {human(max(free - estimate, 0))} free, "
                            f"under the {human(cfg.min_free_bytes)} minimum; nothing was copied"]
     host.clear_parts()

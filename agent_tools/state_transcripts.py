@@ -3,13 +3,14 @@
 import functools
 import gzip
 import hashlib
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, NamedTuple, Tuple
+from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import state_archive, state_backup_record
 from agent_tools.state_backup_config import StateBackupError, Transcripts
@@ -59,9 +60,25 @@ def pending(cfg: Transcripts, manifest: dict) -> Tuple[List[Item], int]:
     return items, len(entries)
 
 
+def find_openssl() -> Optional[str]:
+    """openssl on the PATH, else on Windows the one Git for Windows keeps beside git (its install puts only Git\\cmd on the PATH)."""
+    found = shutil.which("openssl")
+    if found or os.name != "nt":
+        return found
+    git = shutil.which("git")
+    if not git:
+        return None
+    root = Path(git).resolve().parent.parent
+    for sub in ("usr/bin", "mingw64/bin"):
+        candidate = root / sub / "openssl.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def openssl_encrypt(src: Path, dest: Path, cert: Path) -> None:
     """src encrypted to the certificate's public key as one DER CMS file (AES-256 with a key wrapped for the certificate)."""
-    argv = ["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", "-in", str(src), "-out", str(dest), str(cert)]
+    argv = [find_openssl() or "openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", "-in", str(src), "-out", str(dest), str(cert)]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=OPENSSL_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -104,8 +121,9 @@ def copy(items: List[Item], host: Host, cfg: Transcripts, manifest_file: Path, m
          encrypt: Encrypt = openssl_encrypt) -> Outcome:
     """Copies each item and records it in the manifest on success; a failed file is listed and the next one tried."""
     key = check_key(cfg)
-    if not shutil.which("openssl") and encrypt is openssl_encrypt:
-        raise StateBackupError("transcripts need openssl on the PATH (it ships with Git for Windows); nothing was sent")
+    if encrypt is openssl_encrypt and not find_openssl():
+        raise StateBackupError("transcripts need openssl (on the PATH, or beside git in Git for Windows' usr\\bin or mingw64\\bin); "
+                               "nothing was sent")
     sent, failed, count, streak = 0, [], 0, 0
     try:
         for item in items:

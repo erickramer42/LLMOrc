@@ -44,7 +44,8 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - A Queue May Run More Than One Test Turn at Once, Each Place Past the First Behind a CPU Idle Floor and in a Temp Folder of Its Own (0188)
 - Batches of Different Areas That Are Ready Together Close as One Pull Request (0189)
 - A Project's Notify Level Can Send Its Coordinator Only Decisions, Failures and Finished Pushes (0191)
-- The State Outside Git Is Copied to the Backup Host Every Night and Restores to a New Folder (0193)
+- Before a Draft Is Made Ready, Its Head Merged With the Current Trunk Passes the Project's Merge Checks (0193)
+- The State Outside Git Is Copied to the Backup Host Every Night and Restores to a New Folder (0194)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

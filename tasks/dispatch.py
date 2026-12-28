@@ -749,14 +749,16 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     return 0
 
 
-def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen) -> str:
-    """`dispatch fix <pr> --note <the pre-read's findings>`, its round marked started_by pre-read; what it said.
+def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen,
+            by: str = dispatch_preread.BY) -> str:
+    """`dispatch fix <pr> --note <the pre-read's findings, or the ready check's errors>`, its round marked started_by by
+    (pre-read, or ready-check); what it said.
     DispatchError with those words when handle_pull returns 1 (the note was not kept, or the pull request is not a job's)
     or the note was refused (a cap, a moved round: no round started, the start gate did not keep it and no running job
     holds it), so the send is kept as not posted."""
     said: List[str] = []
     code = handle_pull(cfg, number, said.append, hub, notify, popen,
-                       extra={"only": [], "note": note, "by": dispatch_preread.BY}, asked=True)
+                       extra={"only": [], "note": note, "by": by}, asked=True)
     if code or not dispatch_late.taken("; ".join(said)):
         raise DispatchError("; ".join(said) or f"#{number}: dispatch fix --note returned {code}")
     return "; ".join(said)
