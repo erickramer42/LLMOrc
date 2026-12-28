@@ -126,8 +126,12 @@ causes it tracks add the intervention fixes landed since registration; predictio
 with the first Havne dispatch item started after dev bf0a37cc44d8934abe1c74a2104fa31fcffd0090 (#277) is live in the main
 checkout, pulled 2026-12-26 07:04 local. The prepare canary (a failed `dispatch.prepare` holds new starts and restarts the jobs it
 blocked with no person's step) is live by then: its merge commit e6230eddd65c42e9ea230e56b06c30c650d8d6f9 (#228) is an ancestor
-of bf0a37c, as is the round cap's (c6ccc57, #224). The result records the first item's start time. No sample yet. The result is
-recorded once all 20 items have an outcome or a person's step.
+of bf0a37c, as is the round cap's (c6ccc57, #224). The result records the first item's start time. The result is
+recorded once all 20 items have an outcome or a person's step. Amended again 2026-12-27, after all 20 items had started and some had
+an outcome; prediction and ship rule are unchanged. (1) On 12-27 from 20:47 Havne's limits rose: `max_jobs` 4 to 10, `max_open` 12 to 16,
+`per_area` 1 to 2 (core 2 to 3), the caps of a job from 8 to 16 USD and from 150 to 240 minutes. The result gives the items whose rounds
+all started before that apart from the others, beside the whole. (2) A commit that a batch sibling's job or the dispatcher itself pushed
+to a shared pull request is not a person's push; the count had read it as one.
 Registered: 95b84168810c9b7a376ea82536d530eb61c915a1
 Amended: 7e5ba060c76bc61aa7ecbc539dad02031426c939
 

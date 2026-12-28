@@ -81,9 +81,9 @@ arm, and by the judge-off replay for arm A, which line it missed.
 
 ## M-81: The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture
 
-Status: Registered 2026-12-26, before any sample. The run waits on two GPU night windows (23:00 to 04:00) after M-75, M-76, M-79 and M-80
-have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in a
-follow-up once this lands. No sample yet.
+Status: Registered 2026-12-26 and amended 2026-12-27, before any sample: the run goes ahead of M-79, M-80 and M-82's arm and may use any
+hours the GPU is free, not only a night window, starting once this amendment is on dev; it pauses between two reads for M-76's rerun.
+Arms, reads, order, labels, prediction and ship rule are unchanged. No sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 
 Question: [M-48](measurements-48-59.md#m-48-fewer-computed-facts-in-the-pack-on-corpus-v2) missed its all-bug recall line, 0.236 against
@@ -102,15 +102,15 @@ Arms: two, one entry, 90 first attempts each (9 corpus v2 fixtures, 10 per fixtu
    `f6-diff-facts`.
 
 Judge `j36-hosted-refuted-demotes` in both arms. M-41's first stage otherwise, laguna-xs-2.1, gates off (M-48 ran before them), hosted check
-off. All 180 reads run at one dev commit and one Ollama model digest across both nights, both pinned in the run's first record and
+off. All 180 reads run at one dev commit and one Ollama model digest across every window, both pinned in the run's first record and
 checked from each record's metadata; a record at another commit, digest, prompt, pack or judge label is not kept. The prediction below
 assumes the judge and base-prompt changes since M-48 move nothing; a result outside its ranges is read with that assumption in doubt.
 Order: interleaved by fixture, and within each fixture the control and facts reads alternate (C, F, C, F, and so on), so a window that
 closes early leaves the arms matched by fixture and neither arm owns the later or earlier slots. Cost: 180 reads at M-72's median of 75 s is
-about 3.8 h of GPU, two night windows; the GPU is not run by this entry's pull request.
+about 3.8 h of GPU, more while builds load the CPU, since the model is partly in system memory; wall time enters no line.
 
 A first attempt that fails closed or hits the `NUM_PREDICT` cap is a run with zero finds and stays in the 90 per arm; there is no top-up,
-and the rate is reported per arm. The rule is read only at the full 90 per arm, and no labeled score runs between the two windows.
+and the rate is reported per arm. The rule is read only at the full 90 per arm, and no labeled score runs between two windows.
 
 Labels: one pass over the pooled unlabeled listing of both arms, taken after all 180 reads, shuffled and stripped of the arm, by an
 Opus-family model under M-69's rules and classes, a bias the result carries; restating a fact without its consequence is no find. A
