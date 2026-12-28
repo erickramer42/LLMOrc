@@ -82,6 +82,10 @@ class LandCase(unittest.TestCase):
         for name in ("test_widget", "test_dispatch_end", "test_dispatch_env"):
             (self.tree / "tests" / f"{name}.py").write_text("", encoding="utf-8")
         self.root = Path(tmp.name) / "main"
+        self.records = Path(tmp.name) / "records"
+        env = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)})
+        env.start()
+        self.addCleanup(env.stop)
         self.proj = SimpleNamespace(name="llmorch", root=self.root, github="o/r")
         self.cfg = land.Config(str(self.tree), SERVICES, ("tasks/", "llmorch/"))
         self.out = []
@@ -136,6 +140,31 @@ class LandCase(unittest.TestCase):
         pull = next(c for c in fake.calls if c[0][:2] == ["git", "pull"])
         self.assertEqual((pull[1], pull[2]["LLMORC_MAIN_PULL"]), (str(self.root), "1"))
         self.assertEqual(len(self.out), 7)
+
+    def test_a_move_back_hold_on_the_main_checkout_stops_the_pull_after_the_push(self):
+        hold = self.records / "main_pull" / "hold.json"
+        hold.parent.mkdir(parents=True)
+        for text, pulls in ((json.dumps({"at": "t", "from": "c" * 40, "to": "b" * 40, "root": str(self.root)}), False),
+                            ("not json", False), (json.dumps({"from": "c" * 40, "to": "b" * 40}), False),
+                            (json.dumps({"from": "c" * 40, "to": "b" * 40, "root": str(self.root.parent / "havne")}), True)):
+            with self.subTest(hold=text):
+                hold.write_text(text, encoding="utf-8")
+                fake = Fake(["tasks/a.py"], trees=self.trees())
+                last, _, done = self.run_land(fake)
+                self.assertTrue(fake.has("push origin HEAD:refs/heads/dev"))
+                self.assertEqual(fake.has("pull --ff-only origin dev"), pulls)
+                if pulls:
+                    self.assertTrue(last.startswith("landed"), last)
+                    continue
+                self.assertTrue(last.startswith(f"not landed: dev holds {SHA[:12]} but {self.root} is not pulled: "), last)
+                self.assertIn("python scripts/main_pull.py --clear-hold", last)
+                done.assert_not_called()
+                self.assertFalse(fake.has("worktree remove"))
+        hold.write_text(json.dumps({"from": "c" * 40, "to": "b" * 40}), encoding="utf-8")
+        self.assertIn(f"the checkout went back to {'b' * 12} from {'c' * 12} at None",
+                      land.main_hold(str(self.root)))
+        hold.unlink()
+        self.assertEqual(land.main_hold(str(self.root)), "")
 
     def test_health_waits_for_the_new_supervisor_before_it_prints(self):
         row = lambda state, result: SimpleNamespace(service=land.health.WEBHOOK, state=state, result=result, detail="")  # noqa: E731
