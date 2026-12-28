@@ -112,22 +112,16 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
                    ended=dispatch_state.stamp(), client_started=False)
         dispatch_state.write(cfg.state_dir, rec)
         return False
-    def blocked(exc: OSError) -> bool:
+    try:
+        root = pin_runtime(cfg, rec, popen)
+        dispatch_state.write(cfg.state_dir, rec)
+        rec["runner_pid"] = spawn(cfg, rec, popen, root=root)
+        rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
+    except OSError as exc:
         rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp(), client_started=False,
                    **({"transient": True} if isinstance(exc, dispatch_runtime.PinError) else {}))
         dispatch_state.write(cfg.state_dir, rec)
         return False
-
-    try:
-        root = pin_runtime(cfg, rec, popen)
-    except OSError as exc:
-        return blocked(exc)
-    dispatch_state.write(cfg.state_dir, rec)
-    try:
-        rec["runner_pid"] = spawn(cfg, rec, popen, root=root)
-        rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
-    except OSError as exc:
-        return blocked(exc)
     _write_pid(cfg, rec)
     if rec.get("runtime"):
         dispatch_runtime.prune(cfg, dispatch_state.read_all(cfg.state_dir), keep=[Path(rec["runtime"])])
