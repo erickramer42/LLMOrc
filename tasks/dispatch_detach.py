@@ -10,14 +10,17 @@ from typing import Callable, Dict, List, Optional
 
 WAIT_S = 60.0
 SAID_CHARS = 200
+RELAY = "--relay"
+DEPTH = "DISPATCH_DETACH_DEPTH"
 
 
 def start(argv: List[str], log: Path, cwd: str, env: dict, flags: int, fallback: int,
           popen: Callable = subprocess.Popen) -> int:
     """The pid of argv, started by a middle process with flags and its output appended to log; OSError when the middle
-    process gives no pid. When Windows refuses flags (a job that refuses breakaway) the middle process starts argv under an
-    ancestor outside that job (`outside`), and with fallback, in the job, only when none can take it. The middle process exits at once, so a walk of the caller's tree, as a
-    session's end runs, does not reach argv; run by its path, it imports only the standard library."""
+    process gives no pid. When Windows refuses flags (a job that refuses breakaway) the middle process starts argv through
+    a second middle process under an ancestor outside that job (`outside`), and with fallback, in the job, only when none
+    can take it or that start fails. Each middle process exits at once, so a walk of the caller's tree, as a session's end
+    runs, does not reach argv; run by its path, it imports only the standard library."""
     middle = popen([sys.executable, "-I", str(Path(__file__).resolve()), str(log), cwd, str(flags), str(fallback), *argv],
                    cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                    creationflags=fallback, close_fds=True, env=env)
@@ -39,16 +42,40 @@ def session_keywords(name: str = os.name) -> dict:
     return {} if name == "nt" else {"start_new_session": True}
 
 
-def main(args: List[str]) -> int:
+def relay_argv(log: str, cwd: str, flags: int, fallback: int, argv: List[str]) -> List[str]:
+    """The command line of the second middle process `outside` starts: this file run again, RELAY first."""
+    return [sys.executable, "-I", str(Path(__file__).resolve()), RELAY, log, cwd, str(flags), str(fallback), *argv]
+
+
+def relay_env(env: dict) -> dict:
+    """env with DEPTH counted up, the environment block of the second middle process `outside` starts."""
+    return {**env, DEPTH: str(int(env.get(DEPTH) or 0) + 1)}
+
+
+def main(args: List[str], name: str = os.name, environ=os.environ) -> int:
+    """Start argv (args: log, cwd, flags, fallback, argv) and print its pid. As the second middle process `outside`
+    starts (RELAY first in args, or DEPTH in environ: either one alone is enough), a refused flags start goes straight to
+    fallback and never to `outside` again, so no middle process starts another: this one already holds the job its parent
+    ancestor gives, and its child takes that job as a child of the ancestor would. argv gets environ without DEPTH."""
+    relay = args[:1] == [RELAY]
+    args = args[1:] if relay else args
+    env = dict(environ)
+    nested = env.pop(DEPTH, None) is not None
     log, cwd, flags, fallback, argv = args[0], args[1], int(args[2]), int(args[3]), args[4:]
     with open(log, "ab") as out:
         def run(creation: int):
             return subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                    creationflags=creation, close_fds=True, **session_keywords()).pid
+                                    creationflags=creation, close_fds=True, env=env, **session_keywords()).pid
         try:
             pid = run(flags)
         except PermissionError:
-            pid = (outside(argv, cwd, out, flags, dict(os.environ)) if os.name == "nt" else None) or run(fallback)
+            pid = None
+            if name == "nt" and not relay and not nested:
+                try:
+                    pid = outside(argv, log, cwd, flags, fallback, env)
+                except Exception as exc:
+                    print(f"the start outside the job failed: {exc!r}", file=sys.stderr, flush=True)
+            pid = pid or run(fallback)
     print(json.dumps({"pid": pid}), flush=True)
     return 0
 
@@ -63,6 +90,8 @@ EXTENDED_STARTUPINFO = 0x00080000
 UNICODE_ENVIRONMENT = 0x00000400
 USE_STD_HANDLES = 0x00000100
 SAME_ACCESS, CLOSE_SOURCE = 0x2, 0x1
+RELAY_WAIT_S = 30.0
+PIPE_BYTES = 65536
 
 
 def ancestors(table: Dict[int, int], pid: int) -> List[int]:
@@ -78,12 +107,16 @@ def ancestors(table: Dict[int, int], pid: int) -> List[int]:
     return out
 
 
-def outside(argv: List[str], cwd: str, out, flags: int, env: dict) -> Optional[int]:
-    """Windows: the pid of argv, its output appended to out, started as the child of the nearest ancestor of this process
-    whose job lets it leave or that is in no job, so it runs outside the job this process is in, which refuses breakaway (a
-    turn step's: the step's stop or a hard kill then spares it); env is its whole environment, passed as a block and never
-    written anywhere. None when no ancestor can take it. A process's job comes from its parent, which the
-    parent-process attribute names, so the job's own limits stay as they are."""
+def outside(argv: List[str], log: str, cwd: str, flags: int, fallback: int, env: dict) -> Optional[int]:
+    """Windows: the pid of argv, its output appended to log, started outside the job this process is in, which refuses
+    breakaway (a turn step's: the step's stop or a hard kill then spares it). A second middle process (this file run
+    again) starts as the child of the nearest ancestor of this process whose job lets it leave or that is in no job; it
+    starts argv and exits, so argv's parent is gone and a walk of that ancestor's tree, as `taskkill /T` or a session's
+    end runs, does not reach argv either. env is its whole environment, passed as a block and never written anywhere;
+    the second middle process gets it with DEPTH counted up beside RELAY in its arguments, two guards that each alone
+    keep it from starting another (`main`), and argv gets it without DEPTH. None when no ancestor can take it; OSError
+    when the second middle process starts and gives no pid. A process's job
+    comes from its parent, which the parent-process attribute names, so the job's own limits stay as they are."""
     from ctypes import wintypes as w
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.OpenProcess.restype = w.HANDLE
@@ -106,6 +139,7 @@ def outside(argv: List[str], cwd: str, out, flags: int, env: dict) -> Optional[i
 
     me = k32.GetCurrentProcess()
     child_start = started(me)
+    middle, block = relay_argv(log, cwd, flags, fallback, argv), relay_env(env)
     with open(os.devnull, "rb") as null:
         for pid in ancestors(_parents(k32), os.getpid()):
             handle = k32.OpenProcess(OPEN_ACCESS, False, pid)
@@ -115,7 +149,7 @@ def outside(argv: List[str], cwd: str, out, flags: int, env: dict) -> Optional[i
                 born = started(handle)
                 if born is None or child_start is None or born > child_start:
                     return None
-                new = _create(k32, w, handle, me, argv, cwd, out, null, flags, env)
+                new = _create(k32, w, handle, me, middle, cwd, null, flags, block)
                 if new is not None:
                     return new
                 child_start = born
@@ -150,10 +184,14 @@ def _parents(k32) -> Dict[int, int]:
     return table
 
 
-def _create(k32, w, parent, me, argv: List[str], cwd: str, out, null, flags: int, env: dict) -> Optional[int]:
-    """The pid of argv started with parent as its parent, its stdin from null and its output to out through copies of
-    their handles made in parent (a child inherits handles from the parent the attribute names); None when Windows refuses
-    it, as it does when parent's job refuses breakaway."""
+def _create(k32, w, parent, me, middle: List[str], cwd: str, null, flags: int, env: dict) -> Optional[int]:
+    """The pid the second middle process (middle, this file's command line) reports once it has started argv and exited,
+    middle started with parent as its parent, its stdin from null and its output into a pipe this process reads, through
+    copies of those two handles made in parent (a child inherits handles from the parent the attribute names). The
+    copies are inheritable, as the handle list needs, from just before the start to just after it: a child parent starts
+    with handle inheritance in that window gets them too, and they stay in parent if this process is killed there. The
+    runner's log is not among them: middle opens it by path. None when Windows refuses the start, as it does when parent's
+    job refuses breakaway; OSError when middle starts and gives no pid (it is ended after RELAY_WAIT_S)."""
     import msvcrt
 
     class StartupInfo(ctypes.Structure):
@@ -169,45 +207,84 @@ def _create(k32, w, parent, me, argv: List[str], cwd: str, out, null, flags: int
     class ProcessInfo(ctypes.Structure):
         _fields_ = [("hProcess", w.HANDLE), ("hThread", w.HANDLE), ("dwProcessId", w.DWORD), ("dwThreadId", w.DWORD)]
 
-    copies = []
-    for f in (null, out):
-        copy = w.HANDLE()
-        if not k32.DuplicateHandle(me, msvcrt.get_osfhandle(f.fileno()), parent, ctypes.byref(copy), 0, True, SAME_ACCESS):
-            break
-        copies.append(copy)
+    k32.CreatePipe.argtypes = [ctypes.POINTER(w.HANDLE), ctypes.POINTER(w.HANDLE), w.LPVOID, w.DWORD]
+    k32.WaitForSingleObject.restype = w.DWORD
+    k32.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+    k32.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
+    k32.PeekNamedPipe.argtypes = [w.HANDLE, w.LPVOID, w.DWORD, w.LPVOID, ctypes.POINTER(w.DWORD), w.LPVOID]
+    k32.ReadFile.argtypes = [w.HANDLE, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
+
+    text = "".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
+    block = (ctypes.c_wchar * len(text))(*text)
+    line = ctypes.create_unicode_buffer(subprocess.list2cmdline(middle))
     size = ctypes.c_size_t()
     k32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
     attrs = (ctypes.c_char * size.value)()
-    listed = False
+    read, write = w.HANDLE(), w.HANDLE()
+    if not k32.CreatePipe(ctypes.byref(read), ctypes.byref(write), None, PIPE_BYTES):
+        return None
+    listed, writing, proc = False, True, ProcessInfo()
     try:
-        if len(copies) < 2 or not k32.InitializeProcThreadAttributeList(attrs, 2, 0, ctypes.byref(size)):
+        if not k32.InitializeProcThreadAttributeList(attrs, 2, 0, ctypes.byref(size)):
             return None
         listed = True
         owner = w.HANDLE(parent)
-        inherit = (w.HANDLE * 2)(*copies)
-        if not (k32.UpdateProcThreadAttribute(attrs, 0, PARENT_PROCESS, ctypes.byref(owner), ctypes.sizeof(owner), None, None)
-                and k32.UpdateProcThreadAttribute(attrs, 0, HANDLE_LIST, inherit, ctypes.sizeof(inherit), None, None)):
+        if not k32.UpdateProcThreadAttribute(attrs, 0, PARENT_PROCESS, ctypes.byref(owner), ctypes.sizeof(owner), None, None):
             return None
         info = StartupInfoEx()
         info.StartupInfo.cb = ctypes.sizeof(info)
         info.StartupInfo.dwFlags = USE_STD_HANDLES
-        info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput, info.StartupInfo.hStdError = copies[0], copies[1], copies[1]
         info.lpAttributeList = ctypes.cast(attrs, w.LPVOID)
-        text = "".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
-        block = (ctypes.c_wchar * len(text))(*text)
-        line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
-        proc = ProcessInfo()
-        if not k32.CreateProcessW(None, line, None, None, True, flags | EXTENDED_STARTUPINFO | UNICODE_ENVIRONMENT, block, cwd,
-                                  ctypes.byref(info), ctypes.byref(proc)):
-            return None
+        copies: List = []
+        try:
+            for source in (msvcrt.get_osfhandle(null.fileno()), write):
+                copy = w.HANDLE()
+                if not k32.DuplicateHandle(me, source, parent, ctypes.byref(copy), 0, True, SAME_ACCESS):
+                    return None
+                copies.append(copy)
+            inherit = (w.HANDLE * 2)(*copies)
+            info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput, info.StartupInfo.hStdError = copies[0], copies[1], copies[1]
+            if not (k32.UpdateProcThreadAttribute(attrs, 0, HANDLE_LIST, inherit, ctypes.sizeof(inherit), None, None)
+                    and k32.CreateProcessW(None, line, None, None, True, flags | EXTENDED_STARTUPINFO | UNICODE_ENVIRONMENT,
+                                           block, cwd, ctypes.byref(info), ctypes.byref(proc))):
+                return None
+        finally:
+            for copy in copies:
+                k32.DuplicateHandle(parent, copy, None, None, 0, False, CLOSE_SOURCE)
         k32.CloseHandle(proc.hThread)
-        k32.CloseHandle(proc.hProcess)
-        return int(proc.dwProcessId)
+        k32.CloseHandle(write)
+        writing = False
+        if k32.WaitForSingleObject(proc.hProcess, int(RELAY_WAIT_S * 1000)) != 0:
+            k32.TerminateProcess(proc.hProcess, 1)
+            k32.WaitForSingleObject(proc.hProcess, 5000)
+        return _reported(k32, w, read)
     finally:
+        if proc.hProcess:
+            k32.CloseHandle(proc.hProcess)
+        if writing:
+            k32.CloseHandle(write)
+        k32.CloseHandle(read)
         if listed:
             k32.DeleteProcThreadAttributeList(attrs)
-        for copy in copies:
-            k32.DuplicateHandle(parent, copy, None, None, 0, False, CLOSE_SOURCE)
+
+
+def _reported(k32, w, read) -> int:
+    """The pid in the last line of JSON the exited second middle process left in the pipe read reads; OSError when none
+    is there. It reads only what the pipe holds, so a copy of its write end that another child took keeps nothing waiting."""
+    held = w.DWORD()
+    said = b""
+    if k32.PeekNamedPipe(read, None, 0, None, ctypes.byref(held), None) and held.value:
+        buf, got = ctypes.create_string_buffer(held.value), w.DWORD()
+        if k32.ReadFile(read, buf, held.value, ctypes.byref(got), None):
+            said = buf.raw[:got.value]
+    lines = said.decode("utf-8", "replace").splitlines()
+    for text in reversed(lines):
+        try:
+            return int(json.loads(text)["pid"])
+        except (ValueError, KeyError, TypeError):
+            continue
+    tail = " ".join(" ".join(lines).split())[-SAID_CHARS:]
+    raise OSError(f"the middle process outside the job gave no pid{': ' + tail if tail else ''}")
 
 
 if __name__ == "__main__":
