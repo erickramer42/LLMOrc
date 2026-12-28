@@ -11,7 +11,7 @@ a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-2
 per labeled run, the 0.15 trigger not reached. The arms have no sample yet.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
-Amended: pending
+Amended: ff4b1a03d44839b7067e0be4ad51054992629921
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
 two misses were the check demoting a stated bug on "may" (49ed86, ca75f4); [M-26](measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)'s
@@ -280,3 +280,68 @@ that halves the share (12.5%) meets it about half the time, one that removes 4 i
 on for Havne in a pull request of its own. Missed: it stays off for Havne, the result names each counted note with whether the
 pre-read read the defect's lines and why it missed it, and a successor with the fix is registered before it is on again. The hand
 check stays in every outcome: the pre-read is a first reader before it, never a release from it, and no outcome thins it.
+
+## M-85: Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items
+
+Status: Registered 2026-12-28, before any sample. No result yet.
+Registered: pending
+
+Question: dispatcher items of size S-M and M go to `opus high` by habit. In the job records at registration a finished `opus high` item
+has a median cost of 3.57 USD (90 items) and a `sonnet high` item 1.04 USD (87 items), but the model was chosen by how hard the item
+looked, so the two groups are not comparable. On items given out without regard to difficulty, does Sonnet cost less with no more
+serious defects?
+
+Sample: the first 40 LLMOrchestrator roadmap items made ready after this entry merges that have size S-M or M, change code, and are not
+a safety, docs, report or measurement item. Items count in the order they are made ready, in pairs (first and second, third and
+fourth). In each pair the first item runs on Sonnet when the first hexadecimal digit of the SHA-256 of its id is even and on Opus when
+it is odd; the second item takes the other model. Both run at effort high with the same brief, pre-read and hand check, and fix rounds
+keep the item's model. The size and the text are written before the id's digit is read. An item dropped before its first round is
+listed and the next item takes its place. An item its model cannot finish (two blocked or lost rounds for a cause in its own work) is
+given to the other model, stays in its first arm, and both costs count there.
+
+Counted per item, until its pull request merges or closes, or 7 days after its first round:
+
+- Cost: the sum of `cost` over the item's job records, its pre-reads' costs included.
+- Serious findings: findings of the pre-read, the hand check or CI that hold against the code and that, shipped, give a wrong result,
+  lose work, stop a run or open a permission. Tests, wording and docs claims are counted apart as minor. After the stop the findings are
+  labeled from a shuffled list with the item, pull request and model left out.
+- Fix rounds, the hours from the first round's start to the merge, and fixes to its lines on dev in the 7 days after the merge: reported,
+  with no line.
+
+Stop: 40 items with their follow-up ended, or 21 days, whichever comes first.
+
+Prediction: Sonnet's mean cost per item is 50% lower (80% range 30% to 65%), its fix rounds are 0.4 per item higher, and its serious
+findings are 0.15 per item higher.
+
+Ship rule, with at least 15 items in each arm (fewer: undecided): Sonnet at effort high becomes the default for these items when its
+mean cost per item is at least 30% lower than Opus's and its serious findings per item exceed Opus's by at most 0.2. Else Opus stays.
+Twenty items an arm show only a large quality gap, so the result gives the interval on both differences beside the decision.
+
+## M-86: A Headless Hand Check Beside the Coordinator's
+
+Status: Registered 2026-12-28, before any sample. No result yet.
+Registered: pending
+
+Question: every pull request into dev is hand-checked by the coordinator's session, whose context is large by the time it reads a diff.
+Does a headless read with a fixed input (the `round --pr` packet, the task, the diff and read-only access to the worktree) find what
+the coordinator's hand check finds, at a lower cost?
+
+Sample: the first 20 non-safety pull requests of LLMOrchestrator dispatcher jobs that are ready for a hand check once the headless read
+is built and on. Both reads are of the same head, after the pre-read and its fix round. The headless read (`opus high`)
+writes a sealed record: the coordinator sees only that it exists until its own findings are recorded, and then both lists are open.
+Findings of either go to the job as today. The headless record arms nothing and holds nothing during the sample.
+
+Counted: each finding of either read is checked against the code and labeled valid or not, and serious or minor as in M-85, from a merged
+and shuffled list with its source left out. Reported per read: valid serious findings, valid minor findings, false findings, and cost
+(the headless run's `cost`; for the coordinator the tokens of its session's messages from its first read of the diff to its recorded
+answer, priced as the client prices them).
+
+Stop: 20 pull requests, 21 days or 60 USD of headless reads, whichever comes first.
+
+Prediction: the headless read finds 80% of the valid serious findings of the two reads together and the coordinator 75%, at a third of the
+coordinator's cost.
+
+Ship rule, with at least 15 pull requests (fewer: undecided): the headless read is proposed as the hand check when it misses at most one
+valid serious finding the coordinator made, at most 30% of its findings are false, and it costs at most half as much. A sample with fewer
+than 3 valid serious findings from both reads together is undecided whatever the counts. The rule only makes the proposal: whether a
+headless record may arm a pull request is decided after the result, and until then the coordinator's hand check stays.

@@ -12,7 +12,7 @@ quotes and a kept removed-only pack), which were never registered, so neither ha
 entry exists). No sample yet.
 Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
-Amended: pending
+Amended: ff4b1a03d44839b7067e0be4ad51054992629921
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
 window? (1) Removal quotes, `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`: M-19's rule that a removal-caused defect is quoted from the
