@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import lane_doc_sync
+from agent_tools import lane_doc_sync, state_backup_record
 from tasks import (
     gh_webhook_service,
     keeper,
@@ -81,6 +81,7 @@ class Report:
     problems: list = field(default_factory=list)
     unnamed_tools: list = field(default_factory=list)
     shadow_cap: Optional[dict] = None
+    state_backup: Optional[str] = None
 
     @property
     def verdict(self) -> str:
@@ -343,4 +344,5 @@ def build(name: str, records: Path, projects_file: Optional[Path] = None, now: O
     return Report(name, now, rows, waiting, stop, stop_writes.reason(project=name, records=records),
                   budget(board, name, now), holds, cfg, records,
                   unnamed_tools=lane_doc_sync.missing(proj.root, proj.lane_docs) if proj.lane_docs else [],
-                  shadow_cap=keeper_cap(board, now))
+                  shadow_cap=keeper_cap(board, now),
+                  state_backup=state_backup_record.health_problem(entry, name, records, now))
