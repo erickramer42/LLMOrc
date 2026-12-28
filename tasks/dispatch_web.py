@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from plugin.hooks import web_mark
-from tasks import dispatch_env, dispatch_state
+from tasks import client_adapter, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config
 
 SEARCHES_KEPT = 40
@@ -173,18 +173,10 @@ def marked(where: Path) -> Tuple[List[dict], bool]:
 
 def streamed(log: Optional[Path]) -> int:
     """The WebSearch and WebFetch calls the job's stream holds, so a mark the job lost reads as short."""
-    from tasks.dispatch_job import blocks
-    try:
-        rows = Path(log).read_text(encoding="utf-8", errors="replace").splitlines() if log else []
-    except OSError:
-        return 0
+    client = client_adapter.of()
     seen = set()
-    for row in rows:
-        try:
-            event = json.loads(row)
-        except ValueError:
-            continue
-        for block in blocks(event) if isinstance(event, dict) else []:
+    for event in client.events(Path(log)) if log else []:
+        for block in client.blocks(event):
             if block.get("type") == "tool_use" and block.get("name") in web_mark.WEB_TOOLS:
                 seen.add(block.get("id") or len(seen))
     return len(seen)

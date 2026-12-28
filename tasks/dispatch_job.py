@@ -16,6 +16,7 @@ from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
 from tasks import (
+    client_adapter,
     dispatch_budget,
     dispatch_docs,
     dispatch_env,
@@ -201,18 +202,12 @@ def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
 
 
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
-    """The client's command line, with the job's settings file and MCP config; the prompt goes in on stdin."""
-    out = [cfg.client, "-p", "--model", rec["model"], "--effort", rec["effort"], "--output-format", "stream-json",
-           "--verbose", "--permission-mode", "dontAsk" if cfg.allowed_tools else "acceptEdits"]
-    out += [cfg.settings_flag, str(files.settings)]
-    if cfg.mcp_flag and files.mcp:
-        out += [cfg.mcp_flag, str(files.mcp)]
-    if cfg.allowed_tools:
-        out += ["--allowed-tools", *cfg.allowed_tools]
-    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
-            *(REPORT_DISALLOWED if rec.get("report") else ())]
-    cost = cfg.budget("max_cost_usd")
-    return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
+    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in on stdin."""
+    denied = (*DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
+              *(REPORT_DISALLOWED if rec.get("report") else ()))
+    return client_adapter.of(cfg).job_argv(cfg.client, rec["model"], rec["effort"], (cfg.settings_flag, files.settings),
+                                           (cfg.mcp_flag, files.mcp) if cfg.mcp_flag and files.mcp else None,
+                                           cfg.allowed_tools, denied, cfg.budget("max_cost_usd"))
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
@@ -617,26 +612,16 @@ def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) ->
     run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
 
 
-def blocks(event: object) -> List[dict]:
-    """The content blocks of a stream event; none for an event whose message is a text or missing, as a system event's is."""
-    message = event.get("message") if isinstance(event, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
-
-
 def _named(cfg: Config, rec: dict) -> str:
     """The tool calls of the item's earlier rounds as one text with forward slashes, from their stream logs."""
     pattern = re.compile(rf"{re.escape(rec['item'])}-\d+\.stream\.log")
     calls: List[str] = []
+    client = client_adapter.of(cfg)
     for log in sorted((cfg.state_dir / "logs").glob(f"{rec['item']}-*.stream.log")):
         if not pattern.fullmatch(log.name) or log.name == f"{rec['item']}-{rec['round']}.stream.log":
             continue
-        try:
-            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            for block in blocks(_event(line.encode("utf-8"))):
+        for event in client.events(log):
+            for block in client.blocks(event):
                 if block.get("type") == "tool_use":
                     calls.append(json.dumps(block.get("input"), ensure_ascii=False))
     return "\n".join(calls).replace("\\\\", "/").replace("\\", "/")
@@ -717,38 +702,18 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
 def usage(log: Path) -> Tuple[int, int, float, bool]:
     """Tokens (input, output and cache creation), cache reads, cost, and whether the stream ended in a result, from the stream log."""
     tokens, cache, cost, done = 0, 0, 0.0, False
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return 0, 0, 0.0, False
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "result":
-            u = event.get("usage") or {}
-            tokens = sum(int(u.get(k) or 0) for k in dispatch_budget.USAGE)
-            cache = int(u.get(dispatch_budget.CACHE_READ) or 0)
-            cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
+    client = client_adapter.of()
+    for event in client.results(log):
+        tokens, cache = client.usage(event)
+        cost, done = client.cost(event), client.ended_clean(event)
     return tokens, cache, cost, done
 
 
 def final(log: Path) -> List[str]:
     """The lines of the client's final message, from the stream log's last result; empty when there is none or the stream ended in an error."""
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    found: List[str] = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "result":
-            found = [] if event.get("is_error") else str(event.get("result") or "").strip().splitlines()
-    return found
+    client = client_adapter.of()
+    ends = client.results(log)
+    return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
 def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
@@ -783,31 +748,15 @@ def lean_of(question: Optional[str]) -> Optional[str]:
     return found.group(1) if found else None
 
 
-def _stream(log: Path) -> List[dict]:
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    out = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
-            out.append(event)
-    return out
-
-
 def _clean_end(log: Path) -> bool:
-    ends = [e for e in _stream(log) if e.get("type") == "result"]
-    return bool(ends) and not ends[-1].get("is_error")
+    ends = client_adapter.of().results(log)
+    return bool(ends) and client_adapter.of().ended_clean(ends[-1])
 
 
 def _sent_question(log: Path, report_to: str) -> Optional[str]:
-    found = None
-    for event in _stream(log):
-        for block in blocks(event):
+    found, client = None, client_adapter.of()
+    for event in client.events(log):
+        for block in client.blocks(event):
             if block.get("type") == "tool_use" and block.get("name") == "SendMessage":
                 args = block.get("input") or {}
                 if args.get("to") == report_to:
@@ -824,18 +773,8 @@ def denials(log: Path) -> Tuple[int, Optional[str]]:
 
 def capped(log: Path) -> bool:
     """Whether the stream's result says the client stopped at its own cost cap."""
-    try:
-        text = log.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    for line in reversed(text.splitlines()):
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "result":
-            return event.get("subtype") == "error_max_budget_usd"
-    return False
+    ends = client_adapter.of().results(log)
+    return bool(ends) and client_adapter.of().capped(ends[-1])
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
@@ -855,13 +794,6 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
     with contextlib.suppress(OSError, ValueError):
         stream.write(data)
         stream.close()
-
-
-def _event(line: bytes) -> object:
-    try:
-        return json.loads(line)
-    except ValueError:
-        return None
 
 
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
@@ -888,9 +820,9 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             gone = 0
             out.write(line)
             out.flush()
-            monitor.feed(_event(line), clock())
+            monitor.feed(client_adapter.of().event(line), clock())
             if pause:
-                pause.feed(_event(line))
+                pause.feed(client_adapter.of().event(line))
         now = clock()
         if beaten is None or now - beaten >= dispatch_state.BEAT_S:
             beat()

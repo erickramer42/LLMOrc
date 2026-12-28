@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from plugin.hooks.deny_rules import GROUPS
-from tasks import dispatch_deny, dispatch_end, dispatch_job
+from tasks import client_adapter, dispatch_deny, dispatch_end, dispatch_job
 from tasks.dispatch_budget import PAUSE_MARK
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub
@@ -46,7 +46,7 @@ def told(event: object, calls: Dict[str, str]) -> bool:
     if isinstance(event, dict) and event.get("parent_tool_use_id"):
         return False
     return any(b.get("type") == "tool_result" and b.get("is_error") and calls.get(str(b.get("tool_use_id"))) in REFUSABLE
-               and PAUSE_MARK in str(b.get("content")) for b in dispatch_job.blocks(event))
+               and PAUSE_MARK in str(b.get("content")) for b in client_adapter.of().blocks(event))
 
 
 class Pause:
@@ -78,7 +78,7 @@ class Pause:
         self.armed = self._write([{"id": RULE, "tools": ["shell", "edit"], "match": "(?s)^", "message": TOLD.format(kind=kind)}])
 
     def feed(self, event: object) -> None:
-        for block in dispatch_job.blocks(event):
+        for block in client_adapter.of(self.cfg).blocks(event):
             if block.get("type") == "tool_use":
                 self.calls[str(block.get("id"))] = str(block.get("name"))
         if not self.armed or not told(event, self.calls):
