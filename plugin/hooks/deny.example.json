@@ -35,14 +35,14 @@
       "id": "script-in-shell-string",
       "tools": ["shell"],
       "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*<<",
-      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a -c string or a heredoc: write the whole command as python - <<'EOF', the body, and EOF alone on the last line (one word of letters, digits and underscores in quotes, nothing else on the first line but an optional cd <path> &&), or write the script to a scratch file with the Write tool and run the file",
+      "message": "no inline Python script (a backslash, backtick, dollar sign or apostrophe breaks it in a -c string or a heredoc): write the script to a file with the Write tool and run the file",
       "unless_whole": "(?s)(?!.*[\\r\\x00])(?:cd[ \\t]+[A-Za-z0-9_./:-]+[ \\t]+&&[ \\t]+)?(?:python3?|py)(?:[ \\t]+-[IPu])*(?:[ \\t]+-)?[ \\t]+<<(['\\\"])([A-Za-z_][A-Za-z0-9_]*)\\1\\n(?:(?!\\2\\n)[^\\n]*\\n)*\\2"
     },
     {
       "id": "sed-in-place",
       "tools": ["shell"],
       "match": "\\bsed\\b[^;&|\\n]*\\s-[a-zA-Z]*i\\b|\\bsed\\s+--in-place",
-      "message": "no sed -i on tracked files (it rewrites CRLF as LF); use the Edit tool"
+      "message": "no sed -i (it rewrites CRLF as LF): change files with the Edit tool (replace_all for a repeated change)"
     },
     {
       "id": "watchers",

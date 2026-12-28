@@ -13,11 +13,12 @@ from tasks.dispatch_unpushed import BODY_FILE
 FOLDER = ".scratch"
 GIT_TIMEOUT_S = 20
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRATCH_NOTE = ("Your scratch folder is {dir}. To run a script of your own, write it there with the Write tool and run "
-                "`python {root}/scripts/run_tasks.py scratch-run {dir}/<name>.py [args]`: it runs with {tree} as the working "
-                "directory and on the import path, so it needs no cd and no sys.path line; a python heredoc or python -c with "
-                "a dollar sign, backslash, backtick or apostrophe is denied, and so is a sed -i (use Edit, with replace_all "
-                "for a repeated change). For a check against the parent, git -C {tree} worktree add -q --detach {dir}/parent "
+RUN_FIX = "write the script to a file with the Write tool and run the file"
+EDIT_FIX = "change files with the Edit tool (replace_all for a repeated change)"
+SCRATCH_NOTE = ("Your scratch folder is {dir}. To run a script of your own, " + RUN_FIX + ": write it there and run "
+                "`python {root}/scripts/run_tasks.py scratch-run {dir}/<name>.py [args]`, which runs it with {tree} as the working "
+                "directory and on the import path, so it needs no cd and no sys.path line; an inline Python script (python -c or "
+                "a heredoc) is denied, and so is a sed -i (" + EDIT_FIX + "). For a check against the parent, git -C {tree} worktree add -q --detach {dir}/parent "
                 "HEAD~1 and later git -C {tree} worktree remove --force {dir}/parent, each as a call of its own (a worktree "
                 "remove anywhere else is denied, and a shell variable such as W=<path> chained with it hits the same rule). "
                 "Read and search files with the Read and Grep tools: a shell command naming eval_harness, orchestrator, "
