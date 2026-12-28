@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import brief_pr, lane_status, person_review, review  # noqa: E402
+from agent_tools import brief_deep, brief_pr, ci, lane_status, person_review, review  # noqa: E402
 from tasks import dispatch, dispatch_end, dispatch_hub, dispatch_job, dispatch_m68, dispatch_retry, dispatch_state  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_hub import Hub  # noqa: E402
@@ -146,7 +146,7 @@ class LatestRun(Base):
                 self.assertEqual(pull.checks, want)
                 self.assertEqual(pull.running, want == "pending" or "queued" in name)
 
-    def test_a_superseded_red_starts_no_fix_round_and_is_not_in_the_red_list(self):
+    def test_a_superseded_red_starts_no_fix_round_and_is_not_in_the_trouble_notes_red_list(self):
         rollup = [SCOPE, ATTRIBUTION, docs_map("FAILURE", EARLY, run=1), docs_map("SUCCESS", LATE)]
         changes = dispatch_end.handle(self.cfg, FakeHub(raw_pull(draft=True, rollup=rollup)), job(), [])
         self.assertNotIn("trouble", changes)
@@ -154,6 +154,21 @@ class LatestRun(Base):
             self.assertEqual(dispatch_end._main_failed(self.cfg, dispatch_hub._pull(raw_pull(rollup=rollup))), (None, []))
             again = [SCOPE, docs_map("SUCCESS", EARLY, run=1), docs_map("FAILURE", LATE)]
             self.assertEqual(dispatch_end._main_failed(self.cfg, dispatch_hub._pull(raw_pull(rollup=again)))[1], ["docs-map"])
+        failed_scope = {**SCOPE, "conclusion": "FAILURE"}
+        still_red = [failed_scope, ATTRIBUTION, docs_map("FAILURE", EARLY, run=1), docs_map("SUCCESS", LATE)]
+        with mock.patch("tasks.main_ci.red_on_main", return_value={"sha": "b" * 40, "jobs": ["docs-map", "scope"]}):
+            self.assertEqual(dispatch_end._main_failed(self.cfg, dispatch_hub._pull(raw_pull(rollup=still_red)))[1], ["scope"])
+
+    def test_the_fix_briefs_red_list_leaves_out_a_superseded_red_run(self):
+        def run(run_id, conclusion, created):
+            return {"id": run_id, "workflow_id": 9, "name": "PR text", "status": "completed", "conclusion": conclusion,
+                    "created_at": created}
+        proj, answer = SimpleNamespace(github="o/r"), SimpleNamespace(pr=7)
+        for runs, want in (([run(1, "failure", EARLY), run(2, "success", LATE)], ["ci: green"]),
+                           ([run(1, "success", EARLY), run(2, "failure", LATE)], ["ci red now:", "- PR text red, jobs not read"])):
+            with self.subTest(want[0]), mock.patch.object(ci, "report", return_value=SimpleNamespace(flows=ci.flows(runs))), \
+                    mock.patch.object(brief_pr, "_main_red", return_value=(set(), "")):
+                self.assertEqual(brief_deep.red(proj, answer)[:len(want)], want)
 
     def test_the_event_handler_starts_no_fix_round_on_a_superseded_red(self):
         hub = FakeHub(raw_pull(draft=True, rollup=[docs_map("FAILURE", EARLY, run=1), docs_map("SUCCESS", LATE)]))
