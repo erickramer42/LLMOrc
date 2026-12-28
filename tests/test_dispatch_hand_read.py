@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,13 +27,27 @@ RECORD_KEYS = {"pr", "head", "item", "model", "effort", "at", "state", "findings
 
 
 def git_run(head: str = HEAD, diff: str = "diff --git a/src/a.py b/src/a.py\n+x = 1\n"):
+    """git as the read calls it: origin's branch head, the fetch, the read's tree made and removed, the diff."""
     def run(argv, **kw):
-        if argv[3:] == ["rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(argv, 0, head + "\n", "")
-        if argv[3] == "diff":
-            return subprocess.CompletedProcess(argv, 0, diff, "")
+        ok = lambda out="": subprocess.CompletedProcess(argv, 0, out, "")  # noqa: E731
+        if argv[3] == "ls-remote":
+            return ok(f"{head}\trefs/heads/dispatch/x\n")
+        if argv[3:5] == ["worktree", "add"]:
+            Path(argv[-2]).mkdir(parents=True)
+            return ok()
+        if argv[3:5] == ["worktree", "remove"]:
+            shutil.rmtree(argv[-1], ignore_errors=True)
+            return ok()
+        if argv[3] in ("fetch", "diff"):
+            return ok(diff if argv[3] == "diff" else "")
         return subprocess.CompletedProcess(argv, 1, "", "unknown")
     return run
+
+
+def git(where: Path, *args: str) -> str:
+    out = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=nohooks",
+                          "-c", "commit.gpgsign=false", "-C", str(where), *args], capture_output=True, text=True, check=True)
+    return out.stdout.strip()
 
 
 def found(file="src/a.py", line=3, claim="x is set and never read.", fix="Read x in f.", severity="serious") -> dict:
@@ -80,7 +95,7 @@ class Base(unittest.TestCase):
 
     def keep(self, obj=None, rec=None, pr=7, head=HEAD, run=None):
         client = FakeClient(obj or answer([found()]))
-        got, why = hr.keep(self.cfg, rec or self.job(), pr, head, self.tree, run or git_run(head), client, packet)
+        got, why = hr.keep(self.cfg, rec or self.job(), pr, head, run or git_run(head), client, packet)
         return got, why, client
 
     def record(self, pr=7, head=HEAD, findings=None, cost=None):
@@ -115,14 +130,16 @@ class Read(Base):
         got, why, client = self.keep(answer([found(), found(file="src/none.py", line=99), found(claim=""), found(severity="bad")]))
         self.assertEqual((why, set(got)), ("", RECORD_KEYS))
         cmd, prompt, tree, timeout_s = client.calls[0]
-        self.assertEqual((tree, timeout_s), (self.tree, 1200.0))
+        self.assertEqual((tree.parent, timeout_s), (self.cfg.worktree_root, 1200.0))
+        self.assertIn(f"-hand-read.7.{HEAD[:12]}.", tree.name)
+        self.assertFalse(tree.exists())
         for words in ("#7 the packet line", "add the thing", "+x = 1", "Diff against dev", "most 20", "serious", "do not see the person"):
             self.assertIn(words, prompt)
         self.assertEqual([(f["file"], f["line"]) for f in got["findings"]], [("src/a.py", 3), ("src/none.py", 99)])
         self.assertEqual((got["dropped"], got["cost"], got["state"], got["model"], got["effort"]), (2, 1.25, "done", "opus", "high"))
         self.assertEqual(json.loads(hr.read_path(self.cfg, 7, HEAD).read_text(encoding="utf-8")), got)
 
-    def test_a_clean_read_a_moved_tree_and_a_failed_call(self):
+    def test_a_clean_read_a_head_origin_no_longer_has_and_a_failed_call(self):
         got, _, _ = self.keep(answer([]))
         self.assertEqual((got["state"], got["findings"], got["note"]), ("done", [], "no finding"))
         got, _, client = self.keep(head=OTHER, run=git_run(head=HEAD))
@@ -158,6 +175,74 @@ class Read(Base):
         with mock.patch("tasks.projects.load_project", return_value=object()), \
                 mock.patch("agent_tools.round_packet.build", side_effect=OSError("no gh")):
             self.assertIn("the packet was not read: no gh", hr.default_packet(self.cfg, 7))
+
+
+class OwnTree(unittest.TestCase):
+    """The read in a tree of its own at the pushed head, against real git: the next round moving the job's worktree while
+    the client runs changes nothing the client reads, and the tree is gone when the read ends, however it ends."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        git(root, "init", "-q", "--bare", "-b", "dev", "origin.git")
+        self.repo = root / "repo"
+        git(root, "init", "-q", "-b", "dev", "repo")
+        self.edit(self.repo, "x = 0\n")
+        git(self.repo, "commit", "-q", "-m", "base")
+        git(self.repo, "remote", "add", "origin", str(root / "origin.git"))
+        git(self.repo, "push", "-q", "origin", "dev")
+        git(self.repo, "fetch", "-q", "origin")
+        self.job_tree = root / "trees" / "x"
+        git(self.repo, "worktree", "add", "-q", "-b", "dispatch/x", str(self.job_tree))
+        self.edit(self.job_tree, "x = 1\n")
+        git(self.job_tree, "commit", "-q", "-m", "the change")
+        git(self.job_tree, "push", "-q", "origin", "HEAD:refs/heads/dispatch/x", "HEAD:refs/pull/7/head")
+        self.head = git(self.job_tree, "rev-parse", "HEAD")
+        self.cfg = make_config(root, trunk="dev", hand_read=HandRead(on=True, max_cost_usd=2.0, total_cap_usd=5.0))
+        self.rec = {**dispatch_state.new_record("x", "task", "add the thing", "sonnet", "high", False, None),
+                    "pr": 7, "head": self.head, "worktree": str(self.job_tree)}
+
+    @staticmethod
+    def edit(tree: Path, text: str) -> None:
+        (tree / "src").mkdir(exist_ok=True)
+        (tree / "src" / "a.py").write_text(text, encoding="utf-8")
+        git(tree, "add", "-A")
+
+    def moving(self, name: str, outcome, seen: list):
+        """A client that, while it runs, commits in the job's worktree and edits a file there, then reads its own tree."""
+        def client(cmd, prompt, tree, timeout_s):
+            self.edit(self.job_tree, f"x = {name}\n")
+            git(self.job_tree, "commit", "-q", "-m", "the next round")
+            (self.job_tree / "src" / "a.py").write_text("x = edited\n", encoding="utf-8")
+            seen.append((tree, (tree / "src" / "a.py").read_text(encoding="utf-8"), git(tree, "rev-parse", "HEAD")))
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        return client
+
+    def test_the_next_round_in_the_jobs_worktree_changes_nothing_the_read_sees_and_the_tree_goes(self):
+        cases = [("timed out", subprocess.TimeoutExpired("agent", 1), "failed"),
+                 ("failed", answer([], cost=0.5, subtype="error_max_budget_usd", is_error=True), "failed"),
+                 ("done", answer([found(file="src/a.py", line=1)]), "done")]
+        for name, outcome, state in cases:
+            with self.subTest(name):
+                seen: list = []
+                got, why = hr.keep(self.cfg, self.rec, 7, self.head, subprocess.run, self.moving(name, outcome, seen), packet)
+                self.assertEqual((why, got["state"]), ("", state))
+                tree, text, at = seen[0]
+                self.assertNotEqual(tree, self.job_tree)
+                self.assertEqual((text, at), ("x = 1\n", self.head))
+                self.assertFalse(tree.exists())
+                self.assertEqual([p.name for p in self.cfg.worktree_root.iterdir()], ["x"])
+
+    def test_a_head_origin_does_not_have_is_skipped_unread(self):
+        self.edit(self.job_tree, "x = 2\n")
+        git(self.job_tree, "commit", "-q", "-m", "not pushed")
+        client = FakeClient(answer([]))
+        got, _ = hr.keep(self.cfg, self.rec, 7, git(self.job_tree, "rev-parse", "HEAD"), subprocess.run, client, packet)
+        self.assertEqual((got["state"], client.calls), ("skipped", []))
+        self.assertIn(f"not the pushed head of dispatch/x ({self.head[:7]})", got["note"])
 
 
 class OneReadPerHead(Base):

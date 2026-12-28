@@ -1,4 +1,4 @@
-"""A headless hand-check read beside the coordinator's, sealed until the coordinator's findings for the head are recorded (M-86, ADR-0199)."""
+"""A headless hand-check read beside the coordinator's, sealed until the coordinator's findings for the head are recorded (M-86, ADR-0202)."""
 
 import json
 import os
@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_env, dispatch_preread, dispatch_state
+from tasks import client_adapter, dispatch_env, dispatch_preread, dispatch_safety_read, dispatch_state
 from tasks.dispatch_config import Config, DispatchError, HandRead
 
 FOLDER = "hand_reads"
@@ -166,7 +166,7 @@ def argv(cfg: Config, hand: HandRead, settings: Path) -> List[str]:
 
 def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
     """The read's settings file in its run folder (dispatch_env.read_settings), whose hook confines Read, Glob and Grep to the
-    worktree; DispatchError when there is no settings flag, so no read runs unconfined."""
+    client's working folder, the read's own tree; DispatchError when there is no settings flag, so no read runs unconfined."""
     if not cfg.settings_flag:
         raise DispatchError("dispatch.settings_flag is not set: the hand read passes its Read confinement hook with it")
     try:
@@ -175,15 +175,41 @@ def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
         raise DispatchError(str(exc)) from None
 
 
-def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
+def pushed(cfg: Config, branch: str, run: Callable) -> str:
+    """The branch head origin has now (git ls-remote), or "" when it cannot be read."""
+    out = dispatch_preread._git(run, cfg.repo, "ls-remote", "origin", f"refs/heads/{branch}") if branch else None
+    return ((out or "").split() or [""])[0]
+
+
+def _words(exc: object) -> str:
+    return " ".join(str(exc).split())[:200]
+
+
+def read(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.run,
          client: Optional[Client] = None, packet: Optional[Packet] = None) -> dict:
-    """One headless read of the pull request at `head` in the job's worktree: the record, not yet kept. The client is the
-    pre-read's runner (dispatch_preread.run_client); the input is the packet, the task, the diff and the worktree."""
+    """One headless read of the pull request at `head`, the branch head origin has, in a detached worktree at that head
+    (dispatch_safety_read.tree_at), removed when the read ends: a round that starts in the job's worktree meanwhile changes
+    nothing it reads, and the confining hook keeps Read, Glob and Grep in that tree, the client's working folder. The record,
+    not yet kept. The client is the pre-read's runner (dispatch_preread.run_client); the input is the packet, the task, the
+    diff and the tree."""
     hand = cfg.hand_read or HandRead()
     out = {"pr": pr, "head": head, "item": rec.get("item"), "model": hand.model, "effort": hand.effort,
            "at": dispatch_state.stamp(), "findings": [], "dropped": 0, "cost": 0.0, "secs": 0.0}
-    if (dispatch_preread._git(run, tree, "rev-parse", "HEAD") or "").strip() != head:
-        return {**out, "state": SKIPPED, "note": f"skipped: the worktree is not at the pushed head {head[:7]}"}
+    now = pushed(cfg, str(rec.get("branch") or ""), run)
+    if now != head:
+        return {**out, "state": SKIPPED, "note": f"skipped: {head[:7]} is not the pushed head of {rec.get('branch')} "
+                                                 f"({now[:7] or 'not read'})"}
+    try:
+        settings = settings_of(cfg, pr, head, run)
+        with dispatch_safety_read.tree_at(cfg, pr, head, run, "hand-read") as tree:
+            return _in_tree(cfg, rec, pr, head, tree, settings, out, run, client, packet)
+    except (DispatchError, OSError) as exc:
+        return {**out, "state": FAILED, "note": f"failed: {_words(exc)}"}
+
+
+def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: Path, out: dict, run: Callable,
+             client: Optional[Client], packet: Optional[Packet]) -> dict:
+    hand = cfg.hand_read or HandRead()
     diff = dispatch_preread._git(run, tree, "diff", "--no-color", f"origin/{cfg.trunk}...HEAD")
     if not (diff or "").strip():
         return {**out, "state": SKIPPED, "note": f"skipped: no diff against origin/{cfg.trunk} could be read"}
@@ -191,10 +217,6 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
                           trunk=cfg.trunk, diff=diff, packet=(packet or default_packet)(cfg, pr))
-    try:
-        settings = settings_of(cfg, pr, head, run)
-    except (DispatchError, OSError) as exc:
-        return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
     started, cost, adapter = time.monotonic(), None, client_adapter.of(cfg)
     try:
         obj = (client or dispatch_preread.run_client)(argv(cfg, hand, settings), prompt, tree, hand.timeout_min * 60.0)
@@ -203,7 +225,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
         found, dropped = checked(dispatch_preread.parse(adapter.text(obj)))
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
-        note = f"failed: {' '.join(str(exc).split())[:200]}"
+        note = f"failed: {_words(exc)}"
         if cost is None and not isinstance(exc, OSError):
             cost, note = hand.max_cost_usd, f"{note} (cost not read: the cap ${hand.max_cost_usd:.2f} is counted)"
         return {**out, "state": FAILED, "cost": round(cost or 0.0, 4), "secs": round(time.monotonic() - started, 1), "note": note}
@@ -212,7 +234,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
             "note": f"{len(found)} finding(s) kept" if found else "no finding"}
 
 
-def keep(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
+def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.run,
          client: Optional[Client] = None, packet: Optional[Packet] = None) -> Tuple[Optional[dict], str]:
     """The read of this head made and written sealed: (record, "") or (None, why not). One read stands at a head: its file
     is made first by an exclusive create, so a second starter finds it and is refused; a failed read, or a running one whose
@@ -243,7 +265,7 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
                 _write(path, {**mark, "earlier_cost": round(earlier, 4)})
     except TimeoutError:
         return None, f"another read at {head[:7]} is starting"
-    got = read(cfg, rec, pr, head, tree, run, client, packet)
+    got = read(cfg, rec, pr, head, run, client, packet)
     if earlier:
         got["earlier_cost"] = round(earlier, 4)
     _write(path, got)
@@ -252,13 +274,13 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
 
 def not_ready(cfg: Config, done: dict) -> str:
     """Why a job pull request is not ready for its hand check at the end of this round, or "" when it is: hand_read on, a
-    non-safety pull request left open with a head and a worktree, the pre-read over (clean, failed, skipped or off, or this
-    round the fix round its findings started), no read of the pull request yet."""
+    non-safety pull request left open with a head, the pre-read over (clean, failed, skipped or off, or this round the fix
+    round its findings started), no read of the pull request yet."""
     hand = cfg.hand_read
     if not (hand and hand.on):
         return "hand_read is off"
-    if not (done.get("pr") and done.get("head") and done.get("worktree")) or done.get("state") not in OPEN:
-        return "no open pull request with a head and a worktree"
+    if not (done.get("pr") and done.get("head")) or done.get("state") not in OPEN:
+        return "no open pull request with a head"
     if done.get("safety"):
         return "a safety pull request: its hand check is the owner's"
     pre = done.get("pre_read") or {}
@@ -277,7 +299,7 @@ def after_round(cfg: Config, done: dict, notify: Optional[Notify] = None, run: C
     if not_ready(cfg, done):
         return None
     try:
-        got, why = keep(cfg, done, done["pr"], done["head"], Path(done["worktree"]), run, client, packet)
+        got, why = keep(cfg, done, done["pr"], done["head"], run, client, packet)
     except (DispatchError, OSError, ValueError, KeyError) as exc:
         got, why = None, " ".join(str(exc).split())[:200]
     if got is None:
@@ -319,13 +341,13 @@ def command(cfg: Config, action: str, pr: int, head: Optional[str], say: Callabl
     if action == "hand-read-show":
         return show(cfg, pr, head, say)
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), pr)
-    if rec is None or rec["state"] == "running" or not rec.get("head") or not rec.get("worktree"):
-        say(f"#{pr}: no ended job round with a head and a worktree holds it, nothing read")
+    if rec is None or rec["state"] == "running" or not rec.get("head"):
+        say(f"#{pr}: no ended job round with a head holds it, nothing read")
         return 1
     if rec.get("safety"):
         say(f"#{pr}: a safety pull request: its hand check is the owner's, nothing read")
         return 1
-    got, why = keep(cfg, rec, pr, rec["head"], Path(rec["worktree"]), run, client, packet)
+    got, why = keep(cfg, rec, pr, rec["head"], run, client, packet)
     if got is None:
         say(f"#{pr}: {why}")
         return 1
