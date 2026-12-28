@@ -228,7 +228,7 @@ class SplitClaimReviewTests(base.SplitReviewTests):
         why, held = self.rows("`ticks` is set but `d_limit` is not in this diff, so nothing caps it.")
         self.assertEqual(why, [pr_rules.NO_HOLD])
         self.assertEqual(held, [])
-        self.assertEqual(pr_rules.REVIEW_RULES, "r23")
+        self.assertEqual(pr_rules.REVIEW_RULES, "r24")
 
 
 if __name__ == "__main__":

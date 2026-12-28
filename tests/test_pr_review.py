@@ -183,7 +183,7 @@ class DecideTests(unittest.TestCase):
         body = pr_review.render(v, REQUEST_CHANGES, "", lambda f: text)
         self.assertIn("- `core/a.cpp:2`: tick() stops at 10", body)
         self.assertIn("  ```\n  " + NEW_LINE + "\n  ```", body)
-        self.assertIn("Ask &#64;someone", body)
+        self.assertIn("  ```\n  Ask @someone whether 10 is right.\n  ```", body)
         self.assertEqual(body.count(NEW_LINE), 1)
         approve = pr_review.render(view(note="Read it."), APPROVE, "", lambda f: None)
         self.assertTrue(approve.endswith("No defects found."))

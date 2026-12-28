@@ -8,6 +8,9 @@ from tasks.projects import STDIO, worker_matches
 
 APPROVE, REQUEST_CHANGES, COMMENT = "APPROVE", "REQUEST_CHANGES", "COMMENT"
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
+DECIDED = "pr-decide"
+OPEN = re.compile(r"^ *(`{3,})[^`]*$")
+CLOSE = re.compile(r"^ *(`{3,}) *$")
 
 
 def _code(text: str) -> str:
@@ -35,11 +38,19 @@ def _fenced(text: str) -> str:
     return "\n".join("  " + line for line in [fence, *text.splitlines(), fence])
 
 
-def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool, tail: str = "") -> str:
+def _item(item: dict, show: Callable[[str], Optional[str]], with_quote: bool, tail: str = "",
+          said: str = "") -> str:
+    """The item by post_fence.item: tail the board's or a person's words, said a model's (a re-read's reason)."""
     line = line_of(show(item["file"]), item["quote"])
     where = f"{item['file']}:{line}" if line else item["file"]
-    out = post_fence.item(where, item["claim"], tail)
+    out = post_fence.item(where, item["claim"], tail, said)
     return out + "\n\n" + _fenced(item["quote"]) if with_quote else out
+
+
+def _how(label: str, how: str, by_hand: bool) -> Tuple[str, str]:
+    """A re-read row's label and how as _item's tail and said: a re-read's how is a model's words, said;
+    a person's decision (pr-decide) posts in the tail as a person's how does."""
+    return (f"{label}{how}", "") if by_hand else (label, how)
 
 
 def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]],
@@ -78,18 +89,36 @@ def render(view: dict, event: str, why: str, show: Callable[[str], Optional[str]
             out += [_item(i, show, False, f" Refuted: {how}") for i, how in rows]
     if earlier:
         out += ["", "Concerns a re-read refuted earlier at this head:", ""]
-        out += [_item(i, show, False, f" Refuted: {r['how']}") for i, r in earlier]
+        out += [_item(i, show, False, *_how(" Refuted: ", r["how"], r.get("by") == DECIDED)) for i, r in earlier]
     if dropped:
-        out += ["", "Concerns decided by hand after the review:" if reread[0] == "pr-decide"
+        out += ["", "Concerns decided by hand after the review:" if reread[0] == DECIDED
                 else f"Concerns the re-read {reread[0]} refuted after the author's reply:", ""]
-        out += [_item(c, show, False, f" Refuted from {post_fence.span(r['file'])}: {r['reason']}") + "\n\n"
+        out += [_item(c, show, False, *_how(f" Refuted from {post_fence.span(r['file'])}: ", r["reason"],
+                                            reread[0] == DECIDED)) + "\n\n"
                 + _fenced(r["quote"]) for c, r in dropped]
     extra = list(extra)
     out += extra
     if event == APPROVE and not concerns and not confirmed and not extra:
         out += ["", "No defects found."]
     out += list(moved)
-    return MENTION.sub("&#64;", "\n".join(out))
+    return unmention("\n".join(out))
+
+
+def unmention(text: str) -> str:
+    """The text with each @ mention outside a code fence made an entity, so none notifies; a line inside
+    a fence is left as written, where GitHub shows an entity as typed and a mention never notifies."""
+    out, fence = [], 0
+    for line in text.split("\n"):
+        if fence:
+            close = CLOSE.match(line)
+            fence = 0 if close and len(close.group(1)) >= fence else fence
+            out.append(line)
+        elif (start := OPEN.match(line)):
+            fence = len(start.group(1))
+            out.append(line)
+        else:
+            out.append(MENTION.sub("&#64;", line))
+    return "\n".join(out)
 
 
 def _standing(concerns: List[dict], refuted: Iterable[Tuple[dict, str]]) -> List[dict]:

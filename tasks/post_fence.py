@@ -1,4 +1,4 @@
-"""A review's claim posts as prose when rl5 would post it (balanced code spans aside), else in a code fence, and a path in a span, so none goes live (review rules r20, design 117-A)."""
+"""A review's claim, and a model's reason after it, posts as prose when rl5 would post it (balanced code spans aside), else in a code fence, and a path in a span, so none goes live (review rules r20 and r24, design 117-A)."""
 
 import json
 import re
@@ -58,14 +58,24 @@ def block(text: str, indent: str = INDENT) -> str:
     return "\n".join(indent + line for line in [fence, *text.splitlines(), fence])
 
 
-def item(where: str, claim: str, tail: str = "") -> str:
+def item(where: str, claim: str, tail: str = "", said: str = "", end: str = "") -> str:
     """A list item: the path in a span, then the claim as prose after it or, when it does not pass, in a block
-    on the lines below; the tail (a reason, a verdict) follows the claim, on its own paragraph after a block."""
-    claim = str(claim)
+    on the lines below; the tail follows the claim, on its own paragraph after a block. The tail is the
+    board's words (a verdict, a label) and then said, the words a model wrote (a reason), and end (a closing
+    parenthesis). Said takes the claim's rule (review rules r24): prose when it passes, else the board's words
+    stay where they are and said posts in a block of its own below them, so a model's reason cannot go live
+    either; a parenthesis with no board words in it before said is then left out with its end."""
+    claim, said = str(claim), str(said)
+    fenced = not passes(said)
+    words = f"{tail}{said}{end}"
+    if fenced:
+        words = f"{tail.rstrip()}{end}" if tail.strip(" (") else ""
     if passes(claim):
-        return f"- {span(where)}: {claim}{tail}"
-    out = f"- {span(where)}:\n\n{block(claim)}"
-    return f"{out}\n\n{INDENT}{tail.strip()}" if tail.strip() else out
+        out = f"- {span(where)}: {claim}{words}"
+    else:
+        out = f"- {span(where)}:\n\n{block(claim)}"
+        out = f"{out}\n\n{INDENT}{words.strip()}" if words.strip() else out
+    return f"{out}\n\n{block(said)}" if fenced else out
 
 
 def _claims(node, record: str, found: List[Tuple[str, str, str, str]]) -> None:
