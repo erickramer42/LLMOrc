@@ -257,7 +257,9 @@ hash checked; every one carries prompt `v11.4-marked-intent+combined6`, judge `j
 is excluded; no top-up was run, so 44 first attempts are scored, `connect_thread` at 4. The 36 records of an earlier run the journal
 does not name are not scored. Median wall time 117 s; 1 of 46 attempts at the `NUM_PREDICT` cap; none failed closed. Items were
 labeled in one blind pass by an Opus-family model under M-69's rules, from `corpus score`'s listing with its symbol tags removed,
-before the labeled score ran (`eval_harness/corpus_v2_m76_labels.json`). `corpus score`, pooled:
+before the labeled score ran (`eval_harness/corpus_v2_m76_labels.json`). The labels were judged from the listing, the manifest
+summaries and earlier label notes, without re-reading each fixture's post_rev. The listing leaves out the blockers G1 demoted (6 in
+the 45 records), so they are unlabeled and outside "any item". `corpus score`, pooled:
 
     pooled: 23/36 stored blockers valid (64%); evidence-demoted 0.14 per run; 4 valid items demoted
     false blockers 0.295 per run; runs with a blocker 23/44, on clean fixtures 2/10
@@ -274,15 +276,17 @@ per run on the clean fixtures 0.30 (3 in 10 runs, all on `ecu_support`), at the 
 Recall per bug, stored over any item, M-72 in brackets: `backoff_overshoot` 4/5 [4/5], `count_under_error` 2/5 and 5/5 [1/5 and 3/5],
 `start_before_gui_owns` 2/4 [0/5], `decode_length_8` 3/5 [2/5 and 3/5], `frame_count_race` 4/5 [4/5], `payload_length_unclamped` 5/5
 [5/5], `staging_clear_per_frame` 0 [1/5], and 0 for `poll_ignored`, `poll_needs_filter_at_parse`, `drops_unreported_when_saturated` and
-`cumulative_gate_freeze`; the `marshaling` #2 items name the `m_currentFrameCount` race, none the freeze.
+`cumulative_gate_freeze`; the `marshaling` race items (4d8624 #2, dd90e8 #2, d1aee9 #2, 2006b3 #3) name the `m_currentFrameCount`
+race, and none of them states the freeze.
 
 Ship rule: valid share 63.9% meets 50%; mean recall 0.373 meets 0.35; false blockers per run 0.295 meet 0.6; two of the three
-checklist-only classes reach 2 runs. All four conditions are met. The missing fifth `connect_thread` run changes no line: with no find
-recall is 0.364, and valid share falls under 50% only if it stores 11 false blockers (no run stored more than 3). The margin on recall
-is thin: one stored find of one bug is 0.018. 437c1b #1 ("doubles backoff_ms without checking if the result would exceed the cap", no
-value named) is labeled `backoff_overshoot`, a judgment call next to M-72's fact-restated 5e9317 #1. Relabeled fact-restated, this
-sample's recall is 0.355 and its valid share 61.1%, still met, and 0.345 if the missing run also finds nothing. The two
-`start_before_gui_owns` credits follow M-41's rule (83c359 #e1, 3b4e20 #1).
+checklist-only classes reach 2 runs. All four conditions are met on 44 of the registered 45 first attempts; the fifth
+`connect_thread` first attempt is owed, labeled blind and rescored, before the v3 registration. The missing run alone changes no
+line: with no find recall is 0.364, and valid share falls under 50% only if it stores 11 false blockers (no run stored more than 3).
+The margin on recall is thin: one stored find of one bug is 0.018. 437c1b #1 ("doubles backoff_ms without checking if the result
+would exceed the cap", no value named) is labeled `backoff_overshoot`, a judgment call next to M-72's fact-restated 5e9317 #1.
+Relabeled fact-restated, this sample's recall is 0.355 and its valid share 61.1%, still met, and 0.345, under the line, if the
+missing run also finds nothing. The two `start_before_gui_owns` credits follow M-41's rule (83c359 #e1, 3b4e20 #1).
 
 Per fix, against M-72:
 
@@ -292,9 +296,12 @@ Per fix, against M-72:
 2. The gates' base files. G1's thread check demoted 6 blockers in the 45 records (`coalescing` 3, `connect_thread` 2, `ecu_support` 1).
    Thread-confusion false blockers 9 to 0; false blockers per fixture `ecu_support` 6 to 3 (2 `request[0]` and `pid_bitmap` bounds
    claims, 1 const-reference claim), `scheduler` 4 to 0, `coalescing` 6 to 4, `profile_channels` 3 to 3; stored blockers per run on the
-   clean fixtures 0.60 to 0.30. `staging_clear_per_frame` 1/5 to 0, the kind of valid item the tuning replay's gates demoted (d17d03 #1).
+   clean fixtures 0.60 to 0.30. `staging_clear_per_frame` 1/5 to 0, the kind of valid item the tuning replay's gates demoted (d17d03
+   #1); the 6 gate-demoted blockers are not labeled, so whether the gates demoted a valid item here, or a `staging_clear_per_frame`
+   find, is not known.
 
 `start_before_gui_owns` 0 of 5 to 2 of 4 is outside both fixes (M-69 1 of 5) and reads as sampling spread; it decides the class line.
 
-Decision: a candidate for one measurement on corpus v3 (held out), registered before v3 is opened; nothing ships from this entry and
+Decision: a candidate for one measurement on corpus v3 (held out), registered before v3 is opened and after the owed `connect_thread`
+first attempt is scored; nothing ships from this entry and
 `LLMORCH_LOCAL_READER_COMBINED` stays off by default. Both fixes are fitted on v2, so this is tuned-on evidence.
