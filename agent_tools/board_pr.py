@@ -36,30 +36,35 @@ def owned(lines: list[str], number: int) -> list[int]:
             and lead.match(x)]
 
 
-def line_for(number: int, text: str) -> str:
-    """The text as the pull request's line: kept when it starts with #N, else #N put after its bullet; one naming
-    another number first is refused."""
+def line_for(number: int, text: str, old: str | None = None) -> str:
+    """The text as the pull request's line, after a bullet: #N put after the bullet when the text lacks it; a text
+    with no bullet gets the bullet and indent of the line it replaces (`old`), else "- "; one naming another number
+    first is refused."""
     if "\n" in text or "\r" in text or not text.strip():
         raise BoardPrError("the line is one non-empty line: join it")
-    if _leads(number).match(text):
-        return text
-    bullet = BULLET.match(text).group(1)
-    rest = text[len(bullet):]
+    lead = BULLET.match(text).group(1)
+    rest = text[len(lead):]
+    if not lead.strip():
+        lead = BULLET.match(old).group(1) if old is not None else lead
+    if not lead.strip():
+        lead += "- "
+    if _leads(number).match(rest):
+        return lead + rest
     if re.match(r"(?:PR\s+)?#\d", rest):
         raise BoardPrError(f"the line starts with another number, not #{number}: start it with #{number}")
-    return f"{bullet}#{number} {rest}"
+    return f"{lead}#{number} {rest}"
 
 
 def set_line(text: str, number: int, new: str, section: str | None) -> str:
     """The board with the pull request's line replaced, or added under `section` when it has none."""
     lines = text.split("\n")
     found = owned(lines, number)
-    line = line_for(number, new)
     if len(found) > 1:
         raise BoardPrError(f"#{number} leads lines {', '.join(str(i + 1) for i in found)}: drop it and set it again")
     if found:
-        lines[found[0]] = line
+        lines[found[0]] = line_for(number, new, lines[found[0]])
         return "\n".join(lines)
+    line = line_for(number, new)
     if not section:
         raise BoardPrError(f"the board has no line for #{number}: name --section to add one")
     try:
@@ -130,10 +135,11 @@ def settle_roadmap(proj, number: int, sha: str, run=None) -> list[str]:
 SETTLE_FAILS = (roadmap.RoadmapError, followups.FollowupsError, BoardPrError, OSError, ValueError, KeyError)
 
 
-def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_write=None) -> Done:
-    """The edit written under the board's lock when the board it leaves breaks no limit (a drop always may: it only
-    shrinks the board); `before_write` runs once the edit is known good and before it is written, and when it raises
-    the board stays as it was; a board write that fails after it is a refusal that keeps what it said."""
+def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_write=None, root=None, run=None) -> Done:
+    """The edit written under the board's lock when the board it leaves breaks no limit and has no shape problem the
+    old board did not, nor, given `root`, a branch it names that git lacks or the trunk holds (a drop always may: it
+    only shrinks the board); `before_write` runs once the edit is known good and before it is written, and when it
+    raises the board stays as it was; a board write that fails after it is a refusal that keeps what it said."""
     try:
         with board_edit.locked(path):
             try:
@@ -147,6 +153,11 @@ def apply(path: Path, r: board_check.Rules, edit, drop: bool = False, before_wri
             broken = [] if drop else over(new, r)
             if broken:
                 return Done(1, ["refused, board unchanged: over its limits:", *(f"- {x}" for x in broken)])
+            fresh = [] if drop else board_check.new_form_problems(text, new, r)
+            if not drop and root is not None:
+                fresh += board_check.new_branch_problems(text, new, r, root, run)
+            if fresh:
+                return Done(1, ["refused, board unchanged: board check would refuse it:", *(f"- {x}" for x in fresh)])
             try:
                 said = list(before_write()) if before_write else []
             except SETTLE_FAILS as exc:

@@ -43,7 +43,22 @@ QUEUED_CONN_RE = re.compile(r"\bQt::(?:Blocking)?QueuedConnection\b")
 # debate.py's prompt_fingerprint) and PROMPT_VERSION together whenever any
 # of them changes what agents see.
 PACK_FORMAT_BASE = "f3-diff-authoritative"
-PACK_FORMAT_VERSION = pack_facts.PACK_FORMAT if pack_facts.ENABLED else PACK_FORMAT_BASE
+
+
+def format_version(facts: bool) -> str:
+    """PACK_FORMAT_VERSION for a read with the facts on or off."""
+    return pack_facts.PACK_FORMAT if facts else PACK_FORMAT_BASE
+
+
+PACK_FORMAT_VERSION = format_version(pack_facts.ENABLED)
+
+
+def record_facts(record: dict) -> bool:
+    """Whether a stored record's pack carried the computed facts, from its
+    format (a record with no pack format had none), so a rebuild of its
+    setup reads as it was sent whatever today's default."""
+    pack = (record.get("metadata") or {}).get("repo_context_pack") or {}
+    return not str(pack.get("format_version") or PACK_FORMAT_BASE).startswith(PACK_FORMAT_BASE)
 
 # Presentation limits for model-facing pack lines.
 SNIPPET_LIMIT = 300      # one rendered call site
@@ -348,11 +363,12 @@ def build_context_pack(code_diff: str, index: dict, budget: int = PACK_BUDGET,
     4. Queued-connection call sites in files that define a referenced type
     5. Omitted entries
 
-    With facts on (default: LLMORCH_PACK_FACTS=1, ADR-0069) a DIFF FACTS
-    section of computed one-line facts follows the modified files, and the
-    format version is pack_facts.PACK_FORMAT. read_base reads a changed
-    file's base text by blob id (default: the repository named by
-    LLMORCH_PACK_FACTS_REPO, if set).
+    With facts on (default: pack_facts.ENABLED, on unless
+    LLMORCH_PACK_FACTS=0, ADR-0069) a DIFF FACTS section of computed
+    one-line facts follows the modified files, and the format version is
+    pack_facts.PACK_FORMAT. read_base reads a changed file's base text by
+    blob id (default: the repository named by LLMORCH_PACK_FACTS_REPO, if
+    set).
     """
     facts = pack_facts.ENABLED if facts is None else facts
     report = {"budget": budget, "used": 0, "sections": {}, "entries": 0,

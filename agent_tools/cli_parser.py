@@ -452,7 +452,12 @@ def _add_project_commands(sub) -> None:
     rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready; intake: default from the title)")
     rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
                                            "[slug=..] [after=..] [size=..]")
-    rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue")
+    rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue (needs --why)")
+    rp.add_argument("--why", help="ready --clear: the reason the item leaves the queue; a drop with no reason is refused")
+    rp.add_argument("--source", help="add, intake, ready: where the ask came from, with the names and decisions the text rules "
+                                     "refuse in a commit; the brief a job gets leaves it out")
+    rp.add_argument("--moves", help="add, intake, ready: the Havne number a new feature item should move: time to merge, cost "
+                                    "per item, defects or refusals, then ': how' (required for llmorch features until 2027-01-25)")
     rp.add_argument("--lane", help="take: the lane taking the item")
     rp.add_argument("--sha", help="done: the landed commit, on the trunk")
     rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")

@@ -70,7 +70,14 @@ from llmorch import pack_facts, profiles, ui_copy_prompt
 # bar, and poll_override's invariant-elsewhere claims did not fall. The
 # v16 code is in commit 56252be.
 _HAVNE = profiles.load()
-PROMPT_VERSION = _HAVNE.prompt_version + pack_facts.PROMPT_SUFFIX + ui_copy_prompt.suffix()
+
+
+def prompt_version(facts: bool) -> str:
+    """PROMPT_VERSION for a read with the pack's computed facts on or off."""
+    return _HAVNE.prompt_version + pack_facts.prompt_suffix(facts) + ui_copy_prompt.suffix()
+
+
+PROMPT_VERSION = prompt_version(pack_facts.ENABLED)
 AUTO_ENGINEER_PROMPT = _HAVNE.engineer
 REVIEWER_SYSTEM = _HAVNE.reviewer
 HEADER_SCOPE_CLAUSE = _HAVNE.header_scope

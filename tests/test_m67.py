@@ -10,12 +10,14 @@ import unittest
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from eval_harness import m67_facts_off  # noqa: E402
 from eval_harness import m67_ui_copy as m67  # noqa: E402
 from llmorch import profiles, ui_copy_prompt  # noqa: E402
 
@@ -27,6 +29,7 @@ SEEDED = {f["id"]: f for f in json.loads(m67.SEEDED.read_text(encoding="utf-8"))
 
 def version_in_subprocess(on: bool) -> str:
     env = {k: v for k, v in os.environ.items() if k != ui_copy_prompt.ENV}
+    env["LLMORCH_PACK_FACTS"] = "0"
     if on:
         env[ui_copy_prompt.ENV] = "1"
     code = "from llmorch import reviewer_prompt as r; print(r.PROMPT_VERSION)"
@@ -298,6 +301,31 @@ class FixtureTests(unittest.TestCase):
         rows = m67.candidates()
         self.assertLessEqual(len(rows), 30)
         self.assertTrue(all(r["pr"].isdigit() and r["sha"] for r in rows))
+
+
+class FactsOffRunnerTests(unittest.TestCase):
+    """m67_facts_off reads both arms with the facts off, as registered, and leaves the combined setting's read alone."""
+
+    def read_kwargs(self, lean):
+        calls = []
+        with mock.patch.object(m67_facts_off, "run_round1_review", lambda *a, **kw: calls.append(kw) or {}), \
+                mock.patch.object(m67_facts_off.pack_facts, "LEAN", lean):
+            m67_facts_off.registered_measure()("p", "d", "", header_artifact=False, index_path="i")
+        return calls
+
+    def test_both_arms_read_with_the_facts_off_as_registered(self):
+        self.assertEqual(self.read_kwargs(False), [{"header_artifact": False, "index_path": "i", "facts": False}])
+
+    def test_the_combined_setting_keeps_its_own_facts(self):
+        self.assertEqual(self.read_kwargs(True), [{"header_artifact": False, "index_path": "i"}])
+
+    def test_main_runs_the_registered_runner_with_that_read_and_the_live_frame(self):
+        from llmorch.gpu_run import live_run
+        with mock.patch.object(m67_facts_off.m67_ui_copy, "main", return_value=0) as main, \
+                mock.patch.object(m67_facts_off.pack_facts, "LEAN", False):
+            self.assertEqual(m67_facts_off.main(["score"]), 0)
+        self.assertEqual(main.call_args.args, (["score"],))
+        self.assertEqual(main.call_args.kwargs, {"measure": m67_facts_off.facts_off_review, "frame": live_run})
 
 
 if __name__ == "__main__":

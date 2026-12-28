@@ -57,7 +57,7 @@ from typing import Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
 from eval_harness import replay
 from eval_harness.common import load_records, read_input, reviewer_status
-from llmorch import debate
+from llmorch import debate, retrieval
 from llmorch.adjudication import (
     _HUNK_BREAK,
     HEDGE_PATTERNS,
@@ -440,9 +440,12 @@ def _symbols(index_path: Optional[str]) -> frozenset:
 
 def _offer(sample: dict):
     """The review's setup, its j8-judged items, and what a debate offers
-    the repair call: the quote failures with evidence, in order."""
+    the repair call: the quote failures with evidence, in order. The
+    setup is rebuilt with the facts as the source review was sent (the
+    stored sets predate them), not with today's default."""
     code_diff = read_input(sample["diff_path"])
-    setup = debate._prepare(code_diff, "", False, sample["index_path"])
+    setup = debate._prepare(code_diff, "", False, sample["index_path"],
+                            facts=retrieval.record_facts(sample["record"]))
     rdiff = replay.load_diff(code_diff, _symbols(sample["index_path"]))
     items = judged_items(sample, rdiff)
     demoted = [{"blocker": i.text, "evidence": _evidence(i), "reason": "quote", "key": i.key}

@@ -1,6 +1,7 @@
 """Which state files a backup takes and the one streamed tar.gz of them, each read once, scanned and refused by name."""
 
 import glob
+import gzip
 import io
 import json
 import os
@@ -120,7 +121,8 @@ def survey(entries: Sequence[Entry], limit: int, take: Callable[[Entry, Read], N
 
 def write_archive(out: IO[bytes], entries: Sequence[Entry], limit: int, project: str, now: datetime) -> Taken:
     """One tar.gz streamed to out, owner-only members, then a manifest member naming what was refused and skipped."""
-    with tarfile.open(fileobj=out, mode="w|gz", compresslevel=COMPRESS_LEVEL) as tar:
+    with gzip.GzipFile(filename="", fileobj=out, mode="wb", compresslevel=COMPRESS_LEVEL) as packed, \
+            tarfile.open(fileobj=packed, mode="w|") as tar:
 
         def add(entry: Entry, got: Read) -> None:
             info = tarfile.TarInfo(entry.arc)

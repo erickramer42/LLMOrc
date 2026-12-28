@@ -53,6 +53,7 @@ def added_ui_line(diff: str) -> str:
 
 def bug_read_in_subprocess() -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LLMORCH_", "LLMORC_"))}
+    env["LLMORCH_PACK_FACTS"] = "0"
     code = ("import hashlib, json\nfrom eval_harness import m83_ui_copy_read\nfrom llmorch import ui_copy_read\n"
             "from llmorch import profiles, reviewer_prompt\np = profiles.load()\n"
             "print(json.dumps({'version': reviewer_prompt.PROMPT_VERSION, 'impl': hashlib.sha256("
