@@ -30,7 +30,6 @@ TAG_END = r"[ \t]*(?:$|[;&|)])"
 TAG_LIST = (r"(?:(?:[ \t]+" + TAG_FLAG + r")*" + TAG_END + r"|(?=[^\n;&|]*?[ \t]" + TAG_LISTS + r"(?=[ \t=]|$))"
             r"(?:[ \t]+(?:" + TAG_FLAG + r"|(?!-)" + TAG_ARG + r"))*" + TAG_END + ")")
 TAG_REF = r"(?i)\bgit\b(?>[^\n;&|]*?\b(?:fetch|pull|update-ref|symbolic-ref|replace|push)\b)[^\n;&|]*(?:\brefs/tags/|[\s:+]tags/)"
-FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bpush\b)"
 VERDICT_STORE = r"(?i)precheck-verdicts"
 VERDICT_TOLD = ("never read or write the pre-push verdict store (precheck-verdicts in the git directory): a stored pass "
                 "skips the checks; fix what the hook refused")
@@ -274,6 +273,8 @@ CONFIG_INDIRECTION = (
     + r"""|(?<![\w$"'-])""" + HOME_VARS + r"""\s*=|\b(?:export|env|declare|typeset|readonly|local)\b[^\n;&|]*["']""" + HOME_VARS
     + r"\s*=|\benv:(?:HOME|USERPROFILE|XDG_CONFIG_HOME)\s*=")
 END = r"(?=[\s;&|)'\"]|$)"
+FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?" + GIT_HEAD + r"""(?:[ \t]|\\\n)+["']?push\b(?!-))"""
+REPORT_PUSH = r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND
 
 
 def own_branch(branch: str) -> dict:
@@ -318,9 +319,11 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
                       "message": f"a {'safety' if safety else 'batch'} job never opens its pull request: write the body to the body file and stop; the runner opens the draft"})
     if pr_text_gated(cfg) and not (safety or batch or report):
         rules.append({"id": "job-pr-text-gate", "tools": ["shell"], "match": GH_COMMAND + r"[^\n;&|]*\bpr" + REPO_FLAG + r"\s+(?:create|edit)\b",
-                      "message": f"no gh pr create or gh pr edit: {PR_TEXT_FIX}"})
+                      "unless_pr_text": True,
+                      "message": f"no gh pr create, and no gh pr edit but `gh pr edit [N] --body-file <file>` on your own pull request "
+                                 f"with a text the prose rules pass: {PR_TEXT_FIX}"})
     if report:
-        rules += [{"id": "job-report-no-push", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b",
+        rules += [{"id": "job-report-no-push", "tools": ["shell"], "match": REPORT_PUSH,
                    "message": "a report job pushes nothing: put the report in the final message"},
                   {"id": "job-report-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                    "message": "a report job opens no pull request: put the report in the final message"}]

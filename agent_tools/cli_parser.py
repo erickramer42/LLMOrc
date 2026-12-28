@@ -297,7 +297,10 @@ def _add_lane_commands(sub) -> None:
                                                               "never main, dev or the default branch, never --force, never reap; --apply removes them")
     td.add_argument("--reap", action="store_true", help="with --apply: also stop the processes the reap section lists")
     td.add_argument("--orphans", action="store_true", help="with --apply: also remove the synced WSL and Linux-host copies no worktree names (the dry run lists them)")
-    rp = sub.add_parser("reap", help="Processes a dead session left behind: parentless trees with no coding-agent client, live "
+    cs = sub.add_parser("clear-stale", help="This worktree's build-win32 link removed as a link (never the files it points at) and its stale index.lock removed when no git process holds it; nothing else")
+    cs.add_argument("--repo", default=".", help="the worktree (default: here)")
+    cs.add_argument("--link", default="build-win32", help="the link's name in the worktree (default build-win32; a name starting with build)")
+    rp = sub.add_parser("reap",help="Processes a dead session left behind: parentless trees with no coding-agent client, live "
                                      "dispatch job, lock or listed service in them, past the grace; a dry run by default")
     rp.add_argument("--project", help="the projects.json project whose lanes.json reap section applies (default: the one with github)")
     rp.add_argument("--apply", action="store_true", help="stop each listed process by its pid, logged under the records")

@@ -4,7 +4,8 @@
       "id": "job-no-real-adapter",
       "tools": ["shell"],
       "match": "(?i)\\b(?:j2534|elm327|dvi)://",
-      "message": "a dispatcher job never opens a real adapter: use mock:// or replay://, and leave bench runs to an interactive lane"
+      "unless_whole": "(?s)(?!.*(?:--(?:pre|hostname-bin|open-files-in-pager|ext-diff|textconv|output)\\b|\\s-[A-Za-z]*O))(?:cd[ \\t]+[A-Za-z0-9_./:\\\\-]+[ \\t]*&&[ \\t]*)?(?:grep|egrep|fgrep|rg|cat|head|tail|cut|wc|ls|echo|git[ \\t]+(?:-C[ \\t]+[^\\s;&|<>]+[ \\t]+)?(?:grep|log|show|diff))(?:[ \\t]+(?:2>&1|2>/dev/null|(?:[^\\s;&|<>`$\"']|\"[^\"`$\\n]*\"|'[^'\\n]*')+))*(?:[ \\t]*(?:&&|\\|\\||;|\\|)[ \\t]*(?:grep|egrep|fgrep|rg|cat|head|tail|cut|wc|ls|echo|git[ \\t]+(?:-C[ \\t]+[^\\s;&|<>]+[ \\t]+)?(?:grep|log|show|diff))(?:[ \\t]+(?:2>&1|2>/dev/null|(?:[^\\s;&|<>`$\"']|\"[^\"`$\\n]*\"|'[^'\\n]*')+))*)*[ \\t]*",
+      "message": "a dispatcher job never opens a real adapter: use mock:// or replay://, and leave bench runs to an interactive lane (an adapter name in a grep, cat, head, ls or git log, alone or piped to another, is only text and passes)"
     },
     {
       "id": "job-no-real-can-iface",

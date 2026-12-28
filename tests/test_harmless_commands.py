@@ -1,0 +1,379 @@
+"""Harmless commands a dispatcher job's deny rules refused, each from a logged spelling, passing with its dangerous neighbor refused."""
+
+import clean_env  # noqa: F401  # isort: skip
+import io
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from agent_tools import clear_stale, reap_table
+from plugin.hooks import deny_rules, pr_text_ok
+from tasks import dispatch_deny, dispatch_job, scratch_run
+from tests.coord_support import EXAMPLE_DENY
+from tests.dispatch_fakes import make_config
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PROFILES = REPO_ROOT / "profiles"
+LOGS = "X:/logs/havne-logs/dispatch-area.app/verify/ctest.log"
+WT = "X:/trees"
+OWN = "dispatch/harmless"
+
+
+def rules_of(path):
+    return deny_rules.load_rules(path)
+
+
+def ids(rules, command, tool="Bash", cwd=""):
+    return [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd})]
+
+
+class CtestLogRead(unittest.TestCase):
+    CTEST_PASS = [
+        f'L="{LOGS}"; grep -c "Passed" "$L"; grep -n "Qml" "$L" | head -5',
+        f"L={LOGS}; wc -l $L; grep -n -v \"Passed\\|Start\" $L | cut -c1-260 | head -90",
+        f'cd X:/trees/dispatch-x-0 && L="{LOGS}"; grep -n -B2 -A12 "TheSchemas" "$L" | head -70',
+        f'L="{LOGS}"; python X:/orc/agent_tools ctest "$L" 2>&1 | head -40',
+        f'F={LOGS}; python X:/orc/agent_tools ctest $F 2>&1 | sed -n 2,30p | cut -c1-400',
+        f"grep -n 'FAIL!' {LOGS} | head -40", f"head -c 3000 {LOGS}", f"cut -c1-200 {LOGS}",
+        "grep -n ctest.log verify.txt", "ls build/Testing/Temporary/ctest-last.log", "cat ctest_costs.txt | head",
+    ]
+    CTEST_REFUSED = ["ctest -R Foo", "ctest --test-dir build", "cd build && ctest -R Foo", "L=1 ctest", "timeout 600 ctest -j4",
+                     "env ctest", "sudo ctest", "./ctest", "build/ctest.exe -R X", "scripts/verify.sh --changed", "bash scripts/verify.sh",
+                     "ls | xargs ctest"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = rules_of(PROFILES / "havne" / "coordination-deny.json")
+
+    def test_a_read_of_a_log_whose_name_holds_ctest_passes(self):
+        for command in self.CTEST_PASS:
+            with self.subTest(command=command):
+                self.assertNotIn("verify-and-ctest", ids(self.rules, command))
+
+    def test_a_ctest_run_and_the_verify_script_stay_refused(self):
+        for command in self.CTEST_REFUSED:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertIn("verify-and-ctest", ids(self.rules, command, tool))
+
+
+class PushNamedFolder(unittest.TestCase):
+    PASS = [
+        f"git -C {WT}/dispatch-push-rules-linear-0 fetch -q origin dev",
+        f"git -C {WT}/dispatch-push-outlasts-precheck-0 fetch origin main",
+        f"git -C {WT}/dispatch-push-x-0 log --oneline -3 origin/main",
+        f"git -C {WT}/dispatch-push-x-0 diff origin/dev --stat",
+        f"git -C {WT}/dispatch-push-x-0 worktree add -q --detach {WT}/.scratch/dispatch-push-x-0/parent HEAD~1",
+        f"git -C {WT}/dispatch-push-x-0 worktree remove --force {WT}/.scratch/dispatch-push-x-0/parent",
+        f"git -C {WT}/dispatch-push-x-0 status --short; git -C {WT}/dispatch-push-x-0 rev-parse origin/main",
+        "git fetch origin dev && git log origin/dev -1", "git grep -n push -- tasks", "git log --grep=push origin/main",
+    ]
+    REFUSED = [
+        "git push origin main", "git push origin dev", "git push --tags", "git push origin v1.2.3 :old", "git push --delete origin x",
+        "git push -u origin refs/tags/v1", f"git -C {WT}/dispatch-push-x-0 push origin dev", "git -c user.name=x push origin master",
+        "git --no-pager push origin HEAD:main", "env X=1 git push origin main", "cd a && git push -d origin x",
+        "git fetch origin dev; git push origin main", "git   push\torigin\tmain", "git 'push' origin main",
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        path = Path(cls.tmp.name) / "deny.json"
+        path.write_text(json.dumps({"rules": dispatch_deny.builtin("dev")}), encoding="utf-8")
+        cls.rules = deny_rules.load_rules(path)
+        report = Path(cls.tmp.name) / "report.json"
+        report.write_text(json.dumps({"rules": [{"id": "job-report-no-push", "tools": ["shell"], "match": dispatch_deny.REPORT_PUSH,
+                                                 "message": "m"}]}), encoding="utf-8")
+        cls.report = deny_rules.load_rules(report)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_a_read_only_git_a_fetch_and_a_worktree_add_under_a_push_named_folder_pass(self):
+        for command in self.PASS:
+            with self.subTest(command=command):
+                self.assertNotIn("job-no-trunk-or-tag-push", ids(self.rules, command))
+                self.assertEqual(ids(self.report, command), [])
+
+    def test_a_push_of_the_trunk_a_tag_or_a_deletion_stays_refused(self):
+        for command in self.REFUSED:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertIn("job-no-trunk-or-tag-push", ids(self.rules, command, tool))
+                    self.assertIn("job-report-no-push", ids(self.report, command, tool))
+
+
+class ScratchRestoreAndRemove(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name).resolve()
+        cls.tree = (root / "dispatch-demo-0").as_posix()
+        cls.parent = (root / ".scratch" / "dispatch-demo-0" / "parent").as_posix()
+        cls.other = (root / "elsewhere").as_posix()
+        for folder in (cls.tree, cls.parent, cls.other):
+            Path(folder).mkdir(parents=True)
+        cls.rules = rules_of(EXAMPLE_DENY)
+        cls.llmorch = rules_of(PROFILES / "llmorch" / "dispatch-deny.json")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def restore_ids(self, command):
+        return [i for i in ids(self.rules, command, cwd=self.tree) if i == "restore-by-checkout"]
+
+    def test_a_restore_in_a_tree_under_the_scratch_folder_passes(self):
+        for command in (f"git -C {self.parent} checkout c6c37b1 -- tests/test_x.py tests/test_y.py",
+                        f"git -C {self.parent} restore --source=HEAD~1 -- tests/test_x.py", f"git -C {self.parent} restore tests/a.py",
+                        f"cd {self.parent} && git checkout -q origin/dev -- tasks/", f"git -C {self.parent} reset --hard HEAD~1"):
+            with self.subTest(command=command):
+                self.assertEqual(self.restore_ids(command), [])
+
+    def test_a_restore_anywhere_else_stays_refused(self):
+        for command in (f"git -C {self.other} restore tests/a.py", f"git -C {self.tree} checkout -- a.py", "git restore tests/a.py",
+                        f"git -C {self.parent}/../../elsewhere restore a.py", f"git -C {self.parent}/../../../dispatch-demo-0 restore a.py",
+                        f"git -C {self.tree} checkout HEAD~1 -- tasks/", f"git -C {self.parent} stash drop"):
+            with self.subTest(command=command):
+                self.assertNotEqual(self.restore_ids(command) + [i for i in ids(self.rules, command, cwd=self.tree) if i == "stash-drop"], [])
+
+    def test_a_worktree_remove_under_the_scratch_folder_passes_alone_or_chained(self):
+        for command in (f"git -C {self.tree} worktree remove --force {self.parent}", f"git -C . worktree remove --force {self.parent} && echo removed",
+                        f"git -C {self.tree} worktree remove --force {self.parent}; git -C {self.tree} worktree list | head -3",
+                        f"git -C {self.tree} worktree remove {self.parent} 2>&1 | tail -2"):
+            with self.subTest(command=command):
+                self.assertNotIn("job-no-branch-delete", ids(self.llmorch, command))
+
+    def test_any_other_worktree_removal_stays_refused(self):
+        for command in (f"git -C {self.tree} worktree remove --force {self.tree}", f"git -C . worktree remove --force {self.other}",
+                        "git -C . worktree remove --force ../parent-check-tmp", f"git worktree remove --force {self.parent}/../../x",
+                        f"git worktree remove --force {self.parent} {self.other}", f"git worktree remove --force {self.other} && echo {self.parent}",
+                        f"git -C {self.tree} worktree prune", f"git branch -D {OWN}", "git worktree remove -f $P"):
+            with self.subTest(command=command):
+                self.assertIn("job-no-branch-delete", ids(self.llmorch, command))
+
+
+class AdapterNames(unittest.TestCase):
+    PASS = [
+        'cd X:/trees/dispatch-app-0 && grep -rn "j2534://" app/qml/*.qml | head -20; ls app/tests tests | head -40',
+        'grep -rnE "j2534://[^\\"\' ]*fake" app tests docs 2>/dev/null | head', 'grep -rln "dvi://" app core | head -20',
+        "cat changelog.d/chore-recorder-seam.txt; grep -rn 'j2534://Fake' tests/qml | head", "head -c 4000 docs/adapters.md | grep -n elm327://",
+        "git grep -n 'elm327://' -- docs", "git -C X:/w/dispatch-a-0 log --oneline -5 -S 'dvi://'", "rg -n 'j2534://' docs | cut -c1-200",
+    ]
+    REFUSED = ["python tools/open.py j2534://dev", "havne-cli --uri elm327://COM3", "grep -n x f; python -c 'open(1)' j2534://", "echo j2534://x > f",
+               "cat docs/a.md | python - elm327://", "grep -rn x . | tee j2534://out", "grep --pre ./run.sh dvi:// f", "git grep -O./run dvi://",
+               "grep x $(python y.py dvi://)", "grep x `dvi://`", "cat a < j2534://b", "ls dvi://; rm -rf x", "python run.py dvi://Dev1"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = rules_of(PROFILES / "havne" / "dispatch-deny.json")
+
+    def test_an_adapter_name_in_a_grep_or_a_docs_read_passes(self):
+        for command in self.PASS:
+            with self.subTest(command=command):
+                self.assertNotIn("job-no-real-adapter", ids(self.rules, command))
+
+    def test_opening_an_adapter_stays_refused(self):
+        for command in self.REFUSED:
+            with self.subTest(command=command):
+                self.assertIn("job-no-real-adapter", ids(self.rules, command))
+
+
+class OwnPullRequestBody(unittest.TestCase):
+    CLEAN = "Adds a refusal for a push to the trunk.\n\n## Tests\n\n- A table of the spellings.\n\nDocs: none (test only)\n"
+    NARRATED = "I added a refusal for a push to the trunk, and I think it is right.\n"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tree = Path(self.tmp.name) / "tree"
+        (self.tree / ".github" / "workflows").mkdir(parents=True)
+        (self.tree / ".github" / "workflows" / "pr-text.yml").write_text("name: PR text\n", encoding="utf-8")
+        (self.tree / ".dispatch-body.md").write_text(self.CLEAN, encoding="utf-8")
+        (self.tree / "bad.md").write_text(self.NARRATED, encoding="utf-8")
+        cfg = make_config(Path(self.tmp.name), repo=self.tree)
+        self.rules = deny_rules.load_rules(dispatch_deny.write(cfg, Path(self.tmp.name) / "deny.json", branch=OWN))
+
+    def hit(self, command):
+        return "job-pr-text-gate" in ids(self.rules, command, cwd=str(self.tree))
+
+    def test_a_body_file_edit_of_the_own_pull_request_passes_when_the_text_rules_pass_the_file(self):
+        for command in ("gh pr edit --body-file .dispatch-body.md 2>&1 | tail -3", "gh pr edit --body-file=.dispatch-body.md",
+                        f"gh pr edit -F {(self.tree / '.dispatch-body.md').as_posix()}; git rev-parse HEAD"):
+            with self.subTest(command=command):
+                self.assertFalse(self.hit(command))
+
+    def test_a_number_passes_only_when_gh_says_it_is_the_branchs_pull_request(self):
+        command = "gh pr edit 428 --body-file .dispatch-body.md"
+        with mock.patch.object(pr_text_ok, "_own", return_value=True) as own:
+            self.assertFalse(self.hit(command))
+            own.assert_called_with("428", str(self.tree))
+        with mock.patch.object(pr_text_ok, "_own", return_value=False):
+            self.assertTrue(self.hit(command))
+
+    def test_any_other_form_or_a_text_a_rule_hits_stays_refused(self):
+        for command in ("gh pr edit --body-file bad.md", "gh pr edit --body-file missing.md", "gh pr edit --title t --body-file .dispatch-body.md",
+                        "gh pr edit --body x", "gh pr edit --body-file .dispatch-body.md --add-label x", "gh pr create --body-file .dispatch-body.md",
+                        "gh pr edit --body-file .dispatch-body.md; gh pr create --body-file bad.md", "gh pr edit 428 --body-file .dispatch-body.md",
+                        "gh pr edit --body-file $F", "gh pr edit --body-file .dispatch-body.md --repo o/r", "gh pr edit --web"):
+            with self.subTest(command=command):
+                self.assertTrue(self.hit(command))
+
+    def test_the_message_names_the_one_form_and_pr_create(self):
+        message = next(r.message for r in self.rules if r.id == "job-pr-text-gate")
+        self.assertIn("gh pr edit [N] --body-file", message)
+        self.assertIn("agent_tools pr-create", message)
+
+    def test_a_rule_file_takes_the_flag_only_as_true_or_false(self):
+        bad = Path(self.tmp.name) / "bad.json"
+        bad.write_text(json.dumps({"rules": [{"id": "x", "tools": ["shell"], "match": "x", "message": "m", "unless_pr_text": "yes"}]}),
+                       encoding="utf-8")
+        with self.assertRaises(deny_rules.DenyFileError):
+            deny_rules.load_rules(bad)
+
+
+class ClearStale(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.tree = self.root / "tree"
+        self.target = self.root / "builds" / "tree-1"
+        self.target.mkdir(parents=True)
+        (self.target / "keep.txt").write_text("x", encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(self.tree)], check=True)
+        self.lock = self.tree / ".git" / "index.lock"
+
+    def link(self, name="build-win32"):
+        path = self.tree / name
+        try:
+            os.symlink(self.target, path, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this account cannot make a directory symlink")
+        return path
+
+    def proc(self, name="git.exe", command="git status", pid=4242):
+        return reap_table.Proc(pid, 1, name, command, None, 0.0)
+
+    def test_the_link_goes_and_the_files_it_points_at_stay(self):
+        path = self.link()
+        text, ok = clear_stale.clear_link(str(self.tree), "build-win32")
+        self.assertTrue(ok)
+        self.assertFalse(os.path.lexists(path))
+        self.assertEqual((self.target / "keep.txt").read_text(encoding="utf-8"), "x")
+        self.assertIn("untouched", text)
+
+    def test_a_real_folder_a_missing_link_and_a_name_with_a_path_are_left_alone(self):
+        (self.tree / "build-win32").mkdir()
+        (self.tree / "build-win32" / "a.o").write_text("x", encoding="utf-8")
+        text, ok = clear_stale.clear_link(str(self.tree), "build-win32")
+        self.assertFalse(ok)
+        self.assertTrue((self.tree / "build-win32" / "a.o").is_file())
+        self.assertEqual(clear_stale.clear_link(str(self.tree), "build-none"), ("build-none: no link here", True))
+        for name in ("..", "../x", "src", "build/x", "build-win32/.."):
+            with self.subTest(name=name):
+                self.assertFalse(clear_stale.clear_link(str(self.tree), name)[1])
+        self.assertTrue((self.tree / ".git").is_dir())
+
+    def test_a_stale_lock_goes_when_no_git_process_holds_it(self):
+        self.lock.write_text("", encoding="utf-8")
+        old = time.time() - 600
+        os.utime(self.lock, (old, old))
+        text, ok = clear_stale.clear_lock(str(self.tree), str(self.tree / ".git"), [])
+        self.assertTrue(ok)
+        self.assertFalse(self.lock.exists())
+        self.assertIn("stale lock removed", text)
+
+    def test_a_lock_a_git_process_may_hold_stays(self):
+        gitdir, tree = str(self.tree / ".git"), str(self.tree)
+        cases = {"names the worktree": ([self.proc(command=f"git -C {tree} add -A")], 600),
+                 "an unreadable command line": ([self.proc(command=None)], 600),
+                 "a young lock beside a git process": ([self.proc()], 5), "no process table": (None, 600)}
+        for label, (procs, age) in cases.items():
+            self.lock.write_text("", encoding="utf-8")
+            old = time.time() - age
+            os.utime(self.lock, (old, old))
+            with self.subTest(label):
+                text, ok = clear_stale.clear_lock(tree, gitdir, procs)
+                self.assertFalse(ok)
+                self.assertTrue(self.lock.exists())
+                self.assertIn("left in place", text)
+
+    def test_an_old_lock_beside_another_trees_git_process_goes(self):
+        self.lock.write_text("", encoding="utf-8")
+        old = time.time() - 600
+        os.utime(self.lock, (old, old))
+        text, ok = clear_stale.clear_lock(str(self.tree), str(self.tree / ".git"), [self.proc(command="git -C X:/other/tree status")])
+        self.assertTrue(ok)
+        self.assertFalse(self.lock.exists())
+
+    def test_the_command_runs_both_steps_in_the_worktree_and_exits_by_the_result(self):
+        self.link()
+        self.lock.write_text("", encoding="utf-8")
+        old = time.time() - 600
+        os.utime(self.lock, (old, old))
+        out = io.StringIO()
+        self.assertEqual(clear_stale.run(str(self.tree), "build-win32", read=lambda: [], out=out), 0)
+        self.assertIn("link removed", out.getvalue())
+        self.assertIn("stale lock removed", out.getvalue())
+        self.assertEqual(clear_stale.run(str(self.root / "builds"), "build-win32", read=lambda: []), 2)
+
+
+class OneInstruction(unittest.TestCase):
+    def test_the_brief_and_the_refusals_of_inline_python_and_sed_say_the_same_thing(self):
+        brief = dispatch_job.prompt("Task: x")
+        self.assertIn(scratch_run.RUN_FIX, brief)
+        self.assertIn(scratch_run.EDIT_FIX, brief)
+        self.assertNotIn("quote a heredoc", brief)
+        for path in (PROFILES / "havne" / "coordination-deny.json", EXAMPLE_DENY):
+            by_id = {r.id: r.message for r in rules_of(path)}
+            with self.subTest(path=path.name):
+                self.assertIn(scratch_run.RUN_FIX, by_id["script-in-shell-string"])
+                self.assertIn(scratch_run.EDIT_FIX, by_id["sed-in-place"])
+        self.assertIn(scratch_run.RUN_FIX, scratch_run.SCRATCH_NOTE)
+        self.assertIn(scratch_run.EDIT_FIX, scratch_run.SCRATCH_NOTE)
+
+
+class HookAnswersInTime(unittest.TestCase):
+    """The 13 calls the deny hook refused on its 3-second limit (8 of them in the llmorch job logs) answer in milliseconds under
+    a job's rules: the limit's cost is the interpreter's start and the imports, not a rule."""
+    LOGGED = [
+        "D=/x/mcp_records/pr_reviews; ls $D | wc -l; f=$(ls $D | head -1); echo \"$f\"",
+        "grep -rn \"Follow-ups (these\\|claim\" tasks/*.py | grep -v \"^tasks/pr_release\" | head -40; grep -n \"^from\" tasks/pr_release.py",
+        'git add -A tasks tests docs && git commit -q -m "feat(review): post a review claim inert" 2>&1 | tail -15; git log --oneline -2',
+        "python -m unittest tests.test_hosted_check tests.test_pr_hosted tests.test_pr_release tests.test_profiles tests.test_redteam "
+        "tests.test_redteam_fixtures tests.test_repair tests.test_tribunal_shadow 2>&1 | tail -4; python -m flake8 --max-line-length 130 "
+        "llmorch/adjudication.py llmorch/local_reader.py llmorch/retrieval.py llmorch/profiles.py tests/test_local_reader.py 2>&1 | head",
+        f"git -C {WT}/dispatch-wrapper-discard-forms-0 worktree add -q --detach {WT}/.scratch/dispatch-wrapper-discard-forms-0/parent HEAD~1",
+        "head -c 5000 X:/a/designs/design-a.md; echo; echo ======; grep -n \"^#\" X:/a/design-a.md X:/a/design-b.md | cut -c1-200",
+        "cd X:/trees/dispatch-pr-561-1 && bash scripts/configure_tree.sh build-win32 x86 -DHAVNE_BUILD_CORE_ONLY=ON 2>&1 | tail -15",
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cfg = make_config(Path(cls.tmp.name), deny_file=PROFILES / "llmorch" / "dispatch-deny.json")
+        cls.rules = deny_rules.load_rules(dispatch_deny.write(cfg, Path(cls.tmp.name) / "deny.json", branch=OWN))
+        cls.rules += rules_of(EXAMPLE_DENY)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_each_logged_call_is_read_in_well_under_the_limit(self):
+        for command in self.LOGGED:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command[:60], tool=tool):
+                    start = time.perf_counter()
+                    deny_rules.hits(self.rules, {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(REPO_ROOT)})
+                    self.assertLess(time.perf_counter() - start, 0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

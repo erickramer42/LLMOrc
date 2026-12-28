@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import common, dispatch_live, last_good, shell_commands, shell_text
+from plugin.hooks import common, dispatch_live, last_good, pr_text_ok, shell_commands, shell_text
 from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
@@ -20,8 +20,8 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS, "read": READ_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
 FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch",
-          "outside_cwd"}
-FLAGS = ("ask", "unless_clean", "people_only", "live_branch", "outside_cwd")
+          "outside_cwd", "unless_pr_text"}
+FLAGS = ("ask", "unless_clean", "people_only", "live_branch", "outside_cwd", "unless_pr_text")
 
 
 class DenyFileError(ValueError):
@@ -49,6 +49,7 @@ class Rule(NamedTuple):
     unless_whole: Optional["re.Pattern[str]"] = None
     live_branch: bool = False
     outside_cwd: bool = False
+    unless_pr_text: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -64,7 +65,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
         raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, unless_whole, cwd, "
-                            "unless_clean, people_only, live_branch and outside_cwd")
+                            "unless_clean, people_only, live_branch, outside_cwd and unless_pr_text")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -77,12 +78,12 @@ def _rule(raw, index: int, seen: set) -> Rule:
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
-        raise DenyFileError(f"{where}: ask, unless_clean, outside_cwd, people_only and live_branch take true or false")
+        raise DenyFileError(f"{where}: ask, unless_clean, outside_cwd, unless_pr_text, people_only and live_branch take true or false")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "unless_whole", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
                 raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
                 people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False),
-                outside_cwd=raw.get("outside_cwd", False), **optional)
+                outside_cwd=raw.get("outside_cwd", False), unless_pr_text=raw.get("unless_pr_text", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -309,6 +310,7 @@ class Check(NamedTuple):
     paths: List[str]
     untracked: bool = False
     ignored: bool = False
+    scratch: bool = False
 
 
 def _operands(rest: List[str], values: Set[str]) -> List[str]:
@@ -321,6 +323,17 @@ def _operands(rest: List[str], values: Set[str]) -> List[str]:
         elif not w.startswith("-"):
             paths.append(w)
     return paths
+
+
+SCRATCH_TREE = re.compile(r"(?:^|/)\.scratch/[^/]+/[^/]+(?:/|$)")
+
+
+def _scratch(where: str) -> bool:
+    """Whether a git command runs in a tree under a job's scratch folder (<worktree parent>/.scratch/<job>/<tree>), a copy
+    the job made to check a test against the parent and removes again: a restore there loses nothing of the job's own work,
+    and a tree outside the folder, or a path that climbs out of it, is not one."""
+    path = os.path.normpath(where).replace("\\", "/")
+    return bool(SCRATCH_TREE.search(path)) and ".." not in path.split("/")
 
 
 def _discarded(words: List[str], base: str, fresh: Set[str]) -> Optional[Check]:
@@ -336,6 +349,8 @@ def _discarded(words: List[str], base: str, fresh: Set[str]) -> Optional[Check]:
         return Check("", [])
     if form.reads == "never":
         return None
+    if _scratch(where):
+        return Check(where, [], scratch=True)
     if form.reads == "tree":
         return Check(where, [])
     if form.reads == "untracked":
@@ -606,7 +621,7 @@ class _Walk:
         if not found.where:
             return True
         self.restores += 1
-        if not _fresh(found.where, self.fresh):
+        if not found.scratch and not _fresh(found.where, self.fresh):
             self.checks.append(found)
         return True
 
@@ -753,6 +768,7 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
         found.append(BUILT)
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
+    found = [r for r in found if not (r.unless_pr_text and pr_text_ok.passes(given, common.text(data.get("cwd"))))]
     return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
 
 

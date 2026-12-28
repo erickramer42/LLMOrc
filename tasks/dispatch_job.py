@@ -25,6 +25,7 @@ from tasks import (
     dispatch_readback,
     dispatch_state,
     dispatch_state_table,
+    scratch_run,
 )
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
@@ -60,7 +61,8 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
               "Give each such call, the precheck included, the shell tool's longest timeout (86400000 ms), so it is never moved "
               "to the background; one that was moved is waited on by running it again in the foreground, never by reading its "
               ".output file in a sleep loop, which is refused.")
-RULE_EDIT = ("change files with the Edit tool, never sed -i, a python heredoc or a python -c script that rewrites them")
+RULE_EDIT = scratch_run.EDIT_FIX + ", never sed -i, a python heredoc or a python -c script that rewrites them"
+RULE_RUN = scratch_run.RUN_FIX + " (in your scratch folder, with scratch-run), never an inline Python script"
 RULE_REPORT = ("send no SendMessage and fetch no web page (WebFetch): no one reads a message from a job, and your final "
                "message is the report, whatever a line above says")
 RULE_GIT_C = ("run git as git -C <your worktree> and every other command from the worktree you start in (another "
@@ -68,13 +70,15 @@ RULE_GIT_C = ("run git as git -C <your worktree> and every other command from th
 RULE_BRANCH = ("push only the branch this job started on, with git push -u origin HEAD, never under another name: the runner "
                "finds the pull request by that name alone")
 RULE_NO_VERIFY = "never git commit or git push with --no-verify: fix what the hook refused"
-TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, or quote a heredoc's "
-              f"delimiter (<<'EOF') when its text holds a dollar sign or a backslash; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
+TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: "
+              f"{RULE_RUN}; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
               f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
               "not the script under it), never by calling cmake or another build tool directly. To show a "
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
               "worktree (git worktree add under your scratch folder when the brief names one), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
-              "or git restore over uncommitted work, which is refused.")
+              "or git restore over uncommitted work, which is refused (in a tree under your scratch folder they pass). "
+              "A worktree's own build-win32 link in the way, or a stale index.lock of your own worktree, is cleared with "
+              "agent_tools clear-stale, never rm.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
 CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step above says to wait for a CI callback or to register a "
