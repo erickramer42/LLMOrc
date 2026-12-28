@@ -26,6 +26,7 @@ from agent_tools import (
     proc_tree,
     quiet_hold,
     test_lock,
+    test_places,
     turn_locks,
 )
 
@@ -64,6 +65,7 @@ class Plan:
     pass_s: float = float(precheck_pass.WINDOW)
     guard_paths: tuple = ()
     overflow: dict | None = None
+    source: Path | None = None
 
 
 def guard_paths(section: dict) -> tuple:
@@ -133,6 +135,7 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     try:
         rules = build_slots.parse(section.get("slots"), queues)
         globs = build_paths.parse(section.get("build_paths"))
+        test_places.rule_of(queues, name)
     except (build_slots.SlotError, build_paths.PathsError) as exc:
         raise TurnError(str(exc)) from None
     kept = section.get("batch_pass_s", precheck_pass.WINDOW)
@@ -143,7 +146,7 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
         raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
-                      entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"))
+                      entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"), path)
 
 
 def slot_rules(proj) -> dict:
@@ -157,8 +160,11 @@ def slot_rules(proj) -> dict:
 def slot_lock(q: test_lock.Queue, plan: Plan, env: dict, rule: build_slots.Rule | None = None,
               **readers) -> build_lock.BuildLock:
     """The build line of the plan's slot (or the rule given) beside the queue, with the pool's line when the slot counts
-    in one (`turn.slots.<name>.counts_in`)."""
+    in one (`turn.slots.<name>.counts_in`). The queue is given the lanes.json its test places are read from
+    (`test_places.Gate`), which the build line carries for a test lock it lends."""
     rule = rule or plan.rule
+    if q.seed is None and plan.source is not None:
+        q.seed = test_places.Gate(plan.source, plan.queue, q.clock)
     return build_lock.BuildLock.of(q, plan.min_free_gb, env, rule, plan.rules.get(rule.counts_in),
                                    max_wait_s=plan.min_free_wait_s, per_build_gb=plan.per_build_gb,
                                    ramp_s=plan.ramp_min * 60.0, **readers)
@@ -298,6 +304,9 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
     run = Run(mode, skip=skip)
     prio = _priority(q, branch, env)
     slot = build or slot_lock(q, plan, env)
+    if q.gate is None and q.seed is not None:
+        q.gate = q.seed.armed(q.name, mode, q.me.winpid)
+        q.room = q.gate.room
     if prio:
         say(f"turn: priority ({branch})")
 
@@ -316,11 +325,12 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
                 return rc
 
     def tested(argv: list[str], child: dict, also: tuple) -> int:
-        for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
-            rc = kept(before, execute(q, before, cwd, q.child_env(env), run, popen, watch=True))
-            if rc:
-                return rc
-        return kept(argv, execute(q, argv, cwd, q.child_env(child), run, popen, also, watch=True))
+        with test_places.temp(q, env) as own:
+            for before in ([cmd["before_test"]] if "before_test" in cmd and mode != "run" else []):
+                rc = kept(before, execute(q, before, cwd, q.child_env({**env, **own}), run, popen, watch=True))
+                if rc:
+                    return rc
+            return kept(argv, execute(q, argv, cwd, q.child_env({**child, **own}), run, popen, also, watch=True))
 
     def kept(argv: list[str], rc: int) -> int:
         """The command's exit while the test lock it ran under is still this run's; a refusal when a build nested in

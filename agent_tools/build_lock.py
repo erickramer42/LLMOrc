@@ -176,7 +176,7 @@ def _test_holder(q: test_lock.Queue, tree: str, now: float, is_alive, windows: b
     """What a run in the test line waits behind: the lock's holder, else the first live ticket ahead of it in line (a
     holder whose lock is lent to a build nested in its command, or a run that keeps the head through its memory floor,
     stands there with no lock folder), else nobody: the lock is free and the run takes it at its next poll."""
-    held = lane_status.build_holder(q.root, now, f"{q.name}.lock")
+    held = ", ".join(text for text in (lane_status.build_holder(q.root, now, f.name) for f in q.locks()) if text)
     if held:
         return held
     for name in q.listed(q.queue):
@@ -260,7 +260,7 @@ class BuildLock:
         environ = dict(os.environ) if environ is None else environ
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
-                            room=lambda: rule.room(tests.clock()), start_of=tests.start_of)
+                            room=lambda: rule.room(tests.clock()), start_of=tests.start_of, seed=tests.seed)
         pool = cls.of(tests, 0.0, environ, pool_rule, **readers) if rule.counts_in and pool_rule else None
         return cls(q, min_free_gb, environ, rule=rule, pool=pool, **readers)
 
