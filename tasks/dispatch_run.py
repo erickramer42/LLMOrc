@@ -374,13 +374,16 @@ def _left(cfg: Config, hub: Hub, rec: dict, iso, client, tree: Path, run: Callab
     """Under run_in, the end of a job whose clone holds work origin's branch lacks (dispatch_iso.left): blocked naming the
     clone, in place of every end that reads the host tree (no change, a report, a draft, _kept), since that tree stays at the
     job's start; its pull request kept and disarmed as _kept disarms over work left in a host tree, and the host tree locked.
-    None with no run_in or nothing left in the clone."""
+    A switch's stop keeps its stop fields, so `stop-writes off` names it. None with no run_in or nothing left in the clone."""
     note = iso.left(_pushed(tree, rec["branch"], run)) if iso else None
     if not note:
         return None
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "blocked", "note": f"{client.stop.text}; {note}" if client.stop else note,
            **{k: found[k] for k in ("pr", "head") if found.get(k)}}
+    if client.stop and client.stop.kind == dispatch_budget.PERSON:
+        out.update(stop=client.stop.kind, stopped_by=dispatch_budget.SWITCH_BY,
+                   stopped_why=client.stop.text[len(dispatch_budget.SWITCH_NOTE):])
     pr = out.get("pr") or rec.get("pr")
     if pr and not rec["safety"]:
         try:

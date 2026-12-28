@@ -7,14 +7,14 @@ from typing import Callable, List, Optional, Tuple
 
 from tasks import dispatch_config, dispatch_retry, dispatch_state, dispatch_stop, services_install, stop_writes
 from tasks.dispatch_budget import SWITCH_BY
-from tasks.dispatch_config import Config, DispatchError
+from tasks.dispatch_config import Config, DispatchError, NoDispatch
 from tasks.projects import projects_path
 
 Say = Callable[[str], None]
 LIMIT = 500
 GH_S = 60
 SHOWN = 200
-ENDS = ("stopped", "unfinished")
+ENDS = ("stopped", "unfinished", "blocked")
 
 
 def repos(project: Optional[str], path: Optional[Path] = None) -> List[Tuple[str, str]]:
@@ -29,14 +29,18 @@ def repos(project: Optional[str], path: Optional[Path] = None) -> List[Tuple[str
 
 
 def configs(project: Optional[str], load: Callable[[str], Config] = dispatch_config.load,
-            names: Callable[[], List[str]] = services_install.dispatch_projects) -> List[Config]:
-    """The dispatch config of the named project, or of each project with a dispatch block; a project with none is left out."""
+            names: Callable[[], List[str]] = services_install.dispatch_projects, say: Optional[Say] = None) -> List[Config]:
+    """The dispatch config of the named project, or of each project with a dispatch block; a project with none is left
+    out, and one that would not load is named to `say` and left out."""
     out = []
     for name in [project] if project else names():
         try:
             out.append(load(name))
-        except DispatchError:
+        except NoDispatch:
             continue
+        except (DispatchError, OSError, ValueError) as exc:
+            if say:
+                say(f"{name}: dispatch config not read, its jobs not listed: {exc}")
     return out
 
 
@@ -88,7 +92,8 @@ def disarm(repo: str, say: Say, run: Callable = subprocess.run, dry: bool = Fals
     try:
         left = armed(repo, run)
     except OSError as exc:
-        return [f"{repo} {_numbers(numbers)}: the read-back failed, so each counts as still armed: {exc}"] if numbers else []
+        return [f"{repo} {_numbers(numbers) or '(none armed at the first list)'}: the read-back failed, so each counts as "
+                f"still armed and one armed since is unseen: {exc}"]
     say(f"{repo}: auto-merge off on " + (_numbers([n for n in numbers if n not in left]) or "nothing (none had it on)"))
     return [f"{repo} #{n}: still armed" + (f", gh said: {refused[n]}" if n in refused else "") for n in left]
 
@@ -100,7 +105,11 @@ def _job(rec: dict) -> str:
 def ends(cfgs: List[Config], say: Say, verb: str) -> None:
     """One line per running job the switch ends at its runner's next poll."""
     for cfg in cfgs:
-        jobs = dispatch_stop.running(cfg)
+        try:
+            jobs = dispatch_stop.running(cfg)
+        except (OSError, ValueError) as exc:
+            say(f"{cfg.project}: job records not read, its running jobs not listed: {exc}")
+            continue
         for rec in jobs:
             say(f"{cfg.project}: {verb} {_job(rec)} (runner pid {rec.get('runner_pid')}) at its runner's next poll")
         if not jobs:
@@ -113,13 +122,16 @@ def on(project: Optional[str], why: str, with_disarm: bool, say: Say, dry: bool 
     """The switch set for the project (every project without one), the jobs it ends named, and with `with_disarm` every
     open pull request's auto-merge turned off and read back; 1 when one is still armed, each named. Dry prints the same
     and changes nothing."""
-    cfgs = configs(project) if cfgs is None else cfgs
     if not dry:
         say(stop_writes.set_switch(True, project, why, records))
+    cfgs = configs(project, say=say) if cfgs is None else cfgs
     ends(cfgs, say, "would end" if dry else "ends")
     bad: List[str] = []
     if with_disarm:
-        for _, repo in repos(project) if targets is None else targets:
+        found = repos(project) if targets is None else targets
+        if not found:
+            bad.append(f"{project or 'every project'}: no repository found (projects file unreadable or no github key)")
+        for _, repo in found:
             bad += disarm(repo, say, run, dry, records)
     for line in bad:
         say(f"not disarmed: {line}")
@@ -129,7 +141,8 @@ def on(project: Optional[str], why: str, with_disarm: bool, say: Say, dry: bool 
 
 
 def stopped(cfg: Config) -> List[dict]:
-    """The latest round of each item when the switch stopped it and it has not run again."""
+    """The latest round of each item when the switch stopped it and it has not run again; blocked when its run_in clone
+    held work origin lacks."""
     return [r for r in dispatch_state.latest_per_item(dispatch_state.read_all(cfg.state_dir))
             if r.get("stopped_by") == SWITCH_BY and r["state"] in ENDS]
 
@@ -151,10 +164,11 @@ def off(project: Optional[str], say: Say, run: Callable = subprocess.run, cfgs: 
     """The switch cleared, then each job it stopped named with the command that resumes it; nothing resumes by itself."""
     say(stop_writes.set_switch(False, project, "", records))
     found = 0
-    for cfg in configs(project) if cfgs is None else cfgs:
+    for cfg in configs(project, say=say) if cfgs is None else cfgs:
         for rec in stopped(cfg):
             found += 1
-            say(f"{cfg.project}: {_job(rec)} stopped by the switch ({rec.get('stopped_why') or 'no reason kept'}); "
+            kept = f"; blocked: {rec.get('note')}" if rec["state"] == "blocked" else ""
+            say(f"{cfg.project}: {_job(rec)} stopped by the switch ({rec.get('stopped_why') or 'no reason kept'}){kept}; "
                 f"resume: {resume_line(cfg, rec, run)}")
     say("no job was stopped by the switch" if not found else "nothing resumes by itself: run each resume line above")
     still = stop_writes.reason(project, records=records)

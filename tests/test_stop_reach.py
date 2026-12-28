@@ -19,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 from tasks import (  # noqa: E402
     dispatch,
     dispatch_budget,
+    dispatch_env,
     dispatch_job,
     dispatch_push_guard,
     dispatch_retry,
@@ -28,7 +29,7 @@ from tasks import (  # noqa: E402
     stop_reach,
     stop_writes,
 )
-from tasks.dispatch_config import DispatchError  # noqa: E402
+from tasks.dispatch_config import DispatchError, NoDispatch  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config  # noqa: E402
 
@@ -84,6 +85,21 @@ class RunnerEndsAtTheSwitch(Case):
                          ("stopped", dispatch_stop.STOP, dispatch_budget.SWITCH_BY, WHY))
         records = dispatch_state.read_all(self.cfg.state_dir)
         self.assertEqual((dispatch_retry.faulted(records), dispatch_retry.paused(records)), ([], []))
+
+    def test_a_switch_stop_over_work_left_in_a_run_in_clone_stays_blocked_and_off_names_it(self):
+        rec = self.put(kind="fix", worktree=str(self.root))
+        iso = SimpleNamespace(left=lambda pushed: "the clone at C holds 2 commits")
+        with mock.patch.object(dispatch_run, "_pushed", return_value=None), mock.patch.object(dispatch_job, "keep_worktree"):
+            changes = dispatch_run._left(self.cfg, FakeHub(), rec, iso, SimpleNamespace(stop=dispatch_budget.switch_trip(WHY)),
+                                         self.root, completed)
+        rec.update(changes)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        self.assertEqual((rec["state"], rec["stop"], rec["stopped_by"], rec["stopped_why"]),
+                         ("blocked", dispatch_stop.STOP, dispatch_budget.SWITCH_BY, WHY))
+        stop_reach.off("demo", self.out.append, run=lambda *a, **k: completed(""), cfgs=[self.cfg])
+        self.assertTrue(any(line.startswith(f"demo: x fix0 stopped by the switch ({WHY}); blocked: ") and
+                            "the clone at C holds 2 commits" in line and "resume: python -m tasks dispatch resume x" in line
+                            for line in self.out), self.out)
 
     def test_a_switch_stop_keeps_its_worktree_locked_when_clean(self):
         calls = []
@@ -153,6 +169,21 @@ class PushGuard(Case):
         self.assertEqual(out.returncode, 0, out.stderr)
         folder = dispatch_push_guard.write(self.root / "guard", "dispatch/x", self.root / "none", (self.records, "demo"))
         self.assertIn("STOP_WRITES.demo", (folder / "pre-push").read_text(encoding="utf-8"))
+
+    def test_a_relative_records_folder_reaches_the_guard_absolute(self):
+        seen = {}
+        files = Files(self.root / "s.json", None, self.root / "d.json", self.root / "hooks")
+        with mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": "records"}), \
+                mock.patch.object(dispatch_env, "check", return_value=files), \
+                mock.patch.object(dispatch_env, "resolve", return_value=self.root), \
+                mock.patch.object(dispatch_env.dispatch_deny, "write"), \
+                mock.patch.object(dispatch_env.dispatch_push_guard, "own_hooks", return_value=None), \
+                mock.patch.object(dispatch_env.dispatch_push_guard, "write", side_effect=lambda *a: seen.update(switch=a[3])), \
+                mock.patch.object(dispatch_env.dispatch_rerun, "write", return_value=""), \
+                mock.patch.object(dispatch_env.dispatch_state_table, "write", return_value=""):
+            dispatch_env.build(self.cfg, dispatch_state.new_record("x", "task", "t", "m", "e", False, None))
+        self.assertTrue(seen["switch"][0].is_absolute(), seen)
+        self.assertEqual(seen["switch"], (Path("records").resolve(), "demo"))
 
 
 class StopAll(Case):
@@ -238,12 +269,42 @@ class Disarm(Case):
                       (self.records / stop_writes.LOG_NAME).read_text(encoding="utf-8"))
 
     def test_a_list_or_read_back_gh_cannot_answer_is_named(self):
-        for lists, said in (([None], "could not be listed"), ([[(3, True)], None], "read-back failed")):
+        for lists, said in (([None], "could not be listed"), ([[(3, True)], None], "read-back failed"),
+                            ([[(4, False)], None], "(none armed at the first list): the read-back failed")):
             with self.subTest(said=said):
                 self.out = []
                 code = stop_reach.on("demo", "drill", True, self.out.append, run=FakeGh(lists), cfgs=[], targets=[("demo", "o/demo")])
                 self.assertEqual(code, 1)
                 self.assertTrue(any(said in line for line in self.out), self.out)
+
+    def test_no_repository_found_is_named_and_exits_1(self):
+        code = stop_reach.on("demo", "drill", True, self.out.append, run=FakeGh([]), cfgs=[], targets=[])
+        self.assertEqual(code, 1)
+        self.assertIn("not disarmed: demo: no repository found (projects file unreadable or no github key)", self.out)
+        self.assertTrue((self.records / "STOP_WRITES.demo").exists())
+
+    def test_the_switch_is_set_before_any_config_is_read_and_one_that_fails_is_named(self):
+        def load(name):
+            self.assertTrue((self.records / "STOP_WRITES").exists(), "configs read before the switch was set")
+            if name == "none":
+                raise NoDispatch("no block")
+            if name == "bad":
+                raise DispatchError("projects.json: bad json")
+            return self.cfg
+
+        broken = SimpleNamespace(project="broken", state_dir=self.root / "x")
+        real = stop_reach.configs
+        with mock.patch.object(stop_reach, "configs",
+                               side_effect=lambda p, say=None: real(p, load, lambda: ["none", "bad", "demo"], say) + [broken]), \
+                mock.patch.object(stop_reach.dispatch_stop, "running",
+                                  side_effect=lambda cfg: (_ for _ in ()).throw(OSError("denied")) if cfg is broken else []):
+            code = stop_reach.on(None, "drill", True, self.out.append, run=FakeGh([[], []]), targets=[("demo", "o/demo")])
+        self.assertEqual(code, 0)
+        self.assertIn("bad: dispatch config not read, its jobs not listed: projects.json: bad json", self.out)
+        self.assertIn("broken: job records not read, its running jobs not listed: denied", self.out)
+        self.assertIn("demo: no running job", self.out)
+        self.assertFalse(any(line.startswith("none:") for line in self.out), self.out)
+        self.assertIn("o/demo: auto-merge off on nothing (none had it on)", self.out)
 
     def test_the_dry_run_names_what_would_end_and_disarm_and_changes_nothing(self):
         gh = FakeGh([[(3, True), (4, False)]])

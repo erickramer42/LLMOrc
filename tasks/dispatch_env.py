@@ -172,7 +172,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(str(exc)) from None
     dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks,
-                              (records_dir(), cfg.project))
+                              (records_dir().resolve(), cfg.project))
     gate = dispatch_rerun.write(cfg, rec, files.hooks)
     if gate:
         print(f"dispatch: {gate}", file=sys.stderr)
