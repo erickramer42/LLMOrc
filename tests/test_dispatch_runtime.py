@@ -197,13 +197,27 @@ class Runner(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs["cwd"], str(dispatch_run.REPO_ROOT))
         self.assertNotIn("LLMORCH_RECORDS_DIR", popen.call_args.kwargs["env"])
 
+    def test_the_snapshots_path_is_on_disk_before_the_runner_starts_to_read_its_record(self):
+        tree = self.root / "runtime" / "abc"
+        seen = []
+
+        def start(argv, log, cwd, env, *flags):
+            seen.append(dispatch_state.on_disk(self.cfg.state_dir, self.rec))
+            return 5
+
+        with mock.patch.object(dispatch_runtime, "pin", return_value=tree), \
+                mock.patch.object(dispatch_runtime, "prune"), \
+                mock.patch.object(dispatch_run.dispatch_detach, "start", side_effect=start):
+            self.assertTrue(dispatch_run.launch(self.cfg, self.rec, subprocess.Popen))
+        self.assertEqual([r and r.get("runtime") for r in seen], [str(tree)])
+        self.assertEqual(dispatch_state.on_disk(self.cfg.state_dir, self.rec)["runtime"], str(tree))
+
     def test_a_snapshot_git_cannot_make_blocks_the_start_for_its_one_retry(self):
         with mock.patch.object(dispatch_runtime, "pin", side_effect=dispatch_runtime.PinError("git said no")) as pin:
             with self.assertRaises(dispatch_runtime.PinError):
                 dispatch_run.spawn(self.cfg, self.rec, subprocess.Popen)
             pin.assert_called_once_with(self.cfg)
-            with mock.patch.object(dispatch_run, "spawn", side_effect=lambda cfg, rec, popen: dispatch_runtime.pin(cfg)):
-                self.assertFalse(dispatch_run.launch(self.cfg, self.rec, mock.Mock()))
+            self.assertFalse(dispatch_run.launch(self.cfg, self.rec, subprocess.Popen))
         got = dispatch_state.read_all(self.cfg.state_dir)[0]
         self.assertEqual((got["state"], got["transient"]), ("blocked", True))
         self.assertIn("git said no", got["note"])
