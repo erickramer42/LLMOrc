@@ -675,7 +675,17 @@ def _board_command(board: Board, args) -> dict:
     return out
 
 
+def _tolerant_streams() -> None:
+    """A character the console's code page (cp1252 for a detached fill) cannot hold is written escaped, never raised."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None) -> int:
+    _tolerant_streams()
     args = _parser().parse_args(argv)
     if args.command == "profile-init":
         return _profile_init(args)
