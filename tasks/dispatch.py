@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, fix, drop, requeue, stop, m68 and nightly for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, fix, drop, requeue, stop, built-on, m68 and nightly for a project's queued roadmap items."""
 
 import argparse
 import contextlib
@@ -15,6 +15,7 @@ from tasks import (
     dispatch_batch,
     dispatch_batch_rebuild,
     dispatch_batch_run,
+    dispatch_built_on,
     dispatch_canary,
     dispatch_config,
     dispatch_docs,
@@ -60,7 +61,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on")
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -71,7 +72,7 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
     d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it")
     d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
                    help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
@@ -724,6 +725,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             return dispatch_resume.command(cfg, say, args.install, apply=args.apply, os_name=args.os)
         elif args.action == "pre-read":
             return pre_read(cfg, int(args.target or 0), say, args.dry_run)
+        elif args.action == "built-on":
+            return dispatch_built_on.command(cfg, args.target or "", say)
         elif args.action == "canary":
             return 0 if dispatch_canary.run_canary(cfg, load_project(cfg.project))["state"] == "passed" else 1
         else:

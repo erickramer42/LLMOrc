@@ -105,6 +105,11 @@ class MainPullTests(unittest.TestCase):
         patch = mock.patch.object(main_pull, "live_runners", return_value=[])
         patch.start()
         self.addCleanup(patch.stop)
+        records = tempfile.TemporaryDirectory()
+        self.addCleanup(records.cleanup)
+        env = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": records.name})
+        env.start()
+        self.addCleanup(env.stop)
 
     def test_a_live_dispatch_runner_refuses_a_pull_and_defers_a_when_green(self):
         live = lambda: ["fix-3 of havne (runner pid 4242)", "doc-1 of toy (runner pid 77)"]  # noqa: E731
@@ -367,6 +372,138 @@ class MainPullTests(unittest.TestCase):
                     if name.startswith("tasks.")}
         self.assertEqual(sorted(set(done.stdout.split()) - reloaded),
                          sorted(main_pull.RESTART_FILES))
+
+
+class BackTests(unittest.TestCase):
+    """--to on a fixture repository: a bare origin, the serving clone on dev and a second clone that pushes."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.root / "records")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.origin, self.main, self.work = self.root / "origin.git", self.root / "main", self.root / "work"
+        self.git(self.root, "init", "-q", "--bare", "-b", "dev", str(self.origin))
+        self.git(self.root, "clone", "-q", str(self.origin), str(self.work))
+        self.c1 = self.commit({"README.md": "one\n", "mcp_server/task_tools.py": "x = 1\n"})
+        self.git(self.root, "clone", "-q", "-b", "dev", str(self.origin), str(self.main))
+        self.c2 = self.commit({"mcp_server/task_tools.py": "x = 2\n"})
+        self.c3 = self.commit({"tasks/board.py": "y = 3\n"})
+        self.run_ = self.runner()
+        self.hold = FakeHold(self.run_.inner)
+
+    def git(self, where, *args):
+        return subprocess.run(["git", "-C", str(where), "-c", "user.email=t@example.invalid", "-c", "user.name=t", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, files):
+        for name, text in files.items():
+            (self.work / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.work / name).write_text(text, encoding="utf-8")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "c")
+        self.git(self.work, "push", "-q", "origin", "HEAD:dev")
+        return self.git(self.work, "rev-parse", "HEAD")
+
+    def runner(self):
+        real = main_pull.at(self.main)
+
+        class Inner:
+            calls = []
+
+        def run(args, env=None):
+            Inner.calls.append((args, env))
+            if args[:3] == ["gh", "run", "list"]:
+                row = {"databaseId": 1, "status": "completed", "conclusion": "success", "headSha": args[4]}
+                return subprocess.CompletedProcess(args, 0, json.dumps([row]), "")
+            if args[0] == sys.executable:
+                return subprocess.CompletedProcess(args, 0, json.dumps(CLAIM), "")
+            return real(args, env)
+        run.inner = Inner
+        return run
+
+    def head(self):
+        return self.git(self.main, "rev-parse", "HEAD")
+
+    def test_back_moves_to_a_logged_commit_after_a_dry_run_and_holds_later_pulls(self):
+        line = main_pull.pull(self.run_, self.hold, runners=lambda: [])
+        self.assertTrue(line.startswith(f"pulled {self.c1[:12]}..{self.c3[:12]}"), line)
+        self.assertEqual([(r["kind"], r["from"], r["to"]) for r in main_pull.pull_log()], [("pull", self.c1, self.c3)])
+        with self.assertRaisesRegex(main_pull.Refused, f"{self.c2[:12]} is not a commit this checkout was at .* it came from {self.c1[:12]}"):
+            main_pull.back(self.run_, self.c2, True, self.hold, lambda: [])
+        dry = main_pull.back(self.run_, self.c1[:10], False, self.hold, lambda: [])
+        self.assertTrue(dry.startswith(f"dry run: would move {self.c3[:12]} back to {self.c1[:12]} (2 files); "
+                                       "restart the MCP servers for mcp_server/task_tools.py; board code changed (tasks/board.py)"), dry)
+        self.assertEqual(self.head(), self.c3)
+        self.assertIsNone(main_pull.held())
+        (self.main / "mcp_server" / "task_tools.py").write_text("x = 99\n", encoding="utf-8")
+        with self.assertRaisesRegex(main_pull.Refused, "uncommitted changes to mcp_server/task_tools.py, .* would be lost"):
+            main_pull.back(self.run_, self.c1, True, self.hold, lambda: [])
+        (self.main / "mcp_server" / "task_tools.py").write_text("x = 2\n", encoding="utf-8")
+        (self.main / "README.md").write_text("kept\n", encoding="utf-8")
+        with self.assertRaisesRegex(main_pull.Refused, "dispatch job fix-3 of havne .* go back once it ends"):
+            main_pull.back(self.run_, self.c1, True, self.hold, lambda: ["fix-3 of havne (runner pid 1)"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main_pull.main(["--to", self.c1, "--apply"], self.run_, self.hold, runners=lambda: [])
+        self.assertEqual(code, 0, out.getvalue())
+        moved = out.getvalue()
+        self.assertTrue(moved.startswith(f"moved back {self.c3[:12]}..{self.c1[:12]} (2 files); restart the MCP servers for "
+                                         "mcp_server/task_tools.py"), moved)
+        self.assertIn("claimed now: task_20261203_000000_abcdef (stdio)", moved)
+        self.assertIn("later pulls held until python scripts/main_pull.py --clear-hold", moved)
+        self.assertEqual(self.head(), self.c1)
+        self.assertEqual(self.git(self.main, "symbolic-ref", "--short", "HEAD"), "dev")
+        self.assertEqual((self.main / "README.md").read_text(encoding="utf-8"), "kept\n")
+        self.assertFalse((self.main / "tasks" / "board.py").exists())
+        self.assertEqual(self.hold.inside[-1], ["git", "reset", "--keep"])
+        resets = [env for args, env in self.run_.inner.calls if args[:3] == ["git", "reset", "--keep"]]
+        self.assertEqual([e["LLMORC_MAIN_PULL"] for e in resets], ["1"])
+        self.assertEqual(main_pull.pull_log()[-1]["kind"], "back")
+        self.assertEqual((main_pull.pull_log()[-1]["from"], main_pull.pull_log()[-1]["to"]), (self.c3, self.c1))
+        with self.assertRaisesRegex(main_pull.Refused, f"pulls are held: the checkout went back to {self.c1[:12]} from {self.c3[:12]}"):
+            main_pull.pull(self.run_, self.hold, runners=lambda: [])
+        with mock.patch.dict(os.environ, {"LLMORC_MAIN_PULL": "1"}):
+            self.assertTrue(main_pull.when_green(self.run_, self.hold, lambda: []).startswith("deferred: pulls are held"))
+        self.assertEqual(self.head(), self.c1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main_pull.main(["--clear-hold"], self.run_, self.hold), 0)
+        self.assertTrue(out.getvalue().startswith(f"hold cleared (the checkout went back to {self.c1[:12]}"), out.getvalue())
+        self.assertEqual(main_pull.clear_hold(), "no hold: pulls run")
+        self.git(self.main, "checkout", "-q", "--", "README.md")
+        main_pull.pull(self.run_, self.hold, runners=lambda: [])
+        self.assertEqual(self.head(), self.c3)
+        self.assertEqual(main_pull.back(self.run_, self.c1, False, self.hold, lambda: [])[:9], "dry run: ")
+
+    def test_back_refuses_what_it_cannot_reach(self):
+        self.git(self.main, "fetch", "-q", "origin")
+        self.assertRegex(self.refused(self.c2), "which has no pull yet")
+        main_pull.pull(self.run_, self.hold, runners=lambda: [])
+        self.assertRegex(self.refused("0" * 40), "no commit 0000")
+        self.assertRegex(self.refused(self.c3), "at .* already")
+        self.git(self.main, "switch", "-q", "-c", "side")
+        self.assertRegex(self.refused(self.c1), "on side, not dev")
+        self.git(self.main, "switch", "-q", "dev")
+        with mock.patch.object(main_pull, "log_path", return_value=self.root / "log.jsonl"):
+            (self.root / "log.jsonl").write_text(json.dumps({"from": self.c3, "to": self.c1}) + "\nnot json\n", encoding="utf-8")
+            self.git(self.main, "reset", "-q", "--hard", self.c2)
+            self.assertRegex(self.refused(self.c3), "not an earlier commit")
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                main_pull.main(["--apply"], self.run_, self.hold)
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                main_pull.main(["--to", self.c1, "--clear-hold"], self.run_, self.hold)
+
+    def refused(self, to):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main_pull.main(["--to", to, "--apply"], self.run_, self.hold, runners=lambda: []), 1)
+        self.assertTrue(out.getvalue().startswith("refused: "), out.getvalue())
+        return out.getvalue()
 
 
 if __name__ == "__main__":
