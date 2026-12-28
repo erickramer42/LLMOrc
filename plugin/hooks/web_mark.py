@@ -1,11 +1,11 @@
-"""A dispatcher job's web-use mark, standard library only: the deny hook adds a line before each WebSearch or WebFetch call to a file beside the job's deny file, and the after_web rules read it (ADR-0196)."""
+"""A dispatcher job's web-use mark, standard library only: the deny hook adds a line before each WebSearch or WebFetch call to a file beside the job's deny file, and the after_web rules read it and each earlier round's of the job's item (ADR-0196)."""
 
 import json
 import os
 import sys
 import time
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 WEB_TOOLS = ("WebSearch", "WebFetch")
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
@@ -20,19 +20,33 @@ def path(env=None) -> Optional[Path]:
     return Path(named).parent / NAME if named else None
 
 
-def used(env=None) -> bool:
-    """Whether the job's session has called WebSearch or WebFetch: its mark is there, or the mark cannot be told apart from
-    there (a look that fails other than for a missing file), which counts as used; False outside a job."""
+def marks(env=None) -> List[Path]:
+    """The marks that count for the job: its own round's, then each earlier round's of the same item, since the runner
+    names a round's folder <item>-<round> (rounds from 0) and a fix round works in the tree a web-steered round wrote;
+    its own alone when the folder's name has no round; none outside a job."""
     where = path(env)
     if where is None:
-        return False
-    try:
-        os.lstat(where)
-    except FileNotFoundError:
-        return False
-    except Exception:  # trap: a mark that cannot be read counts as used, so a fault never lifts the rule
+        return []
+    folder = where.parent
+    item, _, rnd = folder.name.rpartition("-")
+    if not item or not (rnd.isascii() and rnd.isdigit()):
+        return [where]
+    return [where] + [folder.parent / f"{item}-{r}" / NAME for r in range(int(rnd) - 1, -1, -1)]
+
+
+def used(env=None) -> bool:
+    """Whether the job's session, or an earlier round of its item, has called WebSearch or WebFetch: a mark is there, or
+    one cannot be told apart from there (a look that fails other than for a missing file), which counts as used; False
+    outside a job."""
+    for where in marks(env):
+        try:
+            os.lstat(where)
+        except FileNotFoundError:
+            continue
+        except Exception:  # trap: a mark that cannot be read counts as used, so a fault never lifts the rule
+            return True
         return True
-    return True
+    return False
 
 
 def entry(data: dict, now: Optional[float] = None) -> dict:
