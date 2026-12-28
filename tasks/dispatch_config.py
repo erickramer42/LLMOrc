@@ -12,6 +12,8 @@ from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
 SIZES = ("S", "S-M", "M", "M-L", "L")
+CORE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
+HELPER_TOOLS = ("TaskStop", "ToolSearch")
 RERUN_NOTE = ("the push hook runs the failed tests CI named again with {command} and refuses the push while one still fails; "
               "a red job of another OS than this machine's is skipped with a line, so fix that one from its log")
 
@@ -131,9 +133,18 @@ class Config(NamedTuple):
     state_table_body: bool = False
     pre_read: Optional[PreRead] = None
     web_guard: bool = False
+    tools: Tuple[str, ...] = ()
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
+
+    def job_tools(self) -> Tuple[str, ...]:
+        """The built-in tools a job loads (ADR-0198): `tools` when set, else each tool `allowed_tools` names (CORE_TOOLS
+        when it names none) and the helpers TaskStop and ToolSearch, which need no permission."""
+        if self.tools:
+            return self.tools
+        named = tuple(dict.fromkeys(_tool_name(t) for t in self.allowed_tools if not t.startswith("mcp__")))
+        return tuple(dict.fromkeys((*(named or CORE_TOOLS), *HELPER_TOOLS)))
 
     def areas(self) -> dict:
         """The jobs one area may hold at once: `{"default": n, "<area>": m, ...}`, as the queue plan takes it."""
@@ -234,6 +245,24 @@ def _tools(value, name: str) -> Tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(t, str) and t.strip() for t in value):
         raise DispatchError(f"project {name!r}: dispatch.allowed_tools takes a list of tool patterns")
     return tuple(value)
+
+
+def _tool_name(pattern: str) -> str:
+    """The tool a permission pattern names: Bash for `Bash(git:*)`."""
+    return pattern.split("(", 1)[0].strip()
+
+
+def _job_tools(value, allowed: Tuple[str, ...], name: str) -> Tuple[str, ...]:
+    """dispatch.tools: the built-in tool names a job loads, each tool `allowed_tools` names among them."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not value or not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z]\w*", t) for t in value):
+        raise DispatchError(f"project {name!r}: dispatch.tools takes a list of built-in tool names, such as Bash and Read")
+    missing = [t for t in dict.fromkeys(_tool_name(a) for a in allowed if not a.startswith("mcp__")) if t not in value]
+    if missing:
+        raise DispatchError(f"project {name!r}: dispatch.tools leaves out {', '.join(missing)}, which allowed_tools names: "
+                            "add it to tools or drop it from allowed_tools")
+    return tuple(dict.fromkeys(value))
 
 
 def _path(entry: dict, key: str, base: Path, name: str, default: Optional[Path] = None) -> Path:
@@ -482,7 +511,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard")
+            "pre_read", "web_guard", "tools")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -523,7 +552,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
         pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
-        allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
+        allowed_tools=_tools(entry.get("allowed_tools"), name),
+        tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,
         fold_parts=_count(entry, "fold_parts", coord.fold_parts if coord else 3, name), fold_files=_count(entry, "fold_files", 20, name),
         fold_areas=_fold_areas(entry.get("fold_areas"), name),
