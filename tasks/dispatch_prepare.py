@@ -104,10 +104,10 @@ def stale(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) ->
 
 def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     """Runs dispatch.prepare in the worktree, inside the project's build slot, unless the tree already holds a named build path;
-    the line to say, or None when nothing is configured, the tree is reused or the job is a docs job (it builds nothing). A command that fails, times out or cannot start
+    the line to say, or None when nothing is configured, the tree is reused or the job is a docs job or a report line (it builds nothing). A command that fails, times out or cannot start
     is a JobError carrying the end of its output, so no client starts on an unbuilt tree; a memory wait that runs out is Memory; a job's branch that lacks the command's own
     file is Stale, found before the command runs, so it never holds the fill."""
-    if cfg.prepare is None or present(cfg, tree) or dispatch_docs.active(cfg, rec):
+    if cfg.prepare is None or present(cfg, tree) or dispatch_docs.active(cfg, rec) or rec.get("report"):
         return None
     said = stale(cfg, rec, tree, run)
     if said:

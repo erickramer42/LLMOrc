@@ -19,6 +19,7 @@ from tasks import (
     dispatch_budget,
     dispatch_docs,
     dispatch_env,
+    dispatch_git,
     dispatch_pool,
     dispatch_readback,
     dispatch_state,
@@ -218,7 +219,8 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
 
 
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
-    out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    """One git call, a worktree add or remove run again on a busy repository config (dispatch_git); a failure is Transient."""
+    out = dispatch_git.call(cwd, args, run)
     if out.returncode != 0:
         raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""

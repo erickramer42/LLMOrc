@@ -208,8 +208,11 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             return 0
         held = _start_gate(cfg, run, popen, notify or notifier(cfg))
         if held:
-            say(f"fill starts nothing: {held}")
-            return 0
+            ready = [e for e in ready if e.item.report]
+            if not ready:
+                say(f"fill starts nothing: {held}")
+                return 0
+            say(f"fill starts only report lines, which build nothing: {held}")
         rest = others(cfg)
         with dispatch_state.start_lock(dispatch_share.share_file().parent / "machine") if rest else contextlib.nullcontext():
             try:
