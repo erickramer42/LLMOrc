@@ -327,7 +327,7 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
     return base % f"drop {rec['item']} --why <reason>" if rec["state"] in ("blocked", "stopped") else ""
 
 
-RESUMABLE = ("unfinished", "stopped", "blocked")
+RESUMABLE = ("unfinished", "stopped", "blocked", "waiting")
 
 
 def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> Tuple[dict, str, dict]:

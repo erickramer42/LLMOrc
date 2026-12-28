@@ -447,6 +447,10 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     """The state of a ready or armed job pull request: armed only after the head, safety, overlap and body checks."""
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
+    unread = dispatch_preread.unavailable(rec)
+    if unread:
+        held = {"state": "held", "note": unread}
+        return held if rec["safety"] or rec.get("owner_armed") else _disarmed(hub, pull, held)
     safety = is_safety(cfg, pull)
     if safety or rec["safety"]:
         return _safety(cfg, hub, rec, pull, safety)

@@ -134,6 +134,7 @@ class Config(NamedTuple):
     pre_read: Optional[PreRead] = None
     web_guard: bool = False
     tools: Tuple[str, ...] = ()
+    usage_hold: float = 0.90
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -309,6 +310,15 @@ def _pause(entry: dict, name: str) -> bool:
         raise DispatchError(f"project {name!r}: dispatch.pause_fill takes true (the webhook, a job's exit and the scheduled task start no fill; "
                             "a hand `dispatch fill` still does) or false (the default)")
     return value
+
+
+def _usage(entry: dict, name: str) -> float:
+    value = entry.get("usage_hold", 0.90)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+        raise DispatchError(f"project {name!r}: dispatch.usage_hold takes a share of the client's usage window from 0 to 1 "
+                            "(default 0.9): over it fill starts no new job until the window resets, except an item tagged urgent; "
+                            "0 turns the hold off")
+    return float(value)
 
 
 def _areas(entry: dict, name: str) -> bool:
@@ -510,7 +520,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools")
+            "pre_read", "web_guard", "tools", "usage_hold")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -538,7 +548,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
-        state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name),
+        state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),

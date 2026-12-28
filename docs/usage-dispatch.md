@@ -18,6 +18,10 @@ python -m tasks dispatch resume-lost --project <name> --install [--os <os>] [--a
 
 With `"web_guard": true` in a project's `dispatch` block (absent by default, false), a job whose session has called WebSearch or WebFetch is refused any shell command that sends data out for the rest of the job, its fix rounds included (curl, wget, Invoke-WebRequest, nc, ssh, scp, inline or piped Python or node code that names a network module or starts a process, a PowerShell -EncodedCommand, gh api writes, gh gist, gh issue, a git push but to origin); its own push, ci-wait, pull request text and the project's package restores stay allowed. The job record's `web` keeps each call's query or url and time, and the hand-check packet (`round --pr`) and the pre-read's brief say the job used the web, with flags from the diff: new URLs and hosts, dependency, workflow, build script, hook and installer changes, and encoded blobs. The flags inform and hold nothing (ADR-0196).
 
+## Usage hold and the client breaker
+
+Fill reads the client's rate limit events from the jobs' stream logs. While a usage window is at or over `dispatch.usage_hold` (a share from 0 to 1, default 0.9, 0 turns it off) and has not reset, no queued item starts until the window's reset time, except an item tagged `urgent` (`[ready: sonnet high urgent]`); running jobs go on. A job whose client ends on an authentication, usage, rate or server error is `waiting`, not `failed`: no retry or fix round is spent and its worktree is kept; a fill resumes it in that worktree once its window reset or a cheap check passes, the waits growing from 5 minutes to 4 hours. Two such ends in a row across jobs open the breaker: every start, retry and resume waits, one line goes to report_to when it opens and one when it closes, and `status` shows why and until when. A pre-read or safety read that cannot run is `unavailable`: its pull request is held, never called clean, and the read is made again once the client is back (ADR-0198).
+
 ## Emergency stop drill
 
 Dry mode changes nothing; run it to see what a real stop would reach (ADR-0103):

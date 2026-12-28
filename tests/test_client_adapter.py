@@ -144,7 +144,7 @@ class Capabilities(Base):
                 dispatch_preread.argv(cfg, PreRead(), self.files.settings)
 
     def test_the_print_mode_client_has_all_four(self):
-        self.assertEqual(client_adapter.of().capabilities, frozenset(client_adapter.NEEDS))
+        self.assertEqual(client_adapter.of().capabilities, frozenset((*client_adapter.NEEDS, client_adapter.RATE_EVENTS)))
 
 
 class Recording(client_adapter.PrintMode):

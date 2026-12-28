@@ -19,7 +19,7 @@ DIFF_CHARS = 120000
 READ_TOOLS = ("Read", "Glob", "Grep")
 NO_TOOLS = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
 OPEN = ("draft", "ready", "held", "armed", "merge-ready")
-CLEAN, FINDINGS, FAILED, SKIPPED = "clean", "findings", "failed", "skipped"
+CLEAN, FINDINGS, FAILED, SKIPPED, UNAVAILABLE = "clean", "findings", "failed", "skipped", "unavailable"
 BRIEF = """\
 You read pull request #{pr} (branch {branch} at {head}) while its CI runs, before a person's hand check.
 Hand-check the diff against the task: read the changed code and every changed doc claim against the code.
@@ -159,6 +159,12 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         obj = (client or run_client)(argv(cfg, pre, settings), prompt, tree, pre.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
+            gone = adapter.result_outage(obj)
+            if gone:
+                return {**out, "state": UNAVAILABLE, "outage": gone.kind, "cost": round(cost, 4),
+                        "secs": round(time.monotonic() - started, 1),
+                        "note": f"unavailable: the client's {gone.kind} error ({gone.text}); the read has not run, so the pull "
+                                "request is held and never counts as clean"}
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
         found, dropped = checked(parse(adapter.text(obj)), tree)
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
@@ -174,7 +180,18 @@ def due(cfg: Config, rec: dict, changes: dict, records: List[dict]) -> bool:
     """Whether the round's end reads its pull request: pre_read on, a job pull request left open, and no read of it yet."""
     pr = changes.get("pr") or rec.get("pr")
     return bool(cfg.pre_read and cfg.pre_read.on and pr and not rec.get("report") and changes.get("state") in OPEN
-                and not any(r.get("pre_read") and r.get("pr") == pr and r["item"] == rec["item"] for r in records))
+                and not any(r.get("pre_read") and r["pre_read"].get("state") != UNAVAILABLE and r.get("pr") == pr
+                            and r["item"] == rec["item"] for r in records))
+
+
+def unavailable(rec: dict) -> Optional[str]:
+    """Why the record's pull request is held when its pre-read, at the head the record holds, could not run for the client's
+    outage: it never counts as clean and nothing arms until a later read has run; None otherwise."""
+    got = rec.get("pre_read") or {}
+    if got.get("state") != UNAVAILABLE or not rec.get("head") or got.get("head") != rec["head"]:
+        return None
+    return (f"held: the pre-read at {str(got['head'])[:7]} could not run (the client's {got.get('outage')} error), so the pull "
+            "request is not clean and is never armed until a later read has run")
 
 
 def fields(cfg: Config, rec: dict, changes: dict, tree: Optional[Path], run: Callable = subprocess.run,

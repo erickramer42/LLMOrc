@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state
+from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -22,7 +22,7 @@ CHECKLIST_CHARS = 20000
 STALE_SLACK_MIN = 10
 READ_TOOLS = ("Read", "Glob", "Grep")
 NO_TOOLS = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
-RUNNING, DONE, FAILED, SKIPPED = "running", "done", "failed", "skipped"
+RUNNING, DONE, FAILED, SKIPPED, UNAVAILABLE = "running", "done", "failed", "skipped", "unavailable"
 TORN = "its marker does not parse"
 UNREADABLE = "its marker cannot be read"
 TAKING = "another starter is taking the read over"
@@ -162,7 +162,7 @@ def held_by(cfg: Config, path: Path, now: datetime, again: bool = False, take: b
             return None
         who = f"pid {got['pid']}" if got.get("pid") else "started by a pr-watch pass, not begun yet"
         return f"a read at {str(got.get('head'))[:7]} runs ({who}, since {got.get('at')}): wait for it to end"
-    return None if again else f"the read at {str(got.get('head'))[:7]} ended {got.get('state')}"
+    return None if again or got.get("state") == UNAVAILABLE else f"the read at {str(got.get('head'))[:7]} ended {got.get('state')}"
 
 
 def claim(cfg: Config, pr: int, head: str, now: datetime, pid: Optional[int] = None, again: bool = False,
@@ -395,6 +395,12 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
         obj = (client or run_client)(cmd, prompt, tree, sr.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
+            gone = adapter.result_outage(obj)
+            if gone:
+                return {**out, "state": UNAVAILABLE, "outage": gone.kind, "cost": round(cost, 4),
+                        "secs": round(time.monotonic() - started, 1),
+                        "note": f"unavailable: the client's {gone.kind} error ({gone.text}); the read has not run, so this head is "
+                                "not read clean and the read is taken again once the client is back"}
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
         answer = parse(adapter.text(obj))
         found, dropped = checked(answer["findings"], tree)
@@ -500,6 +506,9 @@ def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], h
     or "" when nothing starts."""
     if not (cfg.safety_read and cfg.safety_read.on):
         return ""
+    held = dispatch_usage.hold(cfg)
+    if held:
+        return f"safety read of #{number} not started: {held.why}"
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
     if rec is None or rec["state"] == "running":
         return ""

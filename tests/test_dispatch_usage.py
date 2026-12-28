@@ -1,0 +1,584 @@
+"""The client's usage and availability (ADR-0198): rate limit events and error kinds read through the adapter, the hold over a window threshold with its urgent exception, the breaker two outage ends across jobs open and a window reset or a cheap check closes, the waiting end of a job, and a review stage that cannot run, each replayed against a fake client."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import (  # noqa: E402
+    client_adapter,
+    dispatch_config,
+    dispatch_end,
+    dispatch_preread,
+    dispatch_queue,
+    dispatch_retry,
+    dispatch_run,
+    dispatch_safety_read,
+    dispatch_state,
+    dispatch_usage,
+    dispatch_wait,
+)
+from tasks.dispatch_config import DispatchError, PreRead, SafetyRead  # noqa: E402
+from tests import dispatch_fakes  # noqa: E402
+from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, with_hooks  # noqa: E402
+
+HEAD = "a" * 40
+NOW = datetime(2026, 12, 28, 12, 0).astimezone()
+
+
+def limit_event(used=0.92, kind="five_hour", status="allowed_warning", resets=None, overage=False) -> dict:
+    """A rate limit event in the shape the client's stream gives."""
+    at = int((resets or NOW + timedelta(hours=2)).timestamp())
+    return {"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": at, "rateLimitType": kind,
+                                                            "utilization": used, "isUsingOverage": overage}}
+
+
+def error_result(text: str, **kw) -> dict:
+    return {"type": "result", "subtype": "success", "is_error": True, "result": text, "total_cost_usd": 0.0,
+            "usage": {"input_tokens": 3, "output_tokens": 1}, **kw}
+
+
+OK_RESULT = {"type": "result", "subtype": "success", "is_error": False, "result": "Done.", "total_cost_usd": 0.1,
+             "usage": {"input_tokens": 10, "output_tokens": 2}}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.cfg = make_config(self.root)
+        self.sent = []
+
+    def notify(self, key, text):
+        self.sent.append((key, text))
+        return text
+
+    def log(self, *rows, name="s.log") -> Path:
+        path = self.root / name
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return path
+
+    def record(self, item="x", **kw) -> dict:
+        rec = dispatch_state.new_record(item, "task", "do it", "sonnet", "high", False, None)
+        rec.update(kw)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        return rec
+
+    def outage(self, kind=client_adapter.SERVER, reset=None) -> client_adapter.Outage:
+        return client_adapter.Outage(kind, "boom", reset)
+
+
+class AdapterEvents(Base):
+    client = client_adapter.of()
+
+    def test_a_rate_limit_event_gives_its_window_and_a_percent_is_a_share(self):
+        got = self.client.rate_limit(limit_event(0.92, "seven_day", "rejected"))
+        self.assertEqual((got.kind, got.used, got.status, got.overage), ("seven_day", 0.92, "rejected", False))
+        self.assertEqual(got.resets_at, datetime.fromtimestamp(int(NOW.timestamp()) + 7200).astimezone())
+        self.assertEqual(self.client.rate_limit(limit_event(92)).used, 0.92)
+        in_ms = limit_event()
+        in_ms["rate_limit_info"]["resetsAt"] *= 1000
+        self.assertEqual(self.client.rate_limit(in_ms).resets_at, self.client.rate_limit(limit_event()).resets_at)
+        for other in ({"type": "result"}, {"type": "rate_limit_event"}, "x", None):
+            self.assertIsNone(self.client.rate_limit(other))
+        self.assertTrue(self.client.rate_limit(limit_event(overage=True)).overage)
+
+    def test_the_windows_of_a_log_come_in_order(self):
+        log = self.log(limit_event(0.5), {"type": "system"}, limit_event(0.7, "seven_day"))
+        self.assertEqual([(w.kind, w.used) for w in self.client.windows(log)], [("five_hour", 0.5), ("seven_day", 0.7)])
+        self.assertEqual(self.client.windows(self.root / "gone.log"), [])
+
+    def test_an_error_result_is_read_by_its_words(self):
+        for text, kind in (("AI usage limit reached|1900000000", client_adapter.USAGE_LIMIT),
+                           ("Credit balance is too low", client_adapter.USAGE_LIMIT),
+                           ("Invalid API key · Please run /login", client_adapter.AUTH),
+                           ("API Error: 401 authentication_error", client_adapter.AUTH),
+                           ("API Error: 429 rate_limit_error", client_adapter.RATE),
+                           ("API Error: 529 Overloaded", client_adapter.SERVER),
+                           ("API Error: 500 Internal server error", client_adapter.SERVER),
+                           ("fetch failed: ECONNRESET", client_adapter.SERVER)):
+            with self.subTest(text=text):
+                got = self.client.outage(self.log(error_result(text)))
+                self.assertEqual(got.kind, kind)
+        got = self.client.outage(self.log(error_result("AI usage limit reached|1900000000")))
+        self.assertEqual(got.resets_at, datetime.fromtimestamp(1900000000).astimezone())
+
+    def test_an_end_that_is_no_outage_is_none(self):
+        for rows in ([OK_RESULT], [error_result("the model refused the tool")], [error_result("", subtype="error_max_turns")],
+                     [{"type": "system"}], []):
+            with self.subTest(rows=rows):
+                self.assertIsNone(self.client.outage(self.log(*rows)))
+        self.assertIsNone(self.client.outage(self.root / "gone.log"))
+        recovered = self.log({"type": "assistant", "error": "server_error", "message": {"content": []}}, OK_RESULT)
+        self.assertIsNone(self.client.outage(recovered))
+
+    def test_a_stream_with_no_result_is_read_by_its_last_error_event(self):
+        log = self.log(assistant("m1"), {"type": "system", "subtype": "api_retry", "error_status": 529, "error": "unknown"})
+        self.assertEqual(self.client.outage(log).kind, client_adapter.SERVER)
+        log = self.log({"type": "system", "subtype": "api_retry", "error_status": 401})
+        self.assertEqual(self.client.outage(log).kind, client_adapter.AUTH)
+        log = self.log({"type": "assistant", "error": "billing_error", "message": {"content": []}})
+        self.assertEqual(self.client.outage(log).kind, client_adapter.USAGE_LIMIT)
+        log = self.log({"type": "assistant", "error": "authentication_failed", "message": {"content": []}}, error_result("x"))
+        self.assertEqual(self.client.outage(log).kind, client_adapter.AUTH)
+
+    def test_a_rejected_window_turns_a_rate_error_into_a_usage_one_with_its_reset(self):
+        reset = NOW + timedelta(hours=3)
+        got = self.client.outage(self.log(limit_event(1.0, status="rejected", resets=reset), error_result("API Error: 429")))
+        self.assertEqual((got.kind, got.resets_at), (client_adapter.USAGE_LIMIT, datetime.fromtimestamp(int(reset.timestamp())).astimezone()))
+
+    def test_a_read_that_prints_a_login_message_is_the_error_it_stands_for(self):
+        def printed(text: str):
+            return subprocess.CompletedProcess([], 1, text.encode("utf-8"), b"")
+        with mock.patch("subprocess.run", return_value=printed("Invalid API key · Please run /login\n")):
+            got = client_adapter.of().run_read(["agent"], "x", self.root, 5)
+        self.assertEqual(client_adapter.of().result_outage(got).kind, client_adapter.AUTH)
+        with mock.patch("subprocess.run", return_value=printed("garbage")), self.assertRaises(ValueError):
+            client_adapter.of().run_read(["agent"], "x", self.root, 5)
+
+    def test_the_client_has_the_rate_events_capability_and_a_check_line_without_tools(self):
+        self.assertIn(client_adapter.RATE_EVENTS, client_adapter.of().capabilities)
+        cmd = client_adapter.of().check_argv("agent", "haiku", 0.05)
+        self.assertEqual(cmd[:6], ["agent", "-p", "--model", "haiku", "--output-format", "json"])
+        self.assertEqual(cmd[-2:], ["--max-budget-usd", "0.05"])
+        self.assertTrue({"Bash", "Edit", "Write", "Read"} <= set(cmd))
+
+
+class Hold(Base):
+    def seen(self, *events, at=NOW):
+        dispatch_usage.observe(self.cfg, [self.log(*events)], at)
+
+    def test_a_window_over_the_threshold_holds_new_jobs_until_it_resets(self):
+        self.seen(limit_event(0.92))
+        got = dispatch_usage.hold(self.cfg, NOW)
+        self.assertTrue(got.urgent_ok)
+        self.assertIn("0.92", got.why)
+        self.assertIn("five_hour", got.why)
+        self.assertEqual(got.until, NOW.replace(microsecond=0) + timedelta(hours=2))
+        self.assertIsNone(dispatch_usage.hold(self.cfg, NOW + timedelta(hours=3)))
+
+    def test_a_window_under_the_threshold_or_with_the_hold_off_or_in_overage_holds_nothing(self):
+        self.seen(limit_event(0.89))
+        self.assertIsNone(dispatch_usage.hold(self.cfg, NOW))
+        self.seen(limit_event(0.95))
+        self.assertIsNotNone(dispatch_usage.hold(self.cfg, NOW))
+        self.assertIsNone(dispatch_usage.hold(self.cfg._replace(usage_hold=0.0), NOW))
+        self.assertIsNotNone(dispatch_usage.hold(self.cfg._replace(usage_hold=0.9), NOW))
+        self.seen(limit_event(0.95, overage=True))
+        self.assertIsNone(dispatch_usage.hold(self.cfg, NOW))
+
+    def test_the_newest_reading_of_a_window_wins_and_a_rejected_one_with_no_share_is_full(self):
+        self.seen(limit_event(0.95))
+        self.seen(limit_event(0.40))
+        self.assertIsNone(dispatch_usage.hold(self.cfg, NOW))
+        event = limit_event(status="rejected")
+        del event["rate_limit_info"]["utilization"]
+        self.seen(event)
+        self.assertIn("1.00", dispatch_usage.hold(self.cfg, NOW).why)
+
+    def test_a_window_that_reset_is_dropped_from_the_file(self):
+        self.seen(limit_event(0.95))
+        dispatch_usage.observe(self.cfg, [], NOW + timedelta(hours=3))
+        self.assertEqual(dispatch_usage.read(self.cfg)["windows"], {})
+
+    def test_the_plan_holds_every_item_but_an_urgent_one_under_a_window_and_all_under_the_breaker(self):
+        items = [dispatch_queue.parse_line(i, f"- {t} [ready: sonnet high {tag}]")[0]
+                 for i, (t, tag) in enumerate((("plain", ""), ("hot", "urgent"), ("note", "report")), 1)]
+        self.assertTrue(items[1].urgent and not items[0].urgent)
+        plain = lambda usage: [e.blocker for e in dispatch_queue.plan(items, [], 3, 4, usage=usage)[0]]  # noqa: E731
+        self.assertEqual(plain(None), [None, None, None])
+        window = ("window is full", True)
+        self.assertEqual(plain(window), ["window is full", None, "window is full"])
+        down = ("client is down", False)
+        self.assertEqual(plain(down), ["client is down"] * 3)
+
+    def test_the_tag_takes_urgent_once_and_names_it_in_the_options(self):
+        item, problem = dispatch_queue.parse_line(1, "- x [ready: sonnet high urgent urgent]")
+        self.assertIsNone(item)
+        self.assertIn("urgent", problem.fix)
+
+    def test_the_start_gate_holds_a_resume_or_fix_round_the_same_way(self):
+        gate = lambda job=None: dispatch_run.start_gate(self.cfg, [], lambda: None, lambda c: None, job=job)  # noqa: E731
+        with mock.patch("tasks.stop_writes.reason", return_value=None):
+            self.assertIsNone(gate())
+            self.seen(limit_event(0.93, resets=datetime.now().astimezone() + timedelta(hours=2)), at=datetime.now().astimezone())
+            self.assertIn("usage window", gate())
+            self.assertIn("usage window", gate({"item": "x", "report": False}))
+            self.assertIsNone(gate({"item": "x", "urgent": True}))
+            dispatch_usage.strike(self.cfg, self.record("a"), self.outage(), None, NOW)
+            dispatch_usage.strike(self.cfg, self.record("b"), self.outage(), None, NOW)
+            self.assertIn("unavailable", gate({"item": "x", "urgent": True}))
+
+    def test_the_config_key_takes_a_share_from_0_to_1(self):
+        self.assertEqual(dispatch_config._usage({}, "demo"), 0.9)
+        self.assertEqual(dispatch_config._usage({"usage_hold": 0}, "demo"), 0.0)
+        self.assertEqual(dispatch_config._usage({"usage_hold": 0.8}, "demo"), 0.8)
+        for bad in (True, -0.1, 1.5, "0.9", None):
+            with self.subTest(bad=bad), self.assertRaises(DispatchError):
+                dispatch_config._usage({"usage_hold": bad}, "demo")
+
+
+class Breaker(Base):
+    def test_one_outage_end_opens_nothing_and_two_jobs_in_a_row_open_it_with_one_line(self):
+        self.assertFalse(dispatch_usage.strike(self.cfg, self.record("a"), self.outage(), self.notify, NOW))
+        self.assertIsNone(dispatch_usage.hold(self.cfg, NOW))
+        self.assertTrue(dispatch_usage.strike(self.cfg, self.record("b"), self.outage(client_adapter.AUTH), self.notify, NOW))
+        got = dispatch_usage.hold(self.cfg, NOW)
+        self.assertFalse(got.urgent_ok)
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(self.sent[0][0].startswith("dispatch:usage:open:"))
+        self.assertIn("a and b", self.sent[0][1])
+        self.assertFalse(dispatch_usage.strike(self.cfg, self.record("c"), self.outage(), self.notify, NOW))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_same_job_twice_is_one_strike_and_a_job_that_ran_clean_ends_the_run(self):
+        dispatch_usage.strike(self.cfg, self.record("a"), self.outage(), self.notify, NOW)
+        dispatch_usage.strike(self.cfg, self.record("a", round=1), self.outage(), self.notify, NOW)
+        self.assertIsNone(dispatch_usage.read(self.cfg)["breaker"])
+        dispatch_usage.clear_streak(self.cfg)
+        dispatch_usage.strike(self.cfg, self.record("b"), self.outage(), self.notify, NOW)
+        self.assertIsNone(dispatch_usage.read(self.cfg)["breaker"])
+        self.assertEqual(self.sent, [])
+
+    def test_a_known_reset_is_the_breakers_end_and_a_status_line_says_why_and_until_when(self):
+        reset = NOW + timedelta(hours=2)
+        for item in ("a", "b"):
+            dispatch_usage.strike(self.cfg, self.record(item), self.outage(client_adapter.USAGE_LIMIT, reset), self.notify, NOW)
+        b = dispatch_usage.read(self.cfg)["breaker"]
+        self.assertEqual(dispatch_usage._at(b["until"]), reset.replace(microsecond=0))
+        line = dispatch_usage.lines(self.cfg, NOW)[0]
+        self.assertIn("breaker open", line)
+        self.assertIn("usage", line)
+        self.assertIn(f"{reset:%a %H:%M}", line)
+        self.assertIn(f"{reset:%a %H:%M}", self.sent[0][1])
+
+    def _open(self, reset=None):
+        for item in ("a", "b"):
+            dispatch_usage.strike(self.cfg, self.record(item), self.outage(client_adapter.SERVER, reset), self.notify, NOW)
+        self.sent.clear()
+
+    def test_before_its_time_the_breaker_stays_and_a_cheap_check_after_it_closes_it_with_one_line(self):
+        self._open()
+        calls = []
+        probe = lambda *a: calls.append(a) or OK_RESULT  # noqa: E731
+        said = []
+        dispatch_usage.tend(self.cfg, [], self.notify, said.append, probe, NOW + timedelta(minutes=1))
+        self.assertEqual((calls, self.sent), ([], []))
+        dispatch_usage.tend(self.cfg, [], self.notify, said.append, probe, NOW + timedelta(minutes=6))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1], dispatch_usage.CHECK_PROMPT)
+        self.assertIn("--max-budget-usd", calls[0][0])
+        self.assertIsNone(dispatch_usage.read(self.cfg)["breaker"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(self.sent[0][0].startswith("dispatch:usage:close:"))
+        self.assertIsNone(dispatch_usage.hold(self.cfg, NOW + timedelta(minutes=6)))
+
+    def test_a_failed_check_keeps_it_open_and_each_wait_is_longer(self):
+        self._open()
+        down = lambda *a: error_result("API Error: 529 overloaded")  # noqa: E731
+        at, waits = NOW + timedelta(minutes=6), []
+        for _ in range(4):
+            dispatch_usage.tend(self.cfg, [], self.notify, lambda s: None, down, at)
+            b = dispatch_usage.read(self.cfg)["breaker"]
+            waits.append(dispatch_usage._at(b["until"]) - at)
+            at = dispatch_usage._at(b["until"])
+        self.assertEqual(waits, [timedelta(minutes=m) for m in (10, 20, 40, 80)])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(dispatch_usage.backoff(20), timedelta(minutes=dispatch_usage.BACKOFF_CAP_MIN))
+
+    def test_a_check_that_raises_or_times_out_is_a_no(self):
+        self._open()
+        for exc in (subprocess.TimeoutExpired("agent", 5), OSError("no client"), ValueError("not json")):
+            with self.subTest(exc=exc):
+                def probe(*a, exc=exc):
+                    raise exc
+                self.assertFalse(dispatch_usage.check(self.cfg, probe))
+
+    def test_a_window_that_reset_closes_the_breaker_with_no_check(self):
+        reset = NOW + timedelta(hours=1)
+        self._open(reset)
+        boom = mock.Mock(side_effect=AssertionError("no check"))
+        dispatch_usage.tend(self.cfg, [], self.notify, lambda s: None, boom, reset + timedelta(minutes=1))
+        boom.assert_not_called()
+        self.assertIsNone(dispatch_usage.read(self.cfg)["breaker"])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_tend_reads_the_windows_of_the_recent_job_logs(self):
+        log = self.log(limit_event(0.95, resets=datetime.now().astimezone() + timedelta(hours=1)))
+        dispatch_usage.tend(self.cfg, [{"log": str(log)}, {"log": None}, {}], self.notify, lambda s: None)
+        self.assertIsNotNone(dispatch_usage.hold(self.cfg))
+
+    def test_a_usage_file_that_is_torn_reads_as_empty(self):
+        dispatch_usage.path(self.cfg).parent.mkdir(parents=True, exist_ok=True)
+        dispatch_usage.path(self.cfg).write_text("{not json", encoding="utf-8")
+        self.assertEqual(dispatch_usage.read(self.cfg), {"windows": {}, "strikes": [], "breaker": None})
+        self.assertIsNone(dispatch_usage.hold(self.cfg))
+
+
+class Round(Base):
+    """A whole job round against a fake client whose stream is replayed."""
+
+    def run_round(self, item, stream, kind="task", code=1):
+        self.cfg.repo.mkdir(parents=True, exist_ok=True)
+        rec = dispatch_state.new_record(item, kind, "do it", "sonnet", "high", False, None)
+        rec["lane"] = "dispatch1"
+        if kind == "fix":
+            rec.update(pr=7, head=HEAD, due="red")
+
+        def git(args, **kw):
+            if "add" in args:
+                Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
+            return completed("")
+
+        with mock.patch("tasks.stop_writes.reason", return_value=None), \
+                mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"):
+            return dispatch_run.run_job(self.cfg, mock.Mock(profile=None), rec, FakeHub(raw_pull(7)), self.notify,
+                                        run=with_hooks(git, self.cfg.repo / "hooks"), popen=lambda argv, **kw: FakeClient(stream, code))
+
+    def test_a_job_the_client_ends_on_an_error_waits_with_no_retry_spent_and_its_worktree_kept(self):
+        out = self.run_round("x", [assistant("m1", tool="Read", args={"file_path": "a"}), limit_event(0.5),
+                                   error_result("API Error: 529 Overloaded")])
+        self.assertEqual(out["state"], "waiting")
+        self.assertIsNone(out.get("fault"))
+        self.assertFalse(dispatch_state.spent(out))
+        self.assertEqual(out["wait"]["kind"], client_adapter.SERVER)
+        self.assertEqual(out["wait"]["tries"], 0)
+        self.assertTrue(out["worktree"])
+        self.assertIn("no retry is spent", out["note"])
+        self.assertNotIn(("waiting", "failed"), {(out["state"], r["state"]) for r in dispatch_state.read_all(self.cfg.state_dir)})
+        self.assertEqual(dispatch_retry.faulted([out]), [])
+        self.assertEqual(self.sent, [])
+
+    def test_a_died_client_with_no_result_and_a_usage_error_waits_for_the_reset(self):
+        reset = datetime.now().astimezone() + timedelta(hours=2)
+        out = self.run_round("x", [limit_event(1.0, status="rejected", resets=reset),
+                                   {"type": "assistant", "error": "rate_limit", "message": {"id": "m", "content": []}}])
+        self.assertEqual((out["state"], out["wait"]["kind"]), ("waiting", client_adapter.USAGE_LIMIT))
+        self.assertEqual(dispatch_usage._at(out["wait"]["until"]), dispatch_usage._at(out["wait"]["reset"]))
+        self.assertIsNotNone(dispatch_usage.hold(self.cfg))
+
+    def test_two_jobs_in_a_row_open_the_breaker_once_and_a_job_that_ran_clean_does_not(self):
+        lines = lambda: [k.split(":")[2] for k, _ in self.sent if k.startswith("dispatch:usage")]  # noqa: E731
+        self.run_round("a", [error_result("Invalid API key · Please run /login")])
+        self.assertEqual(lines(), [])
+        ok = self.run_round("c", [OK_RESULT], code=0)
+        self.assertNotEqual(ok["state"], "waiting")
+        self.run_round("b", [error_result("API Error: 500")])
+        self.assertEqual(lines(), [])
+        self.run_round("d", [error_result("API Error: 500")])
+        self.assertEqual(lines(), ["open"])
+        self.assertIsNotNone(dispatch_usage.read(self.cfg)["breaker"])
+
+    def test_an_error_that_is_none_of_the_four_still_fails_and_keeps_its_retry(self):
+        out = self.run_round("x", [assistant("m1")], code=2)
+        self.assertEqual((out["state"], out["fault"]), ("failed", "failed"))
+
+    def test_a_fix_round_that_waits_holds_its_pull_request_with_the_round_kept(self):
+        out = self.run_round("x", [error_result("API Error: 529 Overloaded")], kind="fix")
+        self.assertEqual((out["state"], out["fix_due"], out["wait"]["kind"]), ("held", "red", client_adapter.SERVER))
+        self.assertFalse(dispatch_state.spent(out))
+        self.assertEqual(dispatch_retry.fix_due([out]), [out])
+        self.assertIn("waits until", dispatch_usage.wait_left(out, datetime.now().astimezone()))
+        self.assertIsNone(dispatch_usage.wait_left(out, datetime.now().astimezone() + timedelta(hours=9)))
+
+    def test_the_waits_of_one_item_grow_round_after_round(self):
+        first = self.run_round("x", [error_result("API Error: 529")])
+        second = dispatch_usage.waiting_fields({"item": "x"}, self.outage(), [first])
+        third = dispatch_usage.waiting_fields({"item": "x"}, self.outage(), [first, {"item": "x", "wait": second["wait"]}])
+        self.assertEqual([first["wait"]["tries"], second["wait"]["tries"], third["wait"]["tries"]], [0, 1, 2])
+
+
+class Resume(Base):
+    def waiting(self, **wait) -> dict:
+        base = {"kind": "server", "why": "boom", "since": dispatch_state.stamp(), "until": None, "reset": None, "tries": 0}
+        return self.record("x", state="waiting", worktree=str(self.root), wait={**base, **wait})
+
+    def pass_(self, rec, probe, at=NOW):
+        said = []
+        with mock.patch("tasks.stop_writes.reason", return_value=None), \
+                mock.patch.object(dispatch_retry, "_resume_args", return_value=(rec, "n", {})), \
+                mock.patch.object(dispatch_retry, "_round", return_value="x resumed") as rounds:
+            dispatch_wait.resume(self.cfg, [rec], said.append, None, None, lambda: None, lambda c: None, probe, at)
+        return said, rounds
+
+    def at(self, minutes):
+        return (NOW + timedelta(minutes=minutes)).isoformat()
+
+    def test_a_job_waits_until_its_time_and_then_a_cheap_check_starts_it(self):
+        rec = self.waiting(until=self.at(10))
+        probe = mock.Mock(return_value=OK_RESULT)
+        said, rounds = self.pass_(rec, probe)
+        self.assertIn("waits until", said[0])
+        rounds.assert_not_called()
+        probe.assert_not_called()
+        said, rounds = self.pass_(rec, probe, NOW + timedelta(minutes=11))
+        rounds.assert_called_once()
+        probe.assert_called_once()
+        self.assertEqual(said, ["x resumed"])
+
+    def test_a_failed_check_puts_the_next_look_one_longer_wait_on_and_spends_nothing(self):
+        rec = self.waiting(until=self.at(0))
+        said, rounds = self.pass_(rec, mock.Mock(return_value=error_result("API Error: 529")))
+        rounds.assert_not_called()
+        self.assertEqual(rec["wait"]["tries"], 1)
+        self.assertEqual(dispatch_usage._at(rec["wait"]["until"]), NOW + timedelta(minutes=10))
+        self.assertEqual(rec["state"], "waiting")
+        self.assertIn("cheap check failed", said[0])
+
+    def test_a_window_that_reset_starts_the_job_with_no_check(self):
+        rec = self.waiting(until=self.at(-5), reset=self.at(-5))
+        probe = mock.Mock(side_effect=AssertionError("no check"))
+        _, rounds = self.pass_(rec, probe)
+        rounds.assert_called_once()
+
+    def test_the_open_breaker_and_a_window_over_the_threshold_hold_the_resume(self):
+        rec = self.waiting(until=self.at(-5))
+        soon = datetime.now().astimezone() + timedelta(hours=2)
+        dispatch_usage.observe(self.cfg, [self.log(limit_event(0.95, resets=soon))])
+        said, rounds = self.pass_(rec, mock.Mock(return_value=OK_RESULT))
+        rounds.assert_not_called()
+        self.assertIn("usage window", said[0])
+
+    def test_one_check_serves_every_waiting_job_of_the_pass(self):
+        first, second = self.waiting(until=self.at(-1)), self.record("y", state="waiting", worktree=str(self.root),
+                                                                       wait={"kind": "server", "until": self.at(-1)})
+        probe = mock.Mock(return_value=OK_RESULT)
+        with mock.patch("tasks.stop_writes.reason", return_value=None), \
+                mock.patch.object(dispatch_retry, "_resume_args", return_value=(first, "n", {})), \
+                mock.patch.object(dispatch_retry, "_round", return_value="ok"):
+            dispatch_wait.resume(self.cfg, [first, second], lambda s: None, None, None, lambda: None, lambda c: None, probe, NOW)
+        probe.assert_called_once()
+
+    def test_only_a_task_that_waits_is_a_resume_and_a_person_may_drop_or_resume_it(self):
+        task, fix = self.waiting(), self.record("f", kind="fix", state="held", pr=3)
+        self.assertEqual(dispatch_wait.waiting([task, fix]), [task])
+        self.assertIn("waiting", dispatch_retry.RESUMABLE)
+        from tasks import dispatch_drop
+        self.assertIn("waiting", dispatch_drop.DROPPABLE)
+
+
+class Reads(Base):
+    def setUp(self):
+        super().setUp()
+        self.tree = self.root / "trees" / "x"
+        (self.tree / "src").mkdir(parents=True)
+        (self.tree / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+        self.cfg = make_config(self.root, trunk="dev", pre_read=PreRead(), safety_read=SafetyRead(on=True))
+
+    def git(self, head=HEAD):
+        def run(argv, **kw):
+            if argv[3:] == ["rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(argv, 0, head + "\n", "")
+            if argv[3] == "diff":
+                return subprocess.CompletedProcess(argv, 0, "diff --git a/src/a.py b/src/a.py\n+x = 1\n", "")
+            return subprocess.CompletedProcess(argv, 1, "", "unknown")
+        return run
+
+    def read(self, obj):
+        rec = self.record("x", state="draft", pr=7, head=HEAD, worktree=str(self.tree))
+        return rec, dispatch_preread.read(self.cfg, rec, 7, HEAD, self.tree, self.git(), lambda *a: obj)
+
+    def test_a_pre_read_the_client_cannot_run_is_unavailable_never_clean_and_costs_nothing_to_retry(self):
+        _, got = self.read(error_result("Invalid API key · Please run /login"))
+        self.assertEqual((got["state"], got["outage"], got["findings"]), ("unavailable", "authentication", []))
+        self.assertNotEqual(got["state"], dispatch_preread.CLEAN)
+        self.assertIn("never counts as clean", got["note"])
+        _, other = self.read(error_result("the model said no"))
+        self.assertEqual(other["state"], "failed")
+
+    def test_the_held_pull_request_is_never_armed_and_the_event_pass_lifts_it_once_a_read_has_run(self):
+        hub = FakeHub(raw_pull(7, head=HEAD))
+        rec = self.record("x", state="ready", pr=7, head=HEAD, worktree=str(self.tree))
+        rec["pre_read"] = {"state": "unavailable", "head": HEAD, "outage": "server"}
+        got = dispatch_end.settle(self.cfg, hub, rec, hub.view(7), [])
+        self.assertEqual(got["state"], "held")
+        self.assertIn("not clean", got["note"])
+        self.assertNotIn("arm 7", hub.calls)
+        rec["pre_read"] = {"state": "clean", "head": HEAD}
+        self.assertEqual(dispatch_end.settle(self.cfg, hub, rec, hub.view(7), [])["state"], "armed")
+
+    def test_a_safety_pull_request_is_held_without_disarming_the_owners_arm(self):
+        hub = FakeHub(raw_pull(7, head=HEAD, armed="owner"))
+        rec = self.record("x", state="armed", pr=7, head=HEAD, safety=True, intent="keep it true")
+        rec["pre_read"] = {"state": "unavailable", "head": HEAD, "outage": "usage"}
+        self.assertEqual(dispatch_end.settle(self.cfg, hub, rec, hub.view(7), [])["state"], "held")
+        self.assertNotIn("disarm 7", hub.calls)
+
+    def test_a_later_round_reads_again_and_a_head_that_moved_is_not_held(self):
+        rec = self.record("x", state="draft", pr=7, head=HEAD)
+        rec["pre_read"] = {"state": "unavailable", "head": HEAD}
+        changes = {"pr": 7, "state": "draft"}
+        self.assertTrue(dispatch_preread.due(self.cfg, rec, changes, []))
+        self.assertFalse(dispatch_preread.due(self.cfg, rec, changes, [{**rec, "pre_read": {"state": "clean"}}]))
+        self.assertTrue(dispatch_preread.due(self.cfg, rec, changes, [rec]))
+        rec["head"] = "b" * 40
+        self.assertIsNone(dispatch_preread.unavailable(rec))
+        self.assertIn("pre-read unavailable", dispatch_preread.line({"pre_read": {"state": "unavailable", "cost": 0.0, "findings": []}}))
+
+    def reread(self, fresh, hold=False):
+        rec = self.record("x", state="held", pr=7, head=HEAD, worktree=str(self.tree))
+        rec["pre_read"] = {"state": "unavailable", "head": HEAD, "outage": "server"}
+        dispatch_state.write(self.cfg.state_dir, rec)
+        settled, said = [], []
+        if hold:
+            dispatch_usage.strike(self.cfg, self.record("a"), self.outage(), None, NOW)
+            dispatch_usage.strike(self.cfg, self.record("b"), self.outage(), None, NOW)
+        with mock.patch.object(dispatch_preread, "read", return_value=fresh) as read:
+            dispatch_wait.reread(self.cfg, [rec], said.append, subprocess.run, settled.append)
+        return read, settled, dispatch_state.read_all(self.cfg.state_dir)
+
+    def test_the_fills_reread_runs_when_the_client_is_back_and_settles_the_pull_request(self):
+        fresh = {"state": "clean", "note": "clean: no finding", "head": HEAD}
+        read, settled, records = self.reread(fresh)
+        read.assert_called_once()
+        self.assertEqual(settled, [7])
+        self.assertEqual(next(r for r in records if r["item"] == "x")["pre_read"]["state"], "clean")
+
+    def test_a_reread_that_cannot_run_again_leaves_it_held_and_none_runs_under_the_hold(self):
+        gone = {"state": "unavailable", "note": "unavailable", "head": HEAD, "outage": "server"}
+        read, settled, records = self.reread(gone)
+        self.assertEqual(settled, [])
+        self.assertEqual(next(r for r in records if r["item"] == "x")["pre_read"]["state"], "unavailable")
+        read, settled, _ = self.reread({"state": "clean", "note": "clean", "head": HEAD}, hold=True)
+        read.assert_not_called()
+
+    def test_a_safety_read_the_client_cannot_run_is_unavailable_and_taken_again_not_called_done(self):
+        pull = {"number": 7, "head": HEAD, "branch": "dispatch/x"}
+        with mock.patch.object(dispatch_safety_read, "settings_of", return_value=self.root / "s.json"), \
+                mock.patch.object(dispatch_safety_read, "base_of", return_value=("c" * 40, "full")):
+            got = dispatch_safety_read.read(self.cfg, None, pull, ([], "", "none"), None, self.tree, self.git(),
+                                            lambda *a: error_result("API Error: 429 rate_limit_error"))
+        self.assertEqual((got["state"], got["outage"]), ("unavailable", "rate"))
+        self.assertIsNone(dispatch_safety_read.draft(got))
+        self.assertIn("unavailable", dispatch_safety_read.summary(got, None))
+        marker = dispatch_safety_read.findings_path(self.cfg, 7, HEAD)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({**got, "pr": 7}), encoding="utf-8")
+        self.assertIsNone(dispatch_safety_read.held_by(self.cfg, marker, datetime.now().astimezone()))
+        marker.write_text(json.dumps({"pr": 7, "head": HEAD, "state": "done"}), encoding="utf-8")
+        self.assertIn("ended done", dispatch_safety_read.held_by(self.cfg, marker, datetime.now().astimezone()))
+
+    def test_no_safety_read_starts_while_the_client_is_held(self):
+        starts = []
+        dispatch_usage.observe(self.cfg, [self.log(limit_event(0.95, resets=datetime.now().astimezone() + timedelta(hours=1)))])
+        said = dispatch_safety_read.on_push(self.cfg, 7, lambda *a: starts.append(a) or 1)
+        self.assertEqual(starts, [])
+        self.assertIn("not started", said)
+
+
+def setUpModule():
+    dispatch_fakes.unguarded()
+
+
+if __name__ == "__main__":
+    unittest.main()
