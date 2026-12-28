@@ -222,6 +222,8 @@ def carry(new: dict, rec: dict) -> dict:
         new["told_notes"] = list(rec["late_notes"])
     if rec.get("left_batch"):
         new.update(left_batch=rec["left_batch"], left_from=rec.get("left_from"))
+    if rec.get("fold"):
+        new["fold"] = rec["fold"]
     return new
 
 

@@ -41,8 +41,14 @@ def _git(tree: Path, run: Callable, *args: str, **kw) -> Tuple[int, str]:
     return out.returncode, (out.stdout or "").strip()
 
 
+def _place(rec: dict) -> tuple:
+    """A member's place on its batch branch: by start, and in a set of batches closed as one by its place in that line
+    (ADR-0189), since the batches' starts interleave."""
+    return ((rec.get("fold") or {}).get("seq", -1), dispatch_state.newest(rec))
+
+
 def _members(records: List[dict], batch: str) -> List[dict]:
-    return [r for r in sorted(dispatch_state.latest_per_item(records), key=dispatch_state.newest) if r.get("batch") == batch]
+    return [r for r in sorted(dispatch_state.latest_per_item(records), key=_place) if r.get("batch") == batch]
 
 
 def _tree(rows: List[dict]) -> Optional[Path]:
@@ -119,7 +125,7 @@ def _without(cfg: Config, batch: str, gone: dict, rows: List[dict], say: Say, ru
     if _git(tree, run, "fetch", "--quiet", "origin", target, cfg.trunk)[0] != 0:
         return refuse("origin could not be fetched")
     _, tip = _git(tree, run, "rev-parse", "--verify", "--quiet", f"origin/{target}^{{commit}}")
-    before = [r for r in left if dispatch_state.newest(r) < dispatch_state.newest(gone) and r["state"] == dispatch_batch.DONE and r.get("head")]
+    before = [r for r in left if _place(r) < _place(gone) and r["state"] == dispatch_batch.DONE and r.get("head")]
     if before:
         onto = before[-1]["head"]
     else:
