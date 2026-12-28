@@ -55,7 +55,7 @@ def pr(args, proj, run=None) -> int:
             return 1
         settle = lambda: board_pr.settle_roadmap(proj, n, sha, run)  # noqa: E731
     if args.text:
-        done = board_pr.apply(path, r, lambda t: board_pr.set_line(t, n, args.text, args.section))
+        done = board_pr.apply(path, r, lambda t: board_pr.set_line(t, n, args.text, args.section), root=proj.root)
     else:
         done = board_pr.apply(path, r, lambda t: board_pr.drop_line(t, n), drop=True, before_write=settle)
     if args.json:
@@ -79,7 +79,8 @@ def edit(args, proj) -> int:
             return 1
         done = board_edit.apply(path, r, lambda t: board_edit.set_row(t, r, args.key, args.text, given))
     elif args.board_command == "add-line":
-        done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, args.section, args.text))
+        done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, args.section, args.text), form=True,
+                                root=proj.root)
         done.lines = [x for x in done.lines if not x.startswith("ok: ")]
     else:
         done = board_edit.apply(path, r, lambda t: board_edit.replace_once(t, args.old, args.new))
