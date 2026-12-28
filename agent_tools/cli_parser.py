@@ -302,10 +302,7 @@ def _add_lane_commands(sub) -> None:
     rp.add_argument("--project", help="the projects.json project whose lanes.json reap section applies (default: the one with github)")
     rp.add_argument("--apply", action="store_true", help="stop each listed process by its pid, logged under the records")
     rp.add_argument("--verbose", action="store_true", help="also list each kept parentless tree and why")
-    rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
-                                      "queue, each open pull request, main's CI and the file's drift")
-    rd.add_argument("--project", help="the projects.json project (default: the one with github)")
-    rd.add_argument("--board", action="store_true", help="also print the coordination file's Now lines and Sessions rows")
+    _add_round_command(sub)
     hl = sub.add_parser("health", help="Is the review loop working: each service's last pass, the reads waiting, "
                                        "the keeper STOP, the pool budget and the holds; exit 0 OK, 1 WARN, 2 FAIL")
     hl.add_argument("--project", help="the projects.json project (default: the one with github)")
@@ -314,6 +311,21 @@ def _add_lane_commands(sub) -> None:
                                               "send; also checks that each running service has a scheduled task to restart it")
     hd.add_argument("--to", required=True, help="the projects.json project whose notify inbox_file takes the digest")
     hd.add_argument("--dry-run", action="store_true", help="print what would be sent; send nothing and keep no state")
+
+
+def _add_round_command(sub) -> None:
+    """The round digest and its one-pull-request packet."""
+    rd = sub.add_parser("round", help="One digest of a coordinator round: the coordination file, the action "
+                                      "queue, each open pull request, main's CI and the file's drift")
+    rd.add_argument("--project", help="the projects.json project (default: the one with github)")
+    rd.add_argument("--board", action="store_true", help="also print the coordination file's Now lines and Sessions rows")
+    rd.add_argument("--pr", type=int, metavar="N", help="instead: one pull request's packet for a hand check: the fix "
+                                                         "note, its own commits since the last hand-checked head (no "
+                                                         "merges, no trunk commits) and their diff stat, red checks "
+                                                         "with their error lines, the review items that hold, and the "
+                                                         "draft, armed and hold state; capped at 2400 bytes")
+    rd.add_argument("--checked", action="store_true", help="with --pr: record the head as hand-checked, so the next "
+                                                           "packet lists only the commits after it")
 
 
 def _add_report_commands(sub) -> None:
@@ -471,7 +483,18 @@ def _add_board_commands(sub) -> None:
     ba = d.nested.add_parser("add-line", help="Append one line under a section; trims and refuses as session does")
     ba.add_argument("text", help="the line to add")
     ba.add_argument("--section", required=True, help="the section's name, such as Owner or ## Owner")
-    for p in (bc, bs, br, ba):
+    bp = d.nested.add_parser("pr", help="Set, add or drop a pull request's line by its number: the line that starts "
+                                         "with #N (after an optional bullet), never a table row; refuses a board over "
+                                         "its lanes.json limits and prints each one it breaks")
+    bp.add_argument("number", type=int, help="the pull request's number")
+    bp.add_argument("text", nargs="?", help="the line's new text; #N goes first when it does not start with it")
+    bp.add_argument("--section", help="where to add the line when the board has none, such as Open or ## Open")
+    bp.add_argument("--drop", action="store_true", help="instead: take the pull request's line out")
+    bp.add_argument("--merged", action="store_true", help="instead: once GitHub says it merged, take its line out and "
+                                                          "settle its roadmap line; every cited item is checked "
+                                                          "before any changes, and a failed board write after the "
+                                                          "roadmap settles says so: rerun to drop the line")
+    for p in (bc, bs, br, ba, bp):
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
     pc = sub.add_parser("precheck", allow_abbrev=False, help="A project's cheap CI checks run locally on a git range, "
                                                              "and clang-tidy on its changed C++")
