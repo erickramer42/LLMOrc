@@ -18,7 +18,7 @@ from typing import Callable, List, Optional, Tuple
 
 import requests
 
-from llmorch import gpu_guard
+from llmorch import gpu_guard, job_guard
 from llmorch.config import (
     CALL_TIMEOUT_S,
     MAX_INFLIGHT_CALLS,
@@ -179,6 +179,7 @@ def provider_ready(role: str) -> Optional[str]:
     else:
         url = spec["url"].rsplit("/chat/completions", 1)[0] + "/models"
     key = os.environ.get(spec.get("api_key_env") or "", "")
+    _guard(url, requests.get)
     try:
         resp = requests.get(url, timeout=READY_TIMEOUT_S,
                             headers={"Authorization": f"Bearer {key}"} if key else {})
@@ -356,6 +357,7 @@ def unload_models() -> List[dict]:
     for model in sorted(USED_OLLAMA_MODELS):
         spec = PROVIDERS["ollama"]
         try:
+            _guard(spec["url"], requests.post)
             resp = requests.post(spec["url"], json={"model": model, "messages": [],
                                                     "keep_alive": 0}, timeout=UNLOAD_TIMEOUT_S)
             resp.raise_for_status()
@@ -366,7 +368,13 @@ def unload_models() -> List[dict]:
     return out
 
 
+def _guard(url: str, sender) -> None:
+    """Refuses a live request under a dispatcher job (llmorch/job_guard.py): every request this module sends asks here."""
+    job_guard.check(url, sender, (requests.api.post, requests.api.get))
+
+
 def _post(spec: dict, payload: dict, timeout: float):
+    _guard(spec["url"], requests.post)
     if spec["kind"] == "ollama":
         return requests.post(spec["url"], json=payload, timeout=timeout)
     key = os.environ.get(spec.get("api_key_env") or "", "")

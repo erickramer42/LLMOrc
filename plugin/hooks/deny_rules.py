@@ -758,10 +758,12 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
 
 def answer(found: List[Rule], note: str = "") -> int:
     """Refuses at once with every hit rule's message (a rule marked ask in an older deny file refuses the same way); a
-    note (the rules come from the last config that loaded) is said with every answer."""
+    note (the rules come from the last config that loaded) is said with every answer. Under a dispatcher job the refusal
+    ends with the hit rules' ids, `(rule <id>, <id>)`, which the job's record keeps (tasks/dispatch_job.py)."""
     tail = f" [{note}]" if note else ""
     if found:
-        print("denied: " + "; ".join(r.message for r in found) + tail, file=sys.stderr)
+        ids = f" (rule {', '.join(dict.fromkeys(r.id for r in found))})" if os.environ.get(JOB_ENV, "").strip() else ""
+        print("denied: " + "; ".join(r.message for r in found) + ids + tail, file=sys.stderr)
         return 2
     if note:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}))

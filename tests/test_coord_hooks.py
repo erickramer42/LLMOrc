@@ -662,7 +662,7 @@ class DenyFileTests(CoordCase):
                        encoding="utf-8")
         self.configure()
         with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": str(job)}):
-            self.assertEqual(self.call("Bash", command="run j2534://dev")[2], "denied: no real hardware" + chr(10))
+            self.assertEqual(self.call("Bash", command="run j2534://dev")[2], "denied: no real hardware (rule hw)" + chr(10))
             self.assertEqual(self.call("Bash", command="run mock://dev")[0], 0)
             job.write_text("{", encoding="utf-8")
             self.assertEqual(self.call("Bash", command="make")[0], 2)

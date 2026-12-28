@@ -278,21 +278,30 @@ END = r"(?=[\s;&|)'\"]|$)"
 
 def own_branch(branch: str) -> dict:
     """The rule that refuses a push naming a branch other than the job's own: a refspec's destination after the colon, a
-    refs/heads/ name or a bare dispatch/ name. The runner looks for the pull request by the job's branch name only, so a
-    push to any other name ends the job with no pull request found."""
+    refs/heads/ name or a bare dispatch/ name, or a second refspec that is not the job's own. It reads only the words of a
+    git command whose subcommand is push, and of those not the options or the redirects, so a path holding the word push
+    (a worktree add under a dispatch-push-... folder) or a redirect to a drive path (> X:/out.txt) is no push elsewhere.
+    A named refspec is read after any run of blanks but never as a drive path, since the hook's canonical line blanks an
+    &> and leaves its target behind blanks; a second refspec is read after one or two blanks only, as such a target may
+    be any word.
+    The runner looks for the pull request by the job's branch name only, so a push to any other name ends the job with no
+    pull request found."""
     own = re.escape(branch)
     other = rf"(?!(?:refs/heads/)?{own}{END})[^\s;&|:)'\"]+"
     spec = rf"""["']?\+?(?:HEAD|(?:HEAD:)?(?:refs/heads/)?{own}){END}["']?"""
     gap = r"(?:[ \t]|\\\n)+"
     near = r"(?:[ \t]{1,2}|\\\n[ \t]*)(?![ \t])"
+    wide = r"(?:[ \t]|\\\n)+(?![ \t]|\\\n|[A-Za-z]:[\\/])"
     redirect = r"\d*&?[<>]+[ \t]*(?:&\d+|[^\s;&|<>]+)"
     skip = rf"""(?:-[^\s;&|<>]*|{redirect}|{spec})"""
     word = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>"'])+"""
-    extra = (rf"""{GIT_HEAD}{gap}push\b(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
+    push = rf"{GIT_HEAD}{gap}push(?![\w-])"
+    named = (rf"""{push}(?:{gap}(?:{redirect}|{word}))*?{wide}(?![-\d]*[<>]|-)"""
+             rf"""(?=[^\s;&|<>]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other}))""")
+    extra = (rf"""{push}(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
              rf"""(?!{skip}(?:\s|$|[;&|)]))[^\s;&|<>]""")
     return {"id": "job-own-branch", "tools": ["shell"],
-            "match": (rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})"
-                      rf"|{extra}"),
+            "match": rf"{named}|{extra}",
             "message": f"push only this job's own branch {branch}: git push -u origin HEAD:refs/heads/{branch}; the runner "
                        "finds the pull request by that name alone"}
 

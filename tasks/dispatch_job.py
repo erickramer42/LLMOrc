@@ -812,43 +812,10 @@ def _sent_question(log: Path, report_to: str) -> Optional[str]:
     return found
 
 
-DENIED = re.compile(r"permission|not allowed|denied", re.I)
-DENIAL_CAP = 160
-
-
-def _first(tool: str, args: object) -> str:
-    return f"{tool} {json.dumps(args, sort_keys=True)}"[:DENIAL_CAP]
-
-
 def denials(log: Path) -> Tuple[int, Optional[str]]:
-    """The count of tools the client was denied and the first one with its input, from the result's permission_denials and the denied tool_result errors; the one call the budget pause refused is not counted."""
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return 0, None
-    calls: dict = {}
-    seen: dict = {}
-    paused = set()
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        for block in blocks(event):
-            if block.get("type") == "tool_use":
-                calls[block.get("id")] = (block.get("name"), block.get("input"))
-            elif block.get("type") == "tool_result" and dispatch_budget.PAUSE_MARK in str(block.get("content")):
-                paused.add(block.get("tool_use_id"))
-            elif block.get("type") == "tool_result" and block.get("is_error") and DENIED.search(str(block.get("content"))):
-                name, args = calls.get(block.get("tool_use_id"), ("?", {}))
-                seen.setdefault(block.get("tool_use_id") or len(seen), _first(str(name), args))
-        if event.get("type") == "result":
-            for denied in event.get("permission_denials") or []:
-                if isinstance(denied, dict) and denied.get("tool_use_id") not in paused:
-                    seen.setdefault(denied.get("tool_use_id") or len(seen), _first(str(denied.get("tool_name")), denied.get("tool_input")))
-    return len(seen), next(iter(seen.values()), None)
+    """The count of tools the client was denied and the first one with its input (tasks/dispatch_denials.py)."""
+    from tasks import dispatch_denials
+    return dispatch_denials.denials(log)
 
 
 def capped(log: Path) -> bool:
