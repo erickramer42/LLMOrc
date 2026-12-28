@@ -20,6 +20,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
+- A Dispatcher Fix Round on an Open Non-Safety Pull Request Pushes After the Quick Checks (0192)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
 - A Standing Pull Request From Dev to Main Is Kept and Armed by a Nightly Workflow (0173)
 - The macOS Job Runs in Its Own Workflow, Gates Only the Way to Main, and a Job No Runner Took Is Rerun (0190)

@@ -16,6 +16,7 @@ from agent_tools import (
     precheck_hook,
     precheck_known,
     precheck_pass,
+    precheck_quick,
     precheck_skip,
     push_notice,
     review,
@@ -41,6 +42,9 @@ def precheck_command(args) -> int:
         shown = Path(repo).resolve().as_posix()
         if args.parity_report:
             print("\n".join(parity.describe_rows(parity.rows(section.get("parity") or {}, proj.github or "", _gh))))
+            return 0
+        if getattr(args, "fix_round_report", False):
+            print("\n".join(precheck_quick.report(section, proj.github or "", _gh, parity.ci_result)))
             return 0
         if args.pre_push:
             client = push_notice.client_pid()
@@ -87,6 +91,10 @@ def _checks(proj, section: dict, repo: str = "", gh=None):
 
         def extra(r, spec, prior):
             return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
+    if repo and precheck_quick.on(section):
+        def by_steps(r, spec, prior, steps):
+            return parity.for_range(proj, r, spec, {**parity_section, "steps": steps}, prior, mode, why)
+        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None)
     skip = precheck_skip.read_repo(repo) if repo else None
     if skip is not None:
         def extra(r, spec, prior):
