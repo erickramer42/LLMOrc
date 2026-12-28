@@ -110,6 +110,95 @@ class SetTest(Case):
         self.assertEqual(self.run_board("254", "x", "--drop")[0], 2)
 
 
+HEADINGS = ["# Coordination (local)", "## Sessions", "## Open"]
+
+
+class ShapeTest(Case):
+    """A line board pr writes never makes a board that board check refuses."""
+
+    def setUp(self):
+        super().setUp()
+        lanes = self.dir / "profile" / "lanes.json"
+        data = json.loads(lanes.read_text(encoding="utf-8"))
+        data["board"]["headings"] = HEADINGS
+        lanes.write_text(json.dumps(data), encoding="utf-8")
+        self.rules = board_pr.board_check.rules(data)
+
+    def test_a_text_starting_with_the_number_gets_a_bullet(self):
+        for number, text, want in ((603, "#603 opened", "- #603 opened"), (603, "PR #603 opened", "- PR #603 opened"),
+                                   (603, "  #603 opened", "  - #603 opened"), (603, "- #603 opened", "- #603 opened"),
+                                   (603, "opened", "- #603 opened"), (603, "  opened", "  - #603 opened")):
+            with self.subTest(text):
+                self.assertEqual(board_pr.line_for(number, text), want)
+
+    def test_a_replaced_line_keeps_the_bullet_and_indent_it_had(self):
+        for old, text, want in (("- #603 a", "#603 b", "- #603 b"), ("  - #603 a", "#603 b", "  - #603 b"),
+                                ("  * #603 a", "b", "  * #603 b"), ("#603 a", "b", "- #603 b"),
+                                ("  #603 a", "#603 b", "  - #603 b"),
+                                ("  - #603 a", "- #603 b", "- #603 b")):
+            with self.subTest(old, text=text):
+                self.assertEqual(board_pr.line_for(603, text, old), want)
+
+    def test_the_board_check_passes_after_a_set_or_an_add_of_a_text_with_the_number_and_no_bullet(self):
+        self.assertEqual(self.run_board("254", "#254 green")[0], 0)
+        self.assertEqual(self.run_board("260", "#260 opened", "--section", "Open")[0], 0)
+        self.assertEqual(self.run_board("261", "opened", "--section", "Open")[0], 0)
+        lines = self.lines()
+        self.assertEqual((lines[8], lines[11], lines[12]), ("- #254 green", "- #260 opened", "- #261 opened"))
+        text = "\n".join(lines)
+        self.assertEqual(board_pr.board_check.shape_problems(text, self.rules, board_pr.board_check.date.today()), [])
+
+    def test_a_new_shape_problem_is_refused_and_nothing_is_written(self):
+        before = self.board.read_text(encoding="utf-8")
+        for text in ("\n".join(BOARD) + "\n#603 x", "\n".join(BOARD) + "\n## Notes"):
+            done = board_pr.apply(self.board, self.rules, lambda _, t=text: t)
+            self.assertEqual(done.status, 1)
+            self.assertFalse(done.written)
+            self.assertIn("board check would refuse it", done.lines[0])
+            self.assertEqual(self.board.read_text(encoding="utf-8"), before)
+
+    def test_an_old_shape_problem_does_not_block_an_unrelated_line(self):
+        self.board.write_text("\n".join(BOARD) + "\n## Notes\n", encoding="utf-8")
+        status, _, err = self.run_board("256", "- armed, CI green")
+        self.assertEqual((status, err), (0, ""))
+        self.assertIn("- #256 armed, CI green", self.lines())
+        self.assertEqual(self.run_board("260", "- opened", "--section", "Open")[0], 0)
+        self.assertEqual(self.lines().count("## Notes"), 1)
+
+    def test_a_second_bad_heading_is_new_even_when_the_same_one_is_already_there(self):
+        self.board.write_text("\n".join(BOARD) + "\n## Notes\n", encoding="utf-8")
+        done = board_pr.apply(self.board, self.rules, lambda t: t + "## Notes\n")
+        self.assertEqual(done.status, 1)
+
+
+TWO = ["# Coordination (local)", "## Open", "- plain", "## Open (havne1)", "- one", "## Open (havne2)", "- two", ""]
+
+
+class SectionTest(Case):
+    def added_under(self, section: str, board: list[str] = TWO) -> str:
+        self.board.write_text("\n".join(board), encoding="utf-8")
+        status, _, err = self.run_board("260", "- opened", "--section", section)
+        self.assertEqual((status, err), (0, ""))
+        lines = self.lines()
+        return lines[lines.index("- #260 opened") - 1]
+
+    def test_the_heading_as_written_picks_its_own_section(self):
+        for section, above in (("Open (havne1)", "- one"), ("## Open (havne1)", "- one"),
+                               ("Open (havne2)", "- two"), ("## Open (havne2)", "- two")):
+            with self.subTest(section):
+                self.assertEqual(self.added_under(section), above)
+
+    def test_the_short_name_picks_the_bare_heading_and_a_missing_one_is_refused(self):
+        self.assertEqual(self.added_under("Open"), "- plain")
+        self.assertEqual(self.added_under("## Open", TWO[:1] + TWO[3:5] + TWO[1:3] + TWO[5:]), "- plain")
+        status, _, err = self.run_board("261", "- opened", "--section", "Open (havne3)")
+        self.assertEqual(status, 1)
+        self.assertIn("no '## Open (havne3)' section", err)
+
+    def test_the_short_name_finds_a_suffixed_heading_when_no_bare_one_exists(self):
+        self.assertEqual(self.added_under("Open", ["# Coordination (local)", "## Open (havne1)", "- one", ""]), "- one")
+
+
 class LimitTest(Case):
     def test_a_board_over_its_line_count_is_refused_and_unchanged(self):
         self.board.write_text("\n".join(BOARD[:-1] + [f"- note {i}" for i in range(29)]), encoding="utf-8")
@@ -223,17 +312,20 @@ class DropTest(Case):
                       "stay settled: rerun to drop it", err)
         self.assertEqual(self.lines(), BOARD)
 
-    def test_a_line_with_no_bullet_is_set_and_dropped(self):
+    def test_a_text_with_no_bullet_is_set_and_dropped_as_a_bullet_line(self):
         status, _, _ = self.run_board("260", "opened, draft", "--section", "Open")
         self.assertEqual(status, 0)
-        self.assertIn("#260 opened, draft", self.lines())
+        self.assertIn("- #260 opened, draft", self.lines())
         status, _, _ = self.run_board("260", "green")
         self.assertEqual(status, 0)
         lines = self.lines()
-        self.assertIn("#260 green", lines)
-        self.assertNotIn("#260 opened, draft", lines)
+        self.assertIn("- #260 green", lines)
+        self.assertNotIn("- #260 opened, draft", lines)
         self.run_board("260", "--drop")
-        self.assertFalse([x for x in self.lines() if x.startswith("#260")])
+        self.assertFalse([x for x in self.lines() if x.lstrip("- ").startswith("#260")])
+        self.board.write_text("\n".join(BOARD[:-1] + ["#260 old"]), encoding="utf-8")
+        self.run_board("260", "new")
+        self.assertIn("- #260 new", self.lines())
         self.assertEqual(board_pr.owned(["## #260 heading", "#260 line"], 260), [1])
 
 
