@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional
@@ -56,7 +57,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
-            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None, "context_warn": None,
+            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None, "denial_ids": [], "hook_timeouts": 0, "context_warn": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
             "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
             "batch": None, "base": None, "docs": docs}
@@ -271,7 +272,8 @@ DENIAL_WINDOW = 20
 
 def denial_line(records: List[dict], window: int = DENIAL_WINDOW, target: float = DENIAL_TARGET) -> str:
     """Denied tool calls per job in one line: over every job that ran to its end, and over the last `window` of them by start
-    time, which shows whether a change to the brief or the hook rules moved the rate; empty with no ended job."""
+    time, which shows whether a change to the brief or the hook rules moved the rate, then the three rule ids that refused
+    most over the last `window` and the deny hook's timeouts there, counted apart; empty with no ended job."""
     ended = sorted((r for r in records if r.get("ended")), key=lambda r: r.get("started") or "")
     if not ended:
         return ""
@@ -282,7 +284,11 @@ def denial_line(records: List[dict], window: int = DENIAL_WINDOW, target: float 
 
     last = ended[-window:]
     mark = "over" if sum(r.get("denials") or 0 for r in last) / len(last) >= target else "under"
-    return f"denials: {rate(ended)}; last {len(last)}: {rate(last)} ({mark} the {target:g} target)"
+    top = Counter(i for r in last for i in (r.get("denial_ids") or []) if isinstance(i, str)).most_common(3)
+    late = sum(r.get("hook_timeouts") or 0 for r in last)
+    return (f"denials: {rate(ended)}; last {len(last)}: {rate(last)} ({mark} the {target:g} target)"
+            + (f"; top rules: {', '.join(f'{i} {n}' for i, n in top)}" if top else "")
+            + (f"; hook timeouts {late}, not counted" if late else ""))
 
 
 def refused(pid: int) -> bool:

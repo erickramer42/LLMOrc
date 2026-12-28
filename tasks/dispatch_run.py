@@ -458,7 +458,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
-        changes["denials"], changes["first_denial"] = dispatch_job.denials(log)
+        changes.update(dispatch_job.denial_record(log))
         changes["context_warn"] = _context_warn(proj, log)
         changes["waits"] = client.waited or {}
         changes["wait_min"] = round(sum(changes["waits"].values()), 1)

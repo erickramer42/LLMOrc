@@ -59,8 +59,8 @@
     {
       "id": "job-no-live-model-harness",
       "tools": ["shell"],
-      "match": "(?i)\\b(?:eval_harness|tribunal-worker|tribunal_worker)\\b|\\bpr-review\\b|\\bollama(?:\\.exe)?\\s+(?:run|pull|serve|create|push|cp|rm)\\b",
-      "message": "a dispatcher job never runs a live model or posts a review (it holds the GPU): leave it to an interactive lane"
+      "match": "(?i)\\b(?:tribunal-worker|tribunal_worker)\\b|\\bpr-review\\b|\\bollama(?:\\.exe)?\\s+(?:run|pull|serve|create|push|cp|rm)\\b",
+      "message": "a dispatcher job never runs a live model or posts a review (it holds the GPU): leave it to an interactive lane (a model request from the code, agent_client or eval_harness/raw_call, refuses on its own under a job; a read, grep, git or unit test naming eval_harness passes)"
     }
   ]
 }
