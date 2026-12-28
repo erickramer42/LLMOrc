@@ -52,7 +52,7 @@ class JobArgv(Base):
         self.assertEqual(dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high"}, self.files),
                          ["agent", "-p", "--model", "sonnet", "--effort", "high", "--output-format", "stream-json",
                           "--verbose", "--permission-mode", "dontAsk", "--settings", self.s, "--mcp-config", self.m,
-                          "--strict-mcp-config", "--tools", "Read,Bash,TaskStop,ToolSearch", "--disable-slash-commands",
+                          "--strict-mcp-config", "--tools", "Read,Edit,Write,Glob,Grep,Bash,TaskStop,ToolSearch", "--disable-slash-commands",
                           "--allowed-tools", "Read", "Bash(git:*)", "--disallowed-tools", *DENIED,
                           "--max-budget-usd", "3"])
 
@@ -74,7 +74,7 @@ class JobArgv(Base):
     def test_tools_naming_skill_keep_the_skill_list(self):
         cfg = make_config(self.root, allowed_tools=("Bash",), tools=("Bash", "Skill", "Agent"))
         cmd = dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high"}, self.files)
-        self.assertEqual(cmd[cmd.index("--tools") + 1], "Bash,Skill,Agent")
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Bash,Skill,Agent,TaskStop,ToolSearch")
         self.assertNotIn("--disable-slash-commands", cmd)
 
     def test_a_job_runs_with_auto_memory_off(self):

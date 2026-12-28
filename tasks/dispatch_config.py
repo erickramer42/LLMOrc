@@ -139,12 +139,11 @@ class Config(NamedTuple):
         return dict(self.budgets).get(key)
 
     def job_tools(self) -> Tuple[str, ...]:
-        """The built-in tools a job loads (ADR-0198): `tools` when set, else each tool `allowed_tools` names (CORE_TOOLS
-        when it names none) and the helpers TaskStop and ToolSearch, which need no permission."""
-        if self.tools:
-            return self.tools
-        named = tuple(dict.fromkeys(_tool_name(t) for t in self.allowed_tools if not t.startswith("mcp__")))
-        return tuple(dict.fromkeys((*(named or CORE_TOOLS), *HELPER_TOOLS)))
+        """The built-in tools a job loads (ADR-0198): `tools` when set, else CORE_TOOLS and each tool `allowed_tools`
+        names (the permissions still refuse what it does not allow), with the helpers TaskStop and ToolSearch, which need
+        no permission, after either."""
+        named = tuple(_tool_name(t) for t in self.allowed_tools if not t.startswith("mcp__"))
+        return tuple(dict.fromkeys((*(self.tools or (*CORE_TOOLS, *named)), *HELPER_TOOLS)))
 
     def areas(self) -> dict:
         """The jobs one area may hold at once: `{"default": n, "<area>": m, ...}`, as the queue plan takes it."""
