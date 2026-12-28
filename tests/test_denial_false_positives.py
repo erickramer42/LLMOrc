@@ -20,7 +20,7 @@ from eval_harness import m54_labeler, raw_call  # noqa: E402
 from llmorch import agent_client, hosted_check, job_guard  # noqa: E402
 from plugin.hooks import deny_rules  # noqa: E402
 from scripts import openai_chat_cli  # noqa: E402
-from tasks import dispatch_deny, dispatch_job, dispatch_state, pr_github  # noqa: E402
+from tasks import dispatch_denials, dispatch_deny, dispatch_job, dispatch_state, pr_github  # noqa: E402
 from tests.dispatch_fakes import assistant, result  # noqa: E402
 
 OWN = "dispatch/r2-tools-a"
@@ -219,7 +219,7 @@ class DenialIdsInTheRecord(unittest.TestCase):
             ("d", shape + "denied: a helper's brief opens with the silent-terminal rule")),
             dict(result(), permission_denials=[{"tool_name": "Write", "tool_use_id": "e", "tool_input": {}}])]
         with tempfile.TemporaryDirectory() as tmp:
-            rec = dispatch_job.denial_record(self.log(tmp, events))
+            rec = dispatch_denials.denial_record(self.log(tmp, events))
             self.assertEqual(rec["denial_ids"], ["job-no-live-model-harness", "job-own-branch", "hook:message_shape",
                                                  "permission"])
             self.assertEqual((rec["denials"], rec["hook_timeouts"]), (4, 1))
