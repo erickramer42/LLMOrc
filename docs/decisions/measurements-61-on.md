@@ -214,7 +214,7 @@ them stored mean recall would be 0.345, still under 0.35.
 Status: Registered 2026-12-28, before any sample and before any read of corpus v3's diffs, indexes, proposals or known-bug text; the
 design is the owner's, approved 2026-12-28. The 240 reads wait on a free GPU, at any hour, after M-79's smoke and after this entry
 lands; the squash commit on origin/dev that lands it is cited on the Registered line in a follow-up.
-Registered: pending
+Registered: 94f4be45f242ac983e7ecb7e9705485f57bebce0
 
 Question: does [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)'s
 combined reader hold up on diffs nothing was tuned on, and does it beat the facts-on default there? Both settings were fitted on corpus
