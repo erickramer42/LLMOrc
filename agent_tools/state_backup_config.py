@@ -93,11 +93,23 @@ def parse(entry: dict, project: str, root: Path) -> Config:
                   int(_number(block, "max_file_mb", project, 200, 1) * MB), _transcripts(block.get("transcripts"), project, base))
 
 
+def check_unshared(cfg: Config, projects: dict) -> None:
+    """Refuses a block whose host and folder another project's state_backup block already uses: they would share the cap and the transcript names."""
+    for other, entry in projects.items():
+        block = entry.get("state_backup") if isinstance(entry, dict) else None
+        if other != cfg.project and isinstance(block, dict) and (block.get("host"), block.get("folder")) == (cfg.host, cfg.folder):
+            raise StateBackupError(f"{cfg.project}'s state_backup uses {cfg.host}:{cfg.folder}, which {other}'s block also uses: "
+                                   f"give each project its own folder (they would share the size cap and the transcript names)")
+
+
 def load(name: str) -> Config:
     """The named project's state_backup config from projects.json."""
     try:
         proj = load_project(name)
-        entry = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"][name]
+        projects = json.loads(profile_pin.read_path(projects_path()).read_text(encoding="utf-8"))["projects"]
+        entry = projects[name]
     except (ProjectError, OSError, ValueError, KeyError) as exc:
         raise StateBackupError(f"cannot read {name}'s entry in projects.json: {exc}") from None
-    return parse(entry, proj.name, proj.root)
+    cfg = parse(entry, proj.name, proj.root)
+    check_unshared(cfg, projects)
+    return cfg

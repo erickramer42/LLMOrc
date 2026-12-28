@@ -75,6 +75,8 @@ def _send_transcripts(cfg: Config, host: Host, items, now: datetime, records: Pa
         return False
     lines.append(f"  transcripts: {done.files} of {len(items)} files, {human(done.sent)} encrypted")
     lines += _notes("failed", done.failed)
+    if not done.failed:
+        state_backup_record.mark_transcripts_good(records, cfg.project, now)
     return not done.failed
 
 
@@ -83,9 +85,11 @@ def execute(cfg: Config, apply: bool, host: Host, records: Path, now: datetime,
     """(exit code, report lines): 0 when every set copied or the dry run read, 1 when one failed or the disk guard refused."""
     entries = state_archive.select(cfg.root, cfg.include, cfg.exclude)
     manifest = state_backup_record.read(state_backup_record.manifest_path(records, cfg.project))
-    items, total = state_transcripts.pending(cfg.transcripts, manifest) if cfg.transcripts else ([], 0)
-    estimate = sum(e.size for e in entries) + sum(i.size for i in items)
     listing, used = _used(host)
+    where = f"{cfg.host}:{cfg.folder}"
+    items, total = (state_transcripts.pending(cfg.transcripts, manifest, {r.name for r in listing if r.kind == "transcripts"}, where)
+                    if cfg.transcripts else ([], 0))
+    estimate = sum(e.size for e in entries) + sum(i.size for i in items)
     free = host.free_bytes()
     lines = [f"state-backup {cfg.project} -> {cfg.host}:{cfg.folder}: " + ("applying" if apply else "dry run (pass --apply to copy)"),
              f"  host: {human(free)} free, {human(used)} used of the {human(cfg.cap_bytes)} cap; this run reads at most "
@@ -111,6 +115,9 @@ def execute(cfg: Config, apply: bool, host: Host, records: Path, now: datetime,
     drops = state_retention.plan(listing, cfg.project, cfg.keep_daily, cfg.keep_weekly, cfg.cap_bytes)
     host.drop([d.remote for d in drops])
     gone = {d.remote.name for d in drops}
+    if cfg.transcripts:
+        state_transcripts.mark_dropped(state_backup_record.manifest_path(records, cfg.project),
+                                       {d.remote.name for d in drops if d.remote.kind == "transcripts"}, where)
     used = sum(r.size for r in listing if r.name not in gone)
     lines += _drop_lines(drops, True) + [f"  host now uses {human(used)} of the {human(cfg.cap_bytes)} cap"]
     if ok:

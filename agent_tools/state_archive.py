@@ -43,12 +43,17 @@ class Taken(NamedTuple):
 
 
 def arcname(path: Path, root: Path) -> str:
-    """The posix path inside root, or external/<drive>/<path> for a file elsewhere."""
+    """The posix path inside root, or external/<drive>/<path> for a file elsewhere; `..` parts are resolved first, since relative_to is lexical."""
+    path = Path(os.path.normpath(path))
     try:
         return path.relative_to(root).as_posix()
     except ValueError:
         parts = [p.replace(":", "").strip("\\/") for p in path.parts]
         return "external/" + "/".join(p for p in parts if p)
+
+
+def dotdot(arc: str) -> bool:
+    return ".." in arc.replace("\\", "/").split("/")
 
 
 def _files_under(path: Path) -> Iterator[Path]:
@@ -79,7 +84,7 @@ def select(root: Path, include: Sequence[str], exclude: Sequence[str]) -> List[E
 
 def read_clean(entry: Entry, limit: int) -> Read:
     """The file's bytes as of one read (never more than its size when it was opened; a log may end mid-line), or why it is left out."""
-    why = state_scan.name_reason(entry.arc)
+    why = "an archive name with a .. part (a restore would refuse it)" if dotdot(entry.arc) else state_scan.name_reason(entry.arc)
     if why:
         return Read(None, 0.0, Note(entry.arc, why), True)
     try:

@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,7 @@ from agent_tools import (  # noqa: E402
     state_scan,
     state_transcripts,
 )
-from agent_tools.state_backup_config import StateBackupError, parse  # noqa: E402
+from agent_tools.state_backup_config import StateBackupError, check_unshared, parse  # noqa: E402
 from agent_tools.state_backup_host import Host, SshTransport  # noqa: E402
 
 FAKE = Path(__file__).resolve().parent / "fake_ssh.py"
@@ -221,12 +222,82 @@ class StateBackupTest(unittest.TestCase):
             self.assertEqual((dest / "projects.json").read_text(), '{"a": 1}')
             self.assertEqual(said[0][:14], "restored 6 fil")
             self.assertTrue(any("Ollama variants" in s for s in said))
+            self.assertIn("  refused .env: a credential file name (.env)", said)
+            self.assertTrue(any(s.startswith("  refused leak.txt: holds a GitHub token") for s in said))
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 code = state_restore.main(SimpleNamespace(**{**args, "to": str(dest)}),
                                           SshTransport("h", (sys.executable, str(FAKE))), said.append)
             self.assertEqual(code, 2)
             self.assertIn("never over files", err.getvalue())
+
+    def restored(self, dest: Path):
+        said = []
+        args = SimpleNamespace(project="demo", show=None, to=str(dest), name=None, key=None)
+        with mock.patch.object(state_restore, "load", return_value=self.cfg):
+            code = state_restore.main(args, SshTransport("h", (sys.executable, str(FAKE))), said.append)
+        return code, said
+
+    def test_an_include_that_climbs_out_of_the_root_is_named_external_and_restores_whole(self):
+        self.put(self.base / "board" / "b.md", "# board")
+        self.cfg = parse(block(include=["../board", "projects.json"]), "demo", self.root)
+        arc = state_archive.arcname(self.root / ".." / "board" / "b.md", self.root)
+        self.assertTrue(arc.startswith("external/") and arc.endswith("/board/b.md"), arc)
+        self.assertNotIn("..", arc.split("/"))
+        code, lines = self.run_apply()
+        self.assertEqual(code, 0, lines)
+        dest = self.base / "restored"
+        code, said = self.restored(dest)
+        self.assertEqual(code, 0, said)
+        self.assertEqual((dest / arc).read_text(), "# board")
+        self.assertEqual(said[0][:14], "restored 3 fil")
+
+    def test_a_name_with_a_dotdot_part_is_refused_at_write_time(self):
+        entry = state_archive.Entry(self.root / "projects.json", "../board/b.md", 8)
+        got = state_archive.read_clean(entry, 1000)
+        self.assertIsNone(got.data)
+        self.assertTrue(got.refused)
+        self.assertIn("..", got.note.why)
+
+    def test_a_transcript_lost_on_the_host_is_sent_again(self):
+        self.run_apply()
+        gone = sorted(self.folder("transcripts").iterdir())[0]
+        gone.unlink()
+        _, lines = self.run_apply(now=NOW + timedelta(days=1))
+        self.assertIn("transcripts: 1 of 1 files", "\n".join(lines))
+        self.assertEqual(len(list(self.folder("transcripts").iterdir())), 2)
+
+    def test_a_transcript_the_cap_dropped_is_not_sent_every_night_until_it_changes(self):
+        noise = random.Random(7)
+        (self.root / "blob.txt").write_bytes(bytes(noise.randrange(256) for _ in range(4000)))
+        small = parse(block(cap_gb=0.000001, transcripts={"root": str(self.sessions), "public_key": str(self.base / "pub.pem")}),
+                      "demo", self.root)
+        self.run_apply(cfg=small)
+        self.assertEqual(list(self.folder("transcripts").iterdir()), [])
+        _, lines = self.run_apply(now=NOW + timedelta(days=1), cfg=small)
+        self.assertIn("transcripts: 0 of 0 files", "\n".join(lines))
+        self.put(self.sessions / "p1/s2.jsonl", '{"m": 2}\n{"m": 3}\n')
+        _, lines = self.run_apply(now=NOW + timedelta(days=2), cfg=small)
+        self.assertIn("transcripts: 1 of 1 files", "\n".join(lines))
+
+    def test_a_changed_host_sends_every_transcript_again(self):
+        self.run_apply()
+        other = Host(SshTransport("user@backup-host", (sys.executable, str(FAKE))), "backups/elsewhere")
+        state_backup.execute(self.cfg, True, other, self.records, NOW + timedelta(days=1), fake_encrypt)
+        self.assertEqual(len(list((self.home / "backups/elsewhere/transcripts").iterdir())), 2)
+
+    def test_transcripts_that_fail_every_night_warn_though_the_state_archive_is_good(self):
+        keyless = parse(block(transcripts={"root": str(self.sessions)}), "demo", self.root)
+        entry = block(transcripts={"root": str(self.sessions)})
+        self.run_apply()
+        self.assertIsNone(state_backup_record.health_problem(entry, "demo", self.records, NOW))
+        later = NOW + timedelta(days=3)
+        self.run_apply(now=later, cfg=keyless)
+        problem = state_backup_record.health_problem(entry, "demo", self.records, later)
+        self.assertIn("transcripts without a failure for 72 hours", problem)
+        self.assertNotIn("state archive", problem)
+        self.run_apply(now=later)
+        self.assertIsNone(state_backup_record.health_problem(entry, "demo", self.records, later))
 
     def test_ssh_down_ends_with_exit_2_and_no_traceback(self):
         err = io.StringIO()
@@ -254,6 +325,31 @@ class PureTest(unittest.TestCase):
         self.assertEqual(names, [listing[3].name, listing[2].name])
         names = [d.remote.name for d in state_retention.plan(listing, "demo", 14, 8, 5)]
         self.assertEqual(names, [listing[3].name, listing[2].name, listing[1].name, "t-a", "t-b"])
+
+    def test_retention_matches_the_project_part_of_a_name_exactly(self):
+        def state(project, day):
+            return state_retention.Remote("state", state_retention.state_name(project, NOW - timedelta(days=day)), 10, 0)
+        mine, theirs = state("a", 5), state("a-b", 1)
+        self.assertEqual(state_retention.project_of(theirs.name), "a-b")
+        self.assertEqual(state_retention.project_of(mine.name), "a")
+        self.assertEqual(state_retention.plan([mine, theirs], "a", 1, 0, 1000), [])
+        self.assertEqual(state_retention.plan([mine, theirs], "a-b", 1, 0, 1000), [])
+        self.assertEqual([d.remote for d in state_retention.plan([mine, state("a", 0), theirs], "a", 1, 0, 1000)], [mine])
+
+    def test_a_block_whose_host_and_folder_another_project_uses_is_refused(self):
+        projects = {"one": block(), "two": block(), "three": block(folder="backups/other"), "four": {}}
+        cfg = parse(projects["one"], "one", Path("."))
+        with self.assertRaises(StateBackupError) as ctx:
+            check_unshared(cfg, projects)
+        self.assertIn("two", str(ctx.exception))
+        del projects["two"]
+        check_unshared(cfg, projects)
+
+    def test_a_health_record_keeps_the_transcript_time_when_an_archive_is_marked_good(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_backup_record.mark_transcripts_good(Path(tmp), "demo", NOW)
+            state_backup_record.mark_good(Path(tmp), "demo", "a", 1, 1, NOW)
+            self.assertEqual(state_backup_record.hours_since_good(Path(tmp), "demo", NOW, "transcripts_good_utc"), 0)
 
     def test_scan_names_and_token_shapes(self):
         for name in (".env", "a/.env.local", "deploy.PEM", "id_ed25519", "mcp_tokens.json", ".credentials.json", "my_secret.txt"):

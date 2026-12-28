@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import List, NamedTuple, Optional, Set
 
 STAMP = "%Y%m%dT%H%M%SZ"
-NAME = re.compile(r"state-[A-Za-z0-9_-]+-(\d{8}T\d{6}Z)\.tar\.gz")
+NAME = re.compile(r"state-([A-Za-z0-9_-]+)-(\d{8}T\d{6}Z)\.tar\.gz")
 
 
 class Remote(NamedTuple):
@@ -20,13 +20,23 @@ class Drop(NamedTuple):
     why: str
 
 
+def safe_project(project: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", project)
+
+
 def state_name(project: str, now: datetime) -> str:
-    return f"state-{re.sub(r'[^A-Za-z0-9_-]', '_', project)}-{now.astimezone(timezone.utc).strftime(STAMP)}.tar.gz"
+    return f"state-{safe_project(project)}-{now.astimezone(timezone.utc).strftime(STAMP)}.tar.gz"
 
 
 def stamp_of(name: str) -> Optional[datetime]:
     found = NAME.fullmatch(name)
-    return datetime.strptime(found.group(1), STAMP).replace(tzinfo=timezone.utc) if found else None
+    return datetime.strptime(found.group(2), STAMP).replace(tzinfo=timezone.utc) if found else None
+
+
+def project_of(name: str) -> Optional[str]:
+    """The project part of a state archive's name: the whole text between `state-` and the stamp, so `a-b` is not `a`."""
+    found = NAME.fullmatch(name)
+    return found.group(1) if found else None
 
 
 def keep_names(names: List[str], daily: int, weekly: int) -> Set[str]:
@@ -48,9 +58,8 @@ def keep_names(names: List[str], daily: int, weekly: int) -> Set[str]:
 
 def plan(listing: List[Remote], project: str, daily: int, weekly: int, cap_bytes: int) -> List[Drop]:
     """Each file to delete with its reason; the newest state archive is never one of them."""
-    prefix = f"state-{re.sub(r'[^A-Za-z0-9_-]', '_', project)}-"
-    state = sorted((r for r in listing if r.kind == "state" and r.name.startswith(prefix) and stamp_of(r.name)),
-                   key=lambda r: r.name)
+    mine = safe_project(project)
+    state = sorted((r for r in listing if r.kind == "state" and project_of(r.name) == mine), key=lambda r: r.name)
     kept = keep_names([r.name for r in state], daily, weekly)
     drops = [Drop(r, f"past retention ({daily} daily, {weekly} weekly)") for r in state if r.name not in kept]
     gone = {d.remote.name for d in drops}

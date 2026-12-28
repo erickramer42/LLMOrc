@@ -1,6 +1,7 @@
 """agent_tools state-restore: lists the backup host's archives, prints one's contents, restores one to a new empty folder."""
 
 import gzip
+import json
 import os
 import re
 import shutil
@@ -12,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from agent_tools import state_transcripts
+from agent_tools import state_archive, state_transcripts
 from agent_tools.state_backup import SHOWN, human
 from agent_tools.state_backup_config import StateBackupError, load
 from agent_tools.state_backup_host import Host, SshTransport
@@ -77,6 +78,20 @@ def extract(path: Path, dest: Path) -> int:
     return count
 
 
+def left_out(path: Path) -> List[str]:
+    """The files the backup refused or skipped, from the archive's own manifest: each must be made again by hand."""
+    try:
+        with tarfile.open(path, "r:gz") as tar:
+            found = json.loads(tar.extractfile(state_archive.MANIFEST).read().decode("utf-8"))
+        notes = [(kind, n["arc"], n["why"]) for kind in ("refused", "skipped") for n in found.get(kind, [])]
+    except (tarfile.TarError, OSError, EOFError, KeyError, ValueError, AttributeError, TypeError):
+        return [f"the archive has no readable {state_archive.MANIFEST}: its list of refused and skipped files is unknown"]
+    if not notes:
+        return []
+    return ["not in this archive (make again by hand; a refused file is a secret or credential kept out on purpose):"] + \
+        [f"  {kind} {arc}: {why}" for kind, arc, why in notes]
+
+
 def decrypt(path: Path, key: Path, dest: Path) -> None:
     """A transcript's CMS file decrypted with the private key and gunzipped to dest."""
     plain = path.with_name("plain.gz")
@@ -110,6 +125,8 @@ def restore(host: Host, listing, name: Optional[str], dest: Path, key: Optional[
         path = fetched(host, kind, name, Path(scratch))
         if kind == "state":
             say(f"restored {extract(path, dest)} files from {name} to {dest}")
+            for line in left_out(path):
+                say(line)
         else:
             found = TRANSCRIPT_NAME.fullmatch(name)
             target = dest / (found.group(1) if found else name + ".jsonl")

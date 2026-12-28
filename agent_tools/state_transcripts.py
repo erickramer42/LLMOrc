@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, NamedTuple, Optional, Tuple
+from typing import Callable, List, NamedTuple, Optional, Set, Tuple
 
 from agent_tools import state_archive, state_backup_record
 from agent_tools.state_backup_config import StateBackupError, Transcripts
@@ -45,8 +45,10 @@ def remote_name(rel: str) -> str:
     return f"t-{safe}-{hashlib.sha1(rel.encode('utf-8')).hexdigest()[:8]}{SUFFIX}"
 
 
-def pending(cfg: Transcripts, manifest: dict) -> Tuple[List[Item], int]:
-    """(the files not yet copied or changed since, the count of files under the root): a copied file is skipped while its size and time hold."""
+def pending(cfg: Transcripts, manifest: dict, on_host: Optional[Set[str]] = None, where: str = "") -> Tuple[List[Item], int]:
+    """(the files not yet copied or changed since, the count of files under the root): a copied file is skipped while its size and time hold
+    and, given the names on the host, its remote name is there (a changed host or folder, or a file lost there, copies it again) or the cap
+    dropped it at `where` (host:folder), which the manifest records so it is not sent every night."""
     entries = state_archive.select(cfg.root, cfg.include, cfg.exclude)
     items = []
     for entry in entries:
@@ -55,9 +57,24 @@ def pending(cfg: Transcripts, manifest: dict) -> Tuple[List[Item], int]:
         except OSError:
             continue
         done = manifest.get(entry.arc) or {}
-        if done.get("size") != stat.st_size or done.get("mtime_ns") != stat.st_mtime_ns:
-            items.append(Item(entry.path, entry.arc, remote_name(entry.arc), stat.st_size, stat.st_mtime_ns))
+        remote = remote_name(entry.arc)
+        same = done.get("size") == stat.st_size and done.get("mtime_ns") == stat.st_mtime_ns
+        if same and (on_host is None or remote in on_host or (where and done.get("dropped") == where)):
+            continue
+        items.append(Item(entry.path, entry.arc, remote, stat.st_size, stat.st_mtime_ns))
     return items, len(entries)
+
+
+def mark_dropped(manifest_file: Path, names: Set[str], where: str) -> None:
+    """Records in the manifest that the cap dropped these remote names, so a file unchanged since is not sent again."""
+    manifest = state_backup_record.read(manifest_file)
+    hit = False
+    for done in manifest.values():
+        if isinstance(done, dict) and done.get("remote") in names:
+            done["dropped"] = where
+            hit = True
+    if hit:
+        state_backup_record.write(manifest_file, manifest)
 
 
 def find_openssl() -> Optional[str]:
