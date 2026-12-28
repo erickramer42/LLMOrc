@@ -85,18 +85,27 @@ def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess
     return proc.pid
 
 
-def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optional[Callable[[Config], Path]] = None) -> int:
-    """The runner for the job as a detached process from its pinned snapshot, kept in the record's `runtime`; its pid. A fake
+def pin_runtime(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optional[Callable[[Config], Path]] = None) -> Optional[Path]:
+    """The job's runner snapshot pinned and kept in the record's `runtime` (in memory; the caller writes it), or None. A fake
     popen starts no process, so nothing is pinned for it unless the caller passes pin."""
     pin = pin or (dispatch_runtime.pin if popen is subprocess.Popen else None)
     root = pin(cfg) if pin else None
     if root is not None:
         rec["runtime"] = str(root)
+    return root
+
+
+def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optional[Callable[[Config], Path]] = None,
+          root: Optional[Path] = None) -> int:
+    """The runner for the job as a detached process from its pinned snapshot; its pid. A caller that has written the record
+    after pinning passes the snapshot as root; without one the snapshot is pinned here, into the in-memory record only."""
+    root = root or pin_runtime(cfg, rec, popen, pin)
     return detach(cfg, ["job", rec["item"]], cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log", popen, root)
 
 
 def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
-    """The record written as running and its runner spawned from its pinned snapshot; a spawn that fails ends the record
+    """The snapshot pinned and the record written as running, with the snapshot's path, before the runner is spawned from it
+    (a runner that reads its record at start finds the path); a pin or spawn that fails ends the record
     blocked, and False; so does a fix round of a lineage at its round cap, whatever path built it. Called under the start
     lock, which every snapshot's make and prune runs under."""
     if rec["kind"] == "fix" and not rec.get("cap_extra") and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
@@ -104,9 +113,10 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
                    ended=dispatch_state.stamp(), client_started=False)
         dispatch_state.write(cfg.state_dir, rec)
         return False
-    dispatch_state.write(cfg.state_dir, rec)
     try:
-        rec["runner_pid"] = spawn(cfg, rec, popen)
+        root = pin_runtime(cfg, rec, popen)
+        dispatch_state.write(cfg.state_dir, rec)
+        rec["runner_pid"] = spawn(cfg, rec, popen, root=root)
         rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
     except OSError as exc:
         rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp(), client_started=False,
