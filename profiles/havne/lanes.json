@@ -63,6 +63,11 @@
     "caps_files": "scripts/filelength_check.py",
     "caps_functions": "scripts/tidy-size-baseline.txt",
     "passed_records": ["Testing/land/merged/{sha}"],
+    "fix_rounds": "quick",
+    "first_pushes": "quick",
+    "fix_round_suites": ["bash", "scripts/verify-turn.sh", "--no-cross", "-R", "{ctest}"],
+    "fix_round_ci": {"coverage": "diff-coverage"},
+    "fix_round_log": "{tmp}/havne-logs/fix-round.jsonl",
     "screens": [
       {
         "name": "consent",

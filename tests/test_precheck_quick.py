@@ -43,6 +43,12 @@ class Hub:
             raise self.fail
         return self.pull
 
+    def for_branch(self, branch):
+        self.asked.append(branch)
+        if self.fail:
+            raise self.fail
+        return [self.pull["number"]] if self.pull else []
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -60,7 +66,7 @@ class Base(unittest.TestCase):
         (self.hooks / "pre-push").write_text(f"#!/bin/sh\n{dispatch_push_guard.MARKER}\n", encoding="utf-8")
         git(self.repo, "config", "core.hooksPath", self.hooks.as_posix())
         self.profile.mkdir()
-        self.cfg = SimpleNamespace(safety_label="safety", safety_globs=("core/src/**",))
+        self.cfg = SimpleNamespace(safety_label="safety", safety_globs=("core/src/**",), trunk="main")
         self.rec = {"kind": "fix", "pr": 7, "branch": "dispatch/x", "safety": False, "item": "x", "round": 2}
 
     def commit(self, name):
@@ -163,7 +169,8 @@ class Read(Base):
         self.write(branch="dispatch/y")
         self.assertIn("not the round's dispatch/y", precheck_quick.read(str(self.repo))[1])
         self.write(since="0" * 40)
-        self.assertIn("round's own diff cannot be read", precheck_quick.read(str(self.repo))[1])
+        self.assertIn("#7's head 000000000000, so the push's own diff cannot be read",
+                      precheck_quick.read(str(self.repo))[1])
 
     def test_the_environment_does_not_turn_it_on(self):
         with mock.patch.dict("os.environ", {"AGENT_TOOLS_PRECHECK_MODE": "quick", "PRECHECK_MODE": "quick"}):
@@ -280,7 +287,8 @@ class Report(Base):
         out = precheck_quick.report(section(self.log), "o/r", None, ci)
         self.assertEqual(out[:2], ["cccccccccc #7 quick: skipped coverage (CI diff-coverage: pass)",
                                    "dddddddddd #7 quick: skipped coverage (CI diff-coverage: fail)"])
-        self.assertEqual(out[2], "2 quick pushes; 1 reds a skipped step would have caught; 27 minutes saved "
+        self.assertEqual(out[2], "2 quick pushes (0 first pushes, 2 fix rounds); 1 reds a skipped step would have "
+                                 "caught (0 on first pushes, 1 on fix rounds); 27 minutes saved "
                                  "(median full push 15.0 min over 2)")
         precheck_quick.report(section(self.log), "o/r", None, ci)
         self.assertEqual(len(asked), 2)
@@ -291,6 +299,141 @@ class Report(Base):
                             encoding="utf-8")
         out = precheck_quick.report(section(self.log), "o/r", None, lambda *a: "pass")
         self.assertIn("minutes saved unknown", out[-1])
+
+
+class FirstPush(Base):
+    """A task job's first push under first_pushes: the runner's mode at each setting, safety by label and by path, and
+    the push logged as a first push."""
+
+    run_extra = Push.run_extra
+
+    def setUp(self):
+        super().setUp()
+        self.start = git(self.repo, "rev-parse", "main")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.start)
+        git(self.repo, "checkout", "-q", "-b", "dispatch/new", "main")
+        self.first = {"kind": "task", "pr": None, "branch": "dispatch/new", "safety": False, "item": "n", "round": 0,
+                      "retry": None, "base": None, "answer": None}
+
+    def body(self, first=True, fix=True):
+        out = section(self.log, on=fix)
+        return {**out, "first_pushes": "quick"} if first else out
+
+    def first_decide(self, hub, rec=None, first=True, fix=True):
+        return dispatch_quick.write(self.cfg, self.lanes(self.body(first, fix)), rec or self.first, hub, self.hooks,
+                                    self.repo)
+
+    def test_first_pushes_full_is_the_full_precheck_and_reads_nothing(self):
+        hub = Hub()
+        self.assertEqual(self.first_decide(hub, first=False), "precheck: full, a job's first push")
+        self.assertEqual(hub.asked, [])
+        self.assertFalse(self.mode_file().exists())
+
+    def test_first_pushes_quick_writes_the_mode_from_the_job_start(self):
+        hub = Hub()
+        said = self.first_decide(hub, fix=False)
+        self.assertEqual(said, f"precheck: quick for dispatch/new's first push since {self.start[:12]}")
+        self.assertEqual(hub.asked, ["dispatch/new"])
+        data = json.loads(self.mode_file().read_text(encoding="utf-8"))
+        self.assertEqual((data["push"], data["pr"], data["since"]), ("first", None, self.start))
+        self.assertEqual(precheck_quick.read(str(self.repo)),
+                         (precheck_quick.Quick(None, self.start, "dispatch/new", ("core/src/**",), "first"), ""))
+
+    def test_fix_rounds_full_keeps_a_fix_round_full_while_first_pushes_is_quick(self):
+        hub = Hub(self.pull())
+        self.assertEqual(self.decide_fix_only_first(hub), "precheck: full, fix_rounds is full")
+        self.assertEqual(hub.asked, [])
+        self.assertFalse(self.mode_file().exists())
+
+    def decide_fix_only_first(self, hub):
+        return dispatch_quick.write(self.cfg, self.lanes(self.body(first=True, fix=False)), self.rec, hub, self.hooks,
+                                    self.repo)
+
+    def test_safety_by_label_is_full(self):
+        cases = [({**self.first, "safety": True}, Hub(), "a safety task"),
+                 (self.first, Hub(Pull({"number": 9, "labels": ["safety"]})), "already has #9 open")]
+        for rec, hub, why in cases:
+            with self.subTest(why=why):
+                self.assertIn(why, self.first_decide(hub, rec))
+                self.assertFalse(self.mode_file().exists())
+
+    def test_unreadable_or_other_starts_are_full(self):
+        cases = [(Hub(fail=HubError("gh pr list failed")), self.first, "pull requests cannot be read"),
+                 (Hub(), {**self.first, "retry": "resume"}, "resumed or retried"),
+                 (Hub(), {**self.first, "answer": "yes"}, "resumed or retried"),
+                 (Hub(), {**self.first, "batch": "b"}, "a report or batch job"),
+                 (Hub(), {**self.first, "kind": "review"}, "not a task job's first push")]
+        for hub, rec, why in cases:
+            with self.subTest(why=why):
+                self.assertIn(why, self.first_decide(hub, rec))
+                self.assertFalse(self.mode_file().exists())
+        self.commit("early")
+        self.assertIn("does not start at origin/main", self.first_decide(Hub()))
+        self.assertIn("HEAD cannot be read", dispatch_quick.write(self.cfg, self.lanes(self.body()), self.first, Hub(),
+                                                                  self.hooks, None))
+        self.assertFalse(self.mode_file().exists())
+
+    def first_mode(self):
+        self.mode_file().write_text(json.dumps({"mode": "quick", "push": "first", "pr": None, "branch": "dispatch/new",
+                                                "since": self.start, "safety_globs": ["core/src/**"]}), encoding="utf-8")
+
+    def test_a_quick_first_push_runs_its_suites_and_is_logged_as_a_first_push(self):
+        self.first_mode()
+        head = self.commit("d")
+        steps = []
+        got, calls = self.run_extra(self.body(fix=False), steps)
+        self.assertEqual((steps, len(calls)), ([["mutate"]], 1))
+        self.assertIn("quick push of dispatch/new's first push", got[0].detail[0])
+        entry = json.loads(self.log.read_text(encoding="utf-8"))
+        self.assertEqual((entry["sha"], entry["kind"], entry["push"], entry["pr"], entry["branch"]),
+                         (head, "quick", "first", None, "dispatch/new"))
+
+    def test_safety_by_path_anywhere_in_the_first_push_is_full(self):
+        self.first_mode()
+        (self.repo / "core" / "src").mkdir(parents=True)
+        (self.repo / "core" / "src" / "b.cpp").write_text("b", encoding="utf-8")
+        git(self.repo, "add", "core/src/b.cpp")
+        git(self.repo, "commit", "-q", "-m", "safety")
+        self.commit("after")
+        steps = []
+        got, calls = self.run_extra(self.body(), steps)
+        self.assertEqual((steps, calls), ([["coverage", "mutate"]], []))
+        self.assertIn("core/src/b.cpp, on a safety path", got[0].detail[0])
+
+    def test_the_setting_turned_full_after_the_runner_wrote_the_mode_is_full(self):
+        self.first_mode()
+        self.commit("d")
+        steps = []
+        got, _ = self.run_extra(self.body(first=False), steps)
+        self.assertEqual(steps, [["coverage", "mutate"]])
+        self.assertIn("first_pushes is full", got[0].detail[0])
+
+    def test_a_first_push_mode_with_a_number_or_a_fix_mode_without_one_is_malformed(self):
+        for push, pr in (("first", 7), ("fix", None), ("other", None)):
+            with self.subTest(push=push):
+                self.mode_file().write_text(json.dumps({"mode": "quick", "push": push, "pr": pr, "branch": "dispatch/new",
+                                                        "since": self.start, "safety_globs": []}), encoding="utf-8")
+                self.assertEqual(precheck_quick.read(str(self.repo)), (None, "the mode file is malformed"))
+
+    def test_the_report_counts_first_pushes_and_fix_rounds_apart(self):
+        self.log.parent.mkdir(parents=True)
+        lines = [{"sha": "a" * 40, "kind": "full", "s": 600},
+                 {"sha": "b" * 40, "kind": "quick", "push": "first", "pr": None, "branch": "dispatch/n",
+                  "skipped": {"coverage": "diff-coverage"}, "s": 60},
+                 {"sha": "c" * 40, "kind": "quick", "push": "first", "pr": None, "branch": "dispatch/m",
+                  "skipped": {"coverage": "diff-coverage"}, "s": 60},
+                 {"sha": "d" * 40, "kind": "quick", "push": "fix", "pr": 7, "skipped": {"coverage": "diff-coverage"},
+                  "s": 60},
+                 {"sha": "e" * 40, "kind": "quick", "pr": 8, "skipped": {"coverage": "diff-coverage"}, "s": 60}]
+        self.log.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+        answers = {"b" * 40: "fail", "c" * 40: "pass", "d" * 40: "pass", "e" * 40: "fail"}
+        out = precheck_quick.report(self.body(), "o/r", None, lambda gh, github, sha, job: answers[sha])
+        self.assertEqual(out[:2], ["bbbbbbbbbb dispatch/n first push quick: skipped coverage (CI diff-coverage: fail)",
+                                   "cccccccccc dispatch/m first push quick: skipped coverage (CI diff-coverage: pass)"])
+        self.assertEqual(out[2], "dddddddddd #7 quick: skipped coverage (CI diff-coverage: pass)")
+        self.assertEqual(out[-1], "4 quick pushes (2 first pushes, 2 fix rounds); 2 reds a skipped step would have "
+                                  "caught (1 on first pushes, 1 on fix rounds); 36 minutes saved "
+                                  "(median full push 10.0 min over 1)")
 
 
 class Off(Base):
@@ -315,7 +458,10 @@ class Off(Base):
 
     def test_config_refusals(self):
         bad = [({"fix_rounds": "fast"}, "fix_rounds is full"), ({"fix_rounds": "quick"}, "needs fix_round_suites"),
-               ({"fix_round_ci": {"tests": "x"}}, "fix_round_ci maps")]
+               ({"first_pushes": "fast"}, "first_pushes is full"),
+               ({"first_pushes": "quick"}, "first_pushes quick needs fix_round_suites"),
+               ({"fix_round_ci": {"tests": "x"}}, "fix_round_ci maps"),
+               ({"fix_round_ci": {"mutate": "mutation"}}, "cannot map mutate")]
         for body, why in bad:
             with self.subTest(why=why):
                 with self.assertRaises(lane_config.LaneConfigError) as caught:

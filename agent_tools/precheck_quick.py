@@ -1,4 +1,4 @@
-"""A dispatcher fix round's quick push (ADR-0192): the runner's mode file read, the round's suites run, the push logged."""
+"""A dispatcher job's quick push, fix round or first push (ADR-0192): the runner's mode read, its suites run, it logged."""
 
 import json
 import re
@@ -18,38 +18,53 @@ from tasks.projects import _glob
 FILE = "precheck-mode.json"
 GUARD_MARK = ": dispatch push guard"
 MODES = ("full", "quick")
-KEYS = ("fix_rounds", "fix_round_log")
+KEYS = ("fix_rounds", "first_pushes", "fix_round_log")
 LISTS = ("fix_round_suites",)
 RAW = ("fix_round_ci",)
 SHA = re.compile(r"[0-9a-f]{40}")
 NAME = "fix-round"
 SUITES = "round-suites"
 RAN = ("affected-suites", "diff-coverage", "mutate")
+FIX, FIRST = "fix", "first"
+SETTING = {FIX: "fix_rounds", FIRST: "first_pushes"}
+LOCAL = ("mutate",)
 ByStep = Callable[[str, str, List[Result], List[str]], List[Result]]
 Gh = Callable[[List[str]], Tuple[int, str]]
 
 
 class Quick(NamedTuple):
-    pr: int
+    pr: Optional[int]
     since: str
     branch: str
     safety: Tuple[str, ...] = ()
+    push: str = FIX
+
+
+def quick_for(section: dict, push: str) -> bool:
+    """Whether the setting for this kind of push (fix for a fix round, first for a job's first push) is quick."""
+    return section.get(SETTING.get(push, ""), "full") == "quick"
 
 
 def on(section: dict) -> bool:
-    return section.get("fix_rounds") == "quick"
+    return any(quick_for(section, push) for push in SETTING)
 
 
 def problem(section: dict) -> str:
-    """Why the section's fix-round keys are malformed, empty when they are not."""
-    if section.get("fix_rounds", "full") not in MODES:
-        return "fix_rounds is full (the default) or quick"
-    if on(section) and not section.get("fix_round_suites"):
-        return ("fix_rounds quick needs fix_round_suites, the argv that builds and runs the round's suites "
-                "({ctest}, {pytest}, {since}, {head})")
+    """Why the section's quick-push keys are malformed, empty when they are not."""
+    for key in SETTING.values():
+        if section.get(key, "full") not in MODES:
+            return f"{key} is full (the default) or quick"
+    for key in SETTING.values():
+        if section.get(key) == "quick" and not section.get("fix_round_suites"):
+            return (f"{key} quick needs fix_round_suites, the argv that builds and runs the push's suites "
+                    "({ctest}, {pytest}, {since}, {head})")
     ci = section.get("fix_round_ci", {})
     if not isinstance(ci, dict) or not all(k in STEPS and isinstance(v, str) and v.strip() for k, v in ci.items()):
         return f"fix_round_ci maps a parity step ({', '.join(STEPS)}) to the name of the CI job that runs it"
+    kept = [s for s in LOCAL if s in ci]
+    if kept:
+        return (f"fix_round_ci cannot map {kept[0]}: CI's mutation gate runs only on a safety label, which a quick push "
+                "never carries, so the step stays local")
     return ""
 
 
@@ -71,21 +86,23 @@ def read(repo: str, run: precheck.Runner = precheck.run_process) -> Tuple[Option
         guarded = GUARD_MARK in (folder / "pre-push").read_text(encoding="utf-8").splitlines()
         data = json.loads((folder / FILE).read_text(encoding="utf-8"))
         pr, since, branch, mode = data["pr"], data["since"], data["branch"], data["mode"]
-        safety = data["safety_globs"]
-    except (OSError, ValueError, KeyError, TypeError):
+        safety, push = data["safety_globs"], data.get("push", FIX)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None, "the mode file or the push guard cannot be read"
     if not guarded:
         return None, "the hooks folder is not a dispatcher job's push guard"
-    if (mode != "quick" or not isinstance(pr, int) or isinstance(pr, bool) or not isinstance(since, str)
-            or not SHA.fullmatch(since) or not isinstance(branch, str) or not branch
+    numbered = isinstance(pr, int) and not isinstance(pr, bool)
+    if (mode != "quick" or push not in SETTING or (numbered if push == FIRST else not numbered)
+            or not isinstance(since, str) or not SHA.fullmatch(since) or not isinstance(branch, str) or not branch
             or not isinstance(safety, list) or not all(isinstance(g, str) and g for g in safety)):
         return None, "the mode file is malformed"
     here = _git(run, repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     if here != branch:
         return None, f"the checkout is on {here or 'no branch'}, not the round's {branch}"
     if _git(run, repo, "merge-base", "--is-ancestor", since, "HEAD") is None:
-        return None, f"HEAD does not hold #{pr}'s head {since[:12]}, so the round's own diff cannot be read"
-    return Quick(pr, since, branch, tuple(safety)), ""
+        start = f"#{pr}'s head" if push == FIX else "the job's start"
+        return None, f"HEAD does not hold {start} {since[:12]}, so the push's own diff cannot be read"
+    return Quick(pr, since, branch, tuple(safety), push), ""
 
 
 def on_safety_path(run: precheck.Runner, repo: str, quick: Quick, head: str) -> str:
@@ -131,11 +148,14 @@ def suites(repo: str, quick: Quick, head: str, section: dict, run: precheck.Runn
 def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Runner = precheck.run_process,
           clock: Callable[[], float] = time.monotonic, push: bool = False
           ) -> Callable[[str, str, List[Result]], List[Result]]:
-    """The extra step of a project with fix_rounds quick: a quick round runs the round's suites and the parity steps no
-    CI job repeats and says what it skipped and which job covers it; a round whose own diff touches a safety path, and
-    any other push, runs every parity step as before. Only a pre-push run (`push`) whose results all passed is logged,
-    so the report counts only pushes that went and can tell the minutes a quick push saved."""
+    """The extra step of a project with fix_rounds or first_pushes quick: a quick push of that kind runs the suites of
+    its own diff and the parity steps no CI job repeats and says what it skipped and which job covers it; a push whose
+    own diff touches a safety path, and any other push, runs every parity step as before. Only a pre-push run (`push`)
+    whose results all passed is logged, with its kind (first or fix), so the report counts only pushes that went, counts
+    first pushes and fix rounds apart and can tell the minutes a quick push saved."""
     quick, why = read(repo, run)
+    if quick is not None and not quick_for(section, quick.push):
+        quick, why = None, f"{SETTING[quick.push]} is full, so the runner's quick mode does not count"
     steps = list((section.get("parity") or {}).get("steps", list(STEPS))) if section.get("parity") else []
 
     def checked(r: str, spec: str, prior: List[Result]) -> List[Result]:
@@ -154,9 +174,10 @@ def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Ru
         found += by_steps(r, spec, prior, kept) if by_steps else []
         said = ", ".join(f"{s} (CI job {j})" for s, j in skipped.items()) or "no step"
         if push and not precheck.failed(prior + found):
-            _log(section, {"sha": head, "kind": "quick", "pr": quick.pr, "since": quick.since, "skipped": skipped,
-                           "s": round(clock() - start, 1)})
-        return [Result(NAME, "note", [f"quick push of #{quick.pr}'s fix round, the runner's mode: skipped {said}; "
+            _log(section, {"sha": head, "kind": "quick", "push": quick.push, "pr": quick.pr, "branch": quick.branch,
+                           "since": quick.since, "skipped": skipped, "s": round(clock() - start, 1)})
+        what = f"#{quick.pr}'s fix round" if quick.push == FIX else f"{quick.branch}'s first push"
+        return [Result(NAME, "note", [f"quick push of {what}, the runner's mode: skipped {said}; "
                                       "not checked here, CI is the gate"])] + found
     return checked
 
@@ -201,8 +222,9 @@ def _entries(path: Path) -> List[dict]:
 
 
 def report(section: dict, github: str, gh: Gh, ci_result: Callable[[Gh, str, str, str], str]) -> List[str]:
-    """A line per quick push with each skipped step's CI result, then the count of quick pushes, the reds a skipped step
-    would have caught (its CI job failed at that sha) and the minutes saved against the median full push."""
+    """A line per quick push with each skipped step's CI result, then the count of quick pushes and of the reds a skipped
+    step would have caught (its CI job failed at that sha), each split into first pushes and fix rounds, and the minutes
+    saved against the median full push."""
     latest = {(e["sha"], e["kind"]): e for e in _entries(log_path(section))}
     quick = [e for (_, kind), e in latest.items() if kind == "quick"]
     full = [e["s"] for (_, kind), e in latest.items() if kind == "full" and isinstance(e.get("s"), (int, float))]
@@ -212,7 +234,8 @@ def report(section: dict, github: str, gh: Gh, ci_result: Callable[[Gh, str, str
         cache = cache if isinstance(cache, dict) else {}
     except (OSError, ValueError):
         cache = {}
-    out, reds, fresh = [], 0, {}
+    out, fresh = [], {}
+    pushes, reds = {FIRST: 0, FIX: 0}, {FIRST: 0, FIX: 0}
     for e in quick:
         said, red = [], False
         for step, job in sorted((e.get("skipped") or {}).items()):
@@ -222,14 +245,24 @@ def report(section: dict, github: str, gh: Gh, ci_result: Callable[[Gh, str, str
                 fresh[key] = ci
             red = red or ci == "fail"
             said.append(f"{step} (CI {job}: {ci})")
-        reds += red
-        out.append(f"{e['sha'][:10]} #{e.get('pr')} quick: skipped " + (", ".join(said) or "no step"))
+        kind = _push(e)
+        pushes[kind] += 1
+        reds[kind] += red
+        what = f"#{e.get('pr')}" if kind == FIX else f"{e.get('branch') or 'a branch'} first push"
+        out.append(f"{e['sha'][:10]} {what} quick: skipped " + (", ".join(said) or "no step"))
     if fresh:
         try:
             cache_path.write_text(json.dumps({**cache, **fresh}), encoding="utf-8")
         except OSError:
             pass
-    return out + [f"{len(quick)} quick pushes; {reds} reds a skipped step would have caught; {_saved(quick, full)}"]
+    return out + [f"{len(quick)} quick pushes ({pushes[FIRST]} first pushes, {pushes[FIX]} fix rounds); "
+                  f"{sum(reds.values())} reds a skipped step would have caught ({reds[FIRST]} on first pushes, "
+                  f"{reds[FIX]} on fix rounds); {_saved(quick, full)}"]
+
+
+def _push(entry: dict) -> str:
+    """The logged push's kind; an entry from before first pushes were logged is a fix round's, the only quick push then."""
+    return FIRST if entry.get("push") == FIRST else FIX
 
 
 def _saved(quick: List[dict], full: List[float]) -> str:
