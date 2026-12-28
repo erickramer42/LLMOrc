@@ -12,10 +12,15 @@ from tasks.dispatch_config import Config
 
 SEARCHES_KEPT = 40
 SHOWN = 5
+SAID_CHARS = 80
+WRAPPED_ROWS = 3
+WRAPPED_CHARS = 60
 URL = re.compile(r"https?://[^\s\"'<>()\[\]{}`,;]+")
 HOST = re.compile(r"https?://(?:[^/@\s]*@)?([^/:?#\s]+)")
 BASE64 = re.compile(r"[A-Za-z0-9+/_-]{100,}={0,2}")
 HEX = re.compile(r"\b[0-9a-fA-F]{128,}\b")
+WRAPPED_BASE64 = re.compile(r"[A-Za-z0-9+/_-]+={0,2}")
+WRAPPED_HEX = re.compile(r"[0-9a-fA-F]+")
 DEPENDENCY_FILES = {
     "requirements.txt", "requirements-dev.txt", "constraints.txt", "pyproject.toml", "setup.py", "setup.cfg", "pipfile",
     "pipfile.lock", "poetry.lock", "uv.lock", "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
@@ -62,25 +67,59 @@ def _blob(line: str) -> Optional[int]:
     return max((len(r) for r in runs), default=None)
 
 
+def _wrapped_row(text: str) -> bool:
+    """Whether an added line is wholly one encoded row of a wrapped blob: base64 (letters and digits both) or hex of
+    WRAPPED_CHARS characters or more, as base64's own output (76 columns) and PEM (64) wrap it."""
+    row = text.strip()
+    if len(row) < WRAPPED_CHARS:
+        return False
+    if WRAPPED_HEX.fullmatch(row):
+        return True
+    return bool(WRAPPED_BASE64.fullmatch(row) and re.search(r"\d", row) and re.search(r"[A-Za-z]", row))
+
+
+def _wrapped(added: List[Tuple[str, int, str]]) -> List[Tuple[str, int, int, int]]:
+    """The wrapped blobs among the added lines: runs of WRAPPED_ROWS or more consecutive added lines of one file that are
+    each an encoded row, as (file, first line, characters, rows)."""
+    runs: List[List[Tuple[str, int, str]]] = []
+    for row in added:
+        if not _wrapped_row(row[2]):
+            runs.append([])
+            continue
+        last = runs[-1][-1] if runs and runs[-1] else None
+        if last and last[0] == row[0] and last[1] + 1 == row[1]:
+            runs[-1].append(row)
+        else:
+            runs.append([row])
+    return [(r[0][0], r[0][1], sum(len(t.strip()) for _, _, t in r), len(r)) for r in runs if len(r) >= WRAPPED_ROWS]
+
+
 def flags(diff: str, numstat: str = "") -> List[str]:
     """The flags of a diff (git diff -U0 output) and its numstat: new URLs with their hosts (in an added line, not in a
     removed one), the changed files of each kind (dependencies, workflows, build scripts, hooks, installers), and encoded
-    blobs (a long base64 or hex run in an added line, a binary file). One line says none when there is no flag."""
+    blobs (a long base64 or hex run in an added line, a run of added lines that are each an encoded row, a binary file).
+    A `---` or `+++` row is a file header only between a `diff --git` row and its first `@@`; inside a hunk it is a
+    removed or added line. One line says none when there is no flag."""
     added: List[Tuple[str, int, str]] = []
     removed = set()
     changed: List[str] = []
-    name, line = "", 0
+    name, line, header = "", 0, True
     for row in diff.splitlines():
-        if row.startswith("+++ "):
+        if row.startswith("diff --git "):
+            header = True
+        elif header and row.startswith("+++ "):
             name = row[4:].strip()
             name = name[2:] if name.startswith("b/") else name
             if name != "/dev/null":
                 changed.append(name)
-        elif row.startswith("--- "):
+        elif header and row.startswith("--- "):
             continue
         elif row.startswith("@@"):
+            header = False
             m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", row)
             line = int(m.group(1)) if m else 0
+        elif header:
+            continue
         elif row.startswith("+"):
             added.append((name, line, row[1:]))
             line += 1
@@ -96,12 +135,15 @@ def flags(diff: str, numstat: str = "") -> List[str]:
         hosts = list(dict.fromkeys(m.group(1).lower() for u in urls for m in [HOST.match(u)] if m))
         out.append(f"new URLs ({len(urls)}) on hosts {', '.join(hosts[:SHOWN * 2])}"
                    + (f" and {len(hosts) - SHOWN * 2} more" if len(hosts) > SHOWN * 2 else "")
-                   + f": {', '.join(urls[:SHOWN])}" + (" ..." if len(urls) > SHOWN else ""))
+                   + f": {', '.join(_cut(u) for u in urls[:SHOWN])}" + (" ..." if len(urls) > SHOWN else ""))
     for kind in KINDS:
         files = [f for f in dict.fromkeys(changed) if kind in _kinds(f)]
         if files:
             out.append(f"{kind}: {', '.join(files[:SHOWN])}" + (f" and {len(files) - SHOWN} more" if len(files) > SHOWN else ""))
-    blobs = [f"{n}:{at} ({size} chars)" for n, at, text in added for size in [_blob(text)] if size]
+    wrapped = _wrapped(added)
+    inside = {(n, at + i) for n, at, _, rows in wrapped for i in range(rows)}
+    blobs = [f"{n}:{at} ({size} chars)" for n, at, text in added if (n, at) not in inside for size in [_blob(text)] if size]
+    blobs += [f"{n}:{at} ({size} chars on {rows} lines)" for n, at, size, rows in wrapped]
     binary = [p[2] for p in (r.split("\t") for r in numstat.splitlines()) if len(p) == 3 and p[0] == "-" and p[1] == "-"]
     blobs += [f"{b} (binary)" for b in binary]
     if blobs:
@@ -184,20 +226,25 @@ def fields(cfg: Config, rec: dict, tree: Optional[Path], run: Callable = subproc
     return {"web": out}
 
 
+def _cut(text: str, size: int = SAID_CHARS) -> str:
+    return text if len(text) <= size else text[:size - 3] + "..."
+
+
 def _said(call: dict) -> str:
-    return json.dumps(call.get("query") if "query" in call else call.get("url", ""))
+    return json.dumps(_cut(str(call.get("query") if "query" in call else call.get("url", ""))))
 
 
 def line(web: Optional[dict]) -> str:
-    """The one line a reader is given of a job's web use: the calls, then the flags, which inform and hold nothing."""
+    """The one line a reader is given of a job's web use: the flags, which inform and hold nothing, then the calls, each
+    query or url cut to SAID_CHARS, so a reader that cuts the line keeps the flags."""
     if not web:
         return ""
     calls = web.get("calls") or []
     said = ", ".join(_said(c) for c in calls[:3]) + (" ..." if len(calls) > 3 else "")
     note = f" ({web['note']})" if web.get("note") else ""
-    return (f"web: the job used WebSearch or WebFetch {web.get('count') or len(calls)} time(s){note}"
-            + (f": {said}" if said else "") + "; a page's text can carry instructions, so read these parts of the diff "
-            "first: " + "; ".join(web.get("flags") or []))
+    return (f"web: the job used WebSearch or WebFetch {web.get('count') or len(calls)} time(s){note}; a page's text can "
+            "carry instructions, so read these parts of the diff first: " + "; ".join(web.get("flags") or [])
+            + (f"; the calls: {said}" if said else ""))
 
 
 def for_pr(records: List[dict], number: int) -> List[str]:

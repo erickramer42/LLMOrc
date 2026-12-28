@@ -15,7 +15,7 @@ python -m tasks dispatch resume-lost --project <name> --install [--os <os>] [--a
 
 ## Web use guard
 
-With `"web_guard": true` in a project's `dispatch` block (absent by default, false), a job whose session has called WebSearch or WebFetch is refused any shell command that sends data out for the rest of the job (curl, wget, Invoke-WebRequest, nc, ssh, scp, a network one-liner, gh api writes, gh gist, gh issue, a git push but to origin); its own push, ci-wait, pull request text and the project's package restores stay allowed. The job record's `web` keeps each call's query or url and time, and the hand-check packet (`round --pr`) and the pre-read's brief say the job used the web, with flags from the diff: new URLs and hosts, dependency, workflow, build script, hook and installer changes, and encoded blobs. The flags inform and hold nothing (ADR-0196).
+With `"web_guard": true` in a project's `dispatch` block (absent by default, false), a job whose session has called WebSearch or WebFetch is refused any shell command that sends data out for the rest of the job (curl, wget, Invoke-WebRequest, nc, ssh, scp, inline or piped Python or node code that names a network module or starts a process, a PowerShell -EncodedCommand, gh api writes, gh gist, gh issue, a git push but to origin); its own push, ci-wait, pull request text and the project's package restores stay allowed. The job record's `web` keeps each call's query or url and time, and the hand-check packet (`round --pr`) and the pre-read's brief say the job used the web, with flags from the diff: new URLs and hosts, dependency, workflow, build script, hook and installer changes, and encoded blobs. The flags inform and hold nothing (ADR-0196).
 
 ## Emergency stop drill
 
