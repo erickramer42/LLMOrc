@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -203,10 +204,16 @@ class CleanGh(ArmGh):
         super().__init__(*args, **kwargs)
         self.arm_error, self.merges, self.merge_error = CLEAN_REFUSAL, [], None
         self.move_after_arm = self.move_at_merge = None
+        self.lands_then = None
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         if args[1:3] == ["pr", "merge"]:
             self.merges.append((args, env))
+            if self.lands_then:
+                self.pull.update(state="closed", merged_at="2026-12-28T03:14:20Z")
+                if self.lands_then == "timeout":
+                    raise subprocess.TimeoutExpired(args, timeout or 1)
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 502")
             if self.move_at_merge:
                 self.pull["head"]["sha"] = self.move_at_merge
             wanted = args[args.index("--match-head-commit") + 1]
@@ -283,6 +290,25 @@ class CleanMergeTests(ArmCase):
         acts = dispatch_acts.read(self.state)
         self.assertEqual((acts[-1]["action"], acts[-1]["head"]), ("merge", self.head))
         self.assertNotIn(pr_watch.READY, line)
+
+    def landed(self, then):
+        self.approved_not_armed()
+        self.fake.lands_then = then
+        line = self.watch()
+        self.assertEqual((len(self.fake.merges), self.acts()), (1, ["arm", "void", "merge"]), line)
+        self.assertNotIn(pr_watch.READY, line)
+        return line
+
+    def test_a_gh_error_after_which_github_reads_it_merged_is_a_merge(self):
+        line = self.landed("error")
+        self.assertIn(f"; merged: GitHub refused the arm as clean, so {self.head[:12]} merged now with squash", line)
+        path = pr_watch.pr_review.record_path(self.board, "owner/demo", 5, self.head)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["merged_on_approval"]["head"], self.head)
+
+    def test_a_timeout_whose_read_back_cannot_run_leaves_the_merge_line_live_and_says_so(self):
+        line = self.landed("timeout")
+        self.assertIn("; merge unread: GitHub refused the arm as clean; ", line)
+        self.assertIn("whether it merged cannot be read", line)
 
     def cfg_patch(self, cfg):
         self._cfg = mock.patch.object(dispatch_config, "load", return_value=cfg)

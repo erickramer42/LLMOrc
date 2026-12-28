@@ -393,7 +393,7 @@ def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
         rec = _unmoved(rec, disk, verb)
-        waits = dispatch_run.start_gate(cfg, disk)
+        waits = dispatch_run.start_gate(cfg, disk, job=rec)
         if waits:
             rec["queued"] = {"verb": verb, "text": fields.get("answer")}
             dispatch_state.write(cfg.state_dir, rec)
@@ -461,7 +461,7 @@ def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, ru
     waiting = False
     for rec in queued(records):
         verb, text = rec["queued"]["verb"], rec["queued"].get("text")
-        waits = dispatch_run.start_gate(cfg, records, free, machine)
+        waits = dispatch_run.start_gate(cfg, records, free, machine, job=rec)
         if waits:
             say(f"{rec['item']}: its {verb} waits: {waits}")
             waiting = True

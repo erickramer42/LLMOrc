@@ -13,6 +13,10 @@ SAFETY_LABELS = ("safety", "abi")
 CLEAN = "is in clean status"
 
 
+class MergeUnread(TaskError):
+    """gh pr merge failed or timed out and GitHub could not be read after it, so whether it merged is unknown."""
+
+
 def _safety(cfg: Config, gh: GitHub, pull: dict) -> str:
     """Why the pull request counts as a safety one or may, or "" when it is none: a safety or abi label, the project's safety
     label, or a changed file matching its safety globs; files that cannot be listed may be safety."""
@@ -113,7 +117,8 @@ def _merge_now(gh: GitHub, cfg: Config, number: int, head: str, path, record: di
     """GitHub refused the arm because every requirement is already met (clean status) after every check above passed at
     this head, so the pull request merges now with the project's merge method, only while the head is still the one checked,
     the merge on the dispatcher's action record first like an arm. A head that moved since, or any gh error, merges
-    nothing: the merge line is voided unless GitHub reads the pull request merged, and left live when it cannot be read."""
+    nothing: the merge line is voided unless GitHub reads the pull request merged, and left live when it cannot be read;
+    a gh error or timeout after which GitHub reads it merged is a merge."""
     refused = "GitHub refused the arm as clean"
     try:
         stop_writes.check("pr merge", cfg.project, gh.repo)
@@ -124,15 +129,20 @@ def _merge_now(gh: GitHub, cfg: Config, number: int, head: str, path, record: di
             mark = dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.MERGE)
             try:
                 gh.merge(number, cfg.merge_method, head)
-            except TaskError:
-                with contextlib.suppress(TaskError):
-                    if not gh.pull(number)["merged"]:
-                        dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.VOID, ref=mark)
-                raise
+            except TaskError as exc:
+                try:
+                    landed = gh.pull(number)["merged"]
+                except TaskError as unread:
+                    raise MergeUnread(f"{exc}; whether it merged cannot be read ({unread}), so the merge line stays live") from None
+                if not landed:
+                    dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.VOID, ref=mark)
+                    raise
     except stop_writes.WritesStopped as exc:
         return f"; not merged: {refused}; writes stopped: {exc}"
     except OSError as exc:
         return f"; not merged: {refused}; the merge could not be put on the dispatcher's action record: {exc}"
+    except MergeUnread as exc:
+        return f"; merge unread: {refused}; {exc}"
     except TaskError as exc:
         return f"; not merged: {refused}; {exc}"
     record["merged_on_approval"] = {"utc": _now(), "head": head}

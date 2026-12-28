@@ -113,13 +113,14 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
 
 
 def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None,
-               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> Optional[str]:
+               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, job: Optional[dict] = None) -> Optional[str]:
     """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb or unreadable under it, the GPU
-    loaded or unreadable), or None."""
+    loaded or unreadable), or None. `job` is the record whose next round starts: a report job's takes no job slot, so it
+    waits for none."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return why
-    if dispatch_state.slots_taken(records, dispatch_state.live) >= cfg.max_jobs:
+    if (job is None or dispatch_state.takes_slot(job)) and dispatch_state.slots_taken(records, dispatch_state.live) >= cfg.max_jobs:
         return f"all {cfg.max_jobs} job slots are in use"
     if cfg.min_free_gb:
         try:
@@ -587,6 +588,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     if fresh is not None and fresh["round"] != rec["round"]:
         return f"no fix job for #{rec['pr']}: {rec['item']} moved to round {fresh['round']} {fresh['state']} since round {rec['round']} was read"
     if problem in MERGEABLE and not extra:
+        clean = dispatch_merge.clean(cfg, hub, rec)
+        if clean:
+            return clean
         merged = dispatch_merge.merge(cfg, hub, rec)
         if merged:
             return merged

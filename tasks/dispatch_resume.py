@@ -127,7 +127,7 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
             say(f"{rec['item']}: not resumed: {why}")
             continue
         taken.add(rec["item"])
-        waits = dispatch_run.start_gate(cfg, records, free, machine)
+        waits = dispatch_run.start_gate(cfg, records, free, machine, job=rec)
         if waits:
             say(f"{rec['item']}: its resume waits: {waits}")
             continue

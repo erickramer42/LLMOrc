@@ -260,6 +260,26 @@ class Merging(Repos):
             self.assertIn("cannot be read", said)
             self.assertEqual(self.holds(self.origin), head)
 
+    def test_no_fix_round_starts_for_an_approved_green_mergeable_pull_request_that_holds_the_trunk_head(self):
+        """The clean check runs whatever behind() says: a branch already at the trunk's head takes no fix round either."""
+        head = self.holds(self.origin)
+        records = self.root / "records"
+        with mock.patch("tasks.dispatch_end.records_dir", return_value=records):
+            path = dispatch_end.pr_review.record_path(dispatch_end.Board(records / "tasks"), self.cfg.github, 7, head)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{"review": {"event": "APPROVE"}}', encoding="utf-8")
+            self.hub.pulls[7].update(mergeable="MERGEABLE", mergeStateStatus="CLEAN", headRefOid=head)
+            for problem in ("red", "conflict"):
+                with self.subTest(problem):
+                    rec, said = self.fix(problem)
+                    self.assertIn("it can merge now and waits for arm on approval or a person", said)
+                    self.assertNotIn("merged_main", rec)
+                    self.spawned.assert_not_called()
+            self.hub.pulls[7]["mergeStateStatus"] = "BLOCKED"
+            rec, said = self.fix("red")
+            self.assertNotIn("approved, green and mergeable", said)
+            self.spawned.assert_called()
+
     def test_a_real_conflict_is_still_a_model_fix_round_and_the_branch_is_untouched(self):
         self.commit(self.repo, "w.txt", "other\n", "chore(x): clash")
         git(self.repo, "push", "-q", "origin", "main")

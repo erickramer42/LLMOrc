@@ -37,7 +37,7 @@ def retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say, popen:
         return
     passed = dispatch_canary.passed(cfg)
     for rec in [r for r in due if passed and r.get("prepare_canary") != passed]:
-        waits = dispatch_run.start_gate(cfg, records, free, machine)
+        waits = dispatch_run.start_gate(cfg, records, free, machine, job=rec)
         if waits:
             say(f"{rec['item']}: its prepare restart waits: {waits}")
             continue
@@ -80,7 +80,7 @@ def memory_retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say,
             if notify:
                 notify(f"dispatch:{rec['item']}:memory-spent", text)
             continue
-        waits = dispatch_run.start_gate(cfg, records, free, machine)
+        waits = dispatch_run.start_gate(cfg, records, free, machine, job=rec)
         room, need = free(), rec.get("memory_need")
         if not waits and need and not (isinstance(room, (int, float)) and room >= need):
             shown = f"{room:.1f} GB" if isinstance(room, (int, float)) else "unread"

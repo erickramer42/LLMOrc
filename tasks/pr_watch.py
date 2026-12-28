@@ -369,7 +369,7 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
     arm = _arm_approved(board, proj, gh, pull)
-    ready = "" if "; armed:" in arm or "; merged:" in arm else _ready(board, proj, gh, pull)
+    ready = "" if any(mark in arm for mark in ("; armed:", "; merged:", "; merge unread:")) else _ready(board, proj, gh, pull)
     return (line + ready + after + pr_lane.step(board, proj, pull)
             + _signed(board, proj, gh, pull) + _armed(board, proj, gh, pull)
             + arm + dispatch_event.step(board, proj.name, number))
