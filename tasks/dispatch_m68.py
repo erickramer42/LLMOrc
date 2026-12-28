@@ -4,7 +4,6 @@ import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
@@ -12,6 +11,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from tasks import dispatch_hc, dispatch_preread, dispatch_state, pr_ready_merge
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import HubError
+from tasks.dispatch_step import Step
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = 20
@@ -26,17 +26,6 @@ KINDS = ("fix", "resume", "drop", "answer", "slug re-tag", "push", "recheck")
 NAMES = (("slug re-tag", r"\bslug|re ?tag|\btag"), ("fix", r"\bfix"), ("resume", r"\bresum"), ("drop", r"\bdrop"),
          ("answer", r"\banswer"), ("recheck", r"\brecheck"), ("push", r"\bpush"), ("arm", r"\barm"))
 Say = Callable[[str], None]
-
-
-@dataclass
-class Step:
-    item: str
-    kind: str
-    sources: List[str] = field(default_factory=list)
-    why: str = ""
-
-    def text(self) -> str:
-        return f"{self.kind} ({'+'.join(self.sources)}{': ' + self.why if self.why else ''})"
 
 
 class Sample(NamedTuple):

@@ -207,11 +207,11 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
               *(REPORT_DISALLOWED if rec.get("report") else ()))
     return client_adapter.of(cfg).job_argv(cfg.client, rec["model"], rec["effort"], (cfg.settings_flag, files.settings),
                                            (cfg.mcp_flag, files.mcp) if cfg.mcp_flag and files.mcp else None,
-                                           cfg.allowed_tools, denied, cfg.budget("max_cost_usd"))
+                                           cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
-    out = dispatch_env.process_env(cfg, base)
+    out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)

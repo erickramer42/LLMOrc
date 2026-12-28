@@ -122,7 +122,8 @@ MOVES: Tuple[Move, ...] = (
     *_starts(RESUMABLE + ("question",), "dispatch_retry._round", "a kept answer, resume or lean started by fill once the gate opens",
              (START,), GATED, by=(FILL,)),
 
-    Move(("running",), "running", RUNNER, "dispatch_run.run_job", "the runner takes the record: its pid and start time"),
+    Move(("running",), "running", RUNNER, "dispatch_run.claim", "the runner takes the record: its pid and start time, refused "
+         "while another live runner holds it"),
     Move(("running",), "blocked", FILL, "dispatch_run.launch", "a fix round of a lineage at its round cap, or a runner that could "
          "not spawn", (), (ROUND_CAP,)),
     Move(("running",), "failed", RUNNER, "dispatch_run.run_job", "the client exited non-zero with no result"),
