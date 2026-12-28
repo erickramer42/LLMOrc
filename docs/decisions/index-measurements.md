@@ -136,12 +136,12 @@ The measurements from M-80: each prediction as registered, the result and the de
 - Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 - The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture (M-81)
 - The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
+
+## [Measurements 83 and after](measurements-83-on.md)
+
+The measurements from M-83: each prediction as registered, the result and the decision.
+
 - The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
-
-## [Measurements 84 and after](measurements-84-on.md)
-
-The measurements from M-84: each prediction as registered, the result and the decision.
-
 - The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
 
 ## Measurements
