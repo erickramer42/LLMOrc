@@ -81,9 +81,21 @@ class Reads(unittest.TestCase):
         git(self.work, "push", "-q", "--force", "origin", "HEAD:refs/pull/7/head")
         return head
 
-    def read(self, client, head=None, given=None) -> int:
-        return dispatch_safety_read.command(self.cfg, 7, head, given, False, self.said.append, hub=self.hub, client=client,
-                                            notify=lambda key, text: self.told.append((key, text)) or "sent")
+    def read(self, client, head=None, given=None, run=subprocess.run) -> int:
+        return dispatch_safety_read.command(self.cfg, 7, head, given, False, self.said.append, hub=self.hub, run=run,
+                                            client=client, notify=lambda key, text: self.told.append((key, text)) or "sent")
+
+    @staticmethod
+    def failing(verb: str):
+        """subprocess.run with each git command naming verb failing as git does."""
+        def run(cmd, *args, **kwargs):
+            if verb in cmd:
+                return subprocess.CompletedProcess(cmd, 128, "", "fatal: broken")
+            return subprocess.run(cmd, *args, **kwargs)
+        return run
+
+    def found(self, head: str) -> dict:
+        return json.loads(dispatch_safety_read.findings_path(self.cfg, 7, head).read_text(encoding="utf-8"))
 
     def moved_to(self, head: str) -> None:
         self.hub.pulls[7]["headRefOid"] = head
@@ -193,6 +205,63 @@ class Reads(unittest.TestCase):
         self.assertEqual(got["state"], "failed")
         self.assertFalse(dispatch_safety_read.note_path(self.cfg, 7, self.head1).exists())
 
+    def test_a_failed_git_diff_fails_the_read_and_is_never_the_last_read(self):
+        client = FakeClient({"checklist": [], "findings": []})
+        self.assertEqual(self.read(client, self.head1, run=self.failing("diff")), 1)
+        self.assertEqual(client.prompts, [])
+        got = self.found(self.head1)
+        self.assertEqual(got["state"], "failed")
+        self.assertIn("git diff", got["note"])
+        self.assertIsNone(dispatch_safety_read.last_read(self.cfg, 7, "c" * 40))
+
+    def test_a_failed_merge_list_fails_the_read_and_the_next_delta_starts_at_the_last_good_read(self):
+        self.first()
+        head2 = self.push("def gate(vin):\n    return bool(vin)\n    # end\n", "refuse an empty vin")
+        self.moved_to(head2)
+        client = FakeClient({"checklist": [], "findings": []})
+        self.assertEqual(self.read(client, head2, run=self.failing("rev-list")), 1)
+        self.assertEqual(client.prompts, [])
+        got = self.found(head2)
+        self.assertEqual(got["state"], "failed")
+        self.assertIn("rev-list --merges", got["note"])
+        self.assertEqual(dispatch_safety_read.last_read(self.cfg, 7, "c" * 40)["head"], self.head1)
+
+    def test_a_read_of_a_newer_head_leaves_the_tree_of_a_read_still_running(self):
+        head2 = self.push("def gate(vin):\n    return bool(vin)\n    # end\n", "next")
+        inner, seen = FakeClient({"checklist": [], "findings": []}), []
+
+        def outer(cmd, prompt, tree, timeout_s):
+            self.moved_to(head2)
+            seen.append(self.read(inner, head2))
+            seen.append((tree / GATE).read_text(encoding="utf-8") if (tree / GATE).is_file() else None)
+            seen.extend([Path(cmd[-1]).parent, tree])
+            return {"subtype": "success", "is_error": False, "total_cost_usd": 0.1,
+                    "result": json.dumps({"checklist": [], "findings": []})}
+        self.assertEqual(self.read(outer, self.head1), 0)
+        self.assertEqual(seen[:2], [0, "def gate(vin):\n    return vin is not None\n    # end\n"])
+        self.assertIn("return bool(vin)", inner.seen[0])
+        self.assertNotEqual(inner.trees[0], seen[3])
+        self.assertNotEqual(Path(inner.cmds[0][-1]).parent, seen[2])
+        self.assertEqual(list((Path(self.tmp.name) / "trees").iterdir()), [])
+
+    def test_a_persons_read_refuses_a_head_a_read_runs_on_and_names_it(self):
+        path = dispatch_safety_read.findings_path(self.cfg, 7, self.head1)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        running = json.dumps({"pr": 7, "head": self.head1, "state": "running", "at": dispatch_state.stamp(), "pid": 31337})
+        path.write_text(running, encoding="utf-8")
+        client = FakeClient({"checklist": [], "findings": []})
+        self.assertEqual(self.read(client), 1)
+        self.assertEqual(client.prompts, [])
+        self.assertIn(f"a read at {self.head1[:7]} runs (pid 31337", self.said[-1])
+        self.assertEqual(path.read_text(encoding="utf-8"), running)
+        path.unlink()
+        self.assertIsNone(dispatch_safety_read.claim(self.cfg, 7, self.head1, datetime.now().astimezone()))
+        self.assertEqual(self.read(FakeClient({"checklist": [], "findings": []})), 1)
+        self.assertIn("started by a pr-watch pass", self.said[-1])
+        self.assertEqual(self.read(FakeClient({"checklist": [], "findings": []}), self.head1), 0)
+        self.assertEqual(self.read(FakeClient({"checklist": [], "findings": []})), 0)
+        self.assertEqual(self.found(self.head1)["state"], "done")
+
     def test_a_pull_request_that_is_not_safety_is_refused(self):
         self.hub.pulls[7]["files"] = [{"path": "src/a.py"}]
         with self.assertRaises(DispatchError):
@@ -247,6 +316,18 @@ class Trigger(unittest.TestCase):
         path.write_text(json.dumps({"state": "failed", "head": "b" * 40}), encoding="utf-8")
         self.assertEqual(self.push(datetime.now().astimezone() + timedelta(days=1)), "")
         self.assertEqual(len(self.started), 2)
+
+    def test_an_empty_or_torn_marker_is_taken_once_older_than_the_timeout(self):
+        job(self.cfg)
+        path = dispatch_safety_read.findings_path(self.cfg, 7, "b" * 40)
+        path.parent.mkdir(parents=True)
+        for text in ("", '{"pr": 7, "head": "bbb'):
+            path.write_text(text, encoding="utf-8")
+            self.assertIn("its marker does not parse", self.push(datetime.now().astimezone() + timedelta(minutes=20)))
+            self.assertIn("started", self.push(datetime.now().astimezone() + timedelta(minutes=41)))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["state"], "running")
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
 
     def test_a_pr_watch_pass_on_a_job_pull_request_starts_it(self):
         job(self.cfg)
