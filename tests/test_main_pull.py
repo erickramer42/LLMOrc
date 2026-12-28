@@ -478,6 +478,30 @@ class BackTests(unittest.TestCase):
         self.assertEqual(self.head(), self.c3)
         self.assertEqual(main_pull.back(self.run_, self.c1, False, self.hold, lambda: [])[:9], "dry run: ")
 
+    def test_a_failed_move_back_keeps_the_hold_set_before_it_and_a_done_one_names_its_checkout(self):
+        from agent_tools import land
+        main_pull.pull(self.run_, self.hold, runners=lambda: [])
+
+        def failing(args, env=None):
+            if args[:3] == ["git", "reset", "--keep"]:
+                return subprocess.CompletedProcess(args, 1, "", "error: boom")
+            return self.run_(args, env)
+        path = main_pull.hold_path()
+        earlier = json.dumps({"at": "t0", "from": "e" * 40, "to": "f" * 40})
+        path.write_text(earlier, encoding="utf-8")
+        with self.assertRaisesRegex(main_pull.Refused, "git reset --keep failed: error: boom; nothing moved and the earlier hold stays"):
+            main_pull.back(failing, self.c1, True, self.hold, lambda: [])
+        self.assertEqual(path.read_text(encoding="utf-8"), earlier)
+        self.assertEqual(self.head(), self.c3)
+        path.unlink()
+        with self.assertRaisesRegex(main_pull.Refused, "boom; nothing moved and no hold is set"):
+            main_pull.back(failing, self.c1, True, self.hold, lambda: [])
+        self.assertIsNone(main_pull.held())
+        main_pull.back(self.run_, self.c1, True, self.hold, lambda: [])
+        self.assertEqual(Path(main_pull.held()["root"]).resolve(), self.main.resolve())
+        self.assertIn(f"went back to {self.c1[:12]} from {self.c3[:12]}", land.main_hold(str(self.main)))
+        self.assertEqual(land.main_hold(str(self.work)), "")
+
     def test_back_refuses_what_it_cannot_reach(self):
         self.git(self.main, "fetch", "-q", "origin")
         self.assertRegex(self.refused(self.c2), "which has no pull yet")

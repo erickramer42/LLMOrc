@@ -66,7 +66,8 @@ def log_path() -> Path:
 
 
 def hold_path() -> Path:
-    """The hold a move back writes: pulls refuse while it is there, until a person runs --clear-hold."""
+    """The hold a move back writes, naming the commits and the checkout (root): pulls refuse while it is there, the land
+    command's pull of that checkout too, until a person runs --clear-hold."""
     return records_dir() / "main_pull" / "hold.json"
 
 
@@ -358,6 +359,18 @@ def _servers(changed: List[str]) -> Tuple[List[str], List[str]]:
     return [p for p in changed if p in RESTART_FILES], [p for p in changed if p in BOARD_CODE]
 
 
+def _undo_hold(path: Path, earlier: Optional[bytes]) -> str:
+    """Puts back the hold a failed move found (None: there was none); returns the line saying which hold is left."""
+    try:
+        if earlier is None:
+            path.unlink(missing_ok=True)
+            return "nothing moved and no hold is set"
+        path.write_bytes(earlier)
+    except OSError as exc:
+        return f"nothing moved, and the hold {path} could not be put back ({exc}): check it before a pull"
+    return "nothing moved and the earlier hold stays"
+
+
 def back(run: Run = _run, to: str = "", apply: bool = False, hold: Hold = hold_pools,
          runners: Optional[Runners] = None) -> str:
     """Moves the checkout back to an earlier commit it was at (a `from` or `to` of its pull log), or with apply False says
@@ -399,19 +412,25 @@ def back(run: Run = _run, to: str = "", apply: bool = False, hold: Hold = hold_p
     if not apply:
         return (f"dry run: would move {head[:12]} back to {target[:12]} ({len(changed)} files); {'; '.join(then)}; "
                 f"later pulls held until python scripts/main_pull.py --clear-hold; run again with --apply")
+    top = _out(run, ["git", "rev-parse", "--show-toplevel"])
     with hold() if board else contextlib.nullcontext():
         claims = claimed(run) if restart or board else []
         path = hold_path()
         try:
+            earlier = path.read_bytes()
+        except FileNotFoundError:
+            earlier = None
+        except OSError as exc:
+            raise Refused(f"the hold {path} set before could not be read, so nothing moved: {exc}") from None
+        try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"at": _stamp(), "from": head, "to": target}), encoding="utf-8")
+            path.write_text(json.dumps({"at": _stamp(), "from": head, "to": target, "root": top}), encoding="utf-8")
         except OSError as exc:
             raise Refused(f"the hold {path} could not be written, so nothing moved: {exc}") from None
         try:
             _out(run, ["git", "reset", "--keep", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
-        except Refused:
-            path.unlink(missing_ok=True)
-            raise
+        except Refused as exc:
+            raise Refused(f"{exc}; {_undo_hold(path, earlier)}") from None
     unlogged = log_move("back", head, target)
     if claims:
         then.append(f"claimed now: {', '.join(claims)}: each answers under the code it claimed on")
