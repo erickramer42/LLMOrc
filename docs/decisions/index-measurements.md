@@ -136,6 +136,7 @@ The measurements from M-80: each prediction as registered, the result and the de
 - Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 - The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture (M-81)
 - The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
+- The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
 
 ## Measurements
 
