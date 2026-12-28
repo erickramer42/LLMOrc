@@ -5,7 +5,15 @@ import subprocess
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from tasks import dispatch_batch, dispatch_batch_rebuild, dispatch_fold, dispatch_state, stop_writes
+from tasks import (
+    dispatch_batch,
+    dispatch_batch_rebuild,
+    dispatch_fill_holds,
+    dispatch_fold,
+    dispatch_hold_text,
+    dispatch_state,
+    stop_writes,
+)
 from tasks.dispatch_config import Config
 
 Say = Callable[[str], None]
@@ -40,10 +48,17 @@ def _since(cfg: Config, good: List[dict], now: datetime) -> Tuple[datetime, bool
         return datetime.fromisoformat(lead[READY]), True
 
 
-def _alone(verdict, landed: Dict[str, List[dict]]) -> bool:
-    """Whether the batch never closes with another: it is one already, it holds a safety or report line, or a member that
-    landed on the trunk is still on its branch."""
-    return dispatch_batch.folded(verdict.good) or verdict.batch in landed \
+def _held(cfg: Config) -> Set[str]:
+    """The batches whose pull request the text check holds (a fill hold) or that a person gave a text with `dispatch
+    hold-text`: both are kept under the batch's own name, so the hold ends and the text is used only when that batch opens."""
+    mark = dispatch_fill_holds.BATCH
+    return {key[len(mark):] for key in dispatch_fill_holds.read(cfg) if key.startswith(mark)} | set(dispatch_hold_text.read(cfg))
+
+
+def _alone(verdict, landed: Dict[str, List[dict]], held: Set[str]) -> bool:
+    """Whether the batch never closes with another: it is one already, it holds a safety or report line, a member that
+    landed on the trunk is still on its branch, or its pull request text is held or was given by a person."""
+    return dispatch_batch.folded(verdict.good) or verdict.batch in landed or verdict.batch in held \
         or any(r.get("safety") or r.get("report") for r in verdict.good)
 
 
@@ -53,15 +68,15 @@ def plan(cfg: Config, records: List[dict], ready: list, say: Say, run: Callable 
     members). Without `dispatch.fold_areas` that is each batch, as before. With it, the batches first seen ready within
     `window_min` of the oldest go together, up to `parts` batches and `files` changed files, and are built into one branch
     (`build`); a set under `parts` waits, up to `window_min` from its oldest, while another batch of the project is not ready
-    yet. A batch that cannot go with another, and every batch of a set that git refuses, closes alone."""
+    yet. A batch that cannot go with another (`_alone`), and every batch of a set that git refuses, closes alone."""
     caps = cfg.fold_areas
     if caps is None or not ready:
         return [(v.batch, v.good) for v in ready]
     now = now or datetime.now().astimezone()
-    landed = dispatch_batch_rebuild.pending(records)
+    landed, held = dispatch_batch_rebuild.pending(records), _held(cfg)
     out, able = [], []
     for verdict in ready:
-        files = None if _alone(verdict, landed) else _files(cfg, verdict.good[-1].get("head"), run)
+        files = None if _alone(verdict, landed, held) else _files(cfg, verdict.good[-1].get("head"), run)
         if files is None or len(files) > caps.files:
             out.append((verdict.batch, verdict.good))
         else:

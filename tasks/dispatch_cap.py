@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 
-from tasks import dispatch_end, dispatch_state, dispatch_strand, pr_actions
+from tasks import dispatch_batch_areas, dispatch_end, dispatch_state, dispatch_strand, pr_actions
 from tasks.board import Board
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
@@ -14,10 +14,13 @@ RETAKEN = ("prepare_failed", "prepare_memory", "transient", "fix_due", "fix_due_
 
 def reached(cfg: Config, records: List[dict], item: str) -> bool:
     """Whether the item's lineage has run round_cap fix rounds, not counting the rounds a person asked past the cap with
-    `--extra`, so no path starts another."""
-    seen = {r["round"]: r for r in records if r["item"] == item}
+    `--extra`, so no path starts another. For batches closed as one pull request the rounds are the pull request's,
+    whichever member each went to (dispatch_batch_areas.same, ADR-0189)."""
+    rec = dispatch_state.latest(records, item)
+    seen = {(r["item"], r["round"]): r for r in records if rec is not None and dispatch_batch_areas.same(rec, r)}
     asked = sum(1 for r in seen.values() if r.get("cap_extra") and r["kind"] == "fix" and dispatch_state.spent(r))
-    return dispatch_state.fix_rounds_run(records, item) - asked >= cfg.round_cap
+    ran = sum(dispatch_state.fix_rounds_run(records, name) for name in {name for name, _ in seen})
+    return ran - asked >= cfg.round_cap
 
 
 def hand(cfg: Config, rec: dict) -> str:

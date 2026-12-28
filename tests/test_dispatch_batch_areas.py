@@ -20,9 +20,15 @@ from tasks import (  # noqa: E402
     dispatch_batch_areas,
     dispatch_batch_rebuild,
     dispatch_batch_run,
+    dispatch_cap,
     dispatch_config,
+    dispatch_drop,
+    dispatch_fill_holds,
+    dispatch_hc,
+    dispatch_hold_text,
     dispatch_leave,
     dispatch_queue,
+    dispatch_retry,
     dispatch_run,
     dispatch_state,
 )
@@ -163,6 +169,24 @@ class Fold(Base):
         hub = self.settle()
         self.assertEqual((self.heads(hub), self.log()), ([FOLD], ["add a.txt", "add b.txt"]))
 
+    def test_a_dropped_member_leaves_the_one_branch_and_the_batch_before_it_stays(self):
+        self.batch("x", "a", "d")
+        self.batch("y", "b")
+        rec = self.one("d")
+        rec["started"] = "2026-12-27T11:00:00+00:00"
+        dispatch_state.write(self.cfg.state_dir, rec)
+        hub = self.settle()
+        self.assertEqual(self.log(), ["add b.txt", "add a.txt", "add d.txt"])
+        dispatch_drop.drop(self.cfg, "a", "landed on main as #9", self.say.append, hub)
+        self.assertEqual(self.one("a")[dispatch_batch.LANDED], "fold-1")
+        self.settle(hub)
+        self.assertEqual((self.log(), self.heads(hub)), (["add b.txt", "add d.txt"], [FOLD]))
+        a, b, d = self.one("a"), self.one("b"), self.one("d")
+        self.assertEqual((a["state"], a["batch"], a["left_batch"], a[dispatch_batch.LANDED]), ("dropped", None, "fold-1", None))
+        self.assertEqual((d["head"], b["head"]), (git(self.tree, "rev-parse", f"origin/{FOLD}"), git(self.tree, "rev-parse", f"origin/{FOLD}~1")))
+        self.assertEqual((d["state"], d["pr"], b["pr"]), ("draft", 1, 1))
+        self.assertTrue(any("batch fold-1 rebuilt without a: 1 later commits replayed" in line for line in self.say), self.say)
+
 
 class Refusal(Base):
     def alone(self, hub):
@@ -191,6 +215,26 @@ class Refusal(Base):
                 self.batch("x", "a")
                 self.batch("y", "b", **{flag: True})
                 self.alone(self.settle())
+
+    def test_a_batch_whose_text_is_held_or_given_by_a_person_closes_alone_and_keeps_its_hold_and_its_text(self):
+        self.batch("x", "a", body="feat(x): close it\n\nWe read the review (owner decision) and went on.")
+        hub = FakeHub()
+        hub.text_check = True
+        self.settle(hub)
+        self.assertEqual((hub.pulls, list(dispatch_fill_holds.read(self.cfg))), ({}, ["batch:x-1"]))
+        self.batch("y", "b", body="feat(y): add b\n\nAdded the file.")
+        self.settle(hub)
+        self.assertEqual((self.heads(hub), list(dispatch_fill_holds.read(self.cfg))), (["dispatch/batch-y-1"], ["batch:x-1"]))
+        self.assertEqual((self.one("a")["batch"], self.one("a").get("fold"), self.one("b").get("fold")), ("x-1", None, None))
+        file = self.root / "body.md"
+        file.write_text("Closed the gap by hand.\n", encoding="utf-8")
+        dispatch_hold_text.command(self.cfg, "x-1", str(file), "feat(x): close the gap", self.say.append)
+        self.batch("z", "c", body="feat(z): add c\n\nAdded the file.")
+        self.settle(hub)
+        self.assertEqual(self.heads(hub), ["dispatch/batch-x-1", "dispatch/batch-y-1", "dispatch/batch-z-1"])
+        self.assertEqual(next(p["body"] for p in hub.pulls.values() if p["headRefName"] == "dispatch/batch-x-1"), "Closed the gap by hand.\n")
+        self.assertEqual((dispatch_fill_holds.read(self.cfg), dispatch_hold_text.read(self.cfg)), ({}, {}))
+        self.assertEqual([self.one(i).get("fold") for i in "ac"], [None, None])
 
     def test_batches_over_the_file_cap_close_each_alone_and_a_batch_past_parts_waits_for_the_next_set(self):
         self.cfg = self.cfg._replace(fold_areas=FoldAreas(files=1))
@@ -275,6 +319,45 @@ class FixRound(Base):
                                      self.notify, popen)
         self.assertIn("fix job 1 for #1 started: red", out)
         self.assertEqual(next(r for r in self.records() if r["kind"] == "fix")["item"], "b")
+
+    def rounds(self, *items, **kw):
+        """One spent fix round of the pull request for each named member, in that order."""
+        for item in items:
+            was = self.one(item)
+            rec = dispatch_state.new_record(item, "fix", was["text"], "sonnet", "high", False, was["area"], was["round"] + 1)
+            dispatch_state.carry(rec, was)
+            rec.update(state="ready", pr=1, batch="fold-1", branch=FOLD, head=self.lead["head"], lane="dispatch1", due="red",
+                       client_started=True, worktree=None, started=f"2026-12-27T12:{self.minute:02d}:00+00:00",
+                       ended=f"2026-12-27T12:{self.minute:02d}:30+00:00", **kw)
+            self.minute += 1
+            dispatch_state.write(self.cfg.state_dir, rec)
+
+    def test_the_round_cap_counts_the_pull_requests_rounds_whichever_member_each_went_to(self):
+        self.rounds("a", "b")
+        self.assertEqual([dispatch_cap.reached(self.cfg, self.records(), item) for item in "ab"], [False, False])
+        self.rounds("a")
+        records = self.records()
+        self.assertEqual([dispatch_state.fix_rounds_run(records, item) for item in "ab"], [2, 1])
+        self.assertEqual([dispatch_cap.reached(self.cfg, records, item) for item in "ab"], [True, True])
+        plain = [{k: v for k, v in r.items() if k != "fold"} for r in records]
+        self.assertEqual([dispatch_cap.reached(self.cfg, plain, item) for item in "ab"], [False, False])
+        popen = mock.Mock(return_value=SimpleNamespace(pid=4242))
+        hub = FakeHub(raw_pull(number=1, branch=FOLD, head=self.lead["head"]))
+        rec = dispatch_state.for_pr(records, 1)
+        self.assertEqual((rec["item"], rec["round"]), ("a", 2))
+        with mock.patch("tasks.dispatch_cap.actions", return_value=None), mock.patch("tasks.dispatch_end.held_items", return_value=[]):
+            fixed = dispatch_run.start_fix(self.cfg, hub, rec, records, "red", self.notify, popen)
+            retried = dispatch_retry.start(self.cfg, hub, self.one("b"), self.records(), self.notify, popen)
+        self.assertIn("a blocked: round cap reached: 3 fix rounds ran", fixed)
+        self.assertIn("b blocked: round cap reached: 3 fix rounds ran", retried)
+        self.assertEqual((popen.called, self.one("a")["stop"], self.one("b")["stop"]), (False, "round_cap", "round_cap"))
+        self.assertEqual(len([r for r in self.records() if r["kind"] == "fix"]), 3)
+
+    def test_a_hand_check_one_members_round_took_is_taken_for_the_pull_request(self):
+        self.rounds("a", hand_reviews=[31])
+        records = self.records()
+        self.assertEqual(dispatch_hc.used(records, self.lead), {"31"})
+        self.assertEqual(dispatch_hc.used(records, {"item": "b", "pr": 1}), set())
 
 
 class Setting(unittest.TestCase):
