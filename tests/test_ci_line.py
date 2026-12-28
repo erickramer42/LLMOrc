@@ -266,6 +266,21 @@ class DispatchTests(LineCase):
                 self.deliver(payload(attempt=attempt))
                 self.assertEqual((self.sent, self.gh.reruns), ([want], []))
 
+    def test_a_not_judged_attempt_does_not_hide_a_later_attempt_that_fails_for_real(self):
+        stuck = {"id": 501, "name": "core-macos", "status": "completed", "conclusion": "failure", "runner_id": 0,
+                 "steps": []}
+        self.gh.rerun_refused = True
+        self.gh.logs.update({3: LOG, 501: LOG, 502: LOG})
+        self.gh.jobs = {11: [stuck, job(502, "ci-ok")]}
+        self.deliver(payload(attempt=1))
+        self.deliver(payload(attempt=1))
+        self.gh.jobs = {11: [job(3, "tests")]}
+        self.deliver(payload(attempt=2))
+        self.deliver(payload(attempt=2))
+        self.assertEqual(self.sent, [
+            f"CI 11 feat/x@{A[:12]}: not judged, no runner took core-macos: gh run rerun 11 --failed",
+            f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Run ./fuzz.sh"])
+
     def test_a_run_one_watcher_reran_is_not_rerun_by_another(self):
         self.gh.logs[501] = INFRA_LOG
 

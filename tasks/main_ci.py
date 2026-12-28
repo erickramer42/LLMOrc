@@ -93,8 +93,8 @@ def mark(gh: GitHub, state: dict, runs: List[dict]) -> List[dict]:
     JOBS_CANCELLED, or CANCELED_TWICE on a rerun's attempt (a job that hit its
     timeout reads the same, so a repeat is red); a run whose jobs cannot be
     read stays failed. A run whose failed jobs ran no step (no_runner.not_judged,
-    ci-ok beside them) is JOBS_CANCELLED on any attempt, whatever their
-    conclusion: no runner took them, so nothing is judged."""
+    ci-ok beside them) is JOBS_CANCELLED on any attempt, whether they ended
+    canceled or failed: no runner took them, so nothing is judged."""
     seen = state.setdefault("jobs_cancelled", {})
     out = []
     for r in runs:
