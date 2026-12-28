@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import ntpath
 import os
 import re
 import subprocess
@@ -123,7 +124,13 @@ class ReadsARuleMisread(unittest.TestCase):
                 self.assertFalse(self.hit("pr-body-inline", command))
         for command in ("gh pr create --title t --body \"$B\"", "sh -c 'gh pr create --title t --body x'", "echo 'gh pr create --body x' | sh",
                         "grep x f && gh pr create --body x", "cat <<EOF | sh\ngh pr create --body x\nEOF", "grep x $(gh pr create --body x)",
-                        "git -c alias.p='!gh pr create --body x' p", "xargs -a f gh pr create --body x", "grep x f > out.txt; gh pr create --body y"):
+                        "git -c alias.p='!gh pr create --body x' p", "xargs -a f gh pr create --body x", "grep x f > out.txt; gh pr create --body y",
+                        "git fetch --upload-pack=gh\\ pr\\ create\\ --body\\ x .", "git fetch --upload-pa=gh\\ pr\\ create\\ --body\\ x .",
+                        "git push --receive-pack=gh\\ pr\\ create\\ --body\\ x origin HEAD",
+                        "git push --exec=gh\\ pr\\ create\\ --body\\ x origin HEAD",
+                        "GIT_PAGER='gh pr create --body x' git log", "env GIT_PAGER='gh pr create --body x' git log",
+                        "GIT_PAGER=gh\\ pr\\ create\\ --body\\ x git log", "GIT_EXTERNAL_DIFF='gh pr create --body x'; git diff",
+                        "export PAGER='gh pr create --body x'; git log"):
             with self.subTest(command=command):
                 self.assertTrue(self.hit("pr-body-inline", command))
 
@@ -143,7 +150,12 @@ class ReadsARuleMisread(unittest.TestCase):
                         f"cd {MAIN}/mcp_records && git log; git -C {MAIN} status",
                         f"cd {MAIN}/mcp_records && sed -i 's/a/b/' x", f"cd {MAIN}/mcp_records && sed -E 's/a/b/w out' x",
                         f"cd {MAIN}/mcp_records && sort -o out x", f"cd {MAIN}/mcp_records && sort --output=out x",
-                        f"cd {MAIN}/mcp_records && uniq in out", f"cd {MAIN}/mcp_records && sed -n '1e rm x' y"):
+                        f"cd {MAIN}/mcp_records && uniq in out", f"cd {MAIN}/mcp_records && sed -n '1e rm x' y",
+                        f"cd {MAIN}/mcp_records && cd .. && git status", f"git -C {MAIN}/mcp_records/.. log -1",
+                        f"cd {MAIN}/mcp_records/../ && git log -1", f"cd {MAIN}/mcp_records && git -C .. log -1",
+                        f"git -C {MAIN}/mcp_records -C .. log -1", f"cd {MAIN}/mcp_records && cd sub && git log -1",
+                        f"cd {MAIN}/mcp_records && git --work-tree=.. log -1", f"git -C {MAIN}/mcp_records --git-dir=../.git log -1",
+                        f"cd {MAIN}/mcp_records && git --git-dir ../.git log -1", f"GIT_DIR=../.git git -C {MAIN}/mcp_records log -1"):
             with self.subTest(command=command):
                 self.assertTrue(self.hit("job-no-main-checkout-git", command))
 
@@ -160,6 +172,19 @@ class ReadsARuleMisread(unittest.TestCase):
                         "sh -c \"sed -i s/a/b/ a.py\"", "sed -i 's/a/b/' body.md; sed -i 's/a/b/' a.py"):
             with self.subTest(command=command):
                 self.assertTrue(self.hit("sed-in-place", command))
+
+    def test_a_sed_in_place_on_a_file_in_the_jobs_scratch_folder_passes_and_a_file_outside_any_repository_elsewhere_stays_refused(self):
+        scratch = self.tree.parent / ".scratch" / self.tree.name
+        scratch.mkdir(parents=True)
+        elsewhere = self.tree.parent / "elsewhere"
+        elsewhere.mkdir()
+        for folder in (scratch, elsewhere):
+            (folder / "note.txt").write_text("a b\n", encoding="utf-8")
+        self.assertFalse(self.hit("sed-in-place", f"sed -i 's/a/b/' {scratch.as_posix()}/note.txt"))
+        self.assertFalse(self.hit("sed-in-place", f"sed -i 's/a/b/g' {scratch.as_posix()}/note.txt {self.tree.as_posix()}/body.md"))
+        self.assertTrue(self.hit("sed-in-place", f"sed -i 's/a/b/' {elsewhere.as_posix()}/note.txt"))
+        self.assertTrue(self.hit("sed-in-place", f"sed -i 's/a/b/' {scratch.as_posix()}/nothere.txt"))
+        self.assertTrue(self.hit("sed-in-place", f"sed -i 's/a/b/' {scratch.as_posix()}/../elsewhere/note.txt"))
 
     def test_a_body_edit_with_reads_around_it_passes_and_any_other_company_stays_refused(self):
         (self.tree / ".dispatch-body.md").write_text("Adds a refusal for a push to the trunk.\n\nDocs: none (test only)\n", encoding="utf-8")
@@ -208,6 +233,18 @@ class RootClutterAfterACd(CoordCase):
             with self.subTest(command=command):
                 self.assertEqual(self.run_clutter(command, tree)[0], 2)
         self.assertEqual(self.run_clutter("cd $W && printf x > notes.md", tree)[0], 0)
+
+    def test_on_windows_a_shell_path_of_a_drive_is_read_as_that_drive_and_a_folder_it_cannot_place_leaves_the_base(self):
+        base, job = "X:\\trees\\wt", "X:\\trees\\wt\\job"
+        with mock.patch.object(root_clutter.sys, "platform", "win32"), mock.patch.object(root_clutter.os, "path", ntpath), \
+                mock.patch.object(ntpath, "isdir", lambda path: path.lower() in (base.lower(), job.lower())):
+            self.assertEqual(root_clutter.entered(base, "/x/trees/wt/job"), job)
+            self.assertEqual(root_clutter.entered(base, "/X/trees/wt/job"), job)
+            self.assertEqual(root_clutter.entered(base, "X:/trees/wt/job"), job)
+            self.assertEqual(root_clutter.entered(base, "job"), job)
+            self.assertEqual(root_clutter.entered(base, "/tmp/nowhere"), base)
+        with mock.patch.object(root_clutter.sys, "platform", "linux"):
+            self.assertEqual(root_clutter.entered("/a", "/b/c"), os.path.abspath("/b/c"))
 
     def run_clutter(self, command, cwd):
         out, err = io.StringIO(), io.StringIO()

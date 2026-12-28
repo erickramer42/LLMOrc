@@ -1,17 +1,21 @@
 """What a rule's pattern matches but a call does not do: the calls a rule refuses by its words alone and that a reading of the whole call clears (a command that is only reads, a sed -i on a file git does not track), by rule id, so a deny file of any age gets them (standard library only; the deny hook loads it)."""
 
+import os
 import re
 import shlex
 import subprocess
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
-from plugin.hooks import shell_commands
+from plugin.hooks import job_hints, shell_commands, shell_text
 
 READS = frozenset("ls cat head tail wc grep egrep fgrep cut tr echo printf true cd test [ stat file".split())
 GIT_READS = frozenset("log show diff status rev-parse ls-files cat-file rev-list ls-tree show-ref for-each-ref describe blame".split())
 GIT_MENTIONS = GIT_READS | frozenset("commit add push fetch".split())
-RUNS_PROGRAMS = ("--output", "--ext-diff", "--textconv", "--open-files-in-pager")
+RUNS_PROGRAMS = ("--output", "--ext-diff", "--textconv", "--open-files-in-pager", "--upload-pack", "--receive-pack", "--exec")
+PARENT = re.compile(r"""(?:^|[\\/\s'"=])\.\.(?=[\\/\s'";&|)]|$)""")
+ABSOLUTE = re.compile(r"""^["']?(?:[\\/]|[A-Za-z]:)""")
+NO_REPOSITORY = 128
 QUIET = re.compile(r"\d?>&\d|\d?>>?\s*/dev/null|&>\s*/dev/null")
 UNSAFE = re.compile(r"\$\(|`|<\(|<<|>")
 GIT_SECONDS = 2
@@ -26,7 +30,8 @@ UNRESOLVED = re.compile(r"[$`*?\[\]{}~()]")
 
 def runs_program(words: List[str]) -> bool:
     """Whether a git call's option names one that runs a program or writes a file (--output, --ext-diff, --textconv,
-    --open-files-in-pager, any abbreviation of them, or -O), or sets a config value for the call (-c, --config-env, --exec-path)."""
+    --open-files-in-pager, --upload-pack, --receive-pack, --exec, any abbreviation of them, or -O), or sets a config value for
+    the call (-c, --config-env, --exec-path)."""
     for word in words[1:]:
         name = word.split("=", 1)[0]
         if name in ("-c", "--config-env", "--exec-path") or name.startswith("-O"):
@@ -60,12 +65,15 @@ def _plain_uniq(line: str) -> bool:
 FILTERS: Dict[str, Callable[[str], bool]] = {"sed": lambda line: True, "sort": _plain_sort, "uniq": _plain_uniq}
 
 
-def inert(command: str, lines: Tuple[str, ...], git_ok: frozenset) -> bool:
+def inert(command: str, lines: Tuple[str, ...], git_ok: frozenset, powershell: bool = False) -> bool:
     """Whether every command of the call only reads: each canonical line's command is one of READS (a cd included, which a
     call of reads gives no way to use), a sort that writes no file, a uniq with no output operand, a sed that only prints
-    (_plain_seds) or a git command whose subcommand is in git_ok with no option that runs a program, and the call writes no
-    file (a redirect to /dev/null or a descriptor passes), substitutes no command and holds no heredoc."""
+    (_plain_seds) or a git command whose subcommand is in git_ok with no option that runs a program and no variable set in
+    the call (GIT_PAGER, GIT_EXTERNAL_DIFF and the like name a program git runs), and the call writes no file (a redirect to
+    /dev/null or a descriptor passes), substitutes no command and holds no heredoc."""
     if UNSAFE.search(QUIET.sub(" ", command)) or not lines:
+        return False
+    if any(line.split()[0] == "git" for line in lines) and shell_commands.assigned(shell_text.live(command, powershell), powershell):
         return False
     for line in lines:
         words = line.split()
@@ -80,28 +88,61 @@ def inert(command: str, lines: Tuple[str, ...], git_ok: frozenset) -> bool:
 def mention(command: str, lines: Tuple[str, ...], powershell: bool, cwd: str = "") -> bool:
     """A pull request command's name only inside a call that runs nothing but reads, searches and git (a grep, a cat, a commit
     message, a push), so no part of the call can run it."""
-    return inert(command, lines, GIT_MENTIONS)
+    return inert(command, lines, GIT_MENTIONS, powershell)
+
+
+def _one_place(lines: Tuple[str, ...]) -> bool:
+    """Whether a call that runs git names one place for it: at most one cd, to an absolute path; no --git-dir or --work-tree;
+    at most one -C, and none beside a cd."""
+    moves = [line.split() for line in lines if line.split()[0] == "cd"]
+    if len(moves) > 1 or any(len(words) < 2 or not ABSOLUTE.match(words[1]) for words in moves):
+        return False
+    given = 0
+    for line in lines:
+        words = line.split()
+        if words[0] != "git":
+            continue
+        i = 1
+        while i < len(words) and words[i].startswith("-"):
+            name = words[i].split("=", 1)[0]
+            if name in ("--git-dir", "--work-tree"):
+                return False
+            given += name == "-C"
+            i += 2 if words[i] in shell_text.GIT_VALUE_GLOBALS else 1
+    return given <= 1 and not (given and moves)
 
 
 def main_checkout(command: str, lines: Tuple[str, ...], powershell: bool, cwd: str = "") -> bool:
     """A read of the main checkout: a call of reads only, which may cd into it (a cd that carries nothing past the call), or,
     when it runs git, a git read (GIT_READS) whose every path into the main checkout goes through its mcp_records folder (the
-    records and the runtime snapshot)."""
-    if not inert(command, lines, GIT_READS):
+    records and the runtime snapshot), with no `..` in the call and the git lines naming one place (_one_place), so no
+    second cd, relative cd or -C walks out of the folder."""
+    if not inert(command, lines, GIT_READS, powershell):
         return False
     if any(line.split()[0] == "git" for line in lines):
-        return all(RECORDS.match(found.group(1) or "") for found in MAIN_CHECKOUT.finditer(command))
+        return (not PARENT.search(command) and _one_place(lines)
+                and all(RECORDS.match(found.group(1) or "") for found in MAIN_CHECKOUT.finditer(command)))
     return True
 
 
-def _tracked(path: Path) -> bool:
-    """Whether git tracks the file; true when git cannot say."""
+def _tracked(path: Path, scratch: bool = False) -> bool:
+    """Whether git tracks the file; true when git cannot say. A file in the job's scratch folder is outside any repository
+    (exit 128), and that is no reason to say tracked."""
     try:
         done = subprocess.run(["git", "--no-optional-locks", "-C", str(path.parent), "ls-files", "--error-unmatch", "--", path.name],
                               capture_output=True, text=True, timeout=GIT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return True
-    return done.returncode != 1
+    return done.returncode != 1 and not (scratch and done.returncode == NO_REPOSITORY)
+
+
+def _in_scratch(path: Path, cwd: str) -> bool:
+    """Whether path is under the scratch folder of the worktree cwd is in (job_hints.scratch_folder)."""
+    folder = job_hints.scratch_folder(cwd)
+    if folder.startswith("<"):
+        return False
+    base = os.path.normcase(os.path.realpath(folder))
+    return os.path.normcase(os.path.realpath(path)).startswith(base + os.sep)
 
 
 def _sed_targets(words: List[str]) -> Tuple[bool, List[str]]:
@@ -160,7 +201,7 @@ def sed_in_place(command: str, lines: Tuple[str, ...], powershell: bool, cwd: st
                 if MOVE.search(command) or not cwd:
                     return False
                 path = Path(cwd) / path
-            if not path.is_file() or _tracked(path):
+            if not path.is_file() or _tracked(path, _in_scratch(path, cwd)):
                 return False
     return seen
 

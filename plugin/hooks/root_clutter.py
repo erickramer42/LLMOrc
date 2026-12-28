@@ -43,6 +43,22 @@ def targets(data: dict) -> List[str]:
 CD = re.compile(r"""(?:^|[;&|(]\s*)cd\s+("[^"\n]+"|'[^'\n]+'|[^\s;&|()]+)(?=[ \t]*(?:&&|;|\|\|))""")
 
 
+MSYS_DRIVE = re.compile(r"^/([A-Za-z])(?:/|$)")
+
+
+def entered(base: str, folder: str) -> str:
+    """The folder a cd to folder from base reaches. On Windows a shell path `/x/dir` is the drive path `X:/dir`, and any other
+    rooted path that is no folder there is one this hook cannot place (an MSYS mount such as /tmp), so base stays."""
+    folder = os.path.expanduser(folder)
+    if sys.platform == "win32":
+        drive = MSYS_DRIVE.match(folder)
+        if drive:
+            folder = f"{drive.group(1).upper()}:/{folder[3:]}"
+        elif folder.startswith(("/", "\\")) and not os.path.isdir(os.path.abspath(os.path.join(base, folder))):
+            return base
+    return os.path.abspath(os.path.join(base, folder))
+
+
 def located(data: dict, cwd: str) -> List[Tuple[str, str]]:
     """Each path the call writes with the folder it is read from: the call's own, or for a shell command the folder the last cd
     before the redirect or tee names (a cd to a path built from a variable gives none, so that write is left unread)."""
@@ -56,7 +72,7 @@ def located(data: dict, cwd: str) -> List[Tuple[str, str]]:
         base = cwd
         for at, folder in moves:
             if at < found.start():
-                base = None if base is None or SKIP.search(folder) else os.path.abspath(os.path.join(base, os.path.expanduser(folder)))
+                base = None if base is None or SKIP.search(folder) else entered(base, folder)
         if base is not None:
             out.append((found.group(2), base))
     return out
