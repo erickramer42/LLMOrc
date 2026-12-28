@@ -252,13 +252,10 @@ class ClearStale(unittest.TestCase):
 
     def link(self, name="build-win32"):
         path = self.tree / name
-        try:
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(path), str(self.target)], capture_output=True, check=True)
+        else:
             os.symlink(self.target, path, target_is_directory=True)
-        except (OSError, NotImplementedError):
-            made = os.name == "nt" and subprocess.run(["cmd", "/c", "mklink", "/J", str(path), str(self.target)],
-                                                      capture_output=True).returncode == 0
-            if not made:
-                self.skipTest("this account can make neither a directory symlink nor a junction")
         return path
 
     def proc(self, name="git.exe", command="git status", pid=4242):
