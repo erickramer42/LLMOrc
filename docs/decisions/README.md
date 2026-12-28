@@ -165,7 +165,7 @@ How a large pull request read is split into parts for a worker that reads in par
 
 ## [Task Board Workers](task-board-workers.md)
 
-The headless worker pool's budget, ledger and and reply parsing.
+The headless worker pool's budget, ledger and reply parsing, and the adapter through which the dispatcher runs its headless client.
 
 - The Pool Reserves Its Reads' Estimates; the Budget Line Names the Cap (0023)
 - A Failed Pool Call Is Counted (0032)
@@ -174,6 +174,7 @@ The headless worker pool's budget, ledger and and reply parsing.
 - The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens (0074)
 - The Pool Can Read Heads With No Shadow Copy Through a Side Route (0077)
 - Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route (0080)
+- One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields (0197)
 
 ## [Agent Tools](agent-tools.md)
 

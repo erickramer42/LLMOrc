@@ -71,7 +71,9 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
-    d.add_argument("action", choices=ACTIONS)
+    d.add_argument("action", choices=ACTIONS,
+                   help="job: runs the item's running round as its runner (fill starts it; refused while that round's "
+                        "runner is alive); status views the jobs")
     d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it")
     d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
@@ -434,7 +436,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg):
         say(line)
     if cfg.pause_fill:
-        say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
+        say(f"fills paused: dispatch.pause_fill is on, so {dispatch_hold.EFFECT['fill']}")
     if quiet := dispatch_quiet.why(cfg.quiet_hours, datetime.now()):
         say(f"fills held: {quiet}; a running job's next build-slot claim waits too")
     if held := dispatch_prepare.barred(cfg):
@@ -472,7 +474,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: dry run: would recover the faulted job, nothing started")
         return 0
     if not spent and any(r is rec for r in dispatch_retry.faulted(records)):
-        return _recover(cfg, hub, number, say, notify, popen)
+        return _recover(cfg, hub, number, say, notify, popen, asked)
     reread = rec["state"] == "blocked" and not extra and dispatch_end.rereadable(rec)
     takes = asked and not reread and dispatch_own.takes(rec)
     carried = not asked and not extra and dispatch_own.carried_on(hub, rec)
@@ -608,10 +610,18 @@ def _with_blocker(rec: dict, extra: Optional[dict]) -> Optional[dict]:
     return extra
 
 
-def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable) -> int:
-    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock."""
-    why = stop_writes.reason(project=cfg.project, repo=cfg.github)
+def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable, asked: bool = False) -> int:
+    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock.
+    An event obeys the fill hold (`dispatch hold-fill`) as the scheduled, webhook and exit fills do: it starts and pushes
+    nothing, but still settles the job's own record when its pull request is merged or closed. `dispatch fix` by hand (asked)
+    does not obey the hold."""
+    stopped = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    why = stopped or (None if asked else dispatch_hold.fill_paused(cfg))
     if why:
+        if not stopped:
+            with dispatch_state.start_lock(cfg.state_dir):
+                if dispatch_retry.settle_pull(cfg, hub, dispatch_state.read_all(cfg.state_dir), number, notify, say):
+                    return 0
         say(f"#{number}: no retry: {why}")
         return 0
     with dispatch_state.start_lock(cfg.state_dir):
@@ -743,6 +753,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     rec = dispatch_state.latest(records, item_id or "")
     if rec is None or rec["state"] != "running":
         raise DispatchError(f"no running job record for {item_id!r}: `job` is started by `fill`, not by hand")
+    dispatch_run.claim(cfg, rec)
     dispatch_stop.honor(cfg, rec)
     contain = (lambda proc: None)
     if sys.platform == "win32":

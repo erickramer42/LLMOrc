@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Optional, Tuple
 
-from tasks import dispatch_budget
+from tasks import client_adapter, dispatch_budget
 
 DENIED = re.compile(r"permission|not allowed|denied", re.I)
 DENIAL_CAP = 160
@@ -42,24 +42,14 @@ def denial_record(log: Path) -> dict:
     in order (denial_id), and the deny hook's own timeouts, counted apart and not as denials, since no rule refused the
     call; from the result's permission_denials and the denied tool_result errors; the one call the budget pause refused is
     not counted."""
-    from tasks.dispatch_job import blocks
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return {"denials": 0, "first_denial": None, "denial_ids": [], "hook_timeouts": 0}
+    client = client_adapter.of()
     calls: dict = {}
     seen: dict = {}
     ids: dict = {}
     late = set()
     paused = set()
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        for block in blocks(event):
+    for event in client.events(log):
+        for block in client.blocks(event):
             if block.get("type") == "tool_use":
                 calls[block.get("id")] = (block.get("name"), block.get("input"))
             elif block.get("type") == "tool_result" and dispatch_budget.PAUSE_MARK in str(block.get("content")):
@@ -72,7 +62,7 @@ def denial_record(log: Path) -> dict:
                 name, args = calls.get(block.get("tool_use_id"), ("?", {}))
                 seen.setdefault(key, _first(str(name), args))
                 ids.setdefault(key, denial_id(text))
-        if event.get("type") == "result":
+        if client.is_result(event):
             for denied in event.get("permission_denials") or []:
                 if isinstance(denied, dict) and denied.get("tool_use_id") not in paused | late:
                     key = denied.get("tool_use_id") or len(seen) + len(late)

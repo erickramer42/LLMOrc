@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Iterator, List, Optional
 
 from agent_tools import lane_status
-from tasks import pool_live
+from tasks import client_adapter, pool_live
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
@@ -395,20 +395,16 @@ def stream_end(rec: dict) -> str:
         at = datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
     except (OSError, KeyError, TypeError):
         return ""
-    last, pending = "", {}
+    last, pending, client = "", {}, client_adapter.of()
     for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
+        event = client.event(line)
         if not isinstance(event, dict) or not event.get("type"):
             continue
         last = "/".join(str(x) for x in (event["type"], event.get("subtype")) if x)
-        message = event.get("message") if isinstance(event.get("message"), dict) else {}
-        for block in message.get("content") if isinstance(message.get("content"), list) else []:
-            if isinstance(block, dict) and block.get("type") == "tool_use":
+        for block in client.blocks(event):
+            if block.get("type") == "tool_use":
                 pending[block.get("id")] = _call(block)
-            elif isinstance(block, dict) and block.get("type") == "tool_result":
+            elif block.get("type") == "tool_result":
                 pending.pop(block.get("tool_use_id"), None)
     if not last:
         return ""
@@ -461,6 +457,15 @@ def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
             with contextlib.suppress(OSError):
                 handle.seek(0)
                 handle.truncate()
+
+
+@contextlib.contextmanager
+def claim_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
+    """`claim.lock`, held only for a read and a write of a record's runner pid: a runner's claim, and launch's write of the
+    pid it spawned. Launch takes it after the spawn, under the start lock, and a runner never takes the start lock while
+    holding it, so the claim never waits on the start lock."""
+    with os_lock(state_dir / "claim.lock", wait_s, "another runner is claiming its record; run again in a minute"):
+        yield
 
 
 @contextlib.contextmanager

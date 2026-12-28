@@ -1,6 +1,6 @@
 # Task Board Workers
 
-The headless worker pool's budget, ledger and reply parsing.
+The headless worker pool's budget, ledger and reply parsing, and the adapter through which the dispatcher runs its headless client.
 
 ## ADR-0023: The Pool Reserves Its Reads' Estimates; the Budget Line Names the Cap
 
@@ -259,3 +259,14 @@ priced as ADR-0074 prices them, its task is withdrawn, and the next run reads it
 project's inbox when its reads found anything. `--dry-run` lists what it would
 read and writes nothing else. A run while another holds the merge-review lock
 prints `skipped`; a merge with no answer exits 1.
+
+## ADR-0197: One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields
+
+Status: Accepted
+Date: 2026-12-28
+
+The dispatcher spoke to the headless client in many places: a job's command line in `tasks/dispatch_job.py`, the pre-read's and the safety read's in `tasks/dispatch_preread.py` and `tasks/dispatch_safety_read.py`, and the stream's lines, content blocks, result, usage and cost fields read again in `dispatch_job`, `dispatch_denials`, `dispatch_web`, `dispatch_pause`, `dispatch_state` and `dispatch_budget`. Another client, or a company gateway in front of one, would have meant edits in each. `tasks/client_adapter.py` now holds most of it: the job and read command lines (`job_argv`, `read_argv`), the run of a read (`run_read`), the stream parse (`event`, `events`, `blocks`), the result's fields (`results`, `usage`, `cost`, `ended_clean`, `succeeded`, `capped`, `text`), the usage field names (`USAGE`, `CACHE_READ`, `PRICED`, which `dispatch_budget` imports), and a capability list: budget cap, tool list, hooks, settings file. A job and a read need all four, as their guards are hooks passed in a settings file, and `require` raises `AdapterError` before a command line is built for a client that lacks one. `client_adapter.of(cfg)` returns the print-mode adapter (`PrintMode`) for every project, as no config key names another yet; a second client is one new class in `ADAPTERS` and that key, read in `of`. The command lines and the read results pass their config to `of`, but the stream readers (`dispatch_job`'s result and stream reads, `dispatch_denials`, `dispatch_web`, `dispatch_state`, `dispatch_pause`'s marker check) call it with none, so a second client also threads a config to them. Some of the event shape stays with its readers: `dispatch_budget`'s `Monitor.feed` takes only the usage field names and still reads the event's `type`, `subtype`, `message`, per-message `usage` and content blocks itself, and `dispatch_state.stream_end` still reads the log's lines and the event's `type` and `subtype`. The tool names a caller allows or denies and the shape of the tool-call blocks (`tool_use`, `tool_result`) the readers walk stay with the callers.
+
+The change only moves code: each call site's command line is the same, word for word. Tests (`tests/test_client_adapter.py`) pin every job and read command line against literal lists of what the call sites built before, the result fields from the last result, the stream parse skipping lines that are not an object, a client without hooks refused a job and a read, and a fake client driving a whole job round (`dispatch_run.run_job`) through a recording adapter: the client started with the pinned command line, and the round's tokens, cache reads and cost read from its result.
+
+**Other callers, not moved:** `agent_tools/sweeps.py` (`agent_argv`, a cleanup sweep's own flags: `--allowedTools`, `--append-system-prompt`, JSON out), `llmorch/hosted_check.py` (a command line from config, and its `total_cost_usd` and success read; it is in the MCP server's import set, `RESTART_FILES` in `scripts/main_pull.py`, which a `tasks` import would widen), `eval_harness/m54_labeler.py` and `eval_harness/m63_repro.py` (measurement runs, left as their measurements ran them), `tasks/worker_pool.py` (the pool's calls, which guess a cost when the result gives none), `tasks/verify_run.py` (the verify probe), `tasks/fix_pr_apply.py` (a fix call's usage) and `tasks/escape_label.py` (`unwrap`'s read of the result envelope: `is_error`, `subtype` and `result`, from a command line the caller passes). Each builds a different command line or reads a different result shape, so moving them would change more than it moves; each can take the adapter when it next changes.

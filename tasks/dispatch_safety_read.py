@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import dispatch_end, dispatch_env, dispatch_state
+from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -241,11 +241,11 @@ def checklist_of(last: Optional[dict], given: Optional[Path]) -> Tuple[List[dict
 
 
 def argv(cfg: Config, sr: SafetyRead, settings: Path) -> List[str]:
-    """The headless client's command line: JSON out, only the read tools allowed and the rest denied, the read's spend cap,
-    and the settings file whose hook refuses a Read, Glob or Grep outside the client's working folder, the worktree."""
-    return [cfg.client, "-p", "--model", sr.model, "--output-format", "json", "--permission-mode", "dontAsk",
-            "--allowed-tools", *READ_TOOLS, "--disallowed-tools", *NO_TOOLS, "--max-budget-usd", f"{sr.max_cost_usd:g}",
-            cfg.settings_flag, str(settings)]
+    """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
+    denied, the read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
+    folder, the worktree."""
+    return client_adapter.of(cfg).read_argv(cfg.client, sr.model, READ_TOOLS, NO_TOOLS, sr.max_cost_usd,
+                                            (cfg.settings_flag, settings))
 
 
 def settings_of(cfg: Config, pr: int, head: str, run: Run) -> Path:
@@ -261,8 +261,7 @@ def settings_of(cfg: Config, pr: int, head: str, run: Run) -> Path:
 
 def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
     """The client's JSON object for one read in the worktree, the prompt on stdin."""
-    done = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, cwd=str(tree), timeout=timeout_s, check=False)
-    return json.loads(done.stdout.decode("utf-8", "replace"))
+    return client_adapter.of().run_read(cmd, prompt, tree, timeout_s)
 
 
 def parse(text: str) -> dict:
@@ -391,12 +390,13 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
                           most=MAX_FINDINGS, checklist=text or "(none: this is the first read)", task=(rec or {}).get("text") or "",
                           diff=diff)
     cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run)), time.monotonic(), 0.0
+    adapter = client_adapter.of(cfg)
     try:
         obj = (client or run_client)(cmd, prompt, tree, sr.timeout_min * 60.0)
-        cost = float(obj.get("total_cost_usd") or 0.0)
-        if obj.get("is_error") or obj.get("subtype") != "success":
+        cost = adapter.cost(obj)
+        if not adapter.succeeded(obj):
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
-        answer = parse(str(obj.get("result") or ""))
+        answer = parse(adapter.text(obj))
         found, dropped = checked(answer["findings"], tree)
         ticks = verdicts(answer["checklist"], items, tree)
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:

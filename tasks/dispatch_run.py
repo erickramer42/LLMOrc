@@ -112,10 +112,23 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
                    **({"transient": True} if isinstance(exc, dispatch_runtime.PinError) else {}))
         dispatch_state.write(cfg.state_dir, rec)
         return False
-    dispatch_state.write(cfg.state_dir, rec)
+    _write_pid(cfg, rec)
     if rec.get("runtime"):
         dispatch_runtime.prune(cfg, dispatch_state.read_all(cfg.state_dir), keep=[Path(rec["runtime"])])
     return True
+
+
+def _write_pid(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None) -> None:
+    """Launch's write of the spawned pid, under the claim lock as claim's check and write are: launch wrote the record with
+    no runner pid, so a pid on disk now under a live runner is a claim made since (the spawned runner's own, or a hand-typed
+    `dispatch job`'s), and the record is left as that runner wrote it, so the spawned runner meets the claim and refuses
+    unless it is that runner. Only the copy in memory takes the claimed pid."""
+    with dispatch_state.claim_lock(cfg.state_dir):
+        now = dispatch_state.on_disk(cfg.state_dir, rec) or {}
+        if now.get("state") == "running" and now.get("runner_pid") and (alive or dispatch_state.runner_alive)(now):
+            rec.update(runner_pid=now["runner_pid"], runner_start=now.get("runner_start"))
+            return
+        dispatch_state.write(cfg.state_dir, rec)
 
 
 def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None,
@@ -433,14 +446,36 @@ def late_round(cfg: Config, hub: Hub, rec: dict, notify: Notify, popen: Callable
     return said
 
 
+class RunnerTaken(DispatchError):
+    """A `dispatch job` start for a record whose round another live runner already runs."""
+
+
+def claim(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None) -> None:
+    """The record written as running under this process, the check and the write one step under the claim lock
+    (dispatch_state.claim_lock, which waits on no start lock); RunnerTaken, with the record and the logs unchanged, when the
+    record on disk is running under another live runner (alive). The normal start passes: launch writes the record with no
+    runner pid and then, under the same lock, the pid spawn gave unless a live runner claimed the record first (_write_pid).
+    That pid names this process, or a launcher parent of it when sys.executable re-executes Python (a venv `python.exe`
+    shim), which is why os.getppid() is exempt too. A dead runner's record passes too."""
+    me = os.getpid()
+    with dispatch_state.claim_lock(cfg.state_dir):
+        now = dispatch_state.on_disk(cfg.state_dir, rec) or {}
+        pid = now.get("runner_pid")
+        if now.get("state") == "running" and pid and pid not in (me, os.getppid()) and (alive or dispatch_state.runner_alive)(now):
+            raise RunnerTaken(f"{rec['item']} round {rec['round']} is already running under runner pid {pid}: `dispatch job` "
+                              f"runs the round and is started by `fill`; view a job with `dispatch status --project {cfg.project}`")
+        rec.update(runner_pid=me, runner_start=lane_status.start_time(me), state="running")
+        dispatch_state.write(cfg.state_dir, rec)
+
+
 def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable = subprocess.run,
             popen: Callable = subprocess.Popen, contain: Callable = lambda proc: None,
             fill: Callable[[], object] = lambda: None) -> dict:
-    """One job from worktree to the end check; the record is written at each step and the next item is filled last."""
+    """One job from worktree to the end check; the record is claimed first (claim: RunnerTaken while another live runner
+    runs the round), written at each step, and the next item is filled last."""
     started = time.monotonic()
     tree = None
-    rec.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()), state="running")
-    dispatch_state.write(cfg.state_dir, rec)
+    claim(cfg, rec)
     gone = _gone(hub, rec) if rec["kind"] == "fix" else None
     if gone:
         return _close(cfg, rec, gone, started, notify, fill)

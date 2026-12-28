@@ -14,7 +14,8 @@ VERBS = ("on", "off", "status")
 FILE = "holds.json"
 WHAT = {"arm": "arming", "fill": "automatic fills"}
 EFFECT = {"arm": "a clear job pull request stays ready and unarmed",
-          "fill": "the webhook, a job's exit and the scheduled task start nothing, `dispatch fill` by hand does"}
+          "fill": "the webhook, a job's exit and the scheduled task start no fill and an event's job recovery starts no retry "
+                  "round, `dispatch fill` and `dispatch fix` by hand still do"}
 DEFAULT = {"arm": "dispatch.arm is hold in projects.json", "fill": "dispatch.pause_fill is on in projects.json"}
 Say = Callable[[str], None]
 

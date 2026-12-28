@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_env, dispatch_state
+from tasks import client_adapter, dispatch_env, dispatch_state
 from tasks.dispatch_config import Config, DispatchError, PreRead
 from tasks.dispatch_hub import HubError
 
@@ -45,11 +45,11 @@ def run_dir(cfg: Config, pr: int, head: str) -> Path:
 
 
 def argv(cfg: Config, pre: PreRead, settings: Path) -> List[str]:
-    """The headless client's command line: JSON out, only the read tools allowed and the rest denied, pre_read's spend cap,
-    and the settings file whose hook refuses a Read, Glob or Grep outside the client's working folder, the worktree."""
-    return [cfg.client, "-p", "--model", pre.model, "--output-format", "json", "--permission-mode", "dontAsk",
-            "--allowed-tools", *READ_TOOLS, "--disallowed-tools", *NO_TOOLS, "--max-budget-usd", f"{pre.max_cost_usd:g}",
-            cfg.settings_flag, str(settings)]
+    """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
+    denied, pre_read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
+    folder, the worktree."""
+    return client_adapter.of(cfg).read_argv(cfg.client, pre.model, READ_TOOLS, NO_TOOLS, pre.max_cost_usd,
+                                            (cfg.settings_flag, settings))
 
 
 def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
@@ -65,8 +65,7 @@ def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
 
 def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
     """The client's JSON object for one read in the worktree, the prompt on stdin; raises on a timeout or output that is not JSON."""
-    done = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, cwd=str(tree), timeout=timeout_s, check=False)
-    return json.loads(done.stdout.decode("utf-8", "replace"))
+    return client_adapter.of().run_read(cmd, prompt, tree, timeout_s)
 
 
 def parse(text: str) -> list:
@@ -155,13 +154,13 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         settings = settings_of(cfg, pr, head, run)
     except (DispatchError, OSError) as exc:
         return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
-    started, cost = time.monotonic(), 0.0
+    started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
     try:
         obj = (client or run_client)(argv(cfg, pre, settings), prompt, tree, pre.timeout_min * 60.0)
-        cost = float(obj.get("total_cost_usd") or 0.0)
-        if obj.get("is_error") or obj.get("subtype") != "success":
+        cost = adapter.cost(obj)
+        if not adapter.succeeded(obj):
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
-        found, dropped = checked(parse(str(obj.get("result") or "")), tree)
+        found, dropped = checked(parse(adapter.text(obj)), tree)
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
         return {**out, "state": FAILED, "cost": round(cost, 4), "secs": round(time.monotonic() - started, 1),
                 "note": f"failed: {' '.join(str(exc).split())[:200]}"}
