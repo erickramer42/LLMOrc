@@ -141,11 +141,18 @@ def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
     return (out.stdout or "").strip() or None if out.returncode == 0 else None
 
 
-def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callable = subprocess.run) -> dict:
+def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callable = subprocess.run,
+            denials: Optional[int] = None) -> dict:
     """The record's change at the client's exit: a task ends at a draft pull request (a batch member at the batch branch, with
-    no pull request of its own), a fix at the pull request as the project leaves it."""
+    no pull request of its own), or done with its worktree let go when an answered round changed nothing (denials, the
+    round's denied tools, unknown when None, which is never done), a fix at the pull request as the project leaves it."""
     if rec["kind"] == "task" and rec.get("batch"):
         return dispatch_batch_run.finish(cfg, rec, pushed, run, _pushed)
+    tree = Path(rec.get("worktree") or ".")
+    empty = rec["kind"] == "task" and rec.get("answer") and rec.get("worktree") and rec.get("log") and dispatch_end.empty_answer(
+        cfg, hub, rec, denials, pushed, tree, Path(rec["log"]), run)
+    if empty:
+        return {"state": "done", "note": _cleared(cfg, rec, tree, empty, run)}
     if rec["kind"] == "task":
         blocked = dispatch_end.open_safety(cfg, hub, rec, run) if rec["safety"] and pushed else None
         if blocked:
@@ -469,7 +476,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
         else:
             pushed = _pushed(tree, rec["branch"], run)
-            changes.update(_finish(cfg, hub, rec, pushed, run))
+            changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"]))
             said = dispatch_done.no_change(cfg, rec, changes, pushed, tree, log, run)
             if said:
                 changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))

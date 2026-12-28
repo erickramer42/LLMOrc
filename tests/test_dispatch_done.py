@@ -26,7 +26,7 @@ def finished(text):
 
 
 class NoChange(Base):
-    def go(self, events, ahead="0", dirty=False, pushed=False, opened=False, draft=True):
+    def go(self, events, ahead="0", dirty=False, pushed=False, opened=False, draft=True, answer=None, safety=False):
         self.cfg.repo.mkdir(parents=True, exist_ok=True)
         self.calls = []
 
@@ -36,14 +36,14 @@ class NoChange(Base):
                 Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
             return completed(f"{ahead}\n" if "rev-list" in args else "")
 
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
-        rec["lane"] = "dispatch1"
+        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", safety, None)
+        rec.update(lane="dispatch1", **({"question": "Q: X or Y? lean X", "answer": answer} if answer else {}))
+        self.hub = FakeHub(raw_pull(draft=draft, branch="dispatch/x" if opened else "dispatch/other"))
         with mock.patch("tasks.dispatch_job.footer", return_value="You are dispatch1.\n\nTask: x"), \
                 mock.patch("tasks.dispatch_budget.kill_tree", lambda p: None), \
                 mock.patch("tasks.dispatch_job.dirty", return_value=dirty), \
                 mock.patch("tasks.dispatch_run._pushed", return_value=HEAD if pushed else None):
-            return dispatch_run.run_job(self.cfg, mock.Mock(profile=None), rec,
-                                        FakeHub(raw_pull(draft=draft, branch="dispatch/x" if opened else "dispatch/other")),
+            return dispatch_run.run_job(self.cfg, mock.Mock(profile=None), rec, self.hub,
                                         self.notify, run=with_hooks(git, self.cfg.repo / "hooks"),
                                         popen=lambda *a, **k: FakeClient(events), fill=lambda: None)
 
@@ -70,6 +70,32 @@ class NoChange(Base):
         for name, kw, events, state in cases:
             with self.subTest(name):
                 self.assertEqual(self.go(events, **kw)["state"], state)
+
+    def test_an_answered_round_with_nothing_to_change_ends_done_and_opens_and_arms_nothing(self):
+        for safety in (False, True):
+            with self.subTest(safety=safety):
+                out = self.go([finished(NOTHING)], pushed=True, answer="X", safety=safety)
+                self.assertEqual((out["state"], out["pr"]), ("done", None), out["note"])
+                self.assertEqual(out["note"], f"no change after the answer: {NOTHING}")
+                self.assertEqual([c for c in self.hub.calls if c.startswith(("create", "arm", "label", "body"))], [])
+                self.assertTrue(any("remove" in c for c in self.calls))
+
+    def test_an_answered_round_with_any_sign_of_work_or_a_bad_end_still_blocks(self):
+        cases = [
+            ("a commit ahead of the trunk", {"ahead": "1"}, [finished(NOTHING)]),
+            ("git cannot count the commits", {"ahead": "fatal: bad revision"}, [finished(NOTHING)]),
+            ("an uncommitted file", {"dirty": True}, [finished(NOTHING)]),
+            ("an errored result", {}, [{**finished(NOTHING), "is_error": True}]),
+            ("a denied tool", {}, [{**finished(NOTHING),
+                                    "permission_denials": [{"tool_use_id": "t1", "tool_name": "Edit", "tool_input": {}}]}]),
+        ]
+        for safety in (False, True):
+            for name, kw, events in cases:
+                with self.subTest(name, safety=safety):
+                    out = self.go(events, pushed=True, answer="X", safety=safety, **kw)
+                    self.assertNotEqual(out["state"], "done", out["note"])
+        unasked = self.go([finished(NOTHING)], pushed=True)
+        self.assertEqual(unasked["state"], "blocked")
 
     def test_a_blocked_job_with_no_pull_request_says_whether_it_pushed_and_what_to_run_next(self):
         pushed = self.go([finished(NOTHING)], ahead="1", pushed=True)

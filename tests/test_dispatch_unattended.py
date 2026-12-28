@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import brief_pr, lane_status, person_review, review  # noqa: E402
-from tasks import dispatch, dispatch_end, dispatch_job, dispatch_m68, dispatch_retry, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_hub, dispatch_job, dispatch_m68, dispatch_retry, dispatch_state  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_hub import Hub  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
@@ -105,6 +105,62 @@ class RedRun(Base):
         hub.pulls[7]["statusCheckRollup"] = [FAILED, PASSED]
         dispatch.handle_pull(self.cfg, 7, self.said.append, hub, self.notify, self.popen)
         self.assertEqual([(r["kind"], r["note"]) for r in self.disk()][-1], ("fix", "red"))
+
+
+def docs_map(conclusion, started, status="COMPLETED", run=52215352343):
+    """A PR text / docs-map run as Havne #577's rollup lists it."""
+    return {"__typename": "CheckRun", "workflowName": "PR text", "name": "docs-map", "status": status, "conclusion": conclusion,
+            "startedAt": started, "detailsUrl": f"https://github.com/o/r/actions/runs/{run}/job/1"}
+
+
+ATTRIBUTION = {"__typename": "CheckRun", "workflowName": "PR text", "name": "attribution", "status": "COMPLETED",
+               "conclusion": "SUCCESS", "startedAt": "2026-12-28T03:18:33Z"}
+SCOPE = {"__typename": "CheckRun", "workflowName": "CI", "name": "scope", "status": "COMPLETED", "conclusion": "SUCCESS",
+         "startedAt": "2026-12-28T03:18:15Z"}
+EARLY, LATE = "2026-12-28T03:10:02Z", "2026-12-28T03:18:43Z"
+
+
+class LatestRun(Base):
+    """Havne #577 and #584: GitHub lists both runs of PR text / docs-map at one head, FAILURE then SUCCESS."""
+
+    CASES = [
+        ("failed then passed", [docs_map("FAILURE", EARLY, run=1), docs_map("SUCCESS", LATE)], "green"),
+        ("passed then failed", [docs_map("SUCCESS", EARLY, run=1), docs_map("FAILURE", LATE)], "red"),
+        ("failed, a newer run still running", [docs_map("FAILURE", EARLY, run=1), docs_map(None, LATE, "IN_PROGRESS")], "pending"),
+        ("failed, a newer run queued at the zero time", [docs_map("FAILURE", EARLY, run=1),
+                                                         docs_map(None, "0001-01-01T00:00:00Z", "QUEUED")], "red"),
+        ("failed with no time", [docs_map("FAILURE", None, run=1), docs_map("SUCCESS", LATE)], "red"),
+        ("failed with an unreadable time", [docs_map("FAILURE", "soon", run=1), docs_map("SUCCESS", LATE)], "red"),
+        ("failed and passed at the same time", [docs_map("FAILURE", LATE, run=1), docs_map("SUCCESS", LATE)], "red"),
+        ("failed with no name", [{**docs_map("FAILURE", EARLY, run=1), "name": ""}, docs_map("SUCCESS", LATE)], "red"),
+        ("a failed status context", [{"__typename": "StatusContext", "context": "docs-map", "state": "FAILURE",
+                                      "startedAt": EARLY}, docs_map("SUCCESS", LATE)], "red"),
+        ("same name in another workflow", [{**docs_map("FAILURE", EARLY, run=1), "workflowName": "CI"},
+                                           docs_map("SUCCESS", LATE)], "red"),
+    ]
+
+    def test_only_the_newest_run_of_each_check_decides_and_an_unsure_entry_is_kept(self):
+        for name, runs, want in self.CASES:
+            with self.subTest(name):
+                pull = dispatch_hub._pull(raw_pull(rollup=[SCOPE, ATTRIBUTION, *runs]))
+                self.assertEqual(pull.checks, want)
+                self.assertEqual(pull.running, want == "pending" or "queued" in name)
+
+    def test_a_superseded_red_starts_no_fix_round_and_is_not_in_the_red_list(self):
+        rollup = [SCOPE, ATTRIBUTION, docs_map("FAILURE", EARLY, run=1), docs_map("SUCCESS", LATE)]
+        changes = dispatch_end.handle(self.cfg, FakeHub(raw_pull(draft=True, rollup=rollup)), job(), [])
+        self.assertNotIn("trouble", changes)
+        with mock.patch("tasks.main_ci.red_on_main", return_value={"sha": "b" * 40, "jobs": ["docs-map"]}):
+            self.assertEqual(dispatch_end._main_failed(self.cfg, dispatch_hub._pull(raw_pull(rollup=rollup))), (None, []))
+            again = [SCOPE, docs_map("SUCCESS", EARLY, run=1), docs_map("FAILURE", LATE)]
+            self.assertEqual(dispatch_end._main_failed(self.cfg, dispatch_hub._pull(raw_pull(rollup=again)))[1], ["docs-map"])
+
+    def test_the_event_handler_starts_no_fix_round_on_a_superseded_red(self):
+        hub = FakeHub(raw_pull(draft=True, rollup=[docs_map("FAILURE", EARLY, run=1), docs_map("SUCCESS", LATE)]))
+        self.keep(job())
+        dispatch.handle_pull(self.cfg, 7, self.said.append, hub, self.notify, self.popen)
+        self.assertEqual([r["kind"] for r in self.disk()], ["task"])
+        self.popen.assert_not_called()
 
 
 class PersonReview(Base):
