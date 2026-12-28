@@ -66,6 +66,68 @@ class SanctionedCalls(unittest.TestCase):
         self.assertIn("pr-body-inline", self.ids('gh pr create --draft --base dev --head dispatch/demo --title "t" --body "text $5"'))
 
 
+class PrTextGate(unittest.TestCase):
+    """A project whose repository checks a pull request's text in CI has its jobs post that text through pr-create only."""
+
+    CREATE = 'gh pr create --draft --base dev --title "fix(x): y" --body-file body.md'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def cfg(self, workflow=True):
+        repo = self.root / "repo"
+        if workflow:
+            (repo / ".github" / "workflows").mkdir(parents=True)
+            (repo / ".github" / "workflows" / "pr-text.yml").write_text("name: PR text\n", encoding="utf-8")
+        else:
+            repo.mkdir()
+        return make_config(self.root, repo=repo)
+
+    def ids(self, cfg, command, **kw):
+        rules = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "deny.json", **kw))
+        return [r.id for r in deny_rules.hits(rules, {"tool_name": "Bash", "tool_input": {"command": command}})]
+
+    def test_a_create_or_an_edit_through_gh_is_denied_with_the_pr_create_fix(self):
+        cfg = self.cfg()
+        for command in (self.CREATE, "gh pr edit 7 --body-file body.md", "gh pr edit --title t", "gh -R o/r pr create --fill",
+                        "cd x && gh pr create --body-file b"):
+            with self.subTest(command):
+                self.assertIn("job-pr-text-gate", self.ids(cfg, command))
+        message = next(r["message"] for r in dispatch_deny.merged(cfg)["rules"] if r["id"] == "job-pr-text-gate")
+        self.assertIn("agent_tools pr-create", message)
+
+    def test_pr_create_and_a_read_of_a_pull_request_pass(self):
+        cfg = self.cfg()
+        for command in ('python -m agent_tools pr-create --title "fix(x): y" --body-file b.md -- --draft --base dev',
+                        "python -m agent_tools pr-create --edit 7 --title t --body-file b.md", "gh pr view 7", "gh pr checks 7"):
+            with self.subTest(command):
+                self.assertNotIn("job-pr-text-gate", self.ids(cfg, command))
+
+    def test_a_project_with_no_pr_text_workflow_sees_no_change(self):
+        cfg = self.cfg(workflow=False)
+        self.assertFalse(dispatch_deny.pr_text_gated(cfg))
+        self.assertNotIn("job-pr-text-gate", [r["id"] for r in dispatch_deny.merged(cfg)["rules"]])
+        self.assertNotIn("job-pr-text-gate", self.ids(cfg, self.CREATE))
+
+    def test_a_job_whose_runner_opens_the_pull_request_has_its_own_create_rule_only(self):
+        cfg = self.cfg()
+        for kw in ({"safety": True}, {"batch": True}, {"report": True}):
+            with self.subTest(kw):
+                self.assertNotIn("job-pr-text-gate", [r["id"] for r in dispatch_deny.merged(cfg, **kw)["rules"]])
+
+    def test_the_brief_names_pr_create_for_a_gated_project_and_gh_for_any_other(self):
+        tree = self.root / "trees" / "job-0"
+        tree.mkdir(parents=True)
+        rec = {"safety": False, "kind": "task", "item": "x", "branch": "dispatch/x"}
+        gated = dispatch_run.job_notes(self.cfg(), rec, tree)
+        self.assertIn("python -m agent_tools pr-create --title", gated)
+        self.assertIn("gh pr create and gh pr edit are denied", gated)
+        self.assertNotIn("gh pr create --body-file", gated)
+        self.assertIn("gh pr create --body-file", dispatch_run.job_notes(make_config(self.root / "other"), rec, tree))
+
+
 class Runner(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

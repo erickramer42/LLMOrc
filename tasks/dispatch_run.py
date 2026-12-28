@@ -14,6 +14,7 @@ from tasks import (
     dispatch_batch_run,
     dispatch_budget,
     dispatch_cap,
+    dispatch_deny,
     dispatch_detach,
     dispatch_docs,
     dispatch_done,
@@ -227,7 +228,8 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     if cfg.run_in:
         return ""
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
-    return "\n\n".join(x for x in (dispatch_job.ci_note(cfg, rec), "" if rec.get("report") else scratch_run.note(tree, opens)) if x)
+    scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
+    return "\n\n".join(x for x in (dispatch_job.ci_note(cfg, rec), scratch) if x)
 
 
 def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:

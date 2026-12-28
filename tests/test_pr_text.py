@@ -75,7 +75,8 @@ class EventTextTest(unittest.TestCase):
 class PrCreateTest(unittest.TestCase):
     def create(self, title=TITLE, body=CLEAN, gh_args=(), returncode=0):
         run = mock.Mock(return_value=subprocess.CompletedProcess([], returncode, b"https://example.test/pull/9\n", b"boom"))
-        with mock.patch.object(stop_writes, "reason", return_value=None), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(stop_writes, "reason", return_value=None), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(pr_create, "docs_refusal", return_value=[]):
             status = pr_create.create(str(REPO_ROOT), title, body, list(gh_args), run=run)
         return status, run
 
@@ -133,6 +134,104 @@ class PrCreateTest(unittest.TestCase):
             run.assert_not_called()
             self.assertIn("attribution line", err)
             self.assertEqual(call("pr-create", "--title", TITLE, "--body-file", str(Path(tmp) / "none.md"))[0], 2)
+
+
+NARRATED = "Adds a thing.\n\nI wrote the check and then I ran it twice.\n"
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                   check=True, capture_output=True)
+
+
+class CheckedRepoTest(unittest.TestCase):
+    """pr-create on a repository with scripts/docs_map.py: the branch's changed command-line file needs its doc."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        (self.repo / "scripts").mkdir()
+        (self.repo / "docs").mkdir()
+        (self.repo / "scripts" / "docs_map.py").write_text((REPO_ROOT / "scripts" / "docs_map.py").read_text(encoding="utf-8"),
+                                                           encoding="utf-8")
+        (self.repo / "scripts" / "docs_map.json").write_text(
+            json.dumps({"entries": [{"paths": ["cli.py"], "docs": ["docs/usage.md"]}]}), encoding="utf-8")
+        (self.repo / "docs" / "usage.md").write_text("# Usage\n", encoding="utf-8")
+        (self.repo / "cli.py").write_text("X = 1\n", encoding="utf-8")
+        git(self.repo, "init", "-q", "-b", "dev")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "chore(x): start")
+        git(self.repo, "checkout", "-q", "-b", "work")
+
+    def change(self, doc=False):
+        (self.repo / "cli.py").write_text("X = 2\n", encoding="utf-8")
+        if doc:
+            (self.repo / "docs" / "usage.md").write_text("# Usage\n\nX is 2.\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "fix(x): change cli")
+
+    def create(self, body=CLEAN, gh_args=("--base", "dev"), edit=None):
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, b"https://example.test/pull/9\n", b""))
+        err = io.StringIO()
+        with mock.patch.object(stop_writes, "reason", return_value=None), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err):
+            status = pr_create.create(str(self.repo), TITLE, body, list(gh_args), run=run, edit=edit)
+        return status, run, err.getvalue()
+
+    def test_an_unmapped_command_line_change_is_refused_with_the_file_and_the_fix_and_nothing_posts(self):
+        self.change()
+        status, run, err = self.create()
+        self.assertEqual(status, 1)
+        run.assert_not_called()
+        self.assertIn("cli.py changed; its doc is docs/usage.md", err)
+        self.assertIn("Docs: none (<why>)", err)
+        self.assertIn("nothing posted", err)
+
+    def test_the_doc_touched_or_a_docs_none_line_lets_it_post(self):
+        self.change(doc=True)
+        self.assertEqual(self.create()[0], 0)
+        git(self.repo, "reset", "-q", "--hard", "dev")
+        self.change()
+        status, run, _ = self.create("Adds a thing.\n\nDocs: none (a comment only)\n")
+        self.assertEqual(status, 0)
+        self.assertEqual(run.call_args.args[0][:3], ["gh", "pr", "create"])
+
+    def test_a_first_person_body_is_refused_and_a_clean_one_opens(self):
+        self.change(doc=True)
+        status, run, err = self.create(NARRATED)
+        self.assertEqual(status, 1)
+        run.assert_not_called()
+        self.assertIn("pull request body:3: first-person narration", err)
+        self.assertEqual(self.create()[0], 0)
+
+    def test_an_edit_runs_the_same_checks_and_posts_gh_pr_edit(self):
+        self.change()
+        status, run, err = self.create(edit="7")
+        self.assertEqual(status, 1)
+        self.assertIn("cli.py changed", err)
+        run.assert_not_called()
+        status, run, _ = self.create("Adds a thing.\n\nDocs: none (a comment only)\n", edit="7")
+        self.assertEqual(status, 0)
+        self.assertEqual(run.call_args.args[0][:4], ["gh", "pr", "edit", "7"])
+
+    def test_a_repository_without_the_script_is_checked_for_prose_only(self):
+        self.change()
+        (self.repo / "scripts" / "docs_map.py").unlink()
+        self.assertEqual(self.create()[0], 0)
+
+    def test_a_base_that_cannot_be_found_is_refused_with_the_fix(self):
+        self.change()
+        status, run, err = self.create(gh_args=("--base", "nowhere"))
+        self.assertEqual(status, 1)
+        run.assert_not_called()
+        self.assertIn("git fetch origin nowhere", err)
+
+    def test_the_base_reads_from_every_flag_form(self):
+        for args, base in ((["--base", "dev"], "dev"), (["--base=dev"], "dev"), (["-B", "dev"], "dev"), (["-Bdev"], "dev"),
+                           (["--draft"], None)):
+            with self.subTest(args):
+                self.assertEqual(pr_create.base_of(args), base)
 
 
 class WorkflowTest(unittest.TestCase):
