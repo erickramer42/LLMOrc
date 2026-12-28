@@ -81,7 +81,7 @@ def read(repo: str, run: precheck.Runner = precheck.run_process) -> Tuple[Option
         return None, "the hooks folder cannot be read"
     folder = Path(hooks)
     if not (folder / FILE).is_file():
-        return None, "no runner's mode file (a first push, a safety pull request, or no dispatcher job)"
+        return None, "no runner's mode file (a push the runner kept full, or no dispatcher job)"
     try:
         guarded = GUARD_MARK in (folder / "pre-push").read_text(encoding="utf-8").splitlines()
         data = json.loads((folder / FILE).read_text(encoding="utf-8"))
@@ -92,13 +92,15 @@ def read(repo: str, run: precheck.Runner = precheck.run_process) -> Tuple[Option
     if not guarded:
         return None, "the hooks folder is not a dispatcher job's push guard"
     numbered = isinstance(pr, int) and not isinstance(pr, bool)
-    if (mode != "quick" or push not in SETTING or (numbered if push == FIRST else not numbered)
+    if (mode != "quick" or push not in SETTING or (pr is not None if push == FIRST else not numbered)
             or not isinstance(since, str) or not SHA.fullmatch(since) or not isinstance(branch, str) or not branch
             or not isinstance(safety, list) or not all(isinstance(g, str) and g for g in safety)):
         return None, "the mode file is malformed"
     here = _git(run, repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     if here != branch:
-        return None, f"the checkout is on {here or 'no branch'}, not the round's {branch}"
+        return None, f"the checkout is on {here or 'no branch'}, not the job's {branch}"
+    if push == FIRST and _git(run, repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") is not None:
+        return None, f"origin already holds {branch}, so this is not the job's first push"
     if _git(run, repo, "merge-base", "--is-ancestor", since, "HEAD") is None:
         start = f"#{pr}'s head" if push == FIX else "the job's start"
         return None, f"HEAD does not hold {start} {since[:12]}, so the push's own diff cannot be read"
@@ -106,14 +108,14 @@ def read(repo: str, run: precheck.Runner = precheck.run_process) -> Tuple[Option
 
 
 def on_safety_path(run: precheck.Runner, repo: str, quick: Quick, head: str) -> str:
-    """Why the round's own diff (since..head, renames as a delete and an add) makes the push full: a changed file on one
+    """Why the push's own diff (since..head, renames as a delete and an add) makes the push full: a changed file on one
     of the runner's safety globs, or a diff that cannot be read; empty when neither holds."""
     out = _git(run, repo, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", f"{quick.since}..{head}")
     if out is None:
-        return "the round's changed files cannot be read"
+        return "the push's changed files cannot be read"
     patterns = [_glob(g) for g in quick.safety]
     hit = next((f for f in out.splitlines() if any(p.fullmatch(f) for p in patterns)), "")
-    return f"the round changes {hit}, on a safety path" if hit else ""
+    return f"the push changes {hit}, on a safety path" if hit else ""
 
 
 def skipped_steps(section: dict) -> Dict[str, str]:
@@ -124,13 +126,33 @@ def skipped_steps(section: dict) -> Dict[str, str]:
     return {s: ci[s] for s in steps if s in ci}
 
 
+class Unrunnable(Exception):
+    """The push's own diff names a suite the project's fix_round_suites command cannot be given."""
+
+
+def _unrunnable(words: List[str], regex: str, pytest: List[str]) -> str:
+    """Why the command cannot run the named suites: a kind named with no placeholder for it, or a {ctest} placeholder
+    with no ctest regex to fill it (an empty -R runs every case or none); empty when it can."""
+    takes_ctest = any("{ctest}" in w for w in words)
+    if pytest and "{pytest}" not in words:
+        return f"the push names pytest files ({', '.join(pytest[:3])}) and fix_round_suites takes no {{pytest}}"
+    if regex and not takes_ctest:
+        return "the push names ctest suites and fix_round_suites takes no {ctest}"
+    if takes_ctest and not regex:
+        return "the push names no ctest suite to fill fix_round_suites' {ctest}"
+    return ""
+
+
 def suites(repo: str, quick: Quick, head: str, section: dict, run: precheck.Runner) -> Result:
-    """The project's fix_round_suites command on the suites the round's own diff (its pull request's head before the round
-    to HEAD) names; AffectedError when that diff cannot be read."""
+    """The project's fix_round_suites command on the suites the push's own diff (since to HEAD) names; AffectedError when
+    that diff cannot be read, Unrunnable when the command cannot be given a suite the diff names."""
     found = affected.find(repo, f"{quick.since}..{head}")
     regex = affected.ctest_regex(found.ctest)
     if not regex and not found.pytest:
-        return Result(SUITES, "skipped", ["no suite named by the round's changed files"])
+        return Result(SUITES, "skipped", ["no suite named by the push's changed files"])
+    why = _unrunnable(list(section["fix_round_suites"]), regex, list(found.pytest))
+    if why:
+        raise Unrunnable(why)
     argv: List[str] = []
     for word in section["fix_round_suites"]:
         if word == "{pytest}":
@@ -167,8 +189,10 @@ def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Ru
         try:
             found = [suites(r, quick, head, section, run)]
         except affected.AffectedError as exc:
-            return _full(section, r, spec, prior, by_steps, steps, head, f"the round's suites cannot be read ({exc})",
+            return _full(section, r, spec, prior, by_steps, steps, head, f"the push's suites cannot be read ({exc})",
                          start, clock, push)
+        except Unrunnable as exc:
+            return _full(section, r, spec, prior, by_steps, steps, head, str(exc), start, clock, push)
         skipped = skipped_steps(section)
         kept = [s for s in steps if s not in skipped]
         found += by_steps(r, spec, prior, kept) if by_steps else []

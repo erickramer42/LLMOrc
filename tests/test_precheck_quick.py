@@ -167,7 +167,7 @@ class Read(Base):
 
     def test_another_branch_or_a_head_without_the_round_base_is_full(self):
         self.write(branch="dispatch/y")
-        self.assertIn("not the round's dispatch/y", precheck_quick.read(str(self.repo))[1])
+        self.assertIn("not the job's dispatch/y", precheck_quick.read(str(self.repo))[1])
         self.write(since="0" * 40)
         self.assertIn("#7's head 000000000000, so the push's own diff cannot be read",
                       precheck_quick.read(str(self.repo))[1])
@@ -182,7 +182,7 @@ class Push(Base):
         self.mode_file().write_text(json.dumps({"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since,
                                                 "safety_globs": ["core/src/**"]}), encoding="utf-8")
 
-    def run_extra(self, body, steps_seen, suites_rc=0, push=True, prior=()):
+    def run_extra(self, body, steps_seen, suites_rc=0, push=True, prior=(), found=None):
         calls = []
 
         def run(argv, cwd, env=None):
@@ -195,7 +195,7 @@ class Push(Base):
             steps_seen.append(list(steps))
             return [precheck.Result("affected-suites", "pass", []), precheck.Result("diff-coverage", "pass", [])]
 
-        found = SimpleNamespace(ctest=[], pytest=["tests/test_c.py"])
+        found = found or SimpleNamespace(ctest=[], pytest=["tests/test_c.py"])
         with mock.patch.object(precheck_quick.affected, "find", return_value=found):
             got = precheck_quick.extra(body, str(self.repo), by_steps, run, iter([0.0, 30.0]).__next__, push=push)(
                 str(self.repo), "main..HEAD", list(prior))
@@ -245,7 +245,7 @@ class Push(Base):
         steps = []
         got, calls = self.run_extra(section(self.log), steps)
         self.assertEqual((steps, calls), ([["coverage", "mutate"]], []))
-        self.assertEqual(got[0].detail, ["full precheck: the round changes core/src/b.cpp, on a safety path"])
+        self.assertEqual(got[0].detail, ["full precheck: the push changes core/src/b.cpp, on a safety path"])
         self.assertEqual(json.loads(self.log.read_text(encoding="utf-8"))["kind"], "full")
 
     def test_a_round_that_moves_a_file_off_a_safety_path_is_full(self):
@@ -261,11 +261,33 @@ class Push(Base):
         got, _ = self.run_extra(section(self.log), [])
         self.assertIn("core/src/b.cpp, on a safety path", got[0].detail[0])
 
+    def test_a_suite_the_command_cannot_be_given_makes_the_push_full(self):
+        ctest_only = ["bash", "scripts/verify-turn.sh", "--no-cross", "-R", "{ctest}"]
+        cases = [(ctest_only, SimpleNamespace(ctest=[], pytest=["tests/test_c.py"]), "takes no {pytest}"),
+                 (["python3", "-m", "pytest", "{pytest}"], SimpleNamespace(ctest=["Suite"], pytest=[]),
+                  "takes no {ctest}"),
+                 (ctest_only + ["{pytest}"], SimpleNamespace(ctest=[], pytest=["tests/test_c.py"]),
+                  "no ctest suite to fill")]
+        for argv, found, why in cases:
+            with self.subTest(why=why):
+                self.quick_mode()
+                steps = []
+                got, calls = self.run_extra({**section(self.log), "fix_round_suites": argv}, steps, found=found)
+                self.assertEqual((steps, calls), ([["coverage", "mutate"]], []))
+                self.assertTrue(got[0].detail[0].startswith("full precheck: the push names"))
+                self.assertIn(why, got[0].detail[0])
+        steps = []
+        got, calls = self.run_extra({**section(self.log), "fix_round_suites": ctest_only}, steps,
+                                    found=SimpleNamespace(ctest=["Suite"], pytest=[]))
+        self.assertEqual((steps, len(calls)), ([["mutate"]], 1))
+        self.assertNotIn("", calls[0])
+
     def test_without_the_mode_file_every_step_runs_and_the_full_time_is_logged(self):
         steps = []
         got, calls = self.run_extra(section(self.log), steps)
         self.assertEqual((steps, calls), ([["coverage", "mutate"]], []))
-        self.assertIn("full precheck: no runner's mode file", got[0].detail[0])
+        self.assertEqual(got[0].detail[0], "full precheck: no runner's mode file (a push the runner kept full, or no "
+                                           "dispatcher job)")
         entry = json.loads(self.log.read_text(encoding="utf-8"))
         self.assertEqual((entry["kind"], entry["s"]), ("full", 30.0))
 
@@ -388,6 +410,21 @@ class FirstPush(Base):
         self.assertEqual((entry["sha"], entry["kind"], entry["push"], entry["pr"], entry["branch"]),
                          (head, "quick", "first", None, "dispatch/new"))
 
+    def test_a_later_push_of_the_same_job_is_full_once_origin_holds_the_branch(self):
+        self.first_mode()
+        first = self.commit("d")
+        steps = []
+        self.run_extra(self.body(fix=False), steps)
+        git(self.repo, "update-ref", "refs/remotes/origin/dispatch/new", first)
+        second = self.commit("e")
+        got, calls = self.run_extra(self.body(fix=False), steps)
+        self.assertEqual((steps, len(calls)), ([["mutate"], ["coverage", "mutate"]], 0))
+        self.assertEqual(got[0].detail, ["full precheck: origin already holds dispatch/new, so this is not the job's "
+                                         "first push"])
+        entries = [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(e["sha"], e["kind"], e.get("push")) for e in entries],
+                         [(first, "quick", "first"), (second, "full", None)])
+
     def test_safety_by_path_anywhere_in_the_first_push_is_full(self):
         self.first_mode()
         (self.repo / "core" / "src").mkdir(parents=True)
@@ -409,7 +446,8 @@ class FirstPush(Base):
         self.assertIn("first_pushes is full", got[0].detail[0])
 
     def test_a_first_push_mode_with_a_number_or_a_fix_mode_without_one_is_malformed(self):
-        for push, pr in (("first", 7), ("fix", None), ("other", None)):
+        for push, pr in (("first", 7), ("first", "7"), ("first", True), ("first", 0), ("fix", None), ("fix", "7"),
+                         ("other", None)):
             with self.subTest(push=push):
                 self.mode_file().write_text(json.dumps({"mode": "quick", "push": push, "pr": pr, "branch": "dispatch/new",
                                                         "since": self.start, "safety_globs": []}), encoding="utf-8")
