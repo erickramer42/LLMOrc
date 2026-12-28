@@ -457,6 +457,35 @@
       "\\((Failed|Timeout|SEGFAULT|Not Run|Subprocess aborted)\\)$"
     ]
   },
+  "ready_check": {
+    "on": true,
+    "steps": [
+      {
+        "name": "test-registration",
+        "build": true,
+        "run": [
+          "bash",
+          "-c",
+          "bash {main}/.claude/skills/linux/linux.sh build core && bash {main}/.claude/skills/linux/linux.sh test core -R '^CliWriteTest.EveryModeIsInOneCase\\$'"
+        ]
+      }
+    ],
+    "env": {
+      "HAVNE_WSL_SRC": "$HOME/src/havne-ready-check",
+      "HAVNE_LINUX_HOST": ""
+    },
+    "slot": "wsl",
+    "timeout_s": 900,
+    "fail_patterns": [
+      "^FAILED: ",
+      "^ninja: build stopped",
+      ": (fatal )?error: ",
+      "\\b[1-9][0-9]* tests? failed out of",
+      "No tests were found",
+      "^Errors while running CTest",
+      "\\((Failed|Timeout|SEGFAULT|Not Run|Subprocess aborted)\\)$"
+    ]
+  },
   "prose": {
     "ui_sources": [
       {
