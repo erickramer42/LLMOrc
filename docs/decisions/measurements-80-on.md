@@ -87,8 +87,8 @@ arm, and by the judge-off replay for arm A, which line it missed.
 ## M-81: The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture
 
 Status: Recorded 2026-12-28 on the registered 90 first attempts per arm; all five ship lines are met (target recall 0.533, mean
-recall 0.300, false blockers per run 0.411, valid share 48.6%, gain +0.136 over the control): facts on is ready for a default
-decision, and the default is unchanged until then.
+recall 0.300, false blockers per run 0.411, valid share 48.6%, gain +0.136 over the control); the owner turned the facts on by
+default for the local reader on 2026-12-28 (ADR-0069).
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 Amended: c93a30f3880d7c24cc2e3b40be0a3643d5bf340a
 
@@ -209,9 +209,13 @@ Ship rule, on the 90 facts-arm reads, first labels: target recall 0.533 meets 0.
 0.300 meets 0.229 (8 fewer stored finds would miss); false blockers per run 0.411 meet 0.6 (18 more would miss); valid share 48.6%
 meets 32%; the gain +0.136 meets +0.05 (10 fewer stored finds would miss). All five are met, under the second labels too.
 
-Decision: facts on is ready for a default decision; `LLMORCH_PACK_FACTS` stays off by default until that decision turns it on, with the
-`PACK_FORMAT_VERSION` and `PROMPT_VERSION` change the setting carries, since that moves every local-reader record. The numbers are on
-corpus v2, tuned-on evidence; corpus v3 stays unopened.
+Decision: facts on by default for the local reader, approved by the owner 2026-12-28: `LLMORCH_PACK_FACTS` unset or blank is on and
+`0` turns it off, with the `PACK_FORMAT_VERSION` and `PROMPT_VERSION` change the setting carries (`f6-diff-facts`,
+`v11.4-marked-intent+diff-facts2`, the labels this entry's facts arm ran at), so every later local-reader record moves to them. The
+other readers of the pack, which this entry did not read, keep the facts off unless the variable is `1`
+([ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader)). A rerun of this
+entry's control arm passes `--facts off` to `eval_harness/corpus.py run`, since the variable unset now reads with the facts on.
+The numbers are on corpus v2, tuned-on evidence; corpus v3 stays unopened.
 
 ## M-85: Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items
 

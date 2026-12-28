@@ -77,6 +77,28 @@ def _last(out: str) -> str:
     return lines[-1].strip() if lines else "no output"
 
 
+def _same(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def main_hold(root: str) -> str:
+    """Why the hold `scripts/main_pull.py --to` left (main_pull.hold_path) keeps the checkout at root from a pull, or "".
+    A hold naming another checkout leaves this one alone; one that cannot be read, or names none, holds (fail closed)."""
+    path = records_dir() / "main_pull" / "hold.json"
+    try:
+        row = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as exc:
+        return f"the hold {path} cannot be read ({type(exc).__name__})"
+    if not isinstance(row, dict):
+        return f"{path} is not a hold"
+    if isinstance(row.get("root"), str) and row["root"] and not _same(row["root"], root):
+        return ""
+    return (f"the checkout went back to {str(row.get('to', ''))[:12]} from {str(row.get('from', ''))[:12]} "
+            f"at {row.get('at')} and later pulls are held ({path})")
+
+
 def _names(key: str, names) -> bool:
     def flat(text: str) -> str:
         return "-" + re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") + "-"
@@ -196,6 +218,10 @@ class Lander:
     def pull(self) -> None:
         if not self.apply:
             return self.step(f"would fast-forward {self.root} to dev")
+        held = main_hold(self.root)
+        if held:
+            raise Stop(f"dev holds {self.sha[:12]} but {self.root} is not pulled: {held}; once origin/dev is fixed a person "
+                       "runs python scripts/main_pull.py --clear-hold, then run land again to pull, mark, clean up and restart")
         env = dict(os.environ, LLMORC_MAIN_PULL="1")
         code, out = self.git("pull", "--ff-only", "origin", "dev", cwd=self.root, env=env)
         if code != 0:

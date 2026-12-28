@@ -24,7 +24,7 @@ INDEX = {"files": [{"path": "core/x.cpp", "layer": "core", "purpose": "Reads msg
 TEXTS = [p.reviewer_prompt(False), p.reviewer_prompt(True), p.engineer, hosted_check.INSTRUCTIONS,
          retrieval.build_context_pack(FLOW_DIFF, INDEX)[0]]
 print(json.dumps({"prompt": reviewer_prompt.PROMPT_VERSION, "pack": retrieval.PACK_FORMAT_VERSION,
-                  "record_suffix": debate.PROMPT_SUFFIX,
+                  "record_suffix": pack_facts.prompt_suffix(debate._prepare("", "x", False).facts),
                   "on_text": hashlib.sha256(p.reviewer_prompt(False).encode("utf-8")).hexdigest(),
                   "judge": adjudication.JUDGE_VERSION,
                   "pinned": hashlib.sha256("\\0".join(TEXTS).encode("utf-8")).hexdigest(),
@@ -73,8 +73,12 @@ KEEP_ON = {**COMBINED, "LLMORCH_LOCAL_READER_KEEP_REMOVED_PACK": "1"}
 
 
 def probe(**env):
+    """The probe's output with env set; the plain facts setting is 0 (the off bytes the setting was measured
+    against) unless env names it, and None leaves a variable unset."""
     base = {k: v for k, v in os.environ.items() if not k.startswith(("LLMORCH_", "LLMORC_"))}
-    done = subprocess.run([sys.executable, "-c", PROBE], cwd=ROOT, env={**base, **env}, capture_output=True,
+    full = {pack_facts.ENV: "0", **env}
+    full = {k: v for k, v in full.items() if v is not None}
+    done = subprocess.run([sys.executable, "-c", PROBE], cwd=ROOT, env={**base, **full}, capture_output=True,
                           text=True, encoding="utf-8", check=True)
     return json.loads(done.stdout)
 
@@ -99,6 +103,25 @@ class SwitchTests(unittest.TestCase):
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
         self.assertEqual((got["prompt"], got["pack"]), ("v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base"))
+
+    def test_on_is_byte_identical_whatever_the_plain_facts_setting_says(self):
+        """M-79, M-80 and M-82 are registered on the combined setting: the facts default leaves it as it was."""
+        got = {flag: probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS=flag) for flag in (None, "", "0", "1")}
+        for flag, out in got.items():
+            with self.subTest(flag):
+                self.assertEqual(out, got["0"])
+        self.assertEqual((got[None]["prompt"], got[None]["pack"], got[None]["judge"], got[None]["record_suffix"],
+                          got[None]["removed_pack_format"]),
+                         ("v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base",
+                          "j37-comment-state-hosted-refuted", "+combined6", "f11-diff-facts-lean-flow-unread-base"))
+
+    def test_unset_or_blank_the_plain_facts_are_on_with_the_labels_m81_measured(self):
+        for flag in (None, "", " "):
+            with self.subTest(flag):
+                got = probe(LLMORCH_PACK_FACTS=flag)
+                self.assertEqual(got["reviewer"], got["bare"])
+                self.assertEqual((got["prompt"], got["pack"], got["record_suffix"], got["lean"]),
+                                 ("v11.4-marked-intent+diff-facts2", "f6-diff-facts", "+diff-facts2", False))
 
     def test_the_plain_facts_setting_keeps_its_own_versions_and_prompt(self):
         got = probe(LLMORCH_PACK_FACTS="1")

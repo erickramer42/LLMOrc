@@ -603,6 +603,26 @@ class CorpusTests(NoSleep):
             (f["proposal"], len(f["diff_path"].read_text(encoding="utf-8")),
              {"index_path": str(f["index_path"])}) for f in fixtures])
 
+    def test_facts_names_the_read_s_setting_whatever_the_variable(self):
+        """A facts-off arm (M-81's control) passes --facts off, since the local reader has the facts on by
+        default; without the argument the read takes that default (no facts argument)."""
+        fixture = corpus.select(self.manifest, ["all"])[0]
+        for argv, expected in (([], None), (["--facts", "off"], False), (["--facts", "on"], True)):
+            calls = []
+
+            def measure(proposal, code_diff, code_context, header_artifact, calls=calls, **kw):
+                calls.append(kw.get("facts"))
+                return {"record_path": "r.json", "blockers": 0, "attempts": 1}
+
+            with self.subTest(argv=argv), mock.patch.object(corpus, "run_round1_review", measure), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                corpus.main(["run", "--fixture", fixture["id"], "--runs", "1", *argv])
+                self.assertEqual(calls, [expected])
+        for argv in (["--engineer"], []):
+            with self.subTest(refused=argv), mock.patch.object(corpus.pack_facts, "LEAN", not argv), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                corpus.main(["run", "--fixture", fixture["id"], "--facts", "off", *argv])
+
 
 class LlmorcCorpusTests(unittest.TestCase):
     """The second codebase's corpus: forward diffs of the commits that

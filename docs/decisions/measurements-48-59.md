@@ -11,7 +11,7 @@ Question: [M-46](measurements-37-47.md#m-46-computed-facts-in-the-pack-on-corpus
 length fact (`payload_length_unclamped`) led to finds in 4 of 5 runs and the cap check (`backoff_overshoot`) in 2 of 5. The loader
 fact (guard moved deeper) and the scheduler fact (guard demoted) fired in every run they applied to and led to no finds, and the
 profile fact named the removed `sched_mode` guard, not the `parse_query` rejection `poll_needs_filter_at_parse` is about.
-[ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-off-by-default) now cuts the moved-deeper and demoted kinds,
+[ADR-0069](pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader) now cuts the moved-deeper and demoted kinds,
 and the sibling fact leads with the guard the base file keeps and names its function (pack `f6-diff-facts`, prompt label
 `+diff-facts2`). Does the smaller set reach the ship rule? M-41's first stage with `LLMORCH_PACK_FACTS=1` and
 `LLMORCH_PACK_FACTS_REPO` naming the Havne clone, 9 corpus v2 fixtures topped up to 5 first attempts each (retries excluded), 45 in
