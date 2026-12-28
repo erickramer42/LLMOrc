@@ -119,10 +119,6 @@ holds their history).
   owner's. The job deny rules cannot hold against a job running as that user; the structural fix keeps the record
   where only the dispatcher's account can write it. `dispatch.run_in` (ADR-0184) closes it once set up and on: the job
   runs on a clone in a container or a distro with no Windows drive mounted, so the record is out of its reach.
-- **#43** A detached dispatch runner started inside a turn step falls back into the step's job object (its breakaway
-  is refused), so a stop or a hard kill of the step ends it. The job cannot allow breakaway: Git Bash then starts
-  every native child outside the job, and the step's tree escapes. A fix starts the runner from outside the job, by
-  WMI `Win32_Process.Create` or a parent-process attribute naming a process outside it.
 - **#62** The hand-check records (`pr_reviews/*.hand_check.json`) are writable by jobs, which run as the same user:
   the writers refuse a job (`job_guard`), but a job that copies or redirects a file there writes a person's row, and
   a refuted row with source `hand` frees its blocker. It is the same gap as the dispatcher's writable action record
