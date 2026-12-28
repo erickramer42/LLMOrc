@@ -464,6 +464,15 @@ def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
 
 
 @contextlib.contextmanager
+def claim_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
+    """`claim.lock`, held by a runner only for the read and the write of its claim on a record. Launch, which holds the
+    start lock across the spawn, never takes it, and a runner never takes the start lock while holding it, so neither
+    waits on the other."""
+    with os_lock(state_dir / "claim.lock", wait_s, "another runner is claiming its record; run again in a minute"):
+        yield
+
+
+@contextlib.contextmanager
 def os_lock(path: Path, wait_s: float, busy: str) -> Iterator:
     """The file at `path` opened and held by an operating-system lock until the block ends, waited for up to wait_s;
     TimeoutError (naming `busy`) while another handle holds it past that."""

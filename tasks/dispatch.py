@@ -71,7 +71,9 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
-    d.add_argument("action", choices=ACTIONS)
+    d.add_argument("action", choices=ACTIONS,
+                   help="job: runs the item's running round as its runner (fill starts it; refused while that round's "
+                        "runner is alive); status views the jobs")
     d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it")
     d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
@@ -743,6 +745,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     rec = dispatch_state.latest(records, item_id or "")
     if rec is None or rec["state"] != "running":
         raise DispatchError(f"no running job record for {item_id!r}: `job` is started by `fill`, not by hand")
+    dispatch_run.claim(cfg, rec)
     dispatch_stop.honor(cfg, rec)
     contain = (lambda proc: None)
     if sys.platform == "win32":

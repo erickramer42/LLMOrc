@@ -433,14 +433,35 @@ def late_round(cfg: Config, hub: Hub, rec: dict, notify: Notify, popen: Callable
     return said
 
 
+class RunnerTaken(DispatchError):
+    """A `dispatch job` start for a record whose round another live runner already runs."""
+
+
+def claim(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None) -> None:
+    """The record written as running under this process, the check and the write one step under the claim lock
+    (dispatch_state.claim_lock, which waits on no start lock); RunnerTaken, with nothing written, when the record on disk
+    is running under another live runner (alive). The normal start passes: launch writes the record with no runner pid
+    and then the pid spawn gave, which names this process or the middle process dispatch_detach started it through (its
+    parent), and this process may read the record before or after that write. A dead runner's record passes too."""
+    me = os.getpid()
+    with dispatch_state.claim_lock(cfg.state_dir):
+        now = dispatch_state.on_disk(cfg.state_dir, rec) or {}
+        pid = now.get("runner_pid")
+        if now.get("state") == "running" and pid and pid not in (me, os.getppid()) and (alive or dispatch_state.runner_alive)(now):
+            raise RunnerTaken(f"{rec['item']} round {rec['round']} is already running under runner pid {pid}: `dispatch job` "
+                              f"runs the round and is started by `fill`; view a job with `dispatch status --project {cfg.project}`")
+        rec.update(runner_pid=me, runner_start=lane_status.start_time(me), state="running")
+        dispatch_state.write(cfg.state_dir, rec)
+
+
 def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable = subprocess.run,
             popen: Callable = subprocess.Popen, contain: Callable = lambda proc: None,
             fill: Callable[[], object] = lambda: None) -> dict:
-    """One job from worktree to the end check; the record is written at each step and the next item is filled last."""
+    """One job from worktree to the end check; the record is claimed first (claim: RunnerTaken while another live runner
+    runs the round), written at each step, and the next item is filled last."""
     started = time.monotonic()
     tree = None
-    rec.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()), state="running")
-    dispatch_state.write(cfg.state_dir, rec)
+    claim(cfg, rec)
     gone = _gone(hub, rec) if rec["kind"] == "fix" else None
     if gone:
         return _close(cfg, rec, gone, started, notify, fill)
