@@ -13,6 +13,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from agent_tools import affected, precheck
 from agent_tools.parity_config import STEPS
 from agent_tools.precheck import Result
+from tasks.projects import _glob
 
 FILE = "precheck-mode.json"
 GUARD_MARK = ": dispatch push guard"
@@ -32,6 +33,7 @@ class Quick(NamedTuple):
     pr: int
     since: str
     branch: str
+    safety: Tuple[str, ...] = ()
 
 
 def on(section: dict) -> bool:
@@ -69,19 +71,32 @@ def read(repo: str, run: precheck.Runner = precheck.run_process) -> Tuple[Option
         guarded = GUARD_MARK in (folder / "pre-push").read_text(encoding="utf-8").splitlines()
         data = json.loads((folder / FILE).read_text(encoding="utf-8"))
         pr, since, branch, mode = data["pr"], data["since"], data["branch"], data["mode"]
+        safety = data["safety_globs"]
     except (OSError, ValueError, KeyError, TypeError):
         return None, "the mode file or the push guard cannot be read"
     if not guarded:
         return None, "the hooks folder is not a dispatcher job's push guard"
     if (mode != "quick" or not isinstance(pr, int) or isinstance(pr, bool) or not isinstance(since, str)
-            or not SHA.fullmatch(since) or not isinstance(branch, str) or not branch):
+            or not SHA.fullmatch(since) or not isinstance(branch, str) or not branch
+            or not isinstance(safety, list) or not all(isinstance(g, str) and g for g in safety)):
         return None, "the mode file is malformed"
     here = _git(run, repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     if here != branch:
         return None, f"the checkout is on {here or 'no branch'}, not the round's {branch}"
     if _git(run, repo, "merge-base", "--is-ancestor", since, "HEAD") is None:
         return None, f"HEAD does not hold #{pr}'s head {since[:12]}, so the round's own diff cannot be read"
-    return Quick(pr, since, branch), ""
+    return Quick(pr, since, branch, tuple(safety)), ""
+
+
+def on_safety_path(run: precheck.Runner, repo: str, quick: Quick, head: str) -> str:
+    """Why the round's own diff (since..head, renames as a delete and an add) makes the push full: a changed file on one
+    of the runner's safety globs, or a diff that cannot be read; empty when neither holds."""
+    out = _git(run, repo, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", f"{quick.since}..{head}")
+    if out is None:
+        return "the round's changed files cannot be read"
+    patterns = [_glob(g) for g in quick.safety]
+    hit = next((f for f in out.splitlines() if any(p.fullmatch(f) for p in patterns)), "")
+    return f"the round changes {hit}, on a safety path" if hit else ""
 
 
 def skipped_steps(section: dict) -> Dict[str, str]:
@@ -114,38 +129,43 @@ def suites(repo: str, quick: Quick, head: str, section: dict, run: precheck.Runn
 
 
 def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Runner = precheck.run_process,
-          clock: Callable[[], float] = time.monotonic) -> Callable[[str, str, List[Result]], List[Result]]:
+          clock: Callable[[], float] = time.monotonic, push: bool = False
+          ) -> Callable[[str, str, List[Result]], List[Result]]:
     """The extra step of a project with fix_rounds quick: a quick round runs the round's suites and the parity steps no
-    CI job repeats, says what it skipped and which job covers it, and logs the push; any other push runs every parity
-    step as before and logs its time, so the report can tell the minutes a quick push saved."""
+    CI job repeats and says what it skipped and which job covers it; a round whose own diff touches a safety path, and
+    any other push, runs every parity step as before. Only a pre-push run (`push`) whose results all passed is logged,
+    so the report counts only pushes that went and can tell the minutes a quick push saved."""
     quick, why = read(repo, run)
     steps = list((section.get("parity") or {}).get("steps", list(STEPS))) if section.get("parity") else []
 
     def checked(r: str, spec: str, prior: List[Result]) -> List[Result]:
         start = clock()
         head = _git(run, r, "rev-parse", "HEAD") or ""
-        if quick is None:
-            return _full(section, r, spec, prior, by_steps, steps, head, why, start, clock)
+        full = why if quick is None else on_safety_path(run, r, quick, head)
+        if full:
+            return _full(section, r, spec, prior, by_steps, steps, head, full, start, clock, push)
         try:
             found = [suites(r, quick, head, section, run)]
         except affected.AffectedError as exc:
             return _full(section, r, spec, prior, by_steps, steps, head, f"the round's suites cannot be read ({exc})",
-                         start, clock)
+                         start, clock, push)
         skipped = skipped_steps(section)
         kept = [s for s in steps if s not in skipped]
         found += by_steps(r, spec, prior, kept) if by_steps else []
         said = ", ".join(f"{s} (CI job {j})" for s, j in skipped.items()) or "no step"
-        _log(section, {"sha": head, "kind": "quick", "pr": quick.pr, "since": quick.since, "skipped": skipped,
-                       "s": round(clock() - start, 1)})
+        if push and not precheck.failed(prior + found):
+            _log(section, {"sha": head, "kind": "quick", "pr": quick.pr, "since": quick.since, "skipped": skipped,
+                           "s": round(clock() - start, 1)})
         return [Result(NAME, "note", [f"quick push of #{quick.pr}'s fix round, the runner's mode: skipped {said}; "
                                       "not checked here, CI is the gate"])] + found
     return checked
 
 
 def _full(section: dict, r: str, spec: str, prior: List[Result], by_steps: Optional[ByStep], steps: List[str],
-          head: str, why: str, start: float, clock: Callable[[], float]) -> List[Result]:
+          head: str, why: str, start: float, clock: Callable[[], float], push: bool) -> List[Result]:
     found = by_steps(r, spec, prior, steps) if by_steps else []
-    if any(x.name in RAN and x.status in ("pass", "fail") for x in found):
+    if (push and not precheck.failed(prior + found)
+            and any(x.name in RAN and x.status in ("pass", "fail") for x in found)):
         _log(section, {"sha": head, "kind": "full", "why": why, "s": round(clock() - start, 1)})
     return [Result(NAME, "note", [f"full precheck: {why}"])] + found
 

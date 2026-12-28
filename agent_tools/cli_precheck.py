@@ -77,10 +77,10 @@ def _offline(argv):
     return 1, "no network in the pre-push hook"
 
 
-def _checks(proj, section: dict, repo: str = "", gh=None):
+def _checks(proj, section: dict, repo: str = "", gh=None, push: bool = False):
     """(generated, extra, ui sources, ui flows) of the project's precheck, the parity mode deciding the generated files;
     while the owner's skip holds for the repo, extra is its note in place of the parity build and test steps; `gh`
-    answers the parity log's CI reads."""
+    answers the parity log's CI reads; `push` is the pre-push run, the only one a fix round's log records."""
     generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
     flows = lane_config.ui_flows(proj) if proj else []
     parity_section = section.get("parity")
@@ -94,7 +94,7 @@ def _checks(proj, section: dict, repo: str = "", gh=None):
     if repo and precheck_quick.on(section):
         def by_steps(r, spec, prior, steps):
             return parity.for_range(proj, r, spec, {**parity_section, "steps": steps}, prior, mode, why)
-        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None)
+        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push)
     skip = precheck_skip.read_repo(repo) if repo else None
     if skip is not None:
         def extra(r, spec, prior):
@@ -107,7 +107,7 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     section = lane_config.precheck(proj) if proj else {}
     compile_db = compile_db or section.get("compile_db", "")
     scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
-    generated, extra, ui, flows = _checks(proj, section, repo, _offline)
+    generated, extra, ui, flows = _checks(proj, section, repo, _offline, push=True)
 
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),

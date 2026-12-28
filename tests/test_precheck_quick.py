@@ -90,8 +90,10 @@ class Runner(Base):
         said = self.decide(Hub(self.pull()))
         self.assertEqual(said, f"precheck: quick for #7's fix round since {self.since[:12]}")
         data = json.loads(self.mode_file().read_text(encoding="utf-8"))
-        self.assertEqual((data["mode"], data["pr"], data["branch"], data["since"]), ("quick", 7, "dispatch/x", self.since))
-        self.assertEqual(precheck_quick.read(str(self.repo)), (precheck_quick.Quick(7, self.since, "dispatch/x"), ""))
+        self.assertEqual((data["mode"], data["pr"], data["branch"], data["since"], data["safety_globs"]),
+                         ("quick", 7, "dispatch/x", self.since, ["core/src/**"]))
+        self.assertEqual(precheck_quick.read(str(self.repo)),
+                         (precheck_quick.Quick(7, self.since, "dispatch/x", ("core/src/**",)), ""))
 
     def test_a_first_push_is_full_and_reads_nothing(self):
         hub = Hub(self.pull())
@@ -139,14 +141,19 @@ class Runner(Base):
 
 class Read(Base):
     def write(self, **more):
-        body = {"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since, **more}
+        body = {"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since, "safety_globs": [], **more}
         self.mode_file().write_text(json.dumps(body), encoding="utf-8")
 
     def test_no_file_malformed_or_not_a_guard_folder_is_full(self):
         self.assertIsNone(precheck_quick.read(str(self.repo))[0])
         self.mode_file().write_text("{", encoding="utf-8")
         self.assertEqual(precheck_quick.read(str(self.repo)), (None, "the mode file or the push guard cannot be read"))
+        self.mode_file().write_text(json.dumps({"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since}),
+                                    encoding="utf-8")
+        self.assertEqual(precheck_quick.read(str(self.repo)), (None, "the mode file or the push guard cannot be read"))
         self.write(since="abc")
+        self.assertEqual(precheck_quick.read(str(self.repo)), (None, "the mode file is malformed"))
+        self.write(safety_globs="core/**")
         self.assertEqual(precheck_quick.read(str(self.repo)), (None, "the mode file is malformed"))
         self.write()
         (self.hooks / "pre-push").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -164,7 +171,11 @@ class Read(Base):
 
 
 class Push(Base):
-    def run_extra(self, body, steps_seen, suites_rc=0):
+    def quick_mode(self):
+        self.mode_file().write_text(json.dumps({"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since,
+                                                "safety_globs": ["core/src/**"]}), encoding="utf-8")
+
+    def run_extra(self, body, steps_seen, suites_rc=0, push=True, prior=()):
         calls = []
 
         def run(argv, cwd, env=None):
@@ -179,13 +190,12 @@ class Push(Base):
 
         found = SimpleNamespace(ctest=[], pytest=["tests/test_c.py"])
         with mock.patch.object(precheck_quick.affected, "find", return_value=found):
-            got = precheck_quick.extra(body, str(self.repo), by_steps, run, iter([0.0, 30.0]).__next__)(
-                str(self.repo), "main..HEAD", [])
+            got = precheck_quick.extra(body, str(self.repo), by_steps, run, iter([0.0, 30.0]).__next__, push=push)(
+                str(self.repo), "main..HEAD", list(prior))
         return got, calls
 
     def test_a_quick_push_runs_the_round_suites_and_the_steps_ci_has_no_job_for(self):
-        self.mode_file().write_text(json.dumps({"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since}),
-                                    encoding="utf-8")
+        self.quick_mode()
         steps = []
         got, calls = self.run_extra(section(self.log), steps)
         self.assertEqual(steps, [["mutate"]])
@@ -198,11 +208,51 @@ class Push(Base):
         self.assertEqual((entry["sha"], entry["kind"], entry["pr"], entry["skipped"], entry["s"]),
                          (self.head, "quick", 7, {"coverage": "diff-coverage"}, 30.0))
 
-    def test_a_failing_round_suite_fails_the_push(self):
-        self.mode_file().write_text(json.dumps({"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since}),
-                                    encoding="utf-8")
+    def test_a_failing_round_suite_fails_the_push_and_logs_nothing(self):
+        self.quick_mode()
         got, _ = self.run_extra(section(self.log), [], suites_rc=1)
         self.assertTrue(precheck.failed(got))
+        self.assertFalse(self.log.exists())
+
+    def test_a_refused_push_by_an_earlier_check_logs_nothing(self):
+        self.quick_mode()
+        got, _ = self.run_extra(section(self.log), [], prior=[precheck.Result("prose", "fail", ["x"])])
+        self.assertEqual(got[1].status, "pass")
+        self.assertFalse(self.log.exists())
+
+    def test_a_precheck_that_is_no_push_logs_nothing(self):
+        for mode in (False, True):
+            with self.subTest(quick=mode):
+                if mode:
+                    self.quick_mode()
+                got, _ = self.run_extra(section(self.log), [], push=False)
+                self.assertFalse(precheck.failed(got))
+                self.assertFalse(self.log.exists())
+
+    def test_a_round_that_changes_a_file_on_a_safety_path_is_full(self):
+        self.quick_mode()
+        (self.repo / "core" / "src").mkdir(parents=True)
+        (self.repo / "core" / "src" / "b.cpp").write_text("b", encoding="utf-8")
+        git(self.repo, "add", "core/src/b.cpp")
+        git(self.repo, "commit", "-q", "-m", "safety")
+        steps = []
+        got, calls = self.run_extra(section(self.log), steps)
+        self.assertEqual((steps, calls), ([["coverage", "mutate"]], []))
+        self.assertEqual(got[0].detail, ["full precheck: the round changes core/src/b.cpp, on a safety path"])
+        self.assertEqual(json.loads(self.log.read_text(encoding="utf-8"))["kind"], "full")
+
+    def test_a_round_that_moves_a_file_off_a_safety_path_is_full(self):
+        (self.repo / "core" / "src").mkdir(parents=True)
+        (self.repo / "core" / "src" / "b.cpp").write_text("a long enough body to be seen as a rename\n" * 5,
+                                                          encoding="utf-8")
+        git(self.repo, "add", "core/src/b.cpp")
+        git(self.repo, "commit", "-q", "-m", "base")
+        self.since = git(self.repo, "rev-parse", "HEAD")
+        self.quick_mode()
+        git(self.repo, "mv", "core/src/b.cpp", "b.cpp")
+        git(self.repo, "commit", "-q", "-m", "move")
+        got, _ = self.run_extra(section(self.log), [])
+        self.assertIn("core/src/b.cpp, on a safety path", got[0].detail[0])
 
     def test_without_the_mode_file_every_step_runs_and_the_full_time_is_logged(self):
         steps = []

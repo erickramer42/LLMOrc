@@ -42,7 +42,7 @@ def write(cfg: Config, proj, rec: dict, hub: Hub, folder: Optional[Path]) -> str
     if why:
         return f"precheck: full, {why}"
     body = {"mode": "quick", "pr": pull["number"], "branch": pull["branch"], "since": pull["head"],
-            "item": rec.get("item"), "round": rec.get("round"),
+            "safety_globs": list(cfg.safety_globs), "item": rec.get("item"), "round": rec.get("round"),
             "set": datetime.now().astimezone().isoformat(timespec="seconds")}
     try:
         (folder / precheck_quick.FILE).write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
