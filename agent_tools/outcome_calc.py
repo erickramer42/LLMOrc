@@ -10,6 +10,7 @@ NOT_RECORDED = "not recorded"
 TOP = 5
 CAUSES = {"pre-read": "pre-read", "hand-check": "hand check", "ready-check": "ready check"}
 FIX = "fix"
+NO_QUEUE = "no recorded queue wait"
 
 
 def started_client(rec: dict) -> bool:
@@ -61,7 +62,8 @@ def time_part(rows: List[dict], times_of: Callable[[dict], Dict[str, float]]) ->
     """Start to merge per merged pull request in hours, split into model (the client's API time), build (verify, test, check,
     commit and push calls, less the queue waits inside them), queue (the recorded waits for a slot, a test line or memory)
     and wait (the rest: CI, between rounds, hand check, the merge). A pull request whose stream log cannot be read has no
-    model, build or wait."""
+    model, build or wait, and one with a record with no recorded wait has no queue, build or wait; each counts under its
+    reason in `unread`."""
     totals, parts, why = [], {"model": [], "build": [], "queue": [], "wait": [], "ci": []}, Counter()
     for row in rows:
         began = _starts(row)
@@ -73,7 +75,9 @@ def time_part(rows: List[dict], times_of: Callable[[dict], Dict[str, float]]) ->
         recs = [r for recs in row["items"].values() for r in recs]
         waits = [r.get("wait_min") for r in recs]
         queue = sum(waits) / 60 if all(isinstance(w, (int, float)) for w in waits) else None
-        if queue is not None:
+        if queue is None:
+            why[NO_QUEUE] += 1
+        else:
             parts["queue"].append(queue)
         try:
             seen = [times_of(r) for r in recs if started_client(r)]
@@ -93,19 +97,25 @@ def time_part(rows: List[dict], times_of: Callable[[dict], Dict[str, float]]) ->
     return out
 
 
-def item_cost(recs: List[dict]) -> Dict[str, float]:
+def item_cost(recs: List[dict]) -> dict:
+    """One item's cost and tokens over its rounds; `missing` says why they are not whole (a round that started the client
+    and has no recorded cost or tokens), else is empty."""
+    missing = next((f"a round with no recorded {name}" for r in recs if started_client(r) for name in ("cost", "tokens")
+                    if r.get(name) is None), "")
     return {"cost": sum(r.get("cost") or 0 for r in recs) + sum((r.get("pre_read") or {}).get("cost") or 0 for r in recs),
             "tokens": sum(r.get("tokens") or 0 for r in recs), "cache_read": sum(r.get("cache_read_tokens") or 0 for r in recs),
-            "estimated": sum(1 for r in recs if r.get("cost_est"))}
+            "estimated": sum(1 for r in recs if r.get("cost_est")), "missing": missing}
 
 
 def cost_part(rows: List[dict], sessions: object, merged_total: int) -> dict:
-    """Cost and tokens per merged item for the jobs (the records' own cost and tokens) and for the main checkout's sessions
-    (their list-price cost and tokens over every merged pull request of the window, job or not)."""
+    """Cost and tokens per merged item for the jobs (the records' own cost and tokens; an item with a round that has none
+    is left out and counted under its reason) and for the main checkout's sessions (their list-price cost and tokens over
+    every merged pull request of the window, job or not)."""
     items = [item_cost(recs) for row in rows for recs in row["items"].values()]
-    out = {"ok": True, "items": len(items), "cost": spread([i["cost"] for i in items]),
-           "tokens": spread([i["tokens"] for i in items]), "cache_read": spread([i["cache_read"] for i in items]),
-           "estimated": sum(i["estimated"] for i in items)}
+    whole = [i for i in items if not i["missing"]]
+    out = {"ok": True, "items": len(items), "cost": spread([i["cost"] for i in whole]),
+           "tokens": spread([i["tokens"] for i in whole]), "cache_read": spread([i["cache_read"] for i in whole]),
+           "estimated": sum(i["estimated"] for i in whole), "left_out": dict(Counter(i["missing"] for i in items if i["missing"]))}
     out["sessions"] = session_part(sessions, merged_total)
     return out
 

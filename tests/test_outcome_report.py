@@ -86,6 +86,9 @@ class TimeTest(unittest.TestCase):
         self.assertEqual(part["queue"], {"n": 0})
         self.assertEqual(part["build"], {"n": 0})
         self.assertEqual(part["model"]["n"], 1)
+        self.assertEqual(part["unread"], {calc.NO_QUEUE: 1})
+        lines = outcome_report._time_lines(part)
+        self.assertIn("  1 pull requests have no queue, build or wait: no recorded queue wait", lines)
 
 
 class FixTest(unittest.TestCase):
@@ -191,6 +194,18 @@ class CostTest(unittest.TestCase):
         part = calc.cost_part(calc.merged_rows(recs, [pr(7, 1)]), self.sessions, 4)
         self.assertEqual(part["cost"]["median"], 3.5)
         self.assertEqual((part["sessions"]["cost_per_pr"], part["sessions"]["tokens_per_pr"]), (5.0, 250.0))
+        self.assertEqual(part["left_out"], {})
+
+    def test_an_item_with_a_started_round_with_no_cost_or_tokens_is_left_out_not_zero(self):
+        recs = [rec("a", cost=4.0), rec("b", pr=8, cost=None), rec("c", pr=9, tokens=None),
+                rec("d", pr=10, state="merged", client_pid=None, cost=None, tokens=None), rec("d", 1, "fix", pr=10, cost=2.0)]
+        rows = calc.merged_rows(recs, [pr(n, 1) for n in (7, 8, 9, 10)])
+        part = calc.cost_part(rows, self.sessions, 4)
+        self.assertEqual((part["items"], part["cost"]["n"], part["tokens"]["n"]), (4, 2, 2))
+        self.assertEqual(part["cost"]["median"], 3.0)
+        self.assertEqual(part["left_out"], {"a round with no recorded cost": 1, "a round with no recorded tokens": 1})
+        lines = outcome_report._cost_lines(part)
+        self.assertIn("  1 items left out of cost and tokens: a round with no recorded cost", lines)
 
     def test_sessions_with_no_price_have_no_cost_and_no_merged_pull_request_has_no_figure(self):
         unpriced = dict(self.sessions, cost=0.0, unpriced={"m": 3})
@@ -310,6 +325,8 @@ class ReportTest(unittest.TestCase):
         text = "\n".join(outcome_report.describe(row))
         self.assertIn("Time: cannot read: gh pr list failed", text)
         self.assertIn("Escapes: cannot read: gh pr list failed", text)
+        self.assertIn("Main checkout sessions: cannot read: gh pr list failed", text)
+        self.assertIsNone(row["metrics"]["cost.session_pr_usd"])
         self.assertIn("agent_tools exit-2 share: cannot read: no usage log", text)
         self.assertIsNone(row["metrics"]["time.total.median_h"])
         self.assertIsNone(row["metrics"]["agent_tools.exit2_share"])

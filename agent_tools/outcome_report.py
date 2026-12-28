@@ -1,4 +1,4 @@
-"""The weekly outcome report: quality, time and tokens per merged pull request from job records, stream logs, session transcripts, git and gh, one page and one stored JSON row, with the change from the last stored row (ADR-0194)."""
+"""The weekly outcome report: quality, time and tokens per merged pull request from job records, stream logs, session transcripts, git and gh, one page and one stored JSON row, with the change from the last stored row (ADR-0195)."""
 
 import json
 import os
@@ -85,8 +85,8 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
     if isinstance(prs, Unread) or isinstance(jobs, Unread):
         why = str(prs if isinstance(prs, Unread) else jobs)
         parts.update({name: calc.unread(why) for name in ("time", "cost", "fix")})
-        if merged_total is not None:
-            parts["cost"]["sessions"] = calc.session_part(got["sessions"], merged_total)
+        parts["cost"]["sessions"] = (calc.unread(str(prs)) if merged_total is None else
+                                     calc.session_part(got["sessions"], merged_total))
     else:
         rows = calc.merged_rows(jobs, prs)
         parts["time"] = calc.time_part(rows, times_of)
@@ -119,7 +119,8 @@ def _time_lines(part: dict) -> List[str]:
     out += [_row(name, part[name], digits=2) for name in ("total", "model", "build", "queue", "wait")]
     out.append(_row("(CI wait in rounds)", part["ci"], digits=2))
     for why, count in part["unread"].items():
-        out.append(f"  {count} pull requests have no model, build or wait: {why}")
+        lacking = "queue, build or wait" if why == calc.NO_QUEUE else "model, build or wait"
+        out.append(f"  {count} pull requests have no {lacking}: {why}")
     return out
 
 
@@ -130,6 +131,7 @@ def _cost_lines(part: dict) -> List[str]:
                 + (f", {part['estimated']} rounds estimated" if part["estimated"] else "") + "):",
                 _row("cost", part["cost"], "$"), _row("tokens", part["tokens"], digits=0),
                 _row("cache-read tokens", part["cache_read"], digits=0)]
+        out += [f"  {count} items left out of cost and tokens: {why}" for why, count in part["left_out"].items()]
     else:
         out.append(f"Cost and tokens per job item: cannot read: {part['why']}")
     sess = part.get("sessions")
