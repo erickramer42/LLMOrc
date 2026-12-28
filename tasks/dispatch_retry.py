@@ -551,7 +551,8 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               popen: Callable = subprocess.Popen, run: Callable = subprocess.run,
               free: Callable = dispatch_job.free_gb,
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
-    """Retries each faulted item once while a slot is free and the machine gate (the GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
+    """Retries each faulted item once while the start gate (dispatch_run.start_gate) is open: a slot free, memory readable and
+    at min_free_gb, the machine gate (the GPU) open; a push-only retry and a block run with no gate. A second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github, acts=cfg.state_dir)
     taken = _push_retries(cfg, records, notify, say, run)
     resumed = taken | dispatch_resume.resume_all(cfg, hub, [r for r in records if r["item"] not in taken], notify, say, popen,
@@ -564,16 +565,9 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run, records):
             continue
         starts = not dispatch_batch_run.push_only(rec) and (bool(pause(rec)) or not retried(records, rec) or lock_due(rec))
-        if starts and dispatch_state.takes_slot(rec) and dispatch_state.slots_taken(records, dispatch_state.live) >= cfg.max_jobs:
-            say(f"{rec['item']}: its retry waits for a free job slot")
-            continue
-        room = free()
-        if starts and room is not None and room < cfg.min_free_gb:
-            say(f"{rec['item']}: its retry waits for {cfg.min_free_gb:g} GB of free memory")
-            continue
-        held = machine(cfg) if starts else None
+        held = dispatch_run.start_gate(cfg, records, free, machine, job=rec) if starts else None
         if held:
-            say(f"{rec['item']}: its retry waits: {held}")
+            say(f"{rec['item']}: {_waits_line(cfg, held)}")
             continue
         try:
             say(start(cfg, hub, rec, records, notify, popen, run))
@@ -586,6 +580,16 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             say(dispatch_run.start_due(cfg, hub, rec, records, notify, popen))
         except (JobError, OSError) as exc:
             say(f"{rec['item']}: its kept fix round did not start: {exc}")
+
+
+def _waits_line(cfg: Config, held: str) -> str:
+    """The retry pass's line for the cause dispatch_run.start_gate named: a full job slot, free memory under min_free_gb, and
+    any other cause (free memory unreadable, the stop-writes switch, the machine gate) with its own text."""
+    if "job slots are in use" in held:
+        return "its retry waits for a free job slot"
+    if "is under min_free_gb" in held:
+        return f"its retry waits for {cfg.min_free_gb:g} GB of free memory"
+    return f"its retry waits: {held}"
 
 
 def _push_retries(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say, run: Callable) -> set:
