@@ -177,13 +177,11 @@ a later round is whether the file test should take a fix in a file the delta cha
 
 Status: Registered 2026-12-26, before any sample, and amended 2026-12-28 (six models added, owner approval 2026-12-28) after the
 smoke of three models and before any read of the six added. The smoke of three models is taken; the rest of the run (the smokes of
-the other thirteen and the five-per-fixture stage) waits on a GPU night window (23:00 to 04:00) after this amendment lands. The
-squash commit on origin/dev that lands this amendment is cited on the Amended line below in a follow-up once it lands; the Registered
-line already holds the commit that landed the entry. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
+the other thirteen and the five-per-fixture stage) waits on a GPU night window (23:00 to 04:00) after this amendment lands. The design is the one the pull request of `test/corpus-v2-model` (#298) proposed,
 with n=5 per fixture and the early stop, as the owner decided 2026-12-26. Read so far: the smoke of `gemma4-12b-ctx24k`, `gpt-oss:20b`
 and `qwen3-coder:30b` is taken (9 reads each, unlabeled and unscored); the other seven registered models and the six added have no read.
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
-Amended: pending
+Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f (the squash commit of #408)
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
