@@ -75,6 +75,7 @@ class Build(Tree):
 
 
 ENVS = {"build": ["bash", "env.sh", "x64"], "build-win32": ["bash", "env.sh", "x86"]}
+GIT_BASH = "C:/Git/bin/bash.exe"
 X64_SHELL_WITH_SLOT_CL = {"PATH": "C:/VS/VC/Tools/MSVC/14/bin/Hostx64/x64;C:/Windows", "VSINSTALLDIR": "C:/VS/", "LIB": "C:/VS/lib/x64",
          "VSCMD_ARG_TGT_ARCH": "x64", "_CL_": "-MP8", "CL": "/W4", "KEEP": "1"}
 
@@ -87,7 +88,7 @@ def printed(arch):
 class TreeEnv(Tree):
     """Each step's environment per tree: the tree's own command's on Windows for a Ninja tree, else inherited (None)."""
 
-    def build(self, envs, generator="Ninja", windows=True, out=printed, rc=0):
+    def build(self, envs, generator="Ninja", windows=True, out=printed, rc=0, bash=lambda: GIT_BASH, say=None):
         for tree in ("build", "build-win32"):
             (self.repo / tree).mkdir(exist_ok=True)
             (self.repo / tree / "CMakeCache.txt").write_text(f"CMAKE_GENERATOR:INTERNAL={generator}\n", encoding="utf-8")
@@ -102,8 +103,8 @@ class TreeEnv(Tree):
             self.commands.append((argv, kw["env"]))
             return subprocess.CompletedProcess(argv, rc, out(argv[-1]), "vcvars: no such kit\n")
 
-        return ui_run.run_build(self.plan, popen, say=lambda t: None, run=run, which=lambda name: None,
-                                windows=windows, base=dict(X64_SHELL_WITH_SLOT_CL))
+        return ui_run.run_build(self.plan, popen, say=say or (lambda t: None), run=run, which=lambda name: None,
+                                windows=windows, base=dict(X64_SHELL_WITH_SLOT_CL), bash=bash)
 
     def test_each_step_gets_its_trees_environment_or_the_inherited_one(self):
         x86 = ("x86", "C:/VS/bin/x86;C:/Windows")
@@ -140,9 +141,62 @@ class TreeEnv(Tree):
                 self.build(ENVS, out=out, rc=rc)
             self.assertEqual([], self.steps)
 
+    def test_a_bare_bash_runs_as_git_bash_by_its_full_path(self):
+        self.build(ENVS)
+        self.assertEqual([[GIT_BASH, "env.sh", "x86"], [GIT_BASH, "env.sh", "x64"]], [argv for argv, _ in self.commands])
+        from agent_tools import mutants
+
+        def missing():
+            raise mutants.PlanError("Git Bash not found")
+
+        with self.assertRaisesRegex(ui_run.UiRunError, r"build-win32's .*bash env\.sh x86.* cannot start: Git Bash not found"):
+            self.build(ENVS, bash=missing)
+        self.assertEqual([], self.steps)
+
+    def test_a_tree_named_with_dot_slash_or_a_trailing_separator_matches_its_key(self):
+        from agent_tools import ui_build_env
+        for tree in ("build", "./build", "build/", ".\\build\\", "././build"):
+            self.assertEqual("build", ui_build_env.tree_key(tree), tree)
+        self.plan.build_dir, self.plan.x86_dir = "./build/", "out/win32"
+        for tree in ("build", "out/win32"):
+            (self.repo / tree).mkdir(parents=True, exist_ok=True)
+            (self.repo / tree / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Ninja\n", encoding="utf-8")
+        self.plan.envs, said, envs = ENVS, [], []
+
+        def popen(argv, cwd, env=None):
+            envs.append(env)
+            return Proc(rc=0)
+
+        def run(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, printed(argv[-1]), "")
+
+        ui_run.run_build(self.plan, popen, say=said.append, run=run, which=lambda n: None, windows=True,
+                         base=dict(X64_SHELL_WITH_SLOT_CL), bash=lambda: GIT_BASH)
+        self.assertEqual([None, "x64"], [e and e["VSCMD_ARG_TGT_ARCH"] for e in envs])
+        self.assertIn("ui-run: out/win32 has no ui_run.env command (set for build, build-win32); it builds in the "
+                      "caller's environment", said)
+        self.assertIn("ui-run: ./build/ builds in the environment bash env.sh x64 prints", said)
+
     def test_a_git_bash_path_maps_back_to_drive_letters_or_through_cygpath(self):
         from agent_tools import ui_build_env
-        self.assertEqual("C:/a b;D:/x;/usr/bin", ui_build_env.windows_path("/c/a b:/d/x:/usr/bin", lambda n: None))
+        self.assertEqual("C:/a b;D:/x", ui_build_env.windows_path("/c/a b:/d/x:/usr/bin", lambda n: None))
+        root = self.repo / "Git"
+        self.assertEqual(f"C:/a;{root.as_posix()}/usr/bin;{root.as_posix()}/mingw64/bin",
+                         ui_build_env.windows_path("/c/a:/usr/bin:/mingw64/bin", lambda n: None, root=root))
+        self.assertEqual(root, ui_build_env.git_root(str(root / "bin" / "bash.exe")))
+        self.assertEqual(root, ui_build_env.git_root(str(root / "usr" / "bin" / "bash.exe")))
+        self.assertIsNone(ui_build_env.git_root("bash"))
+        beside = root / "usr" / "bin" / "cygpath.exe"
+        beside.parent.mkdir(parents=True)
+        beside.write_bytes(b"")
+        seen = []
+
+        def by_cygpath(argv, **kw):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "C:\\a;C:\\Git\\usr\\bin\n", "")
+
+        self.assertEqual("C:\\a;C:\\Git\\usr\\bin", ui_build_env.windows_path("/c/a:/usr/bin", lambda n: None, by_cygpath, root))
+        self.assertEqual([[str(beside), "-w", "-p", "/c/a:/usr/bin"]], seen)
         ran = []
 
         def run(argv, **kw):
@@ -161,6 +215,23 @@ class TreeEnv(Tree):
 
 
 class TreeEnvConfig(unittest.TestCase):
+    def test_only_a_build_reads_the_setting_and_a_failed_checkout_lookup_is_none(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from agent_tools import cli_lanes, review
+        havne = SimpleNamespace(profile=REPO_ROOT / "profiles" / "havne")
+        failing = mock.Mock(side_effect=review.ReviewError("projects.json: bad JSON"))
+        with mock.patch.object(review, "project_of_checkout", failing):
+            self.assertEqual({}, cli_lanes._ui_run_envs(SimpleNamespace(build=False, repo=None), None))
+            failing.assert_not_called()
+            self.assertEqual({}, cli_lanes._ui_run_envs(SimpleNamespace(build=True, repo=None), None))
+            failing.assert_called_once()
+        with mock.patch.object(review, "project_of_checkout", mock.Mock(return_value=havne)):
+            self.assertEqual(["bash", "scripts/msvc_env.sh", "x86"],
+                             cli_lanes._ui_run_envs(SimpleNamespace(build=True, repo=None), None)["build-win32"])
+        self.assertEqual({}, cli_lanes._ui_run_envs(SimpleNamespace(build=False, repo=None), havne))
+
     def test_lanes_json_ui_run_env(self):
         import json
         from types import SimpleNamespace

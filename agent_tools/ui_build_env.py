@@ -5,8 +5,10 @@ import re
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Callable, Optional
 
+from agent_tools import mutants
 from agent_tools.ui_run import Plan, UiRunError
 
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -75,29 +77,70 @@ def parse(text: str) -> list:
     return pairs
 
 
-def windows_path(value: str, which: Callable = shutil.which, run: Callable = subprocess.run) -> str:
-    """A PATH printed in Git Bash's /c/... form, back in Windows form: cygpath when there is one, else drive letters."""
+def git_root(shell: str) -> Optional[Path]:
+    """The Git for Windows folder that holds a Git Bash at <root>/bin/bash.exe or <root>/usr/bin/bash.exe; None for another
+    shell."""
+    path = Path(shell)
+    if path.name.lower() not in ("bash.exe", "bash") or path.parent.name.lower() != "bin":
+        return None
+    root = path.parent.parent
+    return root.parent if root.name.lower() == "usr" else root
+
+
+def windows_path(value: str, which: Callable = shutil.which, run: Callable = subprocess.run,
+                 root: Optional[Path] = None) -> str:
+    """A PATH printed in Git Bash's /c/... form, back in Windows form: cygpath when there is one on PATH or beside the
+    Git Bash (`root`), else drive letters, the Git folder's own /usr/bin, /mingw64/bin and such under `root`, and an
+    entry that maps to no drive left out."""
     if not value.startswith("/"):
         return value
-    cygpath = which("cygpath")
+    beside = root / "usr" / "bin" / "cygpath.exe" if root else None
+    cygpath = which("cygpath") or (str(beside) if beside and beside.is_file() else None)
     if cygpath:
         done = run([cygpath, "-w", "-p", value], capture_output=True, text=True, check=False)
         if done.returncode == 0 and done.stdout.strip():
             return done.stdout.strip()
-    return ";".join(DRIVE.sub(lambda m: m.group(1).upper() + ":/", p) for p in value.split(":") if p)
+    out = []
+    for entry in (p for p in value.split(":") if p):
+        if DRIVE.match(entry):
+            out.append(DRIVE.sub(lambda m: m.group(1).upper() + ":/", entry))
+        elif entry.startswith("/") and root:
+            out.append(root.as_posix().rstrip("/") + entry)
+    return ";".join(out)
+
+
+def tree_key(tree: str) -> str:
+    """A build folder as ui_run.env names it: no leading ./, no trailing separator, / for a backslash."""
+    key = tree.replace(chr(92), "/").rstrip("/")
+    while key.startswith("./"):
+        key = key[2:].lstrip("/")
+    return key
+
+
+def command_for(plan: Plan, tree: str) -> Optional[list]:
+    """The tree's ui_run.env command, its folder named as --build-dir or --x86-dir gave it (./build and build/ too)."""
+    return plan.envs.get(tree_key(tree))
 
 
 def tree_env(plan: Plan, tree: str, base: dict, run: Callable = subprocess.run, which: Optional[Callable] = None,
-             windows: bool = os.name == "nt") -> Optional[dict]:
+             windows: bool = os.name == "nt", bash: Optional[Callable] = None) -> Optional[dict]:
     """The tree's own environment, or None to inherit the caller's: its command runs in the worktree from `base` without
-    a developer shell's variables, and what it prints goes on top. A command that fails or prints nothing stops the build."""
-    command = plan.envs.get(tree)
+    a developer shell's variables, and what it prints goes on top. A command that fails or prints nothing stops the build.
+    A bare `bash` runs as Git Bash by its full path (`bash`, default mutants.git_bash), never the System32 one (WSL)."""
+    command = command_for(plan, tree)
     if not command or not windows or not generator(plan, tree).startswith("Ninja"):
         return None
     clean = scrub(base)
     label = f"{tree}'s environment command `{' '.join(command)}` (ui_run.env in lanes.json)"
+    argv, root = list(command), None
+    if argv[0] == "bash":
+        try:
+            argv[0] = (bash or mutants.git_bash)()
+        except mutants.PlanError as exc:
+            raise UiRunError(f"{label} cannot start: {exc}; the build stops") from None
+        root = git_root(argv[0])
     try:
-        done = run(command, cwd=str(plan.repo), env=clean, capture_output=True, encoding="utf-8", errors="replace",
+        done = run(argv, cwd=str(plan.repo), env=clean, capture_output=True, encoding="utf-8", errors="replace",
                    check=False)
     except OSError as exc:
         raise UiRunError(f"{label} cannot start: {exc}; the build stops") from None
@@ -113,7 +156,7 @@ def tree_env(plan: Plan, tree: str, base: dict, run: Callable = subprocess.run, 
     out = dict(clean)
     for name, value in pairs:
         if name.upper() == "PATH":
-            name, value = "PATH", windows_path(value, which or shutil.which, run)
+            name, value = "PATH", windows_path(value, which or shutil.which, run, root)
         for key in [k for k in out if k.upper() == name.upper()]:
             del out[key]
         out[name] = value
