@@ -71,7 +71,7 @@ def base_ref(repo: str, base: Optional[str], run=subprocess.run) -> Optional[str
 def docs_refusal(repo: str, body: str, base: Optional[str], run=subprocess.run) -> List[str]:
     """The lines refusing a branch whose changed command-line file has no doc touched and no Docs: none line in the body,
     from the repository's own scripts/docs_map.py check; empty when it passes or the repository has no such script."""
-    script = Path(repo) / DOCS_SCRIPT
+    script = (Path(repo) / DOCS_SCRIPT).resolve()
     if not script.is_file():
         return []
     ref = base_ref(repo, base, run)
@@ -88,13 +88,11 @@ def docs_refusal(repo: str, body: str, base: Optional[str], run=subprocess.run) 
             *lines[1:], "fix: touch the mapped doc, or add a line `Docs: none (<why>)` to the body, then rerun"]
 
 
-def _target(repo: str, edit: str, gh_args: List[str], run) -> Optional[str]:
-    """The base branch an edit compares with: the flag's, else the pull request's own through gh."""
-    named = base_of(gh_args)
-    if named or not edit:
-        return named
-    done = run(["gh", "pr", "view", edit, "--json", "baseRefName", "--jq", ".baseRefName"], capture_output=True,
-               check=False, cwd=repo)
+def _pr_base(repo: str, edit: str, run) -> Optional[str]:
+    """The base branch of the pull request an edit changes, through gh: pull request N, or with no number the current
+    branch's (which gh resolves); None when gh cannot say."""
+    done = run(["gh", "pr", "view", *([edit] if edit else []), "--json", "baseRefName", "--jq", ".baseRefName"],
+               capture_output=True, check=False, cwd=repo)
     return (done.stdout or b"").decode("utf-8", "replace").strip() or None if done.returncode == 0 else None
 
 
@@ -107,7 +105,14 @@ def create(repo: str, title: str, body: str, gh_args: List[str], run=subprocess.
     if bad:
         lines += [f"{bad}: gh would set the text outside the rules", f"fix: {FLAG_FIX}"]
     if (Path(repo) / DOCS_SCRIPT).is_file():
-        lines += docs_refusal(repo, body, base_of(gh_args) if edit is None else _target(repo, edit, gh_args, run))
+        base = base_of(gh_args)
+        if edit is not None and not base:
+            base = _pr_base(repo, edit, run)
+            if base is None:
+                label = f"pull request {edit}" if edit else "this branch's pull request"
+                lines.append(f"docs map: cannot read {label}'s base; pass --base <branch>")
+        if edit is None or base:
+            lines += docs_refusal(repo, body, base)
     if lines:
         print("\n".join(lines + ["nothing posted"]), file=sys.stderr)
         return 1

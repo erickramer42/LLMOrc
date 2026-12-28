@@ -48,10 +48,14 @@ def pr_verb(verbs: str) -> str:
 
 
 PR_TEXT_WORKFLOW = ".github/workflows/pr-text.yml"
-PR_TEXT_FIX = ("open it with `python -m agent_tools pr-create --title \"<type(scope): verb ...>\" --body-file <body file> -- "
-               "--draft --base <branch>` and change its text with `python -m agent_tools pr-create --edit [N] --title ... "
-               "--body-file ...`: they run the project's PR text checks (the prose rules and the docs map) and refuse, naming the "
-               "line and the fix, before anything posts")
+RUNTIME_ROOT = Path(__file__).resolve().parent.parent.as_posix()
+GH_COMMAND = (r"""(?im)(?:^|[;&|(`{]|\b(?:ba|z)?sh\s+-c\s+["'])\s*(?:(?:env|command|sudo|time|exec|nohup|xargs)\s+"""
+              r"""|[A-Za-z_]\w*=\S*\s+)*(?:\S*[/\\])?gh(?:\.exe)?\b""")
+PR_TEXT_FIX = (f"open it with `python {RUNTIME_ROOT}/agent_tools pr-create --repo <your worktree> --title \"<type(scope): verb ...>\" "
+               "--body-file <body file> -- --draft --base <branch>` and change its text with "
+               f"`python {RUNTIME_ROOT}/agent_tools pr-create --repo <your worktree> --edit [N] --title ... --body-file ...`: "
+               "they run the project's PR text checks (the prose rules and the docs map) and refuse, naming the line and the fix, "
+               "before anything posts")
 
 
 def pr_text_gated(cfg: Config) -> bool:
@@ -304,7 +308,7 @@ def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool 
         rules.append({"id": "job-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                       "message": f"a {'safety' if safety else 'batch'} job never opens its pull request: write the body to the body file and stop; the runner opens the draft"})
     if pr_text_gated(cfg) and not (safety or batch or report):
-        rules.append({"id": "job-pr-text-gate", "tools": ["shell"], "match": pr_verb("create|edit"),
+        rules.append({"id": "job-pr-text-gate", "tools": ["shell"], "match": GH_COMMAND + r"[^\n;&|]*\bpr" + REPO_FLAG + r"\s+(?:create|edit)\b",
                       "message": f"no gh pr create or gh pr edit: {PR_TEXT_FIX}"})
     if report:
         rules += [{"id": "job-report-no-push", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b",

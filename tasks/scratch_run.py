@@ -25,8 +25,8 @@ SCRATCH_NOTE = ("Your scratch folder is {dir}. To run a script of your own, writ
 PR_NOTE = (" Write the pull request text with the Write tool to {tree}/{body} (untracked; the runner ignores it) and open the "
            "pull request with gh pr create --body-file {tree}/{body}, never an inline --body.")
 PR_NOTE_GATED = (" Write the pull request text with the Write tool to {tree}/{body} (untracked; the runner ignores it) and open the "
-                 "pull request with python -m agent_tools pr-create --title \"<type(scope): verb ...>\" --body-file {tree}/{body} "
-                 "-- --draft --base <branch>; change its text later with pr-create --edit [N] and the same flags: gh pr create "
+                 "pull request with python {root}/agent_tools pr-create --repo {tree} --title \"<type(scope): verb ...>\" --body-file "
+                 "{tree}/{body} -- --draft --base <branch>; change its text later with pr-create --edit [N] and the same flags: gh pr create "
                  "and gh pr edit are denied, and pr-create refuses a text the PR text workflow would (first-person narration, a "
                  "changed command-line file with no doc and no Docs: none line), naming the line and the fix, before anything posts.")
 

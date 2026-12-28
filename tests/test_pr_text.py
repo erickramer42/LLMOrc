@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -214,6 +215,45 @@ class CheckedRepoTest(unittest.TestCase):
         status, run, _ = self.create("Adds a thing.\n\nDocs: none (a comment only)\n", edit="7")
         self.assertEqual(status, 0)
         self.assertEqual(run.call_args.args[0][:4], ["gh", "pr", "edit", "7"])
+
+    def edit_run(self, view_code=0, view_out=b"dev\n"):
+        def run(argv, **kw):
+            if argv[:3] == ["gh", "pr", "view"]:
+                return subprocess.CompletedProcess(argv, view_code, view_out, b"")
+            return subprocess.CompletedProcess(argv, 0, b"https://example.test/pull/9\n", b"")
+        return mock.Mock(side_effect=run)
+
+    def edit(self, run, body=CLEAN, gh_args=()):
+        err = io.StringIO()
+        with mock.patch.object(stop_writes, "reason", return_value=None), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err):
+            status = pr_create.create(str(self.repo), TITLE, body, list(gh_args), run=run, edit="")
+        return status, err.getvalue()
+
+    def test_a_bare_edit_reads_the_base_from_the_current_branchs_pull_request(self):
+        self.change()
+        run = self.edit_run()
+        status, err = self.edit(run)
+        self.assertEqual(status, 1)
+        self.assertIn("cli.py changed", err)
+        self.assertEqual(run.call_args_list[0].args[0][:4], ["gh", "pr", "view", "--json"])
+        status, _ = self.edit(self.edit_run(), "Adds a thing.\n\nDocs: none (a comment only)\n")
+        self.assertEqual(status, 0)
+
+    def test_an_edit_whose_base_gh_cannot_read_is_refused_with_the_fix(self):
+        self.change()
+        for run in (self.edit_run(view_code=1, view_out=b""), self.edit_run(view_out=b"\n")):
+            status, err = self.edit(run, "Adds a thing.\n\nDocs: none (a comment only)\n")
+            self.assertEqual(status, 1)
+            self.assertIn("docs map: cannot read this branch's pull request's base; pass --base <branch>", err)
+            self.assertNotIn(["gh", "pr", "edit"], [c.args[0][:3] for c in run.call_args_list])
+
+    def test_a_relative_repository_path_finds_the_docs_script(self):
+        self.change(doc=True)
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.repo.parent)
+        self.assertEqual(pr_create.docs_refusal(self.repo.name, CLEAN, "dev"), [])
 
     def test_a_repository_without_the_script_is_checked_for_prose_only(self):
         self.change()

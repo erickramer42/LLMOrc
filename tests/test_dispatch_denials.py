@@ -92,7 +92,7 @@ class PrTextGate(unittest.TestCase):
     def test_a_create_or_an_edit_through_gh_is_denied_with_the_pr_create_fix(self):
         cfg = self.cfg()
         for command in (self.CREATE, "gh pr edit 7 --body-file body.md", "gh pr edit --title t", "gh -R o/r pr create --fill",
-                        "cd x && gh pr create --body-file b"):
+                        "cd x && gh pr create --body-file b", "GH_TOKEN=x gh.exe pr edit 7 --title t", "git log | xargs gh pr edit 7"):
             with self.subTest(command):
                 self.assertIn("job-pr-text-gate", self.ids(cfg, command))
         message = next(r["message"] for r in dispatch_deny.merged(cfg)["rules"] if r["id"] == "job-pr-text-gate")
@@ -101,7 +101,9 @@ class PrTextGate(unittest.TestCase):
     def test_pr_create_and_a_read_of_a_pull_request_pass(self):
         cfg = self.cfg()
         for command in ('python -m agent_tools pr-create --title "fix(x): y" --body-file b.md -- --draft --base dev',
-                        "python -m agent_tools pr-create --edit 7 --title t --body-file b.md", "gh pr view 7", "gh pr checks 7"):
+                        "python -m agent_tools pr-create --edit 7 --title t --body-file b.md", "gh pr view 7", "gh pr checks 7",
+                        'python /rt/agent_tools pr-create --repo /w --title "fix(x): deny gh pr create and gh pr edit" --body-file b',
+                        'python -m agent_tools pr-create --edit --title "fix(x): stop a gh pr edit" --body-file b.md'):
             with self.subTest(command):
                 self.assertNotIn("job-pr-text-gate", self.ids(cfg, command))
 
@@ -122,7 +124,8 @@ class PrTextGate(unittest.TestCase):
         tree.mkdir(parents=True)
         rec = {"safety": False, "kind": "task", "item": "x", "branch": "dispatch/x"}
         gated = dispatch_run.job_notes(self.cfg(), rec, tree)
-        self.assertIn("python -m agent_tools pr-create --title", gated)
+        self.assertIn(f"python {scratch_run.REPO_ROOT.as_posix()}/agent_tools pr-create --repo {tree.as_posix()} --title", gated)
+        self.assertNotIn("python -m agent_tools", gated)
         self.assertIn("gh pr create and gh pr edit are denied", gated)
         self.assertNotIn("gh pr create --body-file", gated)
         self.assertIn("gh pr create --body-file", dispatch_run.job_notes(make_config(self.root / "other"), rec, tree))
