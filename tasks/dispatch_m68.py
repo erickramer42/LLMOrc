@@ -140,10 +140,20 @@ def retag_steps(groups: Dict[str, List[dict]]) -> Dict[str, List[Step]]:
     return out
 
 
+OWN_SHAS = ("head", "merged_main", "rescued", "wip", "replayed_from")
+
+
+def on_pr(groups: Dict[str, List[dict]], item: str, number: int) -> List[dict]:
+    """The item's rounds and those of every other item (a batch sibling) whose record names the same pull request."""
+    return groups[item] + [r for other, rs in groups.items() if other != item and any(x.get("pr") == number for x in rs) for r in rs]
+
+
 def push_steps(item: str, rounds: List[dict], commits: List[Tuple[str, str]], now: datetime) -> List[Step]:
-    """Runs of pull request commits that are not job-pushed: not a recorded head, and made outside every round's start to end."""
+    """Runs of pull request commits that are not job-pushed: not a sha a round records as the dispatcher's (a head, a merge
+    of main, a rescue, a wip save, a replayed push), and made outside every round's start to end. `rounds` holds every
+    item's rounds on the pull request; a commit no record names stays a person's push."""
     slack = timedelta(seconds=SLACK_S)
-    heads = {r.get("head") for r in rounds} - {sha for r in rounds for sha in r.get("adopted") or []}
+    heads = {r.get(k) for r in rounds for k in OWN_SHAS} - {None} - {sha for r in rounds for sha in r.get("adopted") or []}
     spans = [(t - slack, (when(r.get("ended")) or now) + slack) for r in rounds if (t := when(r.get("started")))]
     runs: List[List[str]] = []
     current: List[str] = []
@@ -258,7 +268,7 @@ def gather(groups: Dict[str, List[dict]], sample: Sample, hub, entries: Entries,
             except HubError as exc:
                 notes.append(f"github unread for {item} #{number}, its pushes unchecked: {exc}")
                 continue
-            for step in push_steps(item, rounds, commits, now):
+            for step in push_steps(item, on_pr(groups, item, number), commits, now):
                 add(steps[item], step)
     for step in entries.steps:
         if step.item in steps:

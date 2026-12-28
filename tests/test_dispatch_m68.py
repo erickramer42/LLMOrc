@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import argparse
+import io
 import json
 import os
 import sys
@@ -158,9 +159,27 @@ class Steps(unittest.TestCase):
                 self.assertEqual(len(got), want)
                 self.assertTrue(all(s.kind == "push" and s.sources == ["github"] for s in got))
 
+    def test_a_sha_the_dispatcher_recorded_is_its_own_and_one_no_record_names_is_a_push(self):
+        for key in ("merged_main", "rescued", "wip", "replayed_from"):
+            with self.subTest(key):
+                rounds = [rec("x", 0, hour=1, head="1" * 40, **{key: "9" * 40})]
+                self.assertEqual(dispatch_m68.push_steps("x", rounds, [commit("9", 6)], NOW), [])
+                self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("8", 6)], NOW)), 1)
+
     def test_a_round_with_no_end_is_open_to_now(self):
         rounds = [rec("x", 0, hour=1, ended=None, state="running")]
         self.assertEqual(dispatch_m68.push_steps("x", rounds, [commit("a", 40)], NOW), [])
+
+
+class Streams(unittest.TestCase):
+    def test_a_character_a_cp1252_stream_cannot_hold_is_escaped_and_the_command_finishes(self):
+        from tasks import __main__ as cli
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="cp1252")
+        with mock.patch.object(sys, "stdout", out), mock.patch.object(cli.scratch_run, "command", lambda s, a: print("a \u2192 b") or 0):
+            self.assertEqual(cli.main(["scratch-run", "x.py"]), 0)
+            out.flush()
+        self.assertIn(b"a \\u2192 b", raw.getvalue())
 
 
 class Report(unittest.TestCase):
@@ -220,6 +239,20 @@ class Report(unittest.TestCase):
         ):
             self.assertIn(want, said)
         self.assertNotRegex(said.split("unattended 1 of 20")[0], r"\bold\b")
+
+    def test_batch_members_on_one_pull_request_read_each_others_commits_as_the_jobs_and_a_strangers_as_a_push(self):
+        self.put(rec("first", hour=1, pr=5, head="a" * 40), rec("second", hour=3, pr=5, head="b" * 40), rec("alone", hour=5, pr=6))
+        hub = FakeHub(raw_pull(number=5), raw_pull(number=6))
+        hub.commit_lists = {5: [commit("a", 1.2), commit("b", 3.2)], 6: [commit("e", 3.2)]}
+        said = "\n".join(self.go(hub))
+        self.assertIn("first #5 merged unattended", said)
+        self.assertIn("second #5 merged unattended", said)
+        self.assertIn("alone #6 merged with a person: push (github: 1 commit no job pushed, from eeeeeee)", said)
+        self.out.clear()
+        hub.commit_lists[5].append(commit("c", 8))
+        said = "\n".join(self.go(hub))
+        self.assertIn("first #5 merged with a person: push (github: 1 commit no job pushed, from ccccccc)", said)
+        self.assertIn("second #5 merged with a person: push (github: 1 commit no job pushed, from ccccccc)", said)
 
     def test_a_missing_log_is_a_line_and_an_unread_pull_request_is_a_note_not_an_error(self):
         self.put(rec("clean", hour=1, pr=1), rec("lost", hour=2, state="running", runner_pid=77, ended=None))
