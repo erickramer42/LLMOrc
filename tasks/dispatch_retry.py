@@ -578,10 +578,10 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
 
 def _push_retries(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say, run: Callable) -> set:
     """The items whose automatic retry round ran after a push-only block and ended with nothing past the blocked head: each
-    finished as that push alone, one short try when precheck has no long run to make (dispatch_batch_run.recheck), and
-    when the push still does not land, the retry
-    round is blocked for a person with the reason and stamped `repushed`, so no later pass pushes it again; the items
-    taken, which no later pass starts."""
+    finished as that push alone, one short try when precheck has no long run to make (dispatch_batch_run.recheck, under
+    the start lock), and when the push still does not land, the retry round is blocked for a person with the reason and the
+    `dispatch recheck` line and stamped `repushed`, so no later pass pushes it again; the items taken, which no later pass
+    starts."""
     taken = set()
     for rec in dispatch_batch_run.push_retried(records):
         line = dispatch_batch_run.recheck(cfg, rec, run, dispatch_run._pushed, records)
@@ -590,7 +590,7 @@ def _push_retries(cfg: Config, records: List[dict], notify: dispatch_run.Notify,
             taken.add(rec["item"])
         elif dispatch_batch_run.STILL in line:
             rec.update(state="blocked", transient=None, repushed=dispatch_state.stamp(),
-                       note=f"{line}; no round started: push the head by hand, then `dispatch recheck {rec['item']}`")
+                       note=f"{line}; no round started: {dispatch_batch_run.by_hand_line(rec['item'])}")
             dispatch_state.write(cfg.state_dir, rec)
             dispatch_run.notice(cfg, rec, notify)
             dispatch_state.write(cfg.state_dir, rec)

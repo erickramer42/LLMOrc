@@ -18,6 +18,7 @@ from tasks import (  # noqa: E402
     dispatch_batch_rebuild,
     dispatch_batch_run,
     dispatch_job,
+    dispatch_leave,
     dispatch_push,
     dispatch_retry,
     dispatch_run,
@@ -41,7 +42,7 @@ class Pushes(Base):
         self.tree = self.root / "tree"
         self.tree.mkdir()
         self.pushes, self.timeouts, self.held = [], [], ""
-        self.answers, self.reads = [], []
+        self.answers, self.reads, self.lock_free = [], [], []
         self.passed, self.checked_out = False, ""
         pushed = mock.patch.object(dispatch_run, "_pushed", return_value=HEAD)
         pushed.start()
@@ -62,6 +63,7 @@ class Pushes(Base):
         if "push" in cmd:
             self.pushes.append(cmd)
             self.timeouts.append(kw.get("timeout"))
+            self.lock_free.append(self.free())
             how = self.answers.pop(0) if self.answers else "ok"
             if how == "timeout" or ((kw.get("timeout") or 0) < HOOK_S and not self.passed):
                 raise subprocess.TimeoutExpired(cmd, kw.get("timeout") or 0)
@@ -75,9 +77,41 @@ class Pushes(Base):
             return completed("0" if cmd[-1].endswith("..HEAD") else "2")
         return completed("")
 
-    def finish(self):
-        rec = member("b", "running", worktree=str(self.tree), base=BRANCH)
+    def free(self):
+        """Whether start.lock is free while a push runs: taken and let go at once, else a caller holds it."""
+        try:
+            with dispatch_state.start_lock(self.cfg.state_dir, wait_s=0):
+                return True
+        except TimeoutError:
+            return False
+
+    def finish(self, item="b"):
+        rec = member(item, "running", worktree=str(self.tree), base=BRANCH)
         return dispatch_batch_run.finish(self.cfg, rec, HEAD, self.git, dispatch_run._pushed)
+
+    def blocked(self, item, **kw):
+        rec = member(item, "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, body=f"fix(x): {item}", **kw)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        return rec
+
+    def leave(self):
+        """The leave rebase as the job's runner makes it before its client starts: the batch merged, the branch merges the
+        trunk and its push runs."""
+        rec = member("leave", "running", batch=None, worktree=str(self.tree), left_batch="x-1", left_from=OTHER)
+        self.held, self.checked_out = OTHER, HEAD
+
+        def git(cmd, **kw):
+            return completed(code=1) if cmd[3:6] == ["merge-base", "--is-ancestor", "origin/main"] else self.git(cmd, **kw)
+
+        with self.assertRaises(dispatch_job.Transient):
+            dispatch_leave.rebase(self.cfg, rec, self.tree, [member("a", "merged"), rec], git)
+
+    def push_retry(self):
+        first = self.blocked("retried", transient=True)
+        second = member("retried", "failed", round=1, worktree=str(self.tree), base=BRANCH, retry="resume", minute=5,
+                        note="retry after blocked")
+        dispatch_state.write(self.cfg.state_dir, second)
+        self.retry_all([first, second])
 
     def retry_all(self, records):
         dispatch_retry.retry_all(self.cfg, FakeHub(), records, self.notify, self.said.append, run=self.git,
@@ -155,15 +189,59 @@ class Pushes(Base):
                                   dispatch._waits_retry(records), run=self.git)
         got = self.disk()["b"]
         self.assertEqual((got["state"], got["batch"], got.get("left_batch")), ("blocked", "x-1", None))
+        self.assertIn("dispatch recheck b", got["note"])
         self.answers = []
         line = dispatch_batch_run.recheck(self.cfg, dict(got), self.git, dispatch_run._pushed, [got])
         self.assertIn(f"still blocked: the batch branch {BRANCH} did not fast-forward", line)
         self.assertIn(LEFT, line)
         self.assertEqual(self.pushes, [])
-        self.passed = True
-        line = dispatch_batch_run.recheck(self.cfg, got, self.git, dispatch_run._pushed, [got])
+        line = dispatch_batch_run.by_hand(self.cfg, "b", self.git, dispatch_run._pushed)
         self.assertIn("batched at", line)
-        self.assertEqual((self.disk()["b"]["state"], self.timeouts), ("batched", [dispatch_push.PUSH_S]))
+        self.assertEqual((self.disk()["b"]["state"], self.timeouts, self.lock_free), ("batched", [dispatch_push.HOOK_PUSH_S], [True]))
+
+    def test_each_caller_pushes_with_its_own_tries_and_limit(self):
+        """Every dispatcher push (dispatch_push's caller list), each try timing out: its tries and each try's limit, with and
+        without a pass of the head that precheck holds, and for a push made outside a fill whether start.lock was free."""
+        hook, short, tries = dispatch_push.HOOK_PUSH_S, dispatch_push.PUSH_S, dispatch_push.TRIES
+        rows = [
+            ("the member's end, in its own runner", lambda: self.finish("end"), False, [hook] * tries, True),
+            ("the leave rebase, in the job's own runner", self.leave, False, [hook] * tries, True),
+            ("a person's dispatch recheck", lambda: dispatch_batch_run.by_hand(
+                self.cfg, self.blocked("hand", transient=None)["item"], self.git, dispatch_run._pushed), False, [hook], True),
+            ("a push-only block's automatic retry, in a fill", lambda: self.retry_all([self.blocked("rp", transient="push")]),
+             True, [short], None),
+            ("a push-only block's automatic retry, no pass held", lambda: self.retry_all([self.blocked("rp2", transient="push")]),
+             False, [], None),
+            ("a retry round of one, in a fill", self.push_retry, True, [short], None),
+            ("a retry round of one, no pass held", self.push_retry, False, [], None),
+            ("the batch rebuild and the fold push, in a fill",
+             lambda: dispatch_batch_rebuild._push(self.cfg, self.tree, BRANCH, OTHER, HEAD, self.git), True, [short], None),
+            ("the batch rebuild, no pass held",
+             lambda: dispatch_batch_rebuild._push(self.cfg, self.tree, BRANCH, OTHER, HEAD, self.git), False, [], None),
+            ("the job branch's wall push", lambda: dispatch_job.push_branch(self.tree, "dispatch/b", self.git), False, [short], True),
+        ]
+        for name, call, passed, limits, free in rows:
+            with self.subTest(name):
+                self.pushes, self.timeouts, self.lock_free = [], [], []
+                self.held, self.checked_out, self.answers, self.passed = "", HEAD, ["timeout"] * 20, passed
+                call()
+                self.assertEqual(self.timeouts, limits)
+                if free is not None:
+                    self.assertEqual(self.lock_free, [free] * len(limits))
+                self.launch.assert_not_called()
+
+    def test_a_person_s_recheck_writes_nothing_when_the_record_moved_while_its_push_ran(self):
+        self.blocked("b", transient=None)
+
+        def git(cmd, **kw):
+            if "push" in cmd and "--reuse-only" not in cmd:
+                dispatch_state.write(self.cfg.state_dir, {**self.disk()["b"], "note": NOTE + "; told"})
+            return self.git(cmd, **kw)
+
+        line = dispatch_batch_run.by_hand(self.cfg, "b", git, dispatch_run._pushed)
+        self.assertIn("its record changed while the push ran", line)
+        self.assertEqual((self.disk()["b"]["state"], self.timeouts), ("blocked", [dispatch_push.HOOK_PUSH_S]))
+        self.assertIsNone(dispatch_batch_run.by_hand(self.cfg, "none", git, dispatch_run._pushed))
 
     def test_the_batch_rebuild_push_is_one_try_under_the_short_limit(self):
         self.checked_out, self.answers = OTHER, ["timeout"]

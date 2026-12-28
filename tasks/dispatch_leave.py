@@ -45,7 +45,8 @@ def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callabl
     branch replaced under a lease on the head it had (a branch that already contains the trunk is left as it is, and one
     whose range holds merge commits merges the trunk and pushes plainly); returns a line saying so, or an empty string when none is due or the
     tree holds uncommitted work (the round goes on, the rebase waits for a clean one). JobError ends the job blocked, a
-    conflict after `git rebase --abort`, so the tree is as it was."""
+    conflict after `git rebase --abort`, so the tree is as it was. The job's own runner calls it (dispatch_run.run_job)
+    before its client starts, with no start lock held, so its push gets the runner's tries under the hook limit."""
     if not due(rec, records) or dispatch_job.dirty(tree, run):
         return ""
     branch, target = rec["branch"], f"origin/{cfg.trunk}"

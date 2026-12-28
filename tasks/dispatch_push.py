@@ -1,4 +1,4 @@
-"""A dispatcher push: a runner's hook limit and lone retries, a short try under the start lock or at the wall, its tree ended (ADR-0143)."""
+"""A dispatcher push: its tries and limit by caller (push_from), its process tree ended at the limit (ADR-0143)."""
 
 import contextlib
 import os
@@ -16,9 +16,9 @@ HOOK_PUSH_S = PUSH_S + HOOK_S
 TRIES = 3
 BLOCK = "push"
 NOT_DONE = "git push did not finish"
-LEFT = ("not tried while the start lock is held: precheck holds no pass of this head, so the push is left to the member's "
-        "own runner or to a push by hand and `dispatch recheck`")
+LEFT = "not tried while the start lock is held: precheck holds no passed record of this head and would run its checks"
 GIT_S = 30.0
+RUNNER, HAND, LOCKED = "runner", "hand", "locked"
 
 
 def limit(hooks: Optional[Path]) -> float:
@@ -117,9 +117,28 @@ def quick(tree: Path, hooks: Optional[Path], source: str, head: str, branch: str
 
 def short_push(tree: Path, argv: list, branch: str, head: str, hooks: Optional[Path], run: Callable = subprocess.run,
                source: str = "") -> Tuple[Optional[subprocess.CompletedProcess], str]:
-    """push's answer for a push while the start lock is held (a fill, an event pass, `dispatch recheck`): one try under
-    PUSH_S, and only when it makes precheck run no long check (`quick`); else no push, and while origin lacks the head the
-    failure is NOT_DONE with LEFT, so the member stays blocked on its push. No push here waits on a precheck run."""
+    """push's answer for a push while the start lock is held (a fill, an event pass): one try under PUSH_S, and only when it
+    makes precheck run no long check (`quick`); else no push, and while origin lacks the head the failure is NOT_DONE with
+    LEFT, so the member stays blocked on its push. No push here waits on a precheck run."""
     if not quick(tree, hooks, source or head, head, branch, run):
         return None, "" if dispatch_readback.holds(tree, branch, head, run) else f"{NOT_DONE}: {LEFT}"
     return push(tree, argv, branch, head, PUSH_S, run, tries=1)
+
+
+def push_from(where: str, tree: Path, argv: list, branch: str, head: str, hooks: Optional[Path],
+              run: Callable = subprocess.run) -> Tuple[Optional[subprocess.CompletedProcess], str]:
+    """push's answer for a push made from `where`. Each caller, its tries and its limit
+    (test_each_caller_pushes_with_its_own_tries_and_limit pins it):
+    - RUNNER, the member's own runner (`dispatch job`, no start lock): the batch push at its end (dispatch_batch_run.finish)
+      and the leave rebase before the client starts (dispatch_leave.rebase, through push and limit_in): TRIES tries under
+      the hook limit.
+    - HAND, a person's `dispatch recheck`, its push made with the start lock released (dispatch_batch_run.by_hand): one try
+      under the hook limit.
+    - LOCKED, under the start lock (a fill, an event pass): the automatic retry of a push-only block
+      (dispatch_batch_run.repush), the push of a retry round of one (dispatch_retry._push_retries), and the batch rebuild
+      and the fold push (dispatch_batch_rebuild._push, through short_push): short_push, one try under PUSH_S only when
+      precheck runs no long check (`quick`), else none.
+    - The job branch's wall push in the client watch loop (dispatch_job.push_branch, through push): one try under PUSH_S."""
+    if where == LOCKED:
+        return short_push(tree, argv, branch, head, hooks, run)
+    return push(tree, argv, branch, head, limit(hooks), run, tries=TRIES if where == RUNNER else 1)

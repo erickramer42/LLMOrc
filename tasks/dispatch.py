@@ -299,7 +299,7 @@ def slot_free(cfg: Config) -> bool:
 
 def _waits_retry(records: List[dict]) -> tuple:
     """The records whose automatic retry or continued round is still due, and each member blocked on its push alone, which
-    waits for a person's push and `dispatch recheck` in its batch: a batch waits for them."""
+    waits for a person's `dispatch recheck` in its batch: a batch waits for them."""
     return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records), *dispatch_batch_run.push_blocked(records))
 
 
@@ -675,12 +675,10 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "answer":
             say(dispatch_retry.answer(cfg, args.target or "", args.text or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "recheck":
-            with dispatch_state.start_lock(cfg.state_dir):
-                records = dispatch_state.read_all(cfg.state_dir)
-                rec = dispatch_state.latest(records, args.target or "")
-                if rec is None:
-                    raise DispatchError(f"no job record for {args.target!r}")
-                say(dispatch_batch_run.recheck(cfg, rec, subprocess.run, dispatch_run._pushed, records))
+            line = dispatch_batch_run.by_hand(cfg, args.target or "", subprocess.run, dispatch_run._pushed)
+            if line is None:
+                raise DispatchError(f"no job record for {args.target!r}")
+            say(line)
         elif args.action == "mark":
             dispatch_mark.mark(cfg, args.target or "", args.mark_as, args.why or "", args.clear, say)
         elif args.action == "m68":
