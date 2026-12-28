@@ -13,7 +13,8 @@ from typing import Callable, Dict, List, Optional
 
 from agent_tools import health, health_report, schedule_os
 from agent_tools.health import FAIL, OK, WARN, Problem
-from tasks import pipe_inbox, pr_notify, stop_writes
+from plugin.hooks import lane_session
+from tasks import context_warn, pipe_inbox, pr_notify, stop_writes
 from tasks.projects import ProjectError
 
 STATE_NAME = "health_digest.json"
@@ -174,13 +175,38 @@ def changed(entries: List[Entry], state: dict) -> List[tuple]:
     return out
 
 
-def message(moves: List[tuple], now: datetime) -> str:
+def coordinator_lines(projects_file: Path) -> List[str]:
+    """One line per project with a coordinator and transcript folders (task_tokens.transcripts): the newest session named as its
+    coordinator, its messages, cache-read tokens per message and last message's context, by the context warning's reader."""
+    try:
+        found = json.loads(Path(projects_file).read_text(encoding="utf-8")).get("projects", {})
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for name, entry in found.items() if isinstance(found, dict) else ():
+        entry = entry if isinstance(entry, dict) else {}
+        coord, tokens = entry.get("coordination"), entry.get("task_tokens")
+        who = coord.get("coordinator") if isinstance(coord, dict) else None
+        folders = tokens.get("transcripts") if isinstance(tokens, dict) else None
+        if not isinstance(who, str) or not isinstance(folders, list):
+            continue
+        path = next((p for p in lane_session.transcript_files([f for f in folders if isinstance(f, str)])
+                     if lane_session.session_name(p).replace("-", "") == who), None)
+        turns, cache, read = context_warn.advance(path) if path else (0, 0, {})
+        if turns:
+            out.append(f"{name} {who}: {turns} messages, {cache // turns:,} cache-read tokens per message, "
+                       f"{read.get('size', 0):,} tokens in its last message's context")
+    return out
+
+
+def message(moves: List[tuple], now: datetime, coordinators: List[str] = ()) -> str:
     lines = [f"health digest {now.strftime('%Y-%m-%d %H:%M')}"]
     for e, was in moves:
         n = len(e.problems)
         lines.append(f"{e.name} {e.verdict} (was {was}): " + (f"{n} problem{'' if n == 1 else 's'}" if n else "no problems"))
         lines += [f"  {p.level} {p.where}: {p.text} | fix: {p.fix}" for p in e.problems[:PER_ENTRY]]
         lines += [f"  ... {n - PER_ENTRY} more: python -m agent_tools start --health" for _ in e.problems[PER_ENTRY:PER_ENTRY + 1]]
+    lines += [f"coordinator {c}" for c in coordinators]
     return "\n".join(lines)
 
 
@@ -208,7 +234,7 @@ def run(records: Path, projects_file: Path, to: str, now: datetime, probe: Optio
     entries = collect(records, projects_file, now, probe, registered)
     state = read_state(records)
     moves = changed(entries, state)
-    text = message(moves, now) if moves else ""
+    text = message(moves, now, coordinator_lines(projects_file)) if moves else ""
     why = deliver(projects_file, to, text) if moves and not dry_run else ""
     if not dry_run:
         sent = state["sent"]
