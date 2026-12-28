@@ -212,7 +212,8 @@ request and defect. M-71 is scored only if this entry ships.
 
 ## M-76: The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2
 
-Status: Registered 2026-12-26, before any sample. No sample yet.
+Status: Recorded 2026-12-28 on 44 first attempts; all four ship-rule conditions are met (valid share 63.9%, mean recall 0.373, false
+blockers per run 0.295, `count_under_error` and `start_before_gui_owns` in 2 runs each), so the setting is a candidate for corpus v3.
 Registered: 34d9cc815bcda8d25f9a837de627b3ea56d93edb
 
 Question: do the fixes for two of [M-72](#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2)'s
@@ -248,3 +249,52 @@ Ship rule: M-72's, unchanged: valid share at least 50%, mean recall over eleven 
 at least two of the three checklist-only classes in 2 or more runs each. All met: a candidate for one measurement on corpus v3 (held
 out), nothing ships from this entry. Otherwise not a candidate, and the result says per fix (the plain claim, the gates' base files)
 what it changed against M-72.
+
+Result (2026-12-28): ran 2026-12-27 21:32 to 2026-12-28 01:47 local with `LLMORCH_LOCAL_READER_COMBINED=1`, `LLMORCH_PACK_FACTS_REPO`
+naming the Havne clone and the hosted check unset, at a dev commit holding both fixes (#292). The run journal names 45 records, each
+hash checked; every one carries prompt `v11.4-marked-intent+combined6`, judge `j37-comment-state-hosted-refuted` and pack
+`f11-diff-facts-lean-flow-unread-base`, and `files_read` is 1 to 10 in all 45. One (b051f8, `connect_thread`) is a round-1 retry and
+is excluded; no top-up was run, so 44 first attempts are scored, `connect_thread` at 4. The 36 records of an earlier run the journal
+does not name are not scored. Median wall time 117 s; 1 of 46 attempts at the `NUM_PREDICT` cap; none failed closed. Items were
+labeled in one blind pass by an Opus-family model under M-69's rules, from `corpus score`'s listing with its symbol tags removed,
+before the labeled score ran (`eval_harness/corpus_v2_m76_labels.json`). `corpus score`, pooled:
+
+    pooled: 23/36 stored blockers valid (64%); evidence-demoted 0.14 per run; 4 valid items demoted
+    false blockers 0.295 per run; runs with a blocker 23/44, on clean fixtures 2/10
+    mean recall over 11 known bugs: stored 0.373, any item 0.427
+    false positives by class: other-fp 8, invariant-elsewhere 2, bounds-fixed-array 2, deletion 1
+
+Per predicted range: valid share 23 of 36 (63.9%), inside 55 to 75%; mean recall 0.373, inside 0.28 to 0.38; false blockers per run
+0.295 (13 in 44 runs), inside 0.10 to 0.35; checklist-only classes in 2 or more runs 2 of 3, over 0 or 1: `count_under_error` 2 of 5
+(f0178d #1, 4aef00 #1), inside 1 to 4, `start_before_gui_owns` 2 of 4 (cffc18 #1, 55d6fd #2, the session leaks when the bridge is
+destroyed before the queued completion runs), at the top of 0 to 2, `cumulative_gate_freeze` 0 of 5, inside 0 or 1; stored blockers
+per run on the clean fixtures 0.30 (3 in 10 runs, all on `ecu_support`), at the top of 0.0 to 0.3; hedge-demoted valid
+`count_under_error` items 2 (9efbfe #h1, 6a8ab8 #h1, each with "potentially" in its claim), over 0 or 1.
+
+Recall per bug, stored over any item, M-72 in brackets: `backoff_overshoot` 4/5 [4/5], `count_under_error` 2/5 and 5/5 [1/5 and 3/5],
+`start_before_gui_owns` 2/4 [0/5], `decode_length_8` 3/5 [2/5 and 3/5], `frame_count_race` 4/5 [4/5], `payload_length_unclamped` 5/5
+[5/5], `staging_clear_per_frame` 0 [1/5], and 0 for `poll_ignored`, `poll_needs_filter_at_parse`, `drops_unreported_when_saturated` and
+`cumulative_gate_freeze`; the `marshaling` #2 items name the `m_currentFrameCount` race, none the freeze.
+
+Ship rule: valid share 63.9% meets 50%; mean recall 0.373 meets 0.35; false blockers per run 0.295 meet 0.6; two of the three
+checklist-only classes reach 2 runs. All four conditions are met. The missing fifth `connect_thread` run changes no line: with no find
+recall is 0.364, and valid share falls under 50% only if it stores 11 false blockers (no run stored more than 3). The margin on recall
+is thin: one stored find of one bug is 0.018. 437c1b #1 ("doubles backoff_ms without checking if the result would exceed the cap", no
+value named) is labeled `backoff_overshoot`, a judgment call next to M-72's fact-restated 5e9317 #1. Relabeled fact-restated, this
+sample's recall is 0.355 and its valid share 61.1%, still met, and 0.345 if the missing run also finds nothing. The two
+`start_before_gui_owns` credits follow M-41's rule (83c359 #e1, 3b4e20 #1).
+
+Per fix, against M-72:
+
+1. The plain claim. `count_under_error` stored 1 of 5 to 2 of 5 and any item 3 of 5 to 5 of 5; valid hedge-demoted items 3 to 2, both
+   still saying "potentially", so the clause cut "may", "might" and "could" from these claims but not "potentially"; one valid item
+   (540602 #e1) is evidence-demoted, its quote mixing removed and added diff lines. `loader_count` stored no false blocker, as in M-72.
+2. The gates' base files. G1's thread check demoted 6 blockers in the 45 records (`coalescing` 3, `connect_thread` 2, `ecu_support` 1).
+   Thread-confusion false blockers 9 to 0; false blockers per fixture `ecu_support` 6 to 3 (2 `request[0]` and `pid_bitmap` bounds
+   claims, 1 const-reference claim), `scheduler` 4 to 0, `coalescing` 6 to 4, `profile_channels` 3 to 3; stored blockers per run on the
+   clean fixtures 0.60 to 0.30. `staging_clear_per_frame` 1/5 to 0, the kind of valid item the tuning replay's gates demoted (d17d03 #1).
+
+`start_before_gui_owns` 0 of 5 to 2 of 4 is outside both fixes (M-69 1 of 5) and reads as sampling spread; it decides the class line.
+
+Decision: a candidate for one measurement on corpus v3 (held out), registered before v3 is opened; nothing ships from this entry and
+`LLMORCH_LOCAL_READER_COMBINED` stays off by default. Both fixes are fitted on v2, so this is tuned-on evidence.
