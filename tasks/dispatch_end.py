@@ -12,6 +12,7 @@ from tasks import (
     dispatch_acts,
     dispatch_cold,
     dispatch_hold,
+    dispatch_job,
     dispatch_preread,
     dispatch_state,
     post_text,
@@ -21,7 +22,7 @@ from tasks import (
 )
 from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import FAILING, Hub, HubError, Pull
+from tasks.dispatch_hub import FAILING, Hub, HubError, Pull, latest_checks
 from tasks.dispatch_job import BODY_FILE
 from tasks.projects import _glob
 from tasks.stop_writes import WritesStopped
@@ -265,6 +266,38 @@ def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run
         return {"state": "blocked", "pr": number, "note": f"#{number} did not read back as a labeled draft with the Design intent first"}
     path.unlink(missing_ok=True)
     return None
+
+
+def _ahead(cfg: Config, tree: Path, ref: str, run: Callable) -> Optional[int]:
+    """How many commits ref is ahead of the trunk, None when git cannot say."""
+    try:
+        out = run(["git", "-C", str(tree), "rev-list", "--count", f"origin/{cfg.trunk}..{ref}"], capture_output=True, text=True,
+                  check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (out.stdout or "").strip()
+    return int(text) if out.returncode == 0 and text.isdigit() else None
+
+
+def empty_answer(cfg: Config, hub: Hub, rec: dict, denials: Optional[int], pushed: Optional[str], tree: Path, log: Path,
+                 run: Callable = subprocess.run) -> Optional[str]:
+    """The note of an answered round that ended with nothing to change: a person's answer (or the lean) came back as a final
+    message with no error, no denied tool, a clean tree, no commit ahead of the trunk in the tree or on the pushed branch,
+    and no pull request for the branch; it ends done, so nothing is opened or armed. None for every other end, and when git
+    or GitHub cannot say, since a round with work in it must still block on its missing body or pull request."""
+    if rec["kind"] != "task" or not rec.get("answer") or rec.get("batch") or rec.get("report") or denials != 0:
+        return None
+    message = dispatch_job.final(log)
+    if not message or dispatch_job.dirty(tree, run):
+        return None
+    if _ahead(cfg, tree, "HEAD", run) != 0 or (pushed and _ahead(cfg, tree, pushed, run) != 0):
+        return None
+    try:
+        if hub.for_branch(rec["branch"]):
+            return None
+    except HubError:
+        return None
+    return f"no change after the answer: {message[0].strip()[:CLAIM_CHARS * 2]}"
 
 
 def readied_by_people(hub: Hub, pull: Pull) -> List[str]:
@@ -563,7 +596,7 @@ def _main_failed(cfg: Config, pull: Pull) -> Tuple[Optional[dict], List[str]]:
         main = main_ci.red_on_main(Board(), cfg.project)
     except (OSError, ValueError):
         return None, []
-    failed = [_job_name(c) for c in pull["rollup"] if (c.get("conclusion") or c.get("state")) in FAILING]
+    failed = [_job_name(c) for c in latest_checks(pull["rollup"]) if (c.get("conclusion") or c.get("state")) in FAILING]
     return main, [name for name in failed if main and name in main["jobs"]]
 
 

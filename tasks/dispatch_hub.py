@@ -6,8 +6,9 @@ import os
 import re
 import subprocess
 import tempfile
+from datetime import datetime
 from pathlib import Path
-from typing import Callable, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from agent_tools import person_review, prose_tells
 from tasks import dispatch_acts, dispatch_env, stop_writes
@@ -21,6 +22,7 @@ PER_PAGE = 100
 MAX_PAGES = 10
 OPEN_LIMIT = 100
 GH_TIMEOUT_S = 120
+ZERO_TIME = "0001-"
 
 
 class HubError(OSError):
@@ -54,10 +56,42 @@ def _comment_text(what: str, text: str) -> None:
         raise TextHeld(what, found)
 
 
+def _run_key(check: object) -> Optional[Tuple[str, str]]:
+    """(workflow name, check name) of a check run, None for a status context or a run with no name."""
+    if not isinstance(check, dict) or check.get("__typename") == "StatusContext" or "context" in check:
+        return None
+    name = check.get("name")
+    return (str(check.get("workflowName") or ""), name) if isinstance(name, str) and name else None
+
+
+def _started(check: dict) -> Optional[datetime]:
+    """When the run started, None when it has no readable time with a zone or GitHub's zero time for a queued run."""
+    at = check.get("startedAt")
+    if not isinstance(at, str) or not at or at.startswith(ZERO_TIME):
+        return None
+    try:
+        when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else None
+
+
+def latest_checks(rollup: List[dict]) -> List[dict]:
+    """The rollup with each check's superseded runs left out: GitHub lists every run of a check at one head, so of the runs
+    sharing a (workflowName, name) only the one that started last stands. Fail closed: a status context, a run with no
+    name or no readable start time, and runs tied at the newest time are all kept, so an unsure entry still counts."""
+    timed = [(check, key, _started(check) if key else None) for check, key in ((c, _run_key(c)) for c in rollup)]
+    newest: Dict[Tuple[str, str], datetime] = {}
+    for _, key, at in timed:
+        if key and at and (key not in newest or at > newest[key]):
+            newest[key] = at
+    return [check for check, key, at in timed if not key or not at or at == newest[key]]
+
+
 class Pull(dict):
     @property
     def checks(self) -> str:
-        rollup = self["rollup"]
+        rollup = latest_checks(self["rollup"])
         if any((c.get("conclusion") or c.get("state")) in FAILING for c in rollup):
             return "red"
         if not rollup or any(c.get("status", "COMPLETED") != "COMPLETED" or (c.get("conclusion") or c.get("state"))
@@ -68,7 +102,7 @@ class Pull(dict):
     @property
     def running(self) -> bool:
         """Whether a check has not finished, so a failed one may not be all its run will fail."""
-        return any(c.get("status", "COMPLETED") != "COMPLETED" or c.get("state") == "PENDING" for c in self["rollup"])
+        return any(c.get("status", "COMPLETED") != "COMPLETED" or c.get("state") == "PENDING" for c in latest_checks(self["rollup"]))
 
 
 def _armed_by(request: Optional[dict]) -> Optional[str]:
