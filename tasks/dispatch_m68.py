@@ -144,15 +144,16 @@ OWN_SHAS = ("head", "merged_main", "rescued", "wip", "replayed_from")
 
 
 def on_pr(groups: Dict[str, List[dict]], item: str, number: int) -> List[dict]:
-    """The item's rounds and every other item's (a batch sibling's) rounds whose record names the same pull request; a
-    sibling's round under another pull request or under none is left out."""
-    return groups[item] + [r for other, rs in groups.items() if other != item for r in rs if r.get("pr") == number]
+    """The item's rounds and, of every other item with a round on the same pull request (a batch sibling), its rounds on
+    that pull request or on none yet; a sibling's round under another pull request is left out."""
+    return groups[item] + [r for other, rs in groups.items() if other != item and any(x.get("pr") == number for x in rs)
+                           for r in rs if r.get("pr") in (number, None)]
 
 
 def push_steps(item: str, rounds: List[dict], commits: List[Tuple[str, str]], now: datetime) -> List[Step]:
     """Runs of pull request commits that are not job-pushed: not a sha a round records as the dispatcher's (a head, a merge
     of main, a rescue, a wip save, the job's own head before a replay), and made outside every round's start to end.
-    `rounds` holds the item's rounds and its batch siblings' rounds on the pull request (`on_pr`); a commit no record names stays a person's push."""
+    `rounds` holds the item's rounds and its batch siblings' rounds on the pull request or on none (`on_pr`); a commit no record names stays a person's push."""
     slack = timedelta(seconds=SLACK_S)
     heads = {r.get(k) for r in rounds for k in OWN_SHAS} - {None} - {sha for r in rounds for sha in r.get("adopted") or []}
     spans = [(t - slack, (when(r.get("ended")) or now) + slack) for r in rounds if (t := when(r.get("started")))]

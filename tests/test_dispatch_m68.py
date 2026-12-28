@@ -175,6 +175,17 @@ class Steps(unittest.TestCase):
         self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("3", 9)], NOW)), 1)
         self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("8", 6.2)], NOW)), 1)
 
+    def test_a_siblings_earlier_round_on_another_pull_request_leaves_a_commit_in_its_span_a_push(self):
+        groups = {"x": [rec("x", 0, hour=4, pr=5, head="1" * 40)],
+                  "y": [rec("y", 0, hour=1, pr=7, head="3" * 40), rec("y", 1, hour=3, head="4" * 40),
+                        rec("y", 2, hour=6, pr=5, head="2" * 40)],
+                  "z": [rec("z", 0, hour=8, head="5" * 40)]}
+        rounds = dispatch_m68.on_pr(groups, "x", 5)
+        self.assertEqual([r["head"] for r in rounds], ["1" * 40, "4" * 40, "2" * 40])
+        self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("8", 1.2)], NOW)), 1)
+        self.assertEqual(dispatch_m68.push_steps("x", rounds, [commit("8", 3.2), commit("9", 6.2)], NOW), [])
+        self.assertEqual(len(dispatch_m68.push_steps("x", rounds, [commit("8", 8.2)], NOW)), 1)
+
     def test_a_round_with_no_end_is_open_to_now(self):
         rounds = [rec("x", 0, hour=1, ended=None, state="running")]
         self.assertEqual(dispatch_m68.push_steps("x", rounds, [commit("a", 40)], NOW), [])
