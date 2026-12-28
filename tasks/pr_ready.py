@@ -3,7 +3,7 @@
 import json
 from typing import Dict, Optional, Tuple
 
-from tasks import dispatch_acts, pr_open_items, pr_review, stop_writes
+from tasks import dispatch_acts, pr_open_items, pr_ready_merge, pr_review, stop_writes
 from tasks.board import Board, TaskError, _now
 from tasks.dispatch_config import DispatchError
 from tasks.pr_github import Checks, GitHub
@@ -72,7 +72,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     """The pass's suffix for a draft whose review at the head stands clean: one ready move under the
     user's own login once the writes switch is off, the light checks passed, no earlier open pull
     request shares a changed file with it (overlap_why) and no must-fix item is open at the head
-    (pr_open_items.refusal; a safety or abi pull request is made ready too, its owner arms it), recorded so it is
+    (pr_open_items.refusal; a safety or abi pull request is made ready too, its owner arms it) and, with the project's
+    ready_check on, the head merged with the trunk passes its commands (pr_ready_merge.refusal), recorded so it is
     never made twice and, for a project with a dispatcher, on its action record first, so the
     dispatcher never reads it as a person's; a project that only reviews its drafts gets no suffix
     and no ready."""
@@ -99,6 +100,9 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         if why:
             return f"; not ready: {why}"
         why = pr_open_items.refusal(board, proj, gh, number, head)
+        if why:
+            return f"; not ready: {why}"
+        why = pr_ready_merge.refusal(board, proj, pull)
         if why:
             return f"; not ready: {why}"
         fresh = gh.pull(number)
