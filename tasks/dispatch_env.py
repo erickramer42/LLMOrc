@@ -30,6 +30,9 @@ WINDOWS_NAMES = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonPro
                  "OneDrive", "DriverData")
 
 
+WEB_MATCHER = "|WebSearch|WebFetch"
+
+
 class EnvError(RuntimeError):
     """The job's hooks, settings or MCP config cannot be resolved; the message names the fix and nothing was started."""
 
@@ -157,11 +160,13 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
     (a report job's pushes nothing; every job's refuses a push while the project's stop-writes switch is on), written; the
     files to pass. Every job's shell timeout is the client ceiling, the one
-    its brief names, so a long call is not moved to the background (ADR-0191)."""
+    its brief names, so a long call is not moved to the background (ADR-0191). Under dispatch.web_guard the deny hook runs
+    on WebSearch and WebFetch too, to write the job's web-use mark (ADR-0196)."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
-    data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
+    matcher = settings_hooks.EDITS + (WEB_MATCHER if getattr(cfg, "web_guard", False) else "")
+    data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False, matcher=matcher))
     ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
     data["env"] = {job_guard.ENV: str(files.deny), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)

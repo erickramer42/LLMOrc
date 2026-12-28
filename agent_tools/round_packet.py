@@ -17,6 +17,7 @@ CUT_NOTE_BYTES = 90
 COMMITS_SHOWN = 12
 FILES_SHOWN = 8
 NOTE_CHARS = 300
+WEB_CHARS = 600
 ERROR_CHARS = 100
 VIEW_FIELDS = "number,title,state,isDraft,autoMergeRequest,headRefName,headRefOid,baseRefName,labels"
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
@@ -151,7 +152,8 @@ def stat_lines(numstat: str) -> list[str]:
 
 
 def note_lines(project: str, number: int) -> list[str]:
-    """The fix note: the newest dispatcher job record of the pull request, its state, note and report's first words."""
+    """The fix note: the newest dispatcher job record of the pull request, its state, note and report's first words, then
+    a line for each round on it that used the web (tasks/dispatch_web.py)."""
     try:
         cfg = dispatch_config.load(project)
     except dispatch_config.DispatchError as exc:
@@ -168,7 +170,8 @@ def note_lines(project: str, number: int) -> list[str]:
     body = " ".join(str(rec.get("body") or "").split())
     if body:
         out.append(f"  job said: {shorten(body, NOTE_CHARS)}")
-    return out
+    from tasks import dispatch_web
+    return out + [f"  {shorten(w, WEB_CHARS)}" for w in dispatch_web.for_pr(records, int(number))]
 
 
 def state_lines(proj, pull: dict, last: str, unread: bool = False) -> list[str]:

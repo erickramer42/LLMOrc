@@ -30,7 +30,7 @@ Each finding names the file (its path from the worktree root), the line as the f
 sentence, and the fix.
 Answer with one JSON object and nothing else: {{"findings": [{{"file": "path/to/file.py", "line": 12, "problem": "...",
 "fix": "..."}}]}}, an empty list when you find nothing.
-
+{web}
 Task:
 {task}
 
@@ -136,8 +136,9 @@ def _git(run: Callable, tree: Path, *args: str) -> Optional[str]:
 
 
 def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
-         client: Optional[Client] = None) -> dict:
-    """One read of the pull request at `head` in the job's worktree: the record kept under the job record's `pre_read`."""
+         client: Optional[Client] = None, web: str = "") -> dict:
+    """One read of the pull request at `head` in the job's worktree: the record kept under the job record's `pre_read`;
+    `web` is the round's web-use line (dispatch_web.line), said in the brief before the task when the job used the web."""
     pre = cfg.pre_read or PreRead()
     out = {"model": pre.model, "pr": pr, "head": head, "at": dispatch_state.stamp(), "findings": [], "dropped": 0,
            "cost": 0.0, "secs": 0.0}
@@ -149,7 +150,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     if len(diff) > DIFF_CHARS:
         diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
-                          trunk=cfg.trunk, diff=diff)
+                          trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "")
     try:
         settings = settings_of(cfg, pr, head, run)
     except (DispatchError, OSError) as exc:
@@ -179,12 +180,15 @@ def due(cfg: Config, rec: dict, changes: dict, records: List[dict]) -> bool:
 
 def fields(cfg: Config, rec: dict, changes: dict, tree: Optional[Path], run: Callable = subprocess.run,
            client: Optional[Client] = None) -> dict:
-    """The round's `pre_read` change when one is due, the read made before the record leaves running; else nothing."""
+    """The round's `pre_read` change when one is due, the read made before the record leaves running, its brief saying the
+    round used the web when its `web` change says so (dispatch_web); else nothing."""
     head = changes.get("head") or rec.get("head")
     if (tree is None or not head or not (cfg.pre_read and cfg.pre_read.on)
             or not due(cfg, rec, changes, dispatch_state.read_all(cfg.state_dir))):
         return {}
-    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client)}
+    from tasks import dispatch_web
+    web = dispatch_web.line(changes.get("web") or rec.get("web"))
+    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client, web)}
 
 
 def line(rec: dict) -> str:

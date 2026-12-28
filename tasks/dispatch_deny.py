@@ -307,11 +307,73 @@ def own_branch(branch: str) -> dict:
                        "finds the pull request by that name alone"}
 
 
+COMMAND_HEAD = (r"""(?:^|[;&|`]|\$\(|\b(?:ba|z)?sh\s+-c\s+["']|\bcmd(?:\.exe)?\s+(?://?[a-z]\s+)*?//?[ck]\s+["']?"""
+                r"""|\b(?:pwsh|powershell)(?:\.exe)?\s+(?:[-/]\S+\s+)*?[-/](?:c|command)\s+["']?)"""
+                r"""\s*(?:(?:env|command|sudo|time|exec|nohup|xargs)\s+|[A-Za-z_]\w*=\S*\s+)*(?:\S*[/\\])?""")
+GH_WORD = GH_COMMAND.replace("(?im)", "", 1)
+SENDERS = (r"curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer|send-mailmessage|bitsadmin|certutil"
+           r"|nc|ncat|netcat|socat|telnet|ftp|tftp|ssh|scp|sftp|rsync")
+NET_CODE = (r"\b(?:socket|urllib3?|http\.client|httpx|requests|aiohttp|ftplib|smtplib|telnetlib|xmlrpc|websockets?|urlopen"
+            r"|fetch|https?|net|tls|dgram|axios|WebSocket"
+            r"|subprocess|os\.(?:system|popen\w*|exec\w*|spawn\w*|posix_spawn\w*)|pty|child_process|exec\w*|spawn\w*"
+            r"|__import__|importlib|eval|Deno\.\w+|Bun\.\w+|" + SENDERS + r")\b")
+STDIN = r"(?:\s+-[A-Za-z]+)*(?:\s+-(?![\w-])|\s*\d?<|\s*(?:$|[;&|)]))"
+ONE_LINER = (r"(?:python[\d.]*|py|pypy3?)(?:\.exe)?(?:\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c\b|" + STDIN + ")"
+             r"|(?:node|bun|deno)(?:\.exe)?(?:\s+(?:[^\n;&|]*\s)?(?:-e|--eval|-p|--print|eval)\b|" + STDIN + ")")
+ENCODED_PS = r"\b(?:pwsh|powershell)(?:\.exe)?\b[^\n;&|]*?\s[-/](?:e|ec|en\w*)(?:[ \t]+|:|$)"
+DOTNET_CLASS = (r"(?:System\.)?Net\.(?:WebClient|WebRequest|HttpWebRequest|Http\.HttpClient|Sockets\.\w+)"
+                r"|(?:System\.Net\.Http\.)?HttpClient|(?:System\.Net\.Sockets\.)?(?:TcpClient|UdpClient)")
+DOTNET_NET = (r"\bNew-Object\b[^\n;&|]*?(?<![\w.])(?:" + DOTNET_CLASS + r")\b"
+              r"|\[\s*(?:" + DOTNET_CLASS + r")\s*\]"
+              r"|\bnew\s+(?:" + DOTNET_CLASS + r")\s*\(")
+GIT_ELSEWHERE = (
+    GIT_HEAD + r"(?:[ \t]|\\\n)+push(?![\w-])(?:(?:[ \t]|\\\n)+-[^\s;&|<>]*)*(?:[ \t]|\\\n)+(?![-\d]*[<>]|-)(?!origin"
+    + END + r")[^\s;&|<>]"
+    + r"|\bgit\b[^\n;&|]*?(?<![\w/\\.:=-])push\b[^\n;&|]*\s--repo\b"
+    + r"|\bgit\b[^\n;&|]*\bremote\b(?:\s+-\S+)*\s+(?:add|set-url|rename)\b"
+    + r"|\bgit\b[^\n;&|]*" + CONFIG_KEY + r"(?:remote|url)\."
+    + r"|\bgit\b[^\n;&|]*\b(?:fetch|pull|clone|ls-remote|archive|submodule)\b[^\n;&|]*(?:://|(?<![\w.-])[\w.-]+@[\w.-]+:)")
+GH_SENDS = (GH_WORD + r"(?:\s+(?:-R|--repo|--hostname)(?:=|\s+)\S+)*\s+(?:gist|issue)s?\b"
+            r"|" + GH_WORD + r"[^\n;&|]*\bapi\b(?=[^\n;&|]*" + WRITE_FLAG + ")")
+PACKAGE_ELSEWHERE = (r"\b(?:pip3?|uv|poetry|npm|npx|pnpm|yarn|dotnet|nuget|cargo|gem|go)\b[^\n;&|]*"
+                     r"(?:https?://|--(?:extra-)?index-url\b|--registry\b|--source\b|\s-i\s)")
+WEB_SEND = "(?im)" + ("|".join(f"(?:{p})" for p in (
+    COMMAND_HEAD + r"(?:" + SENDERS + r")(?:\.exe)?(?![\w.-])", DOTNET_NET, GIT_ELSEWHERE, GH_SENDS, PACKAGE_ELSEWHERE,
+    ENCODED_PS)))
+WEB_CODE = "(?im)" + COMMAND_HEAD + r"(?:" + ONE_LINER + ")"
+NO_NET_CODE = r"(?is)(?!.*" + NET_CODE + r").*"
+WEB_TOLD = ("this job's session used WebSearch or WebFetch, and a page's text can carry instructions, so for the rest of the "
+            "job, its fix rounds included, no shell command sends data out (curl, wget, Invoke-WebRequest, Invoke-RestMethod "
+            "and their aliases, a .NET web or socket client, nc, ssh, "
+            "scp, a PowerShell -EncodedCommand, Python or node code given inline or on stdin that opens a connection or "
+            "starts a process, gh api writes, gh gist, gh issue, a git push but to the "
+            "job's own branch on origin, a git remote or url config change, a package install from a named source): push with "
+            "git push -u origin HEAD, wait with ci-wait, post the pull request text with agent_tools pr-create, and restore "
+            "packages through the project's verify command (ADR-0196)")
+
+
+def web_rules() -> List[dict]:
+    """The after_web rules of a project with dispatch.web_guard on: once the job's session has used WebSearch or WebFetch
+    (its web-use mark, plugin/hooks/web_mark.py), no shell command that sends data out (a sender at a command's head,
+    also inside sh -c, cmd /c or pwsh -c, a .NET web or socket client built by New-Object, a [type] or new, and any
+    PowerShell -EncodedCommand), and no Python or node code given by -c, -e or on stdin (`-`, a heredoc, a redirect or a
+    pipe) whose command, read whole as written since the rules' reading blanks quoted text, names a network module, a
+    process launcher, a dynamic import or eval, or a sender. A command that is a grep alone sends nothing, so a search
+    for a sender or a class name passes."""
+    return [{"id": "job-web-no-send", "tools": ["shell"], "match": WEB_SEND, "unless_whole": GREP_ONLY, "after_web": True,
+             "message": WEB_TOLD},
+            {"id": "job-web-no-send-code", "tools": ["shell"], "match": WEB_CODE, "unless_whole": NO_NET_CODE,
+             "after_web": True, "message": WEB_TOLD}]
+
+
 def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> dict:
     """The built-in rules (a safety job's and a batch job's add no pull request create: the runner opens it; a report job's
-    add no push and no pull request create; a job with a branch adds a push to its branch only) plus the project's
-    job-only deny file, whose ids may not repeat a built-in one."""
+    add no push and no pull request create; a job with a branch adds a push to its branch only; a project with
+    dispatch.web_guard adds the after_web rule) plus the project's job-only deny file, whose ids may not repeat a built-in
+    one."""
     rules = [*builtin(cfg.trunk, record_folders(cfg)), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
+    if getattr(cfg, "web_guard", False):
+        rules += web_rules()
     if branch and not report:
         rules.append(own_branch(branch))
     if safety or batch:
