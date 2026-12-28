@@ -36,38 +36,39 @@ def replay_row(row: dict) -> List[dict]:
 
 
 def _empty() -> dict:
-    return {"runs": 0, "demoted_valid": 0, "demoted_false": 0, "kept_valid": 0, "kept_false": 0,
+    return {"runs": 0, "demoted_valid": 0, "demoted_false": 0, "stored_valid": 0, "stored_false": 0, "off_false": 0,
             "words": {}, "agree": {"both": 0, "replay_only": 0, "record_only": 0},
             "unlabeled_records": [], "unlabeled_items": [], "excluded": {}, "labels_without_record": 0,
             "fixtures": {}}
 
 
-def _count(acc: dict, fixture: dict, row: dict, rec_labels: dict, valid_classes: set) -> None:
+def _count(acc: dict, fixture: dict, items: List[dict], rec_labels: dict, valid_classes: set) -> None:
+    """One fully labeled run: the demotion counts and the agreement tally from the replay's `demoted` flag, the stored
+    figures from the record's own blockers (`recorded_hedged` false) and the check-off figures from every item."""
     bug_ids = [b["id"] for b in fixture.get("known_bugs", [])]
     f = acc["fixtures"].setdefault(fixture["id"], {"runs": 0, "bugs": {b: {"stored": 0, "off": 0} for b in bug_ids}})
     acc["runs"] += 1
     f["runs"] += 1
     stored, off = set(), set()
-    for item in replay_row(row):
+    for item in items:
         if item["demoted"] or item["recorded_hedged"]:
             agree = ("both" if item["demoted"] and item["recorded_hedged"]
                      else "replay_only" if item["demoted"] else "record_only")
             acc["agree"][agree] += 1
-        tags = rec_labels.get(item["key"])
-        if tags is None:
-            acc["unlabeled_items"].append(f"{row['id']} {item['key']}")
-            continue
+        tags = rec_labels[item["key"]]
         bugs = {t for t in tags if t in bug_ids}
         valid = bool(bugs) or any(t in valid_classes for t in tags)
         off |= bugs
+        if not valid:
+            acc["off_false"] += 1
         if item["demoted"]:
             acc["demoted_valid" if valid else "demoted_false"] += 1
             for w in item["words"]:
                 cell = acc["words"].setdefault(w, {"valid": 0, "false": 0})
                 cell["valid" if valid else "false"] += 1
-        else:
+        if not item["recorded_hedged"]:
             stored |= bugs
-            acc["kept_valid" if valid else "kept_false"] += 1
+            acc["stored_valid" if valid else "stored_false"] += 1
     for b in stored:
         f["bugs"][b]["stored"] += 1
     for b in off:
@@ -90,8 +91,8 @@ def _finish(acc: dict) -> dict:
         "recall_bugs": len(rates["stored"]),
         "mean_recall_stored": sum(rates["stored"]) / len(rates["stored"]) if rates["stored"] else None,
         "mean_recall_check_off": sum(rates["off"]) / len(rates["off"]) if rates["off"] else None,
-        "false_blockers_per_run_stored": acc["kept_false"] / runs if runs else None,
-        "false_blockers_per_run_check_off": (acc["kept_false"] + acc["demoted_false"]) / runs if runs else None,
+        "false_blockers_per_run_stored": acc["stored_false"] / runs if runs else None,
+        "false_blockers_per_run_check_off": acc["off_false"] / runs if runs else None,
         "per_bug": {fid: {b: (r["stored"], r["off"], f["runs"]) for b, r in f["bugs"].items()}
                     for fid, f in acc["fixtures"].items()},
     })
@@ -102,7 +103,7 @@ def replay(sets: List[Tuple[str, List[tuple], dict]], manifest: dict) -> dict:
     """Per named set of (path, record) pairs and its labels, and pooled over every set's runs (each fixture's runs
     summed across sets before its per-bug rate), the replay's counts. A first attempt with no label, an item with no
     label, a record the scorer excludes and a labeled record with no record file are each counted and named, never
-    scored."""
+    scored; a run with any unlabeled item is left out whole, so it enters no rate and no count."""
     pooled = _empty()
     out = {}
     for name, records, labels in sets:
@@ -119,8 +120,13 @@ def replay(sets: List[Tuple[str, List[tuple], dict]], manifest: dict) -> dict:
                 if rec_labels is None:
                     acc["unlabeled_records"].append(row["id"])
                     continue
+                items = replay_row(row)
+                missing = [f"{row['id']} {item['key']}" for item in items if item["key"] not in rec_labels]
+                if missing:
+                    acc["unlabeled_items"] += missing
+                    continue
                 for target in (acc, pooled):
-                    _count(target, entry["fixture"], row, rec_labels, valid_classes)
+                    _count(target, entry["fixture"], items, rec_labels, valid_classes)
         ids = {rec["metadata"]["debate_id"] for _, rec in records}
         acc["labels_without_record"] = sum(1 for r in labels["records"] if r not in ids)
         for k in ("unlabeled_records", "unlabeled_items"):
@@ -157,7 +163,7 @@ def print_report(result: dict) -> None:
               f"{a['record_only']} only in the record")
         left = ", ".join(f"{n} {r}" for r, n in sorted(s["excluded"].items()))
         print(f"  left out: {len(s['unlabeled_records'])} unlabeled first attempt(s), {len(s['unlabeled_items'])} "
-              f"unlabeled item(s), {s['labels_without_record']} labeled record(s) with no file"
+              f"unlabeled item(s) (each one's run left out whole), {s['labels_without_record']} labeled record(s) with no file"
               + (f"; excluded by the scorer: {left}" if left else ""))
         for x in s["unlabeled_records"] + s["unlabeled_items"]:
             print(f"  UNLABELED {x}")

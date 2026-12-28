@@ -58,14 +58,33 @@ class HedgeReplayTests(unittest.TestCase):
             labels["labels"] = {k: ["other-fp"] if k.startswith("#h") else v for k, v in labels["labels"].items()}
         self.assertEqual(self._run(sample)["pooled"]["trigger"]["reached"], False)
 
-    def test_a_stored_blocker_that_hedges_is_counted_as_the_replay_demotes_it(self):
+    def test_a_stored_blocker_the_replay_demotes_counts_as_demoted_and_still_as_stored(self):
+        base = self._run()["M-72"]
         sample = copy.deepcopy(self.sample)
         rec = sample["records"][3]["outputs"]["round_history"][0]
         rec["reviewer"]["blockers"][0] = "claim: decode may read 8 bytes; " + rec["reviewer"]["blockers"][0]
         res = self._run(sample)["M-72"]
         self.assertEqual(res["agree"]["replay_only"], 1)
         self.assertEqual(res["words"]["may"], {"valid": 1, "false": 0})
-        self.assertEqual(res["per_bug"][COALESCING]["decode_length_8"], (0, 1, 1))
+        self.assertEqual(res["demoted_valid"], base["demoted_valid"] + 1)
+        self.assertEqual(res["per_bug"][COALESCING]["decode_length_8"], (1, 1, 1))
+        self.assertAlmostEqual(res["mean_recall_stored"], base["mean_recall_stored"])
+        self.assertEqual(res["false_blockers_per_run_stored"], base["false_blockers_per_run_stored"])
+
+    def test_a_recorded_hedged_item_the_replay_keeps_stays_out_of_the_stored_figures(self):
+        base = self._run()["M-72"]
+        sample = copy.deepcopy(self.sample)
+        for r in sample["records"]:
+            reviewer = r["outputs"]["round_history"][0]["reviewer"]
+            reviewer["questions"] = [q.replace("potentially ", "").replace("Potentially ", "")
+                                     for q in reviewer["questions"]]
+        res = self._run(sample)["M-72"]
+        self.assertEqual(res["agree"], {"both": 0, "replay_only": 0, "record_only": 3})
+        self.assertEqual((res["demoted_valid"], res["demoted_false"]), (0, 0))
+        self.assertAlmostEqual(res["mean_recall_stored"], base["mean_recall_stored"])
+        self.assertAlmostEqual(res["mean_recall_check_off"], base["mean_recall_check_off"])
+        self.assertEqual(res["false_blockers_per_run_stored"], base["false_blockers_per_run_stored"])
+        self.assertEqual(res["false_blockers_per_run_check_off"], base["false_blockers_per_run_check_off"])
 
     def test_missing_labels_are_named_and_left_out(self):
         sample = copy.deepcopy(self.sample)
@@ -73,11 +92,16 @@ class HedgeReplayTests(unittest.TestCase):
         sample["labels"][first] = {"labels": None}
         del sample["labels"][sample["records"][2]["metadata"]["debate_id"]]["labels"]["#h1"]
         sample["labels"]["round1_no_such_record"] = {"labels": {}}
-        res = self._run(sample)["M-72"]
-        self.assertEqual(res["runs"], 3)
+        out = self._run(sample)
+        res = out["M-72"]
+        item = f"{sample['records'][2]['metadata']['debate_id']} #h1"
+        self.assertEqual(res["runs"], 2)
         self.assertEqual(res["unlabeled_records"], [first])
-        self.assertEqual(res["unlabeled_items"], [f"{sample['records'][2]['metadata']['debate_id']} #h1"])
+        self.assertEqual(res["unlabeled_items"], [item])
+        self.assertEqual(out["pooled"]["unlabeled_items"], [item])
+        self.assertEqual(out["pooled"]["unlabeled_records"], [first])
         self.assertEqual(res["labels_without_record"], 1)
+        self.assertEqual(res["per_bug"][LOADER]["count_under_error"][2], 1)
         self.assertEqual(res["demoted_valid"], 0)
 
     def test_the_command_line_reads_records_and_labels_files(self):

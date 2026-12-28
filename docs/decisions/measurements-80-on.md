@@ -263,7 +263,8 @@ M-69's records and labels in `archive/llmorc-scratch-cut-2026-12-27/m69`; M-72's
 every item of each is labeled, and every labeled record has its file. Left out by the scorer's rules, as each entry left them out: M-41
 30 (28 retried, 2 failed closed), M-46 5 retried, M-48 5 retried, M-69 7 (6 retried, 1 failed closed), M-72 none (its 45 kept records;
 the 27 with no reviewer attempt were never kept). The replay demotes exactly the 64 items the records demoted, none more and none fewer.
-Stored recall and false blockers per run equal each entry's own figures.
+Stored figures read each record's own stored blockers and check-off figures every item; stored recall and false blockers per run
+equal each entry's own figures.
 
 Every figure below is the replay's own, derived from each set's records and labels; a set is named by its entry's ordinal.
 
@@ -289,7 +290,9 @@ word, valid and false items demoted, pooled (an item counts under each word it h
 - false blockers per run with the check off +0.120 (0.535 to 0.654), inside +0.05 to +0.20.
 
 The 0.15 per run trigger is not reached (0.020), so no successor arm is due from the replay. With the check off, 9 valid items would
-store beside 55 false ones; 3 of the 9 are M-72's `count_under_error` items (that bug stored in 1 of 5 runs, 3 of 5 with the check
-off). Later sets are not reported beside it: M-76's rerun records and M-80's control have no labels yet, and this
+store beside 55 false ones; 3 of the 9 are M-72's `count_under_error` items (b12388 #h1, 9c6917 #h1, ac0574 #h1, each for
+"potentially"; that bug stored in 1 of 5 runs, 3 of 5 with the check off). The 72nd's fourth valid item is e8c6b4 #h2 on
+`coalescing`, labeled `decode_length_8` and demoted for "may". The Noise paragraph's 3 in 45 counts M-72's `count_under_error` items
+only, as M-72's entry does, so the replay's 4 in 45 is that 3 plus this item, not a different count of the same items. Later sets are not reported beside it: M-76's rerun records and M-80's control have no labels yet, and this
 entry's arms have not run. The replay changes no record, `HEDGE_PATTERNS`, the j6 rule, the prediction and the ship rule are unchanged,
 and no exemption is drawn. The arms wait on their GPU window; the replay's numbers do not enter the arm's rule.
