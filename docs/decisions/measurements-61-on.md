@@ -1,6 +1,6 @@
-# Measurements 65 to 69
+# Measurements 65 to 69, and 87
 
-The measurements M-65 to M-69: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69 and M-87: each prediction as registered, the result and the decision.
 
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
