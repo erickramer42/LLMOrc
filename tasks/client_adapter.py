@@ -134,5 +134,6 @@ ADAPTERS: Dict[str, PrintMode] = {DEFAULT: PrintMode()}
 
 def of(cfg: object = None) -> PrintMode:
     """The adapter a project's dispatch config runs: the print-mode one for every project today, as no config key names
-    another yet; a second adapter adds that key and is picked here, so no call site changes."""
+    another yet. A second adapter adds that key and is picked here; the command lines and the read results already
+    pass their config, but the stream readers call this with none, so a config is threaded to them first."""
     return ADAPTERS[DEFAULT]
