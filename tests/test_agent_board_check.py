@@ -249,7 +249,7 @@ class LiveConfigTest(unittest.TestCase):
     def test_havnes_lanes_json_rules_load(self):
         config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))
         r = board_check.rules(config)
-        self.assertEqual((r.max_lines, r.max_bytes, r.columns), (60, 6000, ("Session", "Model", "Task")))
+        self.assertEqual((r.max_lines, r.max_bytes, r.columns), (40, 6000, ("Session", "Model", "Task")))
 
 
 if __name__ == "__main__":
