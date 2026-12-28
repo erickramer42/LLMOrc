@@ -30,6 +30,7 @@ DENIED = ["Bash(gh pr merge:*)", "Bash(gh pr ready:*)", "Bash(gh api graphql:*)"
 READ_TAIL = ["--output-format", "json", "--permission-mode", "dontAsk", "--allowed-tools", "Read", "Glob", "Grep",
              "--disallowed-tools", "Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent",
              "Task", "--max-budget-usd"]
+LEAN = ["--strict-mcp-config", "--tools", "Read,Edit,Write,Glob,Grep,Bash,TaskStop,ToolSearch", "--disable-slash-commands"]
 
 
 class Base(unittest.TestCase):
@@ -42,7 +43,8 @@ class Base(unittest.TestCase):
 
 
 class JobArgv(Base):
-    """Each line is the command line dispatch_job.argv built before the move, written out word for word."""
+    """Each job command line written out word for word: the lines from before the move (ADR-0197) with the loaded tools,
+    the strict MCP config and the skill switch (ADR-0198)."""
 
     def test_allowed_tools_mcp_and_a_cost_cap(self):
         cfg = make_config(self.root, allowed_tools=("Read", "Bash(git:*)"), budgets=(("max_cost_usd", 3.0),),
@@ -50,6 +52,7 @@ class JobArgv(Base):
         self.assertEqual(dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high"}, self.files),
                          ["agent", "-p", "--model", "sonnet", "--effort", "high", "--output-format", "stream-json",
                           "--verbose", "--permission-mode", "dontAsk", "--settings", self.s, "--mcp-config", self.m,
+                          "--strict-mcp-config", "--tools", "Read,Edit,Write,Glob,Grep,Bash,TaskStop,ToolSearch", "--disable-slash-commands",
                           "--allowed-tools", "Read", "Bash(git:*)", "--disallowed-tools", *DENIED,
                           "--max-budget-usd", "3"])
 
@@ -57,7 +60,7 @@ class JobArgv(Base):
         cfg = make_config(self.root)
         self.assertEqual(dispatch_job.argv(cfg, {"model": "opus", "effort": "low", "safety": True, "report": True}, self.files),
                          ["agent", "-p", "--model", "opus", "--effort", "low", "--output-format", "stream-json",
-                          "--verbose", "--permission-mode", "acceptEdits", "--settings", self.s, "--disallowed-tools",
+                          "--verbose", "--permission-mode", "acceptEdits", "--settings", self.s, *LEAN, "--disallowed-tools",
                           *DENIED, "Bash(gh pr create:*)", "Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*)"])
 
     def test_a_batch_job_with_an_mcp_flag_but_no_mcp_file_and_a_fractional_cap(self):
@@ -65,8 +68,18 @@ class JobArgv(Base):
         files = self.files._replace(mcp=None)
         self.assertEqual(dispatch_job.argv(cfg, {"model": "sonnet", "effort": "max", "batch": "b1"}, files),
                          ["agent", "-p", "--model", "sonnet", "--effort", "max", "--output-format", "stream-json",
-                          "--verbose", "--permission-mode", "acceptEdits", "--settings", self.s, "--disallowed-tools",
+                          "--verbose", "--permission-mode", "acceptEdits", "--settings", self.s, *LEAN, "--disallowed-tools",
                           *DENIED, "Bash(gh pr create:*)", "--max-budget-usd", "2.5"])
+
+    def test_tools_naming_skill_keep_the_skill_list(self):
+        cfg = make_config(self.root, allowed_tools=("Bash",), tools=("Bash", "Skill", "Agent"))
+        cmd = dispatch_job.argv(cfg, {"model": "sonnet", "effort": "high"}, self.files)
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Bash,Skill,Agent,TaskStop,ToolSearch")
+        self.assertNotIn("--disable-slash-commands", cmd)
+
+    def test_a_job_runs_with_auto_memory_off(self):
+        cfg = make_config(self.root)
+        self.assertEqual(dispatch_job.env(cfg, "dispatch1", self.files, {})["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1")
 
 
 class ReadArgv(Base):
@@ -185,7 +198,7 @@ class Round(Base):
                                        run=with_hooks(git, cfg.repo / "hooks"), popen=popen)
         settings = str(dispatch_env.paths(cfg, rec).settings)
         self.assertEqual(started, [["agent", "-p", "--model", "sonnet", "--effort", "high", "--output-format", "stream-json",
-                                    "--verbose", "--permission-mode", "acceptEdits", "--settings", settings,
+                                    "--verbose", "--permission-mode", "acceptEdits", "--settings", settings, *LEAN,
                                     "--disallowed-tools", *DENIED, "--max-budget-usd", "4"]])
         self.assertEqual((out["tokens"], out["cache_read_tokens"], out["cost"]), (120, 7, 0.4))
         self.assertEqual(out["denials"], 0)

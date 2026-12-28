@@ -34,8 +34,9 @@ class PrintMode:
             raise AdapterError(f"the {self.name} client has no {', '.join(lacks)}, which {what} needs")
 
     def job_argv(self, client: str, model: str, effort: str, settings: Tuple[str, Path], mcp: Optional[Tuple[str, Path]],
-                 allowed: Sequence[str], disallowed: Sequence[str], cost: float) -> List[str]:
-        """A job's command line: the stream-json events, the settings file and the MCP config each by its flag, the tool
+                 allowed: Sequence[str], disallowed: Sequence[str], cost: float, tools: Sequence[str]) -> List[str]:
+        """A job's command line: the stream-json events, the settings file and the MCP config each by its flag, only the
+        `tools` loaded and only that MCP config's servers, the skill list off unless `tools` names Skill (ADR-0198), the tool
         lists, dontAsk when there is an allowed list (acceptEdits otherwise), and the spend cap when there is one."""
         self.require(NEEDS, "a dispatcher job")
         out = [client, "-p", "--model", model, "--effort", effort, "--output-format", "stream-json",
@@ -43,10 +44,19 @@ class PrintMode:
         out += [settings[0], str(settings[1])]
         if mcp:
             out += [mcp[0], str(mcp[1])]
+        out += ["--strict-mcp-config", "--tools", ",".join(tools)]
+        if "Skill" not in tools:
+            out.append("--disable-slash-commands")
         if allowed:
             out += ["--allowed-tools", *allowed]
         out += ["--disallowed-tools", *disallowed]
         return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
+
+    @staticmethod
+    def job_env() -> Dict[str, str]:
+        """What a job's environment adds: auto-memory off, so the coordinator's memory index, which a worktree of the
+        same repository would load, stays out of the job's first turn (ADR-0198)."""
+        return {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
     def read_argv(self, client: str, model: str, allowed: Sequence[str], disallowed: Sequence[str], cost: float,
                   settings: Tuple[str, Path]) -> List[str]:
