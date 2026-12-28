@@ -540,6 +540,14 @@ def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list,
     return f"{rec['item']}: {rec['state']} after end recheck {rec['rechecks']}"
 
 
+class NotHeld(DispatchError):
+    """A named --only item that is no review item holding at the head; `name` is the item."""
+
+    def __init__(self, name: str, message: str):
+        super().__init__(message)
+        self.name = name
+
+
 def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> dict:
     """The record fields of a person's extra round, or DispatchError when it is not due or names no held item."""
     past = len(fixes) >= cfg.fix_rounds
@@ -551,8 +559,7 @@ def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> 
         raise DispatchError(f"the review records could not be read: {exc}") from None
     for name in extra["only"]:
         if not any(f" {name}:" in f" {line}" for line in held):
-            raise DispatchError(f"{name} is not a review item holding at the head: "
-                                + ("; ".join(held) or "none hold"))
+            raise NotHeld(name, f"{name} is not a review item holding at the head: " + ("; ".join(held) or "none hold"))
     return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"], **_by(extra)}
 
 
@@ -609,14 +616,21 @@ def _refused(cfg: Config, rec: dict, prior: Optional[dict], line: str, notify: N
 
 
 def _scoped(cfg: Config, hub: Hub, rec: dict, fixes: List[dict], extra: Optional[dict], capped: bool, by_person: bool,
-            prior: Optional[dict], notify: Notify) -> dict:
+            prior: Optional[dict], notify: Notify, due: dict) -> dict:
     """The record fields of a round on a note (_scope under the cap, _past_cap past it for a person's), or {}; a refusal of
-    a round that met a note kept before this call drops that note and says so in the DispatchError."""
+    a round that met a note kept before this call drops that note and says so in the DispatchError, except when only this
+    call's own note names an item that no longer holds: the kept note goes back beside `due` (the fix_due marks it had) and
+    the error names that item alone."""
     try:
         return (_scope(hub, cfg, rec, fixes, extra) if extra and not capped
                 else _past_cap(extra) if extra and capped and by_person else {})
     except DispatchError as exc:
         if not prior:
+            raise
+        if isinstance(exc, NotHeld) and exc.name not in prior["only"]:
+            rec.update(due)
+            rec[dispatch_late.KEPT] = prior
+            dispatch_state.write(cfg.state_dir, rec)
             raise
         raise DispatchError(_refused(cfg, rec, prior, str(exc), notify)) from None
 
@@ -656,6 +670,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         n = (rec.get(dispatch_late.KEPT) or {}).get("notes", 0)
         noted = f" with its {n} note{'s' if n != 1 else ''}" if n > 1 else " with its note" if extra else ""
         return f"no fix job for #{rec['pr']}: {waits}; the round{noted} is {dispatch_late.GATED}"
+    due = {k: rec[k] for k in ("fix_due", "fix_due_asked") if k in rec}
+    if not due.get("fix_due"):
+        due["fix_due"] = problem
     if rec.pop("fix_due", None) is not None or rec.pop(dispatch_late.KEPT, None) is not None:
         rec.pop("fix_due_asked", None)
         rec.pop(dispatch_late.KEPT, None)
@@ -664,7 +681,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and not r.get("merge_main") and dispatch_state.spent(r)]
     capped = dispatch_cap.reached(cfg, list(known), rec["item"])
-    scope = _scoped(cfg, hub, rec, fixes, extra, capped, asked and not (extra or {}).get("by"), prior, notify)
+    scope = _scoped(cfg, hub, rec, fixes, extra, capped, asked and not (extra or {}).get("by"), prior, notify, due)
     settled = None if scope or extra else _unneeded(cfg, hub, rec, problem)
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
