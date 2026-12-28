@@ -4,6 +4,7 @@
     "Read ../llmorc-state/coordination.md \"## Sessions\", then do this one task: {task}",
     "Tools (from {tools_dir}): where <symbol> before grep chains; round for one digest of the board, open pull requests and CI; precheck origin/dev..HEAD before every push; ui-run for an app tree. Work on a branch off origin/dev, push the branch, never land. Report to llmorc by SendMessage, 6 lines max, last line `<branch>@<sha> done|blocked`."
   ],
+  "context_size_warn": [100000, 160000],
   "board": {
     "file": "../llmorc-state/coordination.md",
     "section": "## Sessions",

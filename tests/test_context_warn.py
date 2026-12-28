@@ -1,13 +1,19 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import unittest
 from argparse import Namespace
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
 
-from agent_tools import task_tokens
+from agent_tools import health_digest, task_tokens
 from plugin.hooks import context_warn as hook
-from tasks import context_warn, dispatch_run
+from tasks import context_warn, dispatch_run, job_guard
 from tasks.projects import ProjectError, load_project
 from tests.coord_support import CoordCase, run_hook
+
+REPO = Path(__file__).resolve().parent.parent
 
 
 def rows(turns, cache=1000):
@@ -133,6 +139,176 @@ class HookTests(WarnCase):
             with self.assertRaises(ProjectError) as why:
                 load_project("demo", self.projects)
             self.assertIn("context_warn", str(why.exception))
+
+
+def sized(i, size):
+    use = {"input_tokens": 10, "cache_creation_input_tokens": 90, "cache_read_input_tokens": size - 100}
+    return json.dumps({"type": "assistant", "message": {"id": f"z{i}", "usage": use}})
+
+
+class SizeTests(WarnCase):
+
+    def on(self, marks=True, **entry):
+        prof = self.tmp / "prof"
+        prof.mkdir(exist_ok=True)
+        body = {"template": ["{lane} {task}"]}
+        if marks is not None:
+            body["context_size_warn"] = marks
+        (prof / "lanes.json").write_text(json.dumps(body), encoding="utf-8")
+        self.configure(profile="prof", **entry)
+
+    def grow(self, path, *sizes):
+        start = len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("".join(sized(start + n, s) + "\n" for n, s in enumerate(sizes)))
+        return path
+
+    def test_the_size_is_the_last_messages_input_cache_creation_and_cache_read(self):
+        path = self.grow(self.tmp / "t.jsonl", 40_000, 90_000)
+        self.assertEqual(context_warn.advance(path)[2]["size"], 90_000)
+        self.assertEqual(context_warn.message_size({"input_tokens": 3, "cache_creation_input_tokens": 4, "cache_read_input_tokens": 5}), 12)
+
+    def test_each_mark_is_said_once_with_the_size_in_the_line(self):
+        self.on()
+        path = self.grow(self.tmp / "t.jsonl", 50_000)
+        self.assertEqual(self.call(path), "")
+        text = self.call(self.grow(path, 101_000))
+        self.assertIn("101,000 tokens in this context (past 100,000)", text)
+        self.assertIn("write the notes and clear at the next idle point", text)
+        self.assertNotIn("\n", text)
+        self.assertEqual(self.call(self.grow(path, 120_000)), "")
+        self.assertIn("past 160,000", self.call(self.grow(path, 161_000)))
+        self.assertEqual(self.call(self.grow(path, 170_000)), "")
+
+    def test_a_jump_past_both_marks_says_the_higher_once(self):
+        self.on()
+        path = self.grow(self.tmp / "t.jsonl", 165_000)
+        self.assertIn("past 160,000", self.call(path))
+        self.assertEqual(self.call(self.grow(path, 166_000)), "")
+
+    def test_after_a_compaction_the_size_falls_and_the_marks_count_again(self):
+        self.on()
+        path = self.grow(self.tmp / "t.jsonl", 162_000)
+        self.assertIn("past 160,000", self.call(path))
+        self.assertEqual(self.call(self.grow(path, 30_000)), "")
+        self.assertIn("past 100,000", self.call(self.grow(path, 104_000)))
+        self.assertIn("past 160,000", self.call(self.grow(path, 163_000)))
+
+    def test_an_unreadable_transcript_between_calls_is_no_compaction(self):
+        self.on()
+        path = self.grow(self.tmp / "t.jsonl", 162_000)
+        self.assertIn("past 160,000", self.call(path))
+        aside = path.rename(self.tmp / "aside.jsonl")
+        path.mkdir()  # trap: a folder in its place passes the stat and fails the read
+        self.assertEqual(self.call(path), "")
+        self.assertEqual(hook.state_of(hook.marker({"session_id": f"{self.tmp.name}-s1"}))["size_said"], [100_000, 160_000])
+        path.rmdir()
+        aside.rename(path)
+        self.assertEqual(self.call(self.grow(path, 163_000)), "")
+        self.assertEqual(context_warn.advance(self.tmp / "gone.jsonl", {"offset": 9, "seen": {"a": 4}, "size": 7}),
+                         (1, 4, {"offset": 9, "seen": {"a": 4}, "size": 7}))
+
+    def test_a_bad_entry_of_any_kind_gives_no_marks_and_the_hook_returns_0(self):
+        self.on()
+        for exc in (TypeError("always"), AttributeError("projects"), KeyError("profile")):
+            with mock.patch.object(hook.projects, "load_project", side_effect=exc):
+                self.assertEqual(hook.size_marks(Namespace(project="demo", projects_file=self.projects)), ())
+
+    def test_a_half_written_last_line_is_sized_once_its_newline_lands(self):
+        self.on()
+        path = self.grow(self.tmp / "t.jsonl", 50_000)
+        row = sized(9, 120_000)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(row[:25])
+        self.assertEqual(self.call(path), "")
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(row[25:] + "\n")
+        self.assertIn("120,000 tokens", self.call(path))
+
+    def test_a_job_session_keeps_its_turn_marks_alone(self):
+        self.on()
+        path = self.tmp / "job.jsonl"
+        path.write_text("\n".join(rows(150, cache=170_000)) + "\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {job_guard.ENV: str(self.tmp / "deny.json")}):
+            text = self.call(path)
+        self.assertIn("past 150", text)
+        self.assertNotIn("tokens in this context", text)
+        self.assertEqual(dispatch_run._context_warn(None, path).count("tokens in this context"), 0)
+
+    def test_a_project_without_the_key_is_unchanged(self):
+        for marks in (None, False, []):
+            self.on(marks)
+            path = self.tmp / f"t{marks}.jsonl"
+            path.write_text("\n".join(rows(150, cache=170_000)) + "\n", encoding="utf-8")
+            text = self.call(path, session=f"k{marks}")
+            self.assertEqual(text, context_warn.line(150, 150 * 170_000, 150))
+        self.configure()
+        self.assertEqual(self.call(self.grow(self.tmp / "bare.jsonl", 170_000), session="bare"), "")
+
+    def test_the_marks_are_config_and_a_bad_value_names_the_fix(self):
+        self.on([5000, 9000], **{})
+        self.assertIn("past 5,000", self.call(self.grow(self.tmp / "t.jsonl", 6000)))
+        self.assertEqual(context_warn.size_marks(self.tmp / "prof"), (5000, 9000))
+        self.assertEqual(context_warn.size_marks(self.tmp / "none"), ())
+        self.on(True)
+        self.assertEqual(context_warn.size_marks(self.tmp / "prof"), context_warn.DEFAULT_SIZES)
+        for n, bad in enumerate(([9000, 5000], [0], "big", 100000, [True])):
+            self.on(bad)
+            with self.assertRaises(ValueError) as why:
+                context_warn.size_marks(self.tmp / "prof")
+            self.assertIn("context_size_warn", str(why.exception))
+            self.assertEqual(self.call(self.grow(self.tmp / f"bad{n}.jsonl", 170_000), session=f"bad{n}"), "")
+
+    def test_the_profiles_turn_it_on(self):
+        for name in ("llmorch", "havne"):
+            self.assertEqual(context_warn.size_marks(REPO / "profiles" / name), (100_000, 160_000))
+
+
+class DigestTests(WarnCase):
+
+    def test_the_digest_reports_cache_reads_per_coordinator_message(self):
+        folder = self.tmp / "sessions"
+        folder.mkdir()
+        lead = [json.dumps({"type": "agent-name", "agentName": "lane-1"}),
+                json.dumps({"type": "assistant", "message": {"id": "a", "usage": {"cache_read_input_tokens": 1000}}}),
+                json.dumps({"type": "assistant", "message": {"id": "b", "usage": {"input_tokens": 5, "cache_read_input_tokens": 3000}}})]
+        (folder / "lead.jsonl").write_text("\n".join(lead) + "\n", encoding="utf-8")
+        (folder / "other.jsonl").write_text("\n".join([json.dumps({"type": "agent-name", "agentName": "lane2"})] + rows(9)) + "\n",
+                                            encoding="utf-8")
+        self.configure(task_tokens={"transcripts": [str(folder)]})
+        found = health_digest.coordinator_lines(self.projects)
+        self.assertEqual(found, ["demo lane1: 2 messages, 2,000 cache-read tokens per message, 3,005 tokens in its last message's context"])
+        self.assertIn("coordinator demo lane1: 2 messages", health_digest.message([], datetime(2026, 12, 28), found))
+        self.configure()
+        self.assertEqual(health_digest.coordinator_lines(self.projects), [])
+
+    def lead(self, folder, name="lead"):
+        rows_in = [json.dumps({"type": "agent-name", "agentName": "lane1"}),
+                   json.dumps({"type": "assistant", "message": {"id": "a", "usage": {"cache_read_input_tokens": 1000}}})]
+        (folder / f"{name}.jsonl").write_text("\n".join(rows_in) + "\n", encoding="utf-8")
+
+    def test_a_transcript_gone_since_the_glob_is_left_out_and_a_failed_lookup_drops_only_its_line(self):
+        folder = self.tmp / "sessions"
+        folder.mkdir()
+        self.lead(folder)
+        self.configure(task_tokens={"transcripts": [str(folder)]})
+        real = health_digest.lane_session.glob.glob
+        with mock.patch.object(health_digest.lane_session.glob, "glob", lambda p: real(p) + [str(folder / "gone.jsonl")]):
+            self.assertEqual(len(health_digest.coordinator_lines(self.projects)), 1)
+        with mock.patch.object(health_digest.lane_session, "transcript_files", side_effect=PermissionError("locked")):
+            self.assertEqual(health_digest.coordinator_lines(self.projects), [])
+
+    def test_the_coordinator_is_found_past_the_newest_sixty_transcripts(self):
+        folder = self.tmp / "sessions"
+        folder.mkdir()
+        self.lead(folder)
+        os.utime(folder / "lead.jsonl", (1_000_000, 1_000_000))
+        for n in range(health_digest.lane_session.FILES_READ + 5):
+            (folder / f"job{n}.jsonl").write_text("\n".join([json.dumps({"type": "agent-name", "agentName": "lane2"})] + rows(1)) + "\n",
+                                                  encoding="utf-8")
+        self.configure(task_tokens={"transcripts": [str(folder)]})
+        self.assertEqual(health_digest.coordinator_lines(self.projects),
+                         ["demo lane1: 1 messages, 1,000 cache-read tokens per message, 1,000 tokens in its last message's context"])
 
 
 class DispatchTests(WarnCase):
