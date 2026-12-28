@@ -265,6 +265,8 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     """A budget trip: stopped by kind, the pull request and head kept when the branch has one; a tool trip names the build-lock holder."""
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
+    if trip.kind == dispatch_budget.PERSON:
+        out.update(stopped_by=dispatch_budget.SWITCH_BY, stopped_why=trip.text[len(dispatch_budget.SWITCH_NOTE):], fault=None)
     if trip.kind == "tool":
         out["holder"] = build_holder(proj)
         out["stop_call"] = trip.call
@@ -456,7 +458,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
-                                         pause=pause, **(iso.client_args() if iso else {"popen": popen}))
+                                         pause=pause, switch=lambda: stop_writes.reason(project=cfg.project, repo=cfg.github),
+                                         **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
@@ -491,6 +494,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                 changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
         if tree and not left:
             changes.update(_kept(cfg, hub, rec, changes, tree, run))
+        if tree and changes.get("stopped_by") == dispatch_budget.SWITCH_BY:
+            dispatch_job.keep_worktree(cfg, tree, run)
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
     except dispatch_prepare.Stale as exc:

@@ -11,6 +11,7 @@ from typing import Callable, NamedTuple, Optional
 from agent_tools import schedule_os, test_lock
 from plugin import settings_hooks
 from tasks import dispatch_deny, dispatch_push_guard, dispatch_rerun, dispatch_state_table, job_guard, profile_pin
+from tasks.board import records_dir
 from tasks.dispatch_config import Config
 from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
@@ -154,7 +155,8 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
-    (a report job's pushes nothing), written; the files to pass. Every job's shell timeout is the client ceiling, the one
+    (a report job's pushes nothing; every job's refuses a push while the project's stop-writes switch is on), written; the
+    files to pass. Every job's shell timeout is the client ceiling, the one
     its brief names, so a long call is not moved to the background (ADR-0191)."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
@@ -169,7 +171,8 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
         hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(str(exc)) from None
-    dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks)
+    dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks,
+                              (records_dir(), cfg.project))
     gate = dispatch_rerun.write(cfg, rec, files.hooks)
     if gate:
         print(f"dispatch: {gate}", file=sys.stderr)

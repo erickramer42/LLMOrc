@@ -5,7 +5,7 @@ import shlex
 import stat
 import subprocess
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 GIT_TIMEOUT_S = 20
 MARKER = ": dispatch push guard"
@@ -36,13 +36,36 @@ def own_hooks(repo: Path, run: Callable = subprocess.run) -> Path:
     return Path(text)
 
 
-def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None, table: Optional[Path] = None) -> str:
-    """The pre-push guard: any pushed ref but refs/heads/<branch>, or a deletion, refuses the whole push; an empty branch
+def switch_lines(records: Path, project: str) -> List[str]:
+    """The guard's read of the stop-writes switch (tasks/stop_writes.py): `STOP_WRITES` or `STOP_WRITES.<project>` in the
+    records folder refuses the push; a records folder that exists but cannot be listed or entered counts as on."""
+    names = " ".join(shlex.quote(n) for n in ("STOP_WRITES", f"STOP_WRITES.{project}"))
+    return [
+        f"SWITCH={shlex.quote(records.as_posix())}",
+        'if [ -e "$SWITCH" ]; then',
+        '    if [ -d "$SWITCH" ] && { [ ! -r "$SWITCH" ] || [ ! -x "$SWITCH" ]; }; then',
+        '        echo "dispatch push guard: the records folder $SWITCH cannot be read, so the stop-writes switch counts as '
+        'on; refused" >&2; exit 1',
+        "    fi",
+        f"    for f in {names}; do",
+        '        if [ -d "$SWITCH" ] && { [ -e "$SWITCH/$f" ] || [ -L "$SWITCH/$f" ]; }; then',
+        '            echo "dispatch push guard: $f is set, writes are stopped (stop-writes); refused: nothing is pushed '
+        'while the switch is on" >&2; exit 1',
+        "        fi",
+        "    done",
+        "fi"]
+
+
+def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None, table: Optional[Path] = None,
+               switch: Optional[Tuple[Path, str]] = None) -> str:
+    """The pre-push guard: the stop-writes switch, when `switch` names its records folder and project, refuses every push
+    while it is on; any pushed ref but refs/heads/<branch>, or a deletion, refuses the whole push; an empty branch
     refuses every push; the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
     refuses it when it fails; so does the `table` script (a safety task's state-table check), run with the pushed and
     the remote sha. The refs pass on unchanged to the repository's own pre-push hook."""
     return "\n".join([
         "#!/bin/sh", MARKER,
+        *(switch_lines(*switch) if switch else []),
         f"BRANCH={shlex.quote(branch)}",
         f"OWN={shlex.quote((hooks / 'pre-push').as_posix())}",
         "IN=$(cat)",
@@ -81,13 +104,13 @@ def _write(path: Path, text: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def write(folder: Path, branch: str, hooks: Path) -> Path:
+def write(folder: Path, branch: str, hooks: Path, switch: Optional[Tuple[Path, str]] = None) -> Path:
     """The guard folder written fresh: the pre-push guard, and a forward for each other hook the repository has now."""
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.iterdir():
         if old.is_file():
             old.unlink()
-    _write(folder / "pre-push", guard_text(branch, hooks, folder / GATE, folder / TABLE_GATE))
+    _write(folder / "pre-push", guard_text(branch, hooks, folder / GATE, folder / TABLE_GATE, switch))
     for name in HOOK_NAMES:
         if name != "pre-push" and (hooks / name).is_file():
             _write(folder / name, forward_text(name, hooks))
