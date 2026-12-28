@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import pipe_inbox, pr_actions, pr_hand_check, stop_writes
+from tasks import notice_level, pipe_inbox, pr_actions, pr_hand_check, stop_writes
 from tasks.board import Board
 from tasks.pipe_inbox import SOCKET_VAR, TOKEN_VAR, read_inbox, write_inbox  # noqa: F401
 from tasks.projects import ProjectError, projects_path
@@ -122,7 +122,9 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     """Sends one line to the session at to's inbox once per key_text, kept
     with the keys in also in its own store; returns the pass's line, "" when
     none was due, no inbox is configured or the line was sent before, and the
-    reason when the send failed (tried again next pass)."""
+    reason when the send failed (tried again next pass). At the project's low
+    notify level a line it drops is kept as told and in the kept log, and the
+    pass's line starts with KEPT (ADR-0191)."""
     try:
         where = to(board, project)
     except ProjectError as exc:
@@ -130,6 +132,11 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     store = noted_path(board, project)
     if where is None or key_text in _sent(store):
         return ""
+    marks: List[str] = []
+    if notice_level.level(_entry(board, project)) == notice_level.LOW:
+        kind, verdict, marks = notice_level.judge(text, _sent(store), str(where))
+        if verdict == notice_level.KEPT:
+            return _kept(board, project, store, [key_text, *also], kind, text)
     inbox, why = read_inbox(where)
     if inbox is not None:
         try:
@@ -141,8 +148,24 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     if inbox is None or why:
         return f"notify: the line for {key_text} is unsent, {why}"
     store.parent.mkdir(parents=True, exist_ok=True)
-    _keep(store, _sent(store) + [key_text, *also])
+    _keep(store, _sent(store) + [key_text, *also, *marks])
     return f"noted: {text}"
+
+
+KEPT = "kept:"
+
+
+def kept_log(board: Board, project: str) -> Path:
+    """Where a line the project's notify level drops is kept (ADR-0191)."""
+    return sent_path(board, project).with_name(f"{project}.kept.log")
+
+
+def _kept(board: Board, project: str, store: Path, keys: List[str], kind: str, text: str) -> str:
+    """A line the low level drops: its keys kept as told, so it is not tried again, and the line kept in the kept log."""
+    store.parent.mkdir(parents=True, exist_ok=True)
+    _keep(store, _sent(store) + keys)
+    notice_level.keep(kept_log(board, project), kind, keys[0], text)
+    return f"{KEPT} {text} (notice level low: {kind})"
 
 
 def hand_check(board: Board, project: str, number: int, head: str, findings: List[int],
@@ -202,6 +225,11 @@ def key(item: dict) -> str:
     return f"#{item['pr']} {item['head']} {item['need']}"
 
 
+def kept_key(item: dict, kind: str) -> str:
+    """The sent-store mark of an action item the low notify level dropped as kind; it lasts while the item is judged so."""
+    return f"{key(item)} {KEPT} {kind}"
+
+
 def _sent(where: Path) -> List[str]:
     try:
         return list(json.loads(where.read_text(encoding="utf-8"))["sent"])
@@ -219,7 +247,9 @@ def notify(board: Board, project: str,
            actions: Optional[dict]) -> Tuple[List[str], Optional[str]]:
     """Sends each pull request on the action list at the author's or the
     owner's move (merge-ready) not sent before, once. Returns the lines to log and why items stay unsent (None when none
-    wait); a key leaves the sent list when its item leaves the action list."""
+    wait); a key leaves the sent list when its item leaves the action list. An item the project's low notify level drops
+    is written to the kept log once, its line in the lines to log, and kept under kept_key, not its own key: the item is
+    judged again each pass, so one whose state changes at the same head (its job ended) is sent then (ADR-0191)."""
     where = inbox_file(board, project)
     if where is None or actions is None:
         return [], None
@@ -227,11 +257,25 @@ def notify(board: Board, project: str,
                if i["what"] == "pull" and i["move"] in SENT_MOVES]
     store = sent_path(board, project)
     live = {key(i) for i in waiting}
-    before = [k for k in _sent(store) if k in live]
+    sent = _sent(store)
+    before = [k for k in sent if k in live]
     new = [i for i in waiting if key(i) not in before]
+    dropped: List[str] = []
+    if new and notice_level.level(_entry(board, project)) == notice_level.LOW:
+        held = []
+        for i in new:
+            kind, verdict, _ = notice_level.judge(message(i), [], str(where), i)
+            if verdict == notice_level.KEPT:
+                mark = kept_key(i, kind)
+                if mark not in sent:
+                    notice_level.keep(kept_log(board, project), kind, key(i), message(i))
+                    dropped.append(f"{KEPT} {message(i)} (notice level low: {kind})")
+                before.append(mark)
+                held.append(id(i))
+        new = [i for i in new if id(i) not in held]
     if not new:
         _keep(store, before)
-        return [], None
+        return dropped, None
     inbox, why = read_inbox(where)
     if inbox is not None:
         try:
@@ -240,6 +284,6 @@ def notify(board: Board, project: str,
             why = f"pipe {inbox['socket']} closed ({type(exc).__name__})"
     if inbox is None or why:
         _keep(store, before)
-        return [], f"notify: {len(new)} unsent, {why}"
+        return dropped, f"notify: {len(new)} unsent, {why}"
     _keep(store, before + [key(i) for i in new])
-    return [f"notified: {message(i)}" for i in new], None
+    return [f"notified: {message(i)}" for i in new] + dropped, None

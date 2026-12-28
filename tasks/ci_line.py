@@ -134,7 +134,7 @@ def to_lane(board: Board, project: str, run: Run, said: str, where: str = "") ->
     if lane is None:
         return pr_notify.note(board, project, where, said)
     got = pr_notify.note(board, project, where, said, to=lambda _b, _p: lane)
-    if got == "" or got.startswith("noted:"):
+    if got == "" or got.startswith(("noted:", pr_notify.KEPT)):
         return got
     return pr_notify.note(board, project, where, f"for {lane.stem} (its inbox is gone): {said}")
 

@@ -1,4 +1,4 @@
-"""The job deny rule for a sleep or a sleep loop that outlasts the tool-call budget."""
+"""The job deny rules for a sleep or a sleep loop that outlasts the tool-call budget and for a sleep that polls a background command's output file."""
 
 import clean_env  # noqa: F401  # isort: skip
 import re
@@ -51,6 +51,22 @@ class LongSleep(unittest.TestCase):
     def test_no_tool_budget_means_no_rule(self):
         cfg = make_config(Path(tempfile.gettempdir()))
         self.assertNotIn("job-no-long-sleep", [r["id"] for r in dispatch_deny.merged(cfg)["rules"]])
+
+    def test_a_sleep_that_polls_a_background_output_file_is_refused_with_the_blocking_wait_named(self):
+        cfg = make_config(Path(tempfile.gettempdir()))
+        found = [r for r in dispatch_deny.merged(cfg)["rules"] if r["id"] == "job-no-output-poll"]
+        rule = re.compile(found[0]["match"], re.M)
+        out = "/tmp/run/tasks/bneds99ps.output"
+        for command in (f'sleep 150; wc -c "{out}"', f"sleep 5 && tail -20 {out}", f"cat {out}; sleep 30",
+                        f"while ! grep -q passed {out}; do sleep 20; done"):
+            self.assertTrue(rule.search(command), command)
+        for command in ("sleep 5", f"tail -20 {out}", "sleep 5; cat build.output.txt", "python agent_tools precheck"):
+            self.assertFalse(rule.search(command), command)
+        self.assertIn(dispatch_sleep.precheck(), found[0]["message"])
+        self.assertIn("86400000", found[0]["message"])
+        start = time.perf_counter()
+        rule.search("sleep 1; echo x; " * 3000)
+        self.assertLess(time.perf_counter() - start, 1.0)
 
     def test_above_matches_exactly_the_numbers_over_the_limit(self):
         for limit in (0, 9, 60, 2700, 3599):

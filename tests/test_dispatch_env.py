@@ -25,6 +25,7 @@ from tasks import (  # noqa: E402
     dispatch_hub,
     dispatch_job,
     dispatch_run,
+    dispatch_sleep,
     dispatch_state,
     job_guard,
     pr_github,
@@ -589,10 +590,11 @@ class JobFiles(unittest.TestCase):
         with mock.patch.object(dispatch_env, "WINDOWS", False):
             self.assertEqual(dispatch_env.process_env(cfg, base), base)
 
-    def test_the_client_bash_timeout_is_a_ceiling_past_the_tool_budget_so_a_wait_in_the_build_line_is_not_cut_off(self):
+    def test_the_client_bash_timeout_is_a_ceiling_for_every_job_so_a_wait_in_the_build_line_is_not_cut_off(self):
         ceiling = str(dispatch_env.CLIENT_TOOL_CEILING_MIN * 60_000)
         self.assertGreater(dispatch_env.CLIENT_TOOL_CEILING_MIN, 8 * 60)
-        for budgets, want in [((("max_tool_min", 45.0),), ceiling), ((), None)]:
+        self.assertEqual(ceiling, str(dispatch_sleep.TIMEOUT_MS))
+        for budgets, want in [((("max_tool_min", 45.0),), ceiling), ((), ceiling)]:
             with self.subTest(budgets):
                 files = dispatch_env.build(make_config(self.root, budgets=budgets), self.rec, self.git)
                 env = json.loads(files.settings.read_text(encoding="utf-8")).get("env", {})

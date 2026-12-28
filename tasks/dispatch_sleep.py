@@ -1,7 +1,10 @@
-"""The job deny rule that refuses a shell sleep, or a sleep loop, that clearly outlasts the job's tool-call budget, before the call runs and trips the budget (ADR-0143)."""
+"""The job deny rules that refuse a shell sleep, or a sleep loop, that clearly outlasts the job's tool-call budget, before the call runs and trips the budget (ADR-0143), and a sleep that polls a background command's output file (ADR-0191)."""
 
+from pathlib import Path
 from typing import Dict, List, Optional
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TIMEOUT_MS = 86400000
 SHORT_SECONDS = 60
 UNITS = (("m", 60), ("h", 3600), ("d", 86400))
 SLEEP = r"(?<![\w-])sleep\s+"
@@ -43,12 +46,29 @@ def _counted(limit: int) -> str:
                                    for count, step in steps) + ")"
 
 
-def rules(minutes: Optional[float]) -> List[dict]:
-    """The rule for the tool-call budget in minutes; none when the job has no such budget."""
+def precheck(root: Path = REPO_ROOT) -> str:
+    """The precheck command a job runs, named in the poll rule's message."""
+    return f"python {root.as_posix()}/agent_tools precheck"
+
+
+def poll_rule(root: Path = REPO_ROOT) -> dict:
+    """The rule that refuses a sleep in the same command as a read of a background command's output file (`<id>.output`),
+    the poll a job falls into when its precheck outlasts the shell call's timeout and is moved to the background; its
+    message names the one blocking wait instead. Two lookaheads from the start, so a long command costs one pass."""
+    return {"id": "job-no-output-poll", "tools": ["shell"],
+            "match": r"(?is)\A(?=[\s\S]*?" + SLEEP + r")(?=[\s\S]*?\.output(?![\w.]))",
+            "message": "no sleep to poll a background command's .output file: wait in one blocking call instead, the same "
+                       f"command again in the foreground with the shell tool's timeout at {TIMEOUT_MS} ms (for the "
+                       f"precheck: {precheck(root)}); it queues behind the run still going and returns when it ends, and "
+                       "that queue wait does not count toward your budgets"}
+
+
+def rules(minutes: Optional[float], root: Path = REPO_ROOT) -> List[dict]:
+    """The poll rule, and the rule for the tool-call budget in minutes when the job has such a budget."""
     if not minutes:
-        return []
+        return [poll_rule(root)]
     limit = int(minutes * 60)
-    return [{"id": "job-no-long-sleep", "tools": ["shell"],
+    return [poll_rule(root), {"id": "job-no-long-sleep", "tools": ["shell"],
              "match": "(?is)" + "|".join(f"(?:{p})" for p in (_single(limit), _endless(), _counted(limit))),
              "message": f"no sleep or sleep loop that passes the tool-call budget of {minutes:g} minutes: the wait for a running "
                         "verify queues inside the verify command and does not count toward your budgets, so run it in one "

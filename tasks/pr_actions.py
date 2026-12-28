@@ -124,6 +124,12 @@ def _unclaimed(board: Board, row: dict) -> Tuple[str, Optional[int]]:
     return since, idle[1] if idle else None
 
 
+def _clean(review: dict) -> bool:
+    """Whether the review at the head is the COMMENT with no findings a draft's would-be approval became
+    (pr_review.draft_clean), which the low notify level does not send (ADR-0191)."""
+    return review.get("event") == pr_review.COMMENT and pr_review.DRAFT_REASON in str(review.get("body") or "")
+
+
 def _pull_items(board: Board, repo: str, steps: Dict[int, dict], before: Dict[str, dict],
                 stamp: str) -> List[dict]:
     items = []
@@ -141,7 +147,7 @@ def _pull_items(board: Board, repo: str, steps: Dict[int, dict], before: Dict[st
                  else _posted(record, step["step"]) or stamp)
         items.append({"key": key, "what": "pull", "pr": number, "head": step["head"],
                       "draft": step["draft"], "move": move, "need": need,
-                      "state": step["step"], "since": since})
+                      "state": step["step"], "since": since, **({"clean": True} if _clean(review) else {})})
     return items
 
 

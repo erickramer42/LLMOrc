@@ -154,16 +154,14 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
-    (a report job's pushes nothing), written; the files to pass."""
+    (a report job's pushes nothing), written; the files to pass. Every job's shell timeout is the client ceiling, the one
+    its brief names, so a long call is not moved to the background (ADR-0191)."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
     data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
-    data["env"] = {job_guard.ENV: str(files.deny)}
-    minutes = cfg.budget("max_tool_min")
-    if minutes:
-        ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
-        data["env"] = {**data.get("env", {}), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
+    ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
+    data["env"] = {job_guard.ENV: str(files.deny), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
     dispatch_deny.write(cfg, files.deny, rec["safety"], bool(rec.get("report")), bool(rec.get("batch")), rec.get("branch") or "")
