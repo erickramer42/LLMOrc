@@ -13,7 +13,7 @@ SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULT
 SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE)
 STATUS = re.compile(r"^Status: (.+?)\s*$", re.MULTILINE)
 CITED = re.compile(r"^(Registered|Amended):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
-LEADING_SHA = re.compile(r"[0-9a-f]{40}\s")
+LEADING_SHA = re.compile(r"[0-9a-f]{40}(?![0-9a-f])")
 NOUN = {"Registered": ("registration", "registers"), "Amended": ("amending", "cites the amendment")}
 SHA = re.compile(r"[0-9a-f]{40}")
 PENDING = "pending"
@@ -143,6 +143,9 @@ def sha_problem(root: Path, where: str, kind: str, sha: str, pending_ok: bool, t
         if kind == "Amended":
             return (f"{where} has `Amended: {sha}`, not a full sha: write the 40-character sha of the commit that "
                     f"amended it, or `Amended: {PENDING}` until that commit lands")
+        if sha:
+            return (f"{where} has `Registered: {sha}`, not a full sha: write the 40-character sha of the commit "
+                    f"that put its prediction in before the first sample, or `Registered: {PENDING}` until it lands")
         return (f"{where} has no `Registered: <full sha>` line: add the 40-character "
                 f"sha of the commit that put its prediction in before the first sample")
     if git_status(root, "cat-file", "-e", f"{sha}^{{commit}}") != 0:
