@@ -182,7 +182,7 @@ HOOKS_PATH = (r"""(?i)\bgit\b[^\n;&|]*(?:\s-c\s*|--config-env[=\s]\s*)["']?core\
               r"""|\bGIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*\bcore\.hookspath\b"""
               r"""|\bgit\b[^\n;&|]*\s-c\s*(["'])\s+\1""")
 RAW_PUSH = r"(?i)\b(?:send-pack|http-push|receive-pack|remote-(?:https?|ftps?|curl|ext|fd))\b"
-GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bconfig\.worktree\b|\.git[\\/]+config\b"
+GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bprecheck-mode\b|\bconfig\.worktree\b|\.git[\\/]+config\b"
                r"|--git-common-dir\b[^\n;&|]*[\\/]config\b")
 GUARD_FILES = "(?i)" + GUARD_NAMES
 WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|(?<![^\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bconfig\b)[^\n;&|]*\s--worktree\b"""
@@ -208,10 +208,10 @@ def guard_rules() -> List[dict]:
                     f"with git push ({GUARD})"},
         {"id": "job-no-guard-files-shell", "tools": ["shell"], "match": r"(?s)\S",
          "unless_whole": r"(?is)(?!.*(?:" + GUARD_NAMES + r")).*",
-         "message": "never name the job's own files (job-files, push-guard), a config.worktree or the shared "
+         "message": "never name the job's own files (job-files, push-guard, precheck-mode), a config.worktree or the shared "
                     f".git/config anywhere in a command, quoted code included: {GUARD}"},
         {"id": "job-no-guard-files-edit", "tools": ["edit"], "match": GUARD_FILES,
-         "message": "never edit the job's own files (job-files, push-guard), a config.worktree or the shared "
+         "message": "never edit the job's own files (job-files, push-guard, precheck-mode), a config.worktree or the shared "
                     f".git/config: {GUARD}"},
         {"id": "job-no-worktree-config", "tools": ["shell"], "match": WORKTREE_CONFIG, "unless_whole": GREP_ONLY,
          "message": "never name extensions.worktreeConfig, run git config --worktree, or remove or rename the core or "

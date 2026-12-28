@@ -33,6 +33,7 @@ from tasks import (
     dispatch_pause,
     dispatch_prepare,
     dispatch_preread,
+    dispatch_quick,
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
@@ -436,7 +437,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             raise dispatch_job.Transient(f"memory: free memory cannot be read, so min_free_gb {cfg.min_free_gb:g} holds the start")
         if free is not None and free < cfg.min_free_gb:
             raise dispatch_job.Transient(f"memory: {free:.1f} GB free is under min_free_gb {cfg.min_free_gb:g}")
-        files = dispatch_env.build(cfg, rec, run)
+        files = dispatch_quick.with_mode(cfg, proj, rec, hub, dispatch_env.build(cfg, rec, run))
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
