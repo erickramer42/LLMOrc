@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import dispatch_batch, dispatch_job, dispatch_push_guard, dispatch_readback, dispatch_state, stop_writes
+from tasks import dispatch_batch, dispatch_job, dispatch_push, dispatch_push_guard, dispatch_state, stop_writes
 from tasks.dispatch_config import Config
 
 Say = Callable[[str], None]
@@ -84,20 +84,16 @@ def _replay(tree: Path, onto: str, base: str, head: str, run: Callable) -> Tuple
 
 
 def _push(cfg: Config, tree: Path, target: str, old: str, new: str, run: Callable) -> str:
-    """The batch branch replaced under a lease on the head it had; the failure, or an empty string."""
+    """The batch branch replaced under a lease on the head it had; the failure, or an empty string. A fill makes it under
+    the start lock, so it is one try under the short limit, only when precheck has no long run to make
+    (dispatch_push.short_push): a replayed head no tree has checked out is not one precheck checks."""
     try:
         hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
     except dispatch_push_guard.GuardError as exc:
         return str(exc)
-    try:
-        out = run(["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push",
-                   f"--force-with-lease=refs/heads/{target}:{old}", "origin", f"{new}:refs/heads/{target}"],
-                  capture_output=True, text=True, encoding="utf-8", check=False, timeout=dispatch_job.PUSH_S)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return "" if dispatch_readback.holds(tree, target, new, run) else f"git push did not finish ({type(exc).__name__})"
-    if out.returncode == 0 or dispatch_readback.holds(tree, target, new, run):
-        return ""
-    return " ".join((out.stderr or "git push failed").split())[:NOTE_CHARS]
+    argv = ["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "push",
+            f"--force-with-lease=refs/heads/{target}:{old}", "origin", f"{new}:refs/heads/{target}"]
+    return dispatch_push.short_push(tree, argv, target, new, hooks, run)[1][:NOTE_CHARS]
 
 
 def _without(cfg: Config, batch: str, gone: dict, rows: List[dict], say: Say, run: Callable) -> bool:

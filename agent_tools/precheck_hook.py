@@ -96,6 +96,23 @@ def hook_text(project: str, root: str) -> str:
         ""])
 
 
+ROOT_LINE = re.compile(r"^LLMORC_DIR=\$\{LLMORC_DIR:-(.+)\}$", re.M)
+REUSE_PROJECT = re.compile(r' --reuse-only --remote "\$1" --project ([A-Za-z0-9_.-]+) <')
+
+
+def installed(text: str) -> Optional[Tuple[str, str]]:
+    """(the llmOrchestrator root, the project) of a pre-push hook hook_text wrote with its `--reuse-only` step; None for
+    any other hook, an older one with no such step included."""
+    root, project = ROOT_LINE.search(text), REUSE_PROJECT.search(text)
+    if MARKER not in text or root is None or project is None:
+        return None
+    try:
+        parts = shlex.split(root.group(1))
+    except ValueError:
+        return None
+    return (parts[0], project.group(1)) if len(parts) == 1 else None
+
+
 def own_root() -> str:
     return Path(__file__).resolve().parent.parent.as_posix()
 

@@ -8,6 +8,7 @@ from typing import Callable, List, Optional, Tuple
 
 from tasks import (
     dispatch_batch,
+    dispatch_batch_run,
     dispatch_cap,
     dispatch_done,
     dispatch_end,
@@ -151,6 +152,8 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     what happened, said in a line."""
     if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
         return dispatch_cap.block(cfg, rec, notify, hub)
+    if dispatch_batch_run.push_only(rec):
+        return _repush(cfg, rec, notify, run)
     if lock_due(rec):
         held = lock_holder(cfg)
         if held:
@@ -201,6 +204,18 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
 
 
 LOCK_BLOCK = "build_lock"
+
+
+def _repush(cfg: Config, rec: dict, notify: dispatch_run.Notify, run: Callable) -> str:
+    """The automatic retry of a batch member whose work is committed and whose only failure is its push to the batch
+    branch: that push again, never a task round; when it still does not land the member is blocked for a person."""
+    done = dispatch_batch_run.repush(cfg, rec, run, dispatch_run._pushed)
+    if done:
+        return done
+    dispatch_state.write(cfg.state_dir, rec)
+    dispatch_run.notice(cfg, rec, notify)
+    dispatch_state.write(cfg.state_dir, rec)
+    return f"{rec['item']} blocked: {rec['note']}"
 
 
 def safety_round_spent(records: List[dict], rec: dict) -> bool:
@@ -528,7 +543,9 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
     """Retries each faulted item once while a slot is free and the machine gate (the GPU) is open; a second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github, acts=cfg.state_dir)
-    resumed = dispatch_resume.resume_all(cfg, hub, records, notify, say, popen, run, free, machine)
+    taken = _push_retries(cfg, records, notify, say, run)
+    resumed = taken | dispatch_resume.resume_all(cfg, hub, [r for r in records if r["item"] not in taken], notify, say, popen,
+                                                 run, free, machine)
     for rec in [*faulted(records), *paused(records)]:
         if rec["item"] in resumed:
             continue
@@ -536,7 +553,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             say(f"{rec['item']}: its branch has pull request #{rec['pr']}, taken as the job's")
         if rec.get("pr") and _settled(cfg, hub, rec, notify, say, run, records):
             continue
-        starts = bool(pause(rec)) or not retried(records, rec) or lock_due(rec)
+        starts = not dispatch_batch_run.push_only(rec) and (bool(pause(rec)) or not retried(records, rec) or lock_due(rec))
         if starts and dispatch_state.takes_slot(rec) and dispatch_state.slots_taken(records, dispatch_state.live) >= cfg.max_jobs:
             say(f"{rec['item']}: its retry waits for a free job slot")
             continue
@@ -557,6 +574,28 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
             say(dispatch_run.start_due(cfg, hub, rec, records, notify, popen))
         except (JobError, OSError) as exc:
             say(f"{rec['item']}: its kept fix round did not start: {exc}")
+
+
+def _push_retries(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say, run: Callable) -> set:
+    """The items whose automatic retry round ran after a push-only block and ended with nothing past the blocked head: each
+    finished as that push alone, one short try when precheck has no long run to make (dispatch_batch_run.recheck, under
+    the start lock), and when the push still does not land, the retry round is blocked for a person with the reason and the
+    `dispatch recheck` line and stamped `repushed`, so no later pass pushes it again; the items taken, which no later pass
+    starts."""
+    taken = set()
+    for rec in dispatch_batch_run.push_retried(records):
+        line = dispatch_batch_run.recheck(cfg, rec, run, dispatch_run._pushed, records)
+        say(line)
+        if rec["state"] == "dropped":
+            taken.add(rec["item"])
+        elif dispatch_batch_run.STILL in line:
+            rec.update(state="blocked", transient=None, repushed=dispatch_state.stamp(),
+                       note=f"{line}; no round started: {dispatch_batch_run.by_hand_line(rec['item'])}")
+            dispatch_state.write(cfg.state_dir, rec)
+            dispatch_run.notice(cfg, rec, notify)
+            dispatch_state.write(cfg.state_dir, rec)
+            taken.add(rec["item"])
+    return taken
 
 
 def fix_due(records: List[dict]) -> List[dict]:

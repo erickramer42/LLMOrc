@@ -25,6 +25,7 @@ from tasks import (  # noqa: E402
     dispatch_hold_text,
     dispatch_job,
     dispatch_m68,
+    dispatch_push,
     dispatch_queue,
     dispatch_retry,
     dispatch_run,
@@ -393,8 +394,8 @@ class Finish(Base):
         for name, push, held, state in cases:
             with self.subTest(name), mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
                 out = self.finish(push=push, held=held)
-            self.assertEqual((out["state"], out.get("transient")), (state, True if state == "blocked" else None))
-            self.assertEqual(len(self.pushes()), 1)
+            self.assertEqual((out["state"], out.get("transient")), (state, dispatch_push.BLOCK if state == "blocked" else None))
+            self.assertEqual(len(self.pushes()), dispatch_push.TRIES if state == "blocked" else 1)
 
     def test_recheck_finishes_a_member_blocked_on_a_push_that_did_not_finish_without_a_new_push_or_agent(self):
         tree = self.root / "tree"
@@ -407,13 +408,19 @@ class Finish(Base):
             calls.append(cmd)
             if "ls-remote" in cmd:
                 return completed(f"{self.held}\trefs/heads/{BRANCH}\n")
+            if "--git-path" in cmd:
+                return completed("/r/hooks")
+            if "push" in cmd:
+                raise subprocess.TimeoutExpired(cmd, 1)
             return completed("2" if "rev-list" in cmd else "")
 
         self.held = OTHER
         with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
             line = dispatch_batch_run.recheck(self.cfg, dict(rec), run, dispatch_run._pushed)
-        self.assertIn("does not hold", line)
+        self.assertIn("still blocked", line)
+        self.assertEqual(len([c for c in calls if "push" in c]), 1)
         self.assertNotIn("b", self.disk())
+        calls.clear()
         self.held = HEAD
         with mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
             dispatch_batch_run.recheck(self.cfg, rec, run, dispatch_run._pushed)
@@ -424,7 +431,7 @@ class Finish(Base):
         self.assertIn("no recheck", dispatch_batch_run.recheck(self.cfg, other, run, dispatch_run._pushed))
         self.assertEqual(dispatch_m68.record_steps("b", [got])[0].kind, "recheck")
 
-    def test_recheck_takes_the_blocked_round_under_a_retry_a_person_stopped_and_settles_the_retry(self):
+    def test_recheck_takes_the_blocked_round_under_an_ended_retry_and_settles_the_retry(self):
         tree, retry_tree = self.root / "tree", self.root / "retry"
         tree.mkdir()
         retry_tree.mkdir()
@@ -440,8 +447,9 @@ class Finish(Base):
 
         cases = [
             ("a person's stop", {}, "batched"),
-            ("failed, not stopped", dict(state="failed"), "not stopped by a person"),
-            ("a tool stop", dict(stop="tool"), "not stopped by a person"),
+            ("failed", dict(state="failed"), "batched"),
+            ("a tool stop", dict(stop="tool"), "batched"),
+            ("still running", dict(state="running"), "not ended"),
             ("another head", dict(moved=OTHER), "pushed or committed"),
             ("a commit past the head", dict(ahead="3"), "pushed or committed"),
         ]

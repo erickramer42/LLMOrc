@@ -21,6 +21,7 @@ from tasks import (
     dispatch_env,
     dispatch_git,
     dispatch_pool,
+    dispatch_push,
     dispatch_readback,
     dispatch_state,
     dispatch_state_table,
@@ -123,7 +124,7 @@ LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
 WAIT_POLL_S = 5.0
-PUSH_S = 120.0
+PUSH_S = dispatch_push.PUSH_S
 EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = JOB_VAR
@@ -946,18 +947,14 @@ def _end(proc, kill: Callable) -> None:
 
 
 def push_branch(tree: Path, branch: str, run: Callable = subprocess.run) -> bool:
-    """The worktree's commits pushed to the job branch; False when git refuses or does not answer and the remote does not hold HEAD."""
-    try:
-        out = run(["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], capture_output=True,
-                  text=True, encoding="utf-8", check=False, timeout=PUSH_S)
-    except (OSError, subprocess.TimeoutExpired):
-        return _landed(tree, branch, run)
-    return out.returncode == 0 or _landed(tree, branch, run)
-
-
-def _landed(tree: Path, branch: str, run: Callable) -> bool:
+    """The worktree's commits pushed to the job branch, one try under the short limit (dispatch_push.PUSH_S) whatever
+    pre-push hook runs, its process tree ended at the limit: the wall push runs in the client watch loop, which must not
+    wait past it to make the budget and wall checks. False when git refuses or does not answer and the remote does not
+    hold HEAD; the job then ends as any wall stop does, its branch not pushed."""
     head = dispatch_readback.head_of(tree, run)
-    return bool(head) and dispatch_readback.holds(tree, branch, head, run)
+    _, failed = dispatch_push.push(tree, ["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], branch,
+                                   head, PUSH_S, run, tries=1)
+    return not failed
 
 
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
