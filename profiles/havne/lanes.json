@@ -259,8 +259,8 @@
     ],
     "slots": {
       "build": {
-        "count": 3,
-        "jobs": 6,
+        "count": 2,
+        "jobs": 8,
         "env": {
           "HAVNE_BUILD_JOBS": "{jobs}",
           "_CL_": "-MP{jobs}"
