@@ -431,7 +431,7 @@ class BackTests(unittest.TestCase):
         line = main_pull.pull(self.run_, self.hold, runners=lambda: [])
         self.assertTrue(line.startswith(f"pulled {self.c1[:12]}..{self.c3[:12]}"), line)
         self.assertEqual([(r["kind"], r["from"], r["to"]) for r in main_pull.pull_log()], [("pull", self.c1, self.c3)])
-        with self.assertRaisesRegex(main_pull.Refused, f"{self.c2[:12]} is not a commit this checkout was at .* it came from {self.c1[:12]}"):
+        with self.assertRaisesRegex(main_pull.Refused, f"{self.c2[:12]} is not a commit this checkout was at .*\\(it came from {self.c1[:12]}"):
             main_pull.back(self.run_, self.c2, True, self.hold, lambda: [])
         dry = main_pull.back(self.run_, self.c1[:10], False, self.hold, lambda: [])
         self.assertTrue(dry.startswith(f"dry run: would move {self.c3[:12]} back to {self.c1[:12]} (2 files); "
