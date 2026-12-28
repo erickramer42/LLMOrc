@@ -441,12 +441,11 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
-        dispatch_env.guard(cfg, tree, files, run)
+        dispatch_env.guard(cfg, tree, dispatch_quick.with_mode(cfg, proj, rec, hub, files, tree), run)
         said = dispatch_leave.rebase(cfg, rec, tree, dispatch_state.read_all(cfg.state_dir), run)
         if said:
             dispatch_state.write(cfg.state_dir, rec)
             print(f"dispatch: {said}", file=sys.stderr)
-        dispatch_quick.with_mode(cfg, proj, rec, hub, files, tree)
         if rec.get("batch") and rec.get("base"):
             dispatch_state.hand_over(cfg.state_dir, dispatch_state.read_all(cfg.state_dir), str(tree), rec)
         dispatch_prepare.prepare(cfg, proj, rec, tree, run)
