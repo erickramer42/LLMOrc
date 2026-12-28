@@ -319,7 +319,10 @@ class Gate:
         return found.at(self.level)
 
     def status(self) -> str:
-        """What a waiting line adds: the refusal, then the load level in force and why for a queue with `gpu_idle`."""
+        """What a waiting line adds: the refusal, then the load level in force and why for a queue with `gpu_idle`; a
+        run with no temp folder of its own takes the line alone at either level, so its line names no level."""
+        if self.tmp is None:
+            return self.why
         level = f"test places at the {self.level.text()}" if self.level is not None else ""
         return "; ".join(part for part in (self.why, level) if part)
 

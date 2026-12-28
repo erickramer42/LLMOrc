@@ -260,6 +260,13 @@ class PlaceLevels(PlacesCase):
         self.assertFalse(fourth)
         self.assertIn("test places at the gpu_idle level: no GPU run", d.waiting_text(False))
 
+    def test_a_run_command_waiting_names_no_level_it_gets_no_place_from(self):
+        self.asks(A)
+        solo, took = self.asks(B, mode="run")
+        self.assertEqual((took, solo.gate.tmp, solo.room()), (False, None, 1))
+        self.assertIsNotNone(solo.gate.level)
+        self.assertNotIn("test places at the", solo.waiting_text(False))
+
     def test_the_switch_both_ways_while_runs_hold_stops_only_new_runs(self):
         held = [self.asks(pid)[0] for pid in (A, B, C)]
         self.now[0] = BUSY
