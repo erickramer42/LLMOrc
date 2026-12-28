@@ -92,6 +92,9 @@ holds their history).
 - **#37** M-72 cites its squash commit, which also holds the
   M-69 fixes, so `measure check M-72` reports 13 problems; the
   prediction's own commit is off dev (ADR-0067, squash trunk).
+  M-82's registration commit 556f419 also registers M-83 and
+  moves entries between files, so `measure check M-82` reports 5
+  problems; the same 5 stand on dev.
 - **#2** Split a finding's severity from whether it is resolved.
 - **#6** Re-submit a debate's unresolved questions as a fresh debate (after #2).
 - **#7** More corpus fixtures, one with a check enforced in an unchanged function.
