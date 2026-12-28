@@ -250,3 +250,50 @@ prompt-side successor arm, registered before its first sample, that asks for eve
 two outcomes are independent: if the arm removes the clause while the replay reaches 0.15, the successor arm is registered against the
 prompt as shipped after this entry (the clause off), not against `+combined6`, and the clause's removal is not counted as having answered
 the trigger. `HEDGE_PATTERNS`, the j6 rule and the hedge units are not changed in any outcome, and a hedge exemption is not proposed.
+
+## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
+
+Status: Registered 2026-12-27, before any sample; [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
+successor, in place of the plan its Decision proposed; the prompt and runner are unbuilt and the run waits on them. No sample yet.
+Registered: pending
+
+Question: with the note inside the bug read, M-75 met its flag lines and recall over the known bugs fell from 5 of 11 to 1 of 11. Here the
+note leaves the bug prompt: a separate short read runs only on a diff that touches a UI-copy source (`prose.ui_sources` in
+`profiles/havne/lanes.json`), and the bug read stays byte-identical (`v11.4-marked-intent`, no `+ui-copy1`), so no recall line is needed.
+Does the separate read flag the seeded problems with few false flags on the clean controls?
+
+Replaced plan: M-75's Decision proposed 5 first attempts per corpus fixture per arm (35 per arm), the note left in the bug read; that could
+not place a 0.10 recall drop. Computed here from the 28 usable corpus reads of `docs/fixtures/m67_runs.jsonl` and `m75_runs.jsonl` (7
+fixtures, both arms of both files), the per-bug counts (stored finds in 4 runs: 4, 2, 2, 2, 1 and six zeros) give a sum of p(1-p) of 0.94:
+by the binomial, one arm's SE at 5 reads is the square root of the sum of p(1-p)/5 over the eleven bugs, divided by 11: 0.039, a two-arm
+difference 0.056. But a read stores blockers or not as a whole, so its bugs move together: the same two prompts, once per fixture, gave a
+new-minus-current gap of +0.27 in the first file and -0.36 in the second, an SD of 0.636 over 1.414, 0.45, at one read (binomial 0.12) and
+0.20 at 5, where a 0.10 drop is 0.5 SE and reads as no drop about 3 times in 10; 9 in 10 needs about 34 reads per fixture per arm (476
+reads). Two draws are one degree of freedom, so 0.45 is rough.
+
+Sample: the 20 seeded and 20 clean diffs of `docs/fixtures/m67.json` and the 27 real Havne candidates of
+`docs/fixtures/m67_real_candidates.txt` that read usably in M-75, with the labels of `docs/fixtures/m67_real_labels.json`. The labeled
+problems among the 27 are 72, 229, 234 and 394; 60 and 141, refused in M-67 and M-75, are not read. All 67 diffs touch a UI-copy source.
+Each is read once, one arm, 67 reads; the corpus fixtures are not read, since the bug read is unchanged.
+
+Arm and reader: the separate read on the local tribunal (Ollama, `laguna-xs-2.1`, temperature 0.7, as M-75), 23:00 to 04:00. Its prompt,
+label `ui-copy-read1`, is the `+ui-copy1` note unchanged (`NOTE`, `llmorch/ui_copy_prompt.py`) plus one line asking for the nits as a JSON
+list, with no reviewer template, pack or checklist; its input is the diff narrowed to `prose.ui_sources` files. About 0.8 h of GPU (an
+estimate). Code the run needs, none built here: the separate prompt (a module building it from the note, with its label) and a runner that
+reads each diff once, appends rows in `m75_runs.jsonl`'s form to `docs/fixtures/m83_runs.jsonl`, retries a refused read in the window and
+scores; both land in their own pull request before the first read, with a test that the bug prompt's bytes and `PROMPT_VERSION` hold.
+
+Measures: primary, the share of seeded problems flagged and the clean controls flagged; reported with no line, on the 27 real ones, the 4
+labeled problems flagged and false flags on the 23 labeled no problem; flags per read per set, refused or failed reads, median wall time.
+The flag is M-75's, `flagged` in `eval_harness/m67_ui_copy.py` at the Registered commit, without the fixes M-75 named: a finding quoting a
+whole UI string of the line that, outside the quote, names a repeated warning or legal boilerplate; on a seeded diff, the problem line only.
+
+Prediction (before any sample): seeded flagged 50 to 85% (10 to 17 of 20), clean controls 0 to 3 of 20; real ones, 0 to 1 of the 4 labeled
+problems and 0 to 3 false flags; seeded flags per read 0.8 to 1.6. Basis, a prior and not this entry's result: 13 of 20 seeded and 1 of 20
+clean in M-75, with the note inside the bug read, which flagged 0 of 4 labeled real problems. A read with UI copy as its only task should
+raise more nits on seeded and clean diffs alike; the earlier misses were wording (misquotes, questions, negations). A pass shows seeded value only.
+
+Ship rule: the read goes forward when it flags at least 60% of the seeded problems with every seeded diff read and at most 2 of the 20 clean
+controls with every control read; then a pull request of its own adds it to reviews, an extra read of about 30 s on a diff touching a UI-copy
+source, behind a setting off by default until a further pull request turns it on, the bug read and `PROMPT_VERSION` unchanged. A miss on
+either line drops the note for good: `LLMORCH_UI_COPY_PROMPT` stays off, the read is not built into reviews and no successor is registered.
