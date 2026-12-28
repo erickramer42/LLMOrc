@@ -790,17 +790,24 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
     found = [r for r in found if not (r.unless_pr_text and pr_text_ok.passes(given, common.text(data.get("cwd"))))]
-    return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
+    found = [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
+    if not (shell and found):
+        return found
+    from plugin.hooks import deny_narrow
+    return [r for r in found if not deny_narrow.clears(r.id, given, lines, powershell, common.text(data.get("cwd")))]
 
 
-def answer(found: List[Rule], note: str = "") -> int:
+def answer(found: List[Rule], note: str = "", data: Optional[dict] = None) -> int:
     """Refuses at once with every hit rule's message (a rule marked ask in an older deny file refuses the same way); a
     note (the rules come from the last config that loaded) is said with every answer. Under a dispatcher job the refusal
-    ends with the hit rules' ids, `(rule <id>, <id>)`, which the job's record keeps (tasks/dispatch_job.py)."""
+    ends with the hit rules' ids, `(rule <id>, <id>)`, which the job's record keeps (tasks/dispatch_job.py), and a rule with
+    a working form (plugin/hooks/job_hints.py) adds it, the call rewritten with the job's own scratch folder filled in."""
     tail = f" [{note}]" if note else ""
     if found:
+        from plugin.hooks import job_hints
         ids = f" (rule {', '.join(dict.fromkeys(r.id for r in found))})" if os.environ.get(JOB_ENV, "").strip() else ""
-        print("denied: " + "; ".join(r.message for r in found) + ids + tail, file=sys.stderr)
+        told = [h for h in dict.fromkeys(job_hints.hint(r.id, data or {}) for r in found) if h]
+        print("denied: " + "; ".join([r.message for r in found] + told) + ids + tail, file=sys.stderr)
         return 2
     if note:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}))
@@ -920,7 +927,7 @@ def _decide(ns, data: dict) -> int:
             rules, note = _usable(found.paths, found.recorded, note)
         else:
             rules = [r for path in found.paths for r in load_rules(path)]
-        return answer(hits(rules + job_rules(ns), data, lambda named: dispatch_live.live_on(ns, named)), note)
+        return answer(hits(rules + job_rules(ns), data, lambda named: dispatch_live.live_on(ns, named)), note, data)
     except (ProjectError, DenyFileError) as exc:
         fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
         if _fixing(data, fixes) or _reading(data):
