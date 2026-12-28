@@ -35,6 +35,16 @@ class Site(NamedTuple):
     line: int
     writer: str
     state: str
+    src: Tuple[str, ...] = ()
+
+
+def _strings(node: ast.AST) -> Optional[Tuple[str, ...]]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return (node.value,)
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)) and all(
+            isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
+        return tuple(e.value for e in node.elts)
+    return None
 
 
 def _constants(tree: ast.Module) -> Dict[str, str]:
@@ -46,11 +56,87 @@ def _constants(tree: ast.Module) -> Dict[str, str]:
     return out
 
 
+def _tuples(tree: ast.Module) -> Dict[str, Tuple[str, ...]]:
+    """The module's top-level names bound to a tuple, list or set of strings."""
+    out = {}
+    for node in tree.body:
+        found = _strings(node.value) if isinstance(node, ast.Assign) and not isinstance(node.value, ast.Constant) else None
+        if found is not None:
+            out.update({t.id: found for t in node.targets if isinstance(t, ast.Name)})
+    return out
+
+
+def _exits(body: List[ast.stmt]) -> bool:
+    return len(body) == 1 and isinstance(body[0], (ast.Continue, ast.Return, ast.Raise))
+
+
 class _Scan(ast.NodeVisitor):
-    def __init__(self, module: str, consts: Dict[str, Dict[str, str]]):
-        self.module, self.consts, self.stack = module, consts, []
+    """The state writes of one module; a write under a readable guard on its own record's state (`if rec["state"] in (...)`
+    or `== "x"` around it, or an earlier `if rec["state"] not in (...)` or `!= "x"` that leaves) carries the guard's states
+    as its sources."""
+
+    def __init__(self, module: str, consts: Dict[str, Dict[str, str]], tuples: Optional[Dict[str, Dict[str, tuple]]] = None):
+        self.module, self.consts, self.tuples, self.stack = module, consts, tuples or {}, []
         self.sites: List[Site] = []
         self.starts: Set[str] = set()
+        self.guards: List[Tuple[str, Tuple[str, ...]]] = []
+
+    def _listed(self, node: ast.AST) -> Optional[Tuple[str, ...]]:
+        found = _strings(node)
+        if found is None and isinstance(node, ast.Name):
+            found = self.tuples.get(self.module, {}).get(node.id)
+        if found is None and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            found = self.tuples.get(node.value.id, {}).get(node.attr)
+        return found if found and set(found) <= set(dm.STATES) else None
+
+    def guard(self, test: ast.AST) -> Optional[Tuple[bool, str, Tuple[str, ...]]]:
+        """(whether the test holds inside, the record's name, the states) when it tests a record's state against states."""
+        if not (isinstance(test, ast.Compare) and len(test.ops) == 1):
+            return None
+        left, op = test.left, test.ops[0]
+        if not (isinstance(left, ast.Subscript) and isinstance(left.slice, ast.Constant) and left.slice.value == "state"
+                and isinstance(left.value, ast.Name)):
+            return None
+        states = self._listed(test.comparators[0])
+        if states is None or not isinstance(op, (ast.In, ast.Eq, ast.NotIn, ast.NotEq)):
+            return None
+        return isinstance(op, (ast.In, ast.Eq)), left.value.id, states
+
+    def block(self, stmts: List[ast.stmt]) -> None:
+        held = len(self.guards)
+        for st in stmts:
+            self.visit(st)
+            found = self.guard(st.test) if isinstance(st, ast.If) else None
+            if found and not found[0] and _exits(st.body):
+                self.guards.append(found[1:])
+        del self.guards[held:]
+
+    def generic_visit(self, node):
+        for _, value in ast.iter_fields(node):
+            if isinstance(value, list) and value and all(isinstance(v, ast.stmt) for v in value):
+                self.block(value)
+            elif isinstance(value, list):
+                for v in value:
+                    if isinstance(v, ast.AST):
+                        self.visit(v)
+            elif isinstance(value, ast.AST):
+                self.visit(value)
+
+    def visit_If(self, node):
+        found = self.guard(node.test)
+        if found is None:
+            return self.generic_visit(node)
+        self.visit(node.test)
+        for inside, stmts in ((found[0], node.body), (not found[0], node.orelse)):
+            if inside:
+                self.guards.append(found[1:])
+            self.block(stmts)
+            if inside:
+                self.guards.pop()
+        return None
+
+    def sources(self, receiver: Optional[str]) -> Tuple[str, ...]:
+        return next((states for name, states in reversed(self.guards) if name == receiver), ())
 
     def writer(self) -> str:
         return f"{self.module}.{'.'.join(self.stack) or '-'}"
@@ -66,14 +152,17 @@ class _Scan(ast.NodeVisitor):
             return (self.consts[node.value.id][node.attr],)
         return (COMPUTED,)
 
-    def add(self, node: ast.AST, value: ast.AST) -> None:
+    def add(self, node: ast.AST, value: ast.AST, receiver: Optional[ast.AST] = None) -> None:
+        src = self.sources(receiver.id) if isinstance(receiver, ast.Name) else ()
         for state in self.values(value):
-            self.sites.append(Site(self.module, node.lineno, self.writer(), state))
+            self.sites.append(Site(self.module, node.lineno, self.writer(), state, src))
 
     def visit_FunctionDef(self, node):
         self.stack.append(node.name)
+        outer, self.guards = self.guards, []
         self.generic_visit(node)
         self.stack.pop()
+        self.guards = outer
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
@@ -83,13 +172,13 @@ class _Scan(ast.NodeVisitor):
             self.starts.add(self.writer())
         for kw in node.keywords:
             if kw.arg == "state":
-                self.add(node, kw.value)
+                self.add(node, kw.value, node.func.value if name == "update" else None)
         self.generic_visit(node)
 
     def visit_Assign(self, node):
         for target in node.targets:
             if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and target.slice.value == "state":
-                self.add(node, node.value)
+                self.add(node, node.value, target.value)
         self.generic_visit(node)
 
     def visit_Dict(self, node):
@@ -105,11 +194,12 @@ def scan(sources: Optional[Dict[str, str]] = None) -> Tuple[List[Site], Set[str]
         sources = {p.stem: p.read_text(encoding="utf-8") for p in sorted(TASKS.glob("dispatch*.py"))}
     trees = {name: ast.parse(text) for name, text in sources.items()}
     consts = {name: _constants(tree) for name, tree in trees.items()}
+    tuples = {name: _tuples(tree) for name, tree in trees.items()}
     sites, starts = [], set()
     for name, tree in trees.items():
         if name in MODULES_WITH_RECORDS_OF_THEIR_OWN:
             continue
-        found = _Scan(name, consts)
+        found = _Scan(name, consts, tuples)
         found.visit(tree)
         sites += [s for s in found.sites if (s.writer, s.state) not in PULL_STATES_AND_WIP_INPUT_NOT_JOB_WRITES]
         starts |= found.starts
@@ -140,10 +230,24 @@ def unheld(sites: List[Site], starts: Set[str], moves=dm.MOVES, computed=dm.COMP
     return sorted(set(out))
 
 
+def unguarded(sites: List[Site], moves=dm.MOVES) -> List[str]:
+    """Each source a write's readable guard lets through whose move (from, to) the table does not hold, one line each; a
+    write with no readable guard is pinned on (writer, to) alone."""
+    return sorted({f"{s.module}.py:{s.line} {s.writer} moves {src} -> {s.state}, which the table does not hold"
+                   for s in sites if s.state != COMPUTED for src in s.src if not dm.allowed(src, s.state, s.writer, moves)})
+
+
 class Table(unittest.TestCase):
     def test_the_states_are_the_records(self):
         self.assertEqual(dm.STATES, dispatch_state.STATES)
         self.assertEqual(set(dm.TERMINAL), set(dispatch_state.SETTLED))
+
+    def test_every_retry_pass_row_has_a_fill_and_an_event_twin(self):
+        retry_pass = {"dispatch_retry.block", "dispatch_retry._push_retries", "dispatch_retry.dispose", "dispatch_batch_run._settle"}
+        for writer in retry_pass:
+            self.assertEqual({m.by for m in dm.MOVES if m.writer == writer} - {dm.PERSON}, {dm.FILL, dm.EVENT}, writer)
+        pushes = [m for m in dm.MOVES if m.writer in ("dispatch_retry._push_retries", "dispatch_batch_run._settle")]
+        self.assertTrue(pushes and all(dm.PUSH in m.acts and dm.STOP_WRITES in m.checks for m in pushes))
 
     def test_every_state_write_is_a_move_the_table_holds_and_every_row_is_written(self):
         sites, starts = scan()
@@ -184,6 +288,28 @@ class Table(unittest.TestCase):
                 dm.Move((dm.NONE,), "running", dm.FILL, "dispatch_x.h", "", new=True))
         self.assertEqual(unheld(sites, starts, moves=held, computed={"dispatch_x.g": ("merged",)}),
                          ["COMPUTED dispatch_x.g -> merged has no row"])
+
+    def test_each_source_a_readable_guard_lets_through_is_a_move_the_table_holds(self):
+        sites, _ = scan()
+        guarded = {(s.writer, s.src, s.state) for s in sites if s.src}
+        self.assertLessEqual({("dispatch_merge.merge", ("armed", "merge-ready"), "ready"),
+                              ("dispatch_end.disarm_held", ("armed", "merge-ready"), "ready"),
+                              ("dispatch_state.reap_lost", ("running",), "lost"),
+                              ("dispatch_batch_rebuild.detect", ("batched",), "dropped")}, guarded)
+        self.assertEqual(unguarded(sites), [])
+
+    def test_a_guarded_write_from_a_source_the_table_lacks_is_named(self):
+        planted = {"dispatch_x": 'KEEP = ("armed", "held")\n'
+                                 'def f(rec):\n    if rec["state"] in ("armed", "merge-ready"):\n        rec["state"] = "ready"\n'
+                                 'def g(recs):\n    for rec in recs:\n        if rec["state"] not in KEEP:\n            continue\n'
+                                 '        rec.update(state="ready")\n'
+                                 'def h(rec, other):\n    if other["state"] == "draft":\n        rec.update(state="ready")\n'}
+        sites, _ = scan(planted)
+        self.assertEqual({(s.writer, s.src) for s in sites},
+                         {("dispatch_x.f", ("armed", "merge-ready")), ("dispatch_x.g", ("armed", "held")), ("dispatch_x.h", ())})
+        rows = (dm.Move(("armed",), "ready", dm.EVENT, "dispatch_x.f", ""), dm.Move(("armed", "held"), "ready", dm.EVENT, "dispatch_x.g", ""))
+        self.assertEqual(unguarded(sites, rows),
+                         ["dispatch_x.py:4 dispatch_x.f moves merge-ready -> ready, which the table does not hold"])
 
     def test_a_real_write_taken_out_of_the_table_is_named(self):
         sites, starts = scan()

@@ -77,6 +77,14 @@ def _starts(src, writer, cause, acts, checks, by=(FILL, EVENT), fill_pass=True) 
                  for b in by)
 
 
+RECHECK_CHECKS = (STOP_WRITES, START_LOCK)
+
+
+def _retry_pass(src, dst, writer, cause, acts=(), checks=()) -> Tuple[Move, ...]:
+    """One row per pass that runs the retry pass (dispatch_retry.retry_all): a fill's, and an event's recovery (dispatch._recover)."""
+    return tuple(Move(src, dst, b, writer, cause, acts, checks) for b in (FILL, EVENT))
+
+
 MOVES: Tuple[Move, ...] = (
     Move((NONE,), "running", FILL, "dispatch_state.new_record", "the record every new round starts from; the caller's row is the move"),
     Move((NONE,), "running", FILL, "dispatch._new", "fill starts a queued item that passed the plan, admission and the stale check",
@@ -185,14 +193,17 @@ MOVES: Tuple[Move, ...] = (
     Move(("armed", "merge-ready"), "ready", PERSON, "dispatch_end.disarm_held", "`dispatch hold-arm on` disarms what is armed",
          (DISARM,), (ARM_HOLD,)),
 
-    Move(FAULTED, "blocked", FILL, "dispatch_retry.block", "a second fault after the one retry"),
-    Move(FAULTED, "unfinished", FILL, "dispatch_retry.start", "a faulted round whose kept worktree holds work: no retry"),
-    Move(PAUSED, "unfinished", FILL, "dispatch_retry._continue", "the trunk changed the files the job changed: a person decides"),
-    Move(RETRY_ENDS, "blocked", FILL, "dispatch_retry._push_retries", "a push-only retry whose push still does not land"),
-    Move(DISPOSABLE, "merged", FILL, "dispatch_retry.dispose", "the sweep finds the pull request merged"),
-    Move(DISPOSABLE, "closed", FILL, "dispatch_retry.dispose", "the sweep finds the pull request closed"),
-    Move(RETRY_ENDS, "dropped", FILL, "dispatch_batch_run._settle", "a push-only retry round settled under the blocked round its "
-         "recheck finished"),
+    *_retry_pass(FAULTED, "blocked", "dispatch_retry.block", "a second fault after the one retry"),
+    *_retry_pass(FAULTED, "unfinished", "dispatch_retry.start", "a faulted round whose kept worktree holds work: no retry"),
+    *_retry_pass(PAUSED, "unfinished", "dispatch_retry._continue", "the trunk changed the files the job changed: a person decides"),
+    *_retry_pass(RETRY_ENDS, "blocked", "dispatch_retry._push_retries", "a push-only retry whose push, tried again by "
+                 "dispatch_batch_run.recheck, still does not land", (PUSH,), RECHECK_CHECKS),
+    *_retry_pass(DISPOSABLE, "merged", "dispatch_retry.dispose", "the sweep finds the pull request merged"),
+    *_retry_pass(DISPOSABLE, "closed", "dispatch_retry.dispose", "the sweep finds the pull request closed"),
+    *_retry_pass(RETRY_ENDS, "dropped", "dispatch_batch_run._settle", "a push-only retry round settled under the blocked round its "
+                 "recheck finished, with or without the push", (PUSH,), RECHECK_CHECKS),
+    Move(RETRY_ENDS, "dropped", PERSON, "dispatch_batch_run._settle", "`dispatch recheck <item>` (by_hand) settles the retry round "
+         "under the blocked round its push finished", (PUSH,), RECHECK_CHECKS),
     Move(("batched",), "draft", FILL, "dispatch_batch_run.open_pull", "a batch's pull request opened, its newest member taking it",
          (OPEN,), (STOP_WRITES,)),
     Move(("batched",), "dropped", FILL, "dispatch_batch_rebuild.detect", "every commit of a batched member is on the trunk"),
@@ -227,6 +238,6 @@ def moves_from(state: str) -> Tuple[Move, ...]:
     return tuple(m for m in MOVES if state in m.src)
 
 
-def allowed(src: str, dst: str, writer: str) -> bool:
-    """Whether the table holds the writer's move from src to dst."""
-    return any(src in m.src and m.dst == dst and m.writer == writer for m in MOVES)
+def allowed(src: str, dst: str, writer: str, moves: Tuple[Move, ...] = ()) -> bool:
+    """Whether the table (or the given rows) holds the writer's move from src to dst."""
+    return any(src in m.src and m.dst == dst and m.writer == writer for m in moves or MOVES)
