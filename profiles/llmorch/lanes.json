@@ -9,6 +9,7 @@
     "section": "## Sessions",
     "max_lines": 40,
     "max_line_chars": 400,
+    "max_bytes": 6000,
     "headings": [
       "# Coordination (local)",
       "## Sessions"

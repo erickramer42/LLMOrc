@@ -25,6 +25,7 @@ from agent_tools import (
     reap,
     review,
     round_digest,
+    round_packet,
     schedule_os,
     start,
     tidy,
@@ -68,11 +69,13 @@ def brief_command(args) -> int:
 
 
 def board_command(args) -> int:
-    if args.board_command not in ("set-row", "check", "session", "replace", "add-line"):
-        print("board takes a subcommand: set-row, check, session, replace or add-line", file=sys.stderr)
+    if args.board_command not in ("set-row", "check", "session", "replace", "add-line", "pr"):
+        print("board takes a subcommand: set-row, check, session, replace, add-line or pr", file=sys.stderr)
         return 2
     try:
         proj = _lane_project(args.project)
+        if args.board_command == "pr":
+            return board_cli.pr(args, proj)
         if args.board_command != "set-row":
             return (board_cli.check if args.board_command == "check" else board_cli.edit)(args, proj)
         edit = board_rows.plan(proj.root, lane_config.board(lane_config.load(proj)), args.key, args.text,
@@ -260,9 +263,31 @@ def ui_run_command(args) -> int:
         return 2
 
 
+def packet_command(args, proj) -> int:
+    """round --pr N: the packet printed; with --checked, its head recorded as hand-checked once it was read."""
+    lines, pull = round_packet.build(proj, records_dir(), args.pr)
+    marked = None
+    if args.checked and pull is not None:
+        marked = pull["headRefOid"]
+        round_packet.mark(records_dir(), proj.github, args.pr, marked)
+        lines.append(f"checked: #{args.pr} head {marked[:8]} recorded")
+    if args.json:
+        return _json({"pr": args.pr, "head": (pull or {}).get("headRefOid"), "lines": lines,
+                      "bytes": round_packet.size(lines), "checked": marked}, 0 if pull else 2)
+    print("\n".join(lines))
+    if args.checked and pull is None:
+        print("refused: --checked needs the pull request's head: nothing recorded", file=sys.stderr)
+    return 0 if pull else 2
+
+
 def round_command(args) -> int:
+    if getattr(args, "checked", False) and not args.pr:
+        print("--checked goes with --pr N", file=sys.stderr)
+        return 2
     try:
         proj = review.project(args.project)
+        if args.pr:
+            return packet_command(args, proj)
         digest = round_digest.build(proj, records_dir(), board=args.board, readers=capacity.live_readers(proj))
     except (review.ReviewError, OSError) as exc:
         print(f"cannot start the round: {exc}", file=sys.stderr)
