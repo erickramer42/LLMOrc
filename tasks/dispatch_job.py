@@ -19,6 +19,7 @@ from tasks import (
     dispatch_budget,
     dispatch_docs,
     dispatch_env,
+    dispatch_git,
     dispatch_pool,
     dispatch_readback,
     dispatch_state,
@@ -217,27 +218,9 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
     return out
 
 
-CONFIG_BUSY = ".git/config: Permission denied"
-CONFIG_TRIES = 4
-CONFIG_WAIT_S = 0.5
-
-
-def _again(args: Tuple[str, ...]) -> Tuple[str, ...]:
-    """The arguments of a worktree add run a second time: a -b whose branch the first run made before it failed becomes -B."""
-    return tuple("-B" if word == "-b" else word for word in args) if args[:2] == ("worktree", "add") else args
-
-
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
-    """One git call; a worktree add or remove that fails only because another git process holds the repository's .git/config
-    (Windows says `Permission denied`) is run again in place a few times, so jobs started at once do not collide. Any other
-    failure, and the same one after the last try, is Transient."""
-    out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
-    for attempt in range(1, CONFIG_TRIES):
-        if out.returncode == 0 or args[:1] != ("worktree",) or CONFIG_BUSY not in (out.stderr or ""):
-            break
-        time.sleep(CONFIG_WAIT_S * attempt)
-        args = _again(args)
-        out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    """One git call, a worktree add or remove run again on a busy repository config (dispatch_git); a failure is Transient."""
+    out = dispatch_git.call(cwd, args, run)
     if out.returncode != 0:
         raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""

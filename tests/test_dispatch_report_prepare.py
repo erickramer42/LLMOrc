@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_job, dispatch_prepare, dispatch_state  # noqa: E402
+from tasks import dispatch_git, dispatch_job, dispatch_prepare, dispatch_state  # noqa: E402
 from tests import test_dispatch_prepare  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
@@ -68,7 +68,7 @@ class WorktreeAdd(unittest.TestCase):
         self.cfg = make_config(self.root)
         self.calls = []
         self.busy = []
-        patcher = mock.patch("tasks.dispatch_job.time.sleep")
+        patcher = mock.patch("tasks.dispatch_git.time.sleep")
         self.sleep = patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -101,7 +101,7 @@ class WorktreeAdd(unittest.TestCase):
         with mock.patch.object(dispatch_job, "fetch"), self.assertRaises(dispatch_job.Transient) as ctx:
             dispatch_job.make_worktree(self.cfg, new(), self.run_git)
         self.assertIn("Permission denied", str(ctx.exception))
-        self.assertEqual(len(self.adds()), dispatch_job.CONFIG_TRIES)
+        self.assertEqual(len(self.adds()), dispatch_git.CONFIG_TRIES)
 
     def test_any_other_git_error_ends_the_start_at_once(self):
         self.busy = ["fatal: 'dispatch/x' is already checked out"]
