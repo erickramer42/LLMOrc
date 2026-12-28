@@ -1,5 +1,6 @@
 """The backup host over ssh: list, free space, a part file sent then tested and renamed, deletes and fetches."""
 
+import errno
 import re
 import shlex
 import shutil
@@ -14,6 +15,32 @@ SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAli
 RUN_TIMEOUT_S = 300
 KINDS = ("state", "transcripts")
 SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._~-]*")
+
+
+class PipeClosed(Exception):
+    """ssh closed its stdin (a failed login, a dead host): its exit code and message say why."""
+
+
+class PipeIn:
+    """ssh's stdin for a sender. Its errors never leave as OSError, so none is taken for an error reading the local file:
+    a pipe ssh closed (BrokenPipeError on POSIX, OSError EINVAL on Windows) raises PipeClosed, any other StateBackupError."""
+
+    def __init__(self, pipe: IO[bytes]):
+        self.pipe = pipe
+
+    def call(self, fn: Callable, *args):
+        try:
+            return fn(*args)
+        except OSError as exc:
+            if isinstance(exc, ConnectionError) or exc.errno == errno.EINVAL:
+                raise PipeClosed() from None
+            raise StateBackupError(f"writing to ssh failed: {exc}") from None
+
+    def write(self, data: bytes) -> int:
+        return self.call(self.pipe.write, data)
+
+    def flush(self) -> None:
+        self.call(self.pipe.flush)
 
 
 class SshTransport:
@@ -44,8 +71,8 @@ class SshTransport:
         except OSError as exc:
             raise StateBackupError(f"ssh to {self.host} could not run: {exc}") from None
         try:
-            write(proc.stdin)
-        except ConnectionError:
+            write(PipeIn(proc.stdin))
+        except PipeClosed:
             pass
         except BaseException as exc:
             proc.kill()

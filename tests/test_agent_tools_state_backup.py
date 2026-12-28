@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
+import errno
 import io
 import os
 import random
@@ -24,6 +25,7 @@ from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import (  # noqa: E402
     state_archive,
     state_backup,
+    state_backup_host,
     state_backup_record,
     state_restore,
     state_retention,
@@ -49,6 +51,19 @@ def shell_works() -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0 and done.stdout.startswith("x")
+
+
+class FakeProc:
+    """An ssh that refused the login: a write to its stdin raises pipe_error, it exits 255 with its message."""
+
+    def __init__(self, pipe_error):
+        self.stdin = mock.Mock()
+        self.stdin.write.side_effect = pipe_error
+        self.returncode = 255
+        self.kill = mock.Mock()
+
+    def communicate(self):
+        return b"", b"u@h: Permission denied (publickey).\n"
 
 
 def fake_encrypt(src: Path, dest: Path, cert: Path) -> None:
@@ -165,6 +180,11 @@ class StateBackupTest(unittest.TestCase):
         self.assertIn("read failed", str(ctx.exception))
         left = self.folder("transcripts")
         self.assertEqual([p for p in (left.iterdir() if left.exists() else []) if not p.name.endswith(".part")], [])
+
+    def test_ssh_that_closes_its_input_names_its_own_error_not_a_local_read_error(self):
+        with mock.patch.dict(os.environ, {"FAKE_SSH_DOWN": "1"}), self.assertRaises(StateBackupError) as ctx:
+            self.host.put("transcripts", "t-x-12345678.gz.cms", lambda out: out.write(b"x" * (4 << 20)))
+        self.assertIn("ssh to user@backup-host failed: ssh: connect to host: no route", str(ctx.exception))
 
     def test_a_part_that_fails_its_test_is_deleted_and_never_renamed(self):
         with self.assertRaises(StateBackupError):
@@ -418,6 +438,29 @@ class PureTest(unittest.TestCase):
                 self.assertIsNone(state_transcripts.find_openssl(windows=False))
                 (root / "usr/bin/openssl.exe").unlink()
                 self.assertIsNone(state_transcripts.find_openssl(windows=True))
+
+    def test_a_pipe_ssh_closed_lets_ssh_speak_but_a_local_read_error_still_fails(self):
+        def sent(proc, write):
+            with mock.patch.object(state_backup_host.subprocess, "Popen", return_value=proc), \
+                    self.assertRaises(StateBackupError) as ctx:
+                SshTransport("h").send("cat > x", write)
+            return str(ctx.exception)
+
+        for closed in (OSError(errno.EINVAL, "Invalid argument"), BrokenPipeError(errno.EPIPE, "Broken pipe")):
+            proc = FakeProc(closed)
+            self.assertIn("ssh to h failed: u@h: Permission denied (publickey).", sent(proc, lambda out: out.write(b"x")))
+            self.assertFalse(proc.kill.called)
+
+        def unreadable(out):
+            out.write(b"some bytes")
+            raise OSError(errno.EINVAL, "local read failed")
+
+        proc = FakeProc(None)
+        self.assertIn("reading the local file to send to h failed", sent(proc, unreadable))
+        self.assertTrue(proc.kill.called)
+        proc = FakeProc(OSError(errno.EIO, "pipe broke another way"))
+        self.assertIn("writing to ssh failed: [Errno 5] pipe broke another way", sent(proc, lambda out: out.write(b"x")))
+        self.assertTrue(proc.kill.called)
 
     def test_a_transcript_name_is_safe_unique_and_reversible_to_its_file_name(self):
         a, b = state_transcripts.remote_name("p/a.jsonl"), state_transcripts.remote_name("p~a.jsonl")
