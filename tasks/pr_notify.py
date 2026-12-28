@@ -225,6 +225,11 @@ def key(item: dict) -> str:
     return f"#{item['pr']} {item['head']} {item['need']}"
 
 
+def kept_key(item: dict, kind: str) -> str:
+    """The sent-store mark of an action item the low notify level dropped as kind; it lasts while the item is judged so."""
+    return f"{key(item)} {KEPT} {kind}"
+
+
 def _sent(where: Path) -> List[str]:
     try:
         return list(json.loads(where.read_text(encoding="utf-8"))["sent"])
@@ -243,7 +248,8 @@ def notify(board: Board, project: str,
     """Sends each pull request on the action list at the author's or the
     owner's move (merge-ready) not sent before, once. Returns the lines to log and why items stay unsent (None when none
     wait); a key leaves the sent list when its item leaves the action list. An item the project's low notify level drops
-    is kept as sent and in the kept log, its line in the lines to log (ADR-0191)."""
+    is written to the kept log once, its line in the lines to log, and kept under kept_key, not its own key: the item is
+    judged again each pass, so one whose state changes at the same head (its job ended) is sent then (ADR-0191)."""
     where = inbox_file(board, project)
     if where is None or actions is None:
         return [], None
@@ -251,19 +257,22 @@ def notify(board: Board, project: str,
                if i["what"] == "pull" and i["move"] in SENT_MOVES]
     store = sent_path(board, project)
     live = {key(i) for i in waiting}
-    before = [k for k in _sent(store) if k in live]
+    sent = _sent(store)
+    before = [k for k in sent if k in live]
     new = [i for i in waiting if key(i) not in before]
     dropped: List[str] = []
     if new and notice_level.level(_entry(board, project)) == notice_level.LOW:
-        kept = []
+        held = []
         for i in new:
             kind, verdict, _ = notice_level.judge(message(i), [], str(where), i)
             if verdict == notice_level.KEPT:
-                notice_level.keep(kept_log(board, project), kind, key(i), message(i))
-                dropped.append(f"{KEPT} {message(i)} (notice level low: {kind})")
-                kept.append(key(i))
-        before += kept
-        new = [i for i in new if key(i) not in kept]
+                mark = kept_key(i, kind)
+                if mark not in sent:
+                    notice_level.keep(kept_log(board, project), kind, key(i), message(i))
+                    dropped.append(f"{KEPT} {message(i)} (notice level low: {kind})")
+                before.append(mark)
+                held.append(id(i))
+        new = [i for i in new if id(i) not in held]
     if not new:
         _keep(store, before)
         return dropped, None

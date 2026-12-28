@@ -12,7 +12,7 @@ FOR_LANE = re.compile(r"^for \S+ \([^)]*\): ")
 ALWAYS = (
     ("question", re.compile(r"\bquestion\b|dispatch answer\b|\basked\b", re.I)),
     ("failure", re.compile(r"\b(?:fail(?:ed|ure|s)?|red|errors?|blocked|stopped|lost|stale|refused|denied|down|unsent|"
-                           r"unfinished|conflict|timed out)\b", re.I)),
+                           r"unfinished|conflict|timed out|no cold read)\b", re.I)),
     ("decision", re.compile(r"\bdecid\w*|\bby hand\b|\ba person\b|merge-ready|\bmerge it\b|\barm it\b|\bcheck it\b|"
                             r"\bhand check\b|\brelease the hold\b|\bmark it ready\b|\bremove the refused text\b", re.I)),
     ("push", re.compile(r"\bCI \d+ \S+@[0-9a-f]{7,}: green\b")),

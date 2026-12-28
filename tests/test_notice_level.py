@@ -32,6 +32,7 @@ TABLE = (
     ("item-a not started, stale: its file is gone; drop its line from the roadmap", "failure", SENT),
     ("gh webhook havne: the gh webhook forwarder has been down 20 minutes", "failure", SENT),
     ("notify: the line for x is unsent, no inbox", "failure", SENT),
+    ("item-a #5 draft: no cold read at 1234567 after 30 min (no read)", "failure", SENT),
     ("#551 6333cc99 | merge-ready: approved and green | posted: APPROVE at 6333cc99d5f0", "decision", SENT),
     ("#554 da68458d | decide the concerns its review lists; no blocker stands | posted: COMMENT at da68458d901d",
      "decision", SENT),
@@ -59,7 +60,6 @@ CLEAN_LINE = ("#552 638cb572 | answer the COMMENT: fix what it names and push | 
               "dispatch #552: nothing to do")
 REPEATS = (
     ("item-a #5 draft", "item-a #5 draft", "drafted-repeat"),
-    ("item-a #5 draft", "item-a #5 draft: no cold read at 1234567 after 30 min (no read)", "drafted-repeat"),
     ("batch b1 #7 draft: a, b", "item-a #7 draft", "drafted-repeat"),
     ("#571 merged at f335dc55", "merged: #571 at f335dc55", "merged-repeat"),
     ("#571 merged at f335dc55", "item-a #571 merged: drop its line from the roadmap", "merged-repeat"),
@@ -138,7 +138,7 @@ class Wired(unittest.TestCase):
 
     def test_a_dropped_line_is_not_sent_stays_in_the_kept_log_and_is_not_tried_again(self):
         self.level("low")
-        text = TABLE[18][0]
+        text = next(t for t, kind, _ in TABLE if kind == "job-running")
         said = self.note("job", text)
         self.assertTrue(said.startswith(pr_notify.KEPT) and "job-running" in said, said)
         self.assertEqual(self.sent, [])
@@ -186,6 +186,25 @@ class Wired(unittest.TestCase):
         self.assertEqual((len(self.sent), again), (1, []))
         self.assertIn("(fix-round-wait)", self.kept_log())
         self.assertIn("(clean-comment)", self.kept_log())
+
+    def test_an_item_kept_while_its_job_runs_is_sent_when_the_job_ends_at_the_same_head(self):
+        self.level("low")
+        item = {"what": "pull", "pr": 486, "head": "1d69c645aaaaaaaa", "move": pr_actions.AUTHOR,
+                "need": "answer the REQUEST_CHANGES: fix what it names and push",
+                "state": "posted: REQUEST_CHANGES at 1d69c645aaaa; dispatch #486: its job is still running"}
+        box, wire = self.patched()
+        with box, wire:
+            first, _ = pr_notify.notify(self.board, "demo", {"items": [item]})
+            still, _ = pr_notify.notify(self.board, "demo", {"items": [item]})
+            ended = {**item, "state": "posted: REQUEST_CHANGES at 1d69c645aaaa; dispatch #486: blocked: no push"}
+            then, _ = pr_notify.notify(self.board, "demo", {"items": [ended]})
+            again, _ = pr_notify.notify(self.board, "demo", {"items": [ended]})
+        self.assertEqual([x.split(" ")[0] for x in first], ["kept:"])
+        self.assertEqual((still, again), ([], []))
+        self.assertEqual([x.split(" ")[0] for x in then], ["notified:"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("blocked: no push", self.sent[0])
+        self.assertEqual(self.kept_log().count("(job-running)"), 1)
 
     def test_the_action_item_marks_the_clean_draft_comment(self):
         clean = {"event": pr_review.COMMENT, "body": "x " + pr_review.DRAFT_REASON}
