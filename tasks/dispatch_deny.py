@@ -281,6 +281,9 @@ def own_branch(branch: str) -> dict:
     refs/heads/ name or a bare dispatch/ name, or a second refspec that is not the job's own. It reads only the words of a
     git command whose subcommand is push, and of those not the options or the redirects, so a path holding the word push
     (a worktree add under a dispatch-push-... folder) or a redirect to a drive path (> X:/out.txt) is no push elsewhere.
+    A named refspec is read after any run of blanks but never as a drive path, since the hook's canonical line blanks an
+    &> and leaves its target behind blanks; a second refspec is read after one or two blanks only, as such a target may
+    be any word.
     The runner looks for the pull request by the job's branch name only, so a push to any other name ends the job with no
     pull request found."""
     own = re.escape(branch)
@@ -288,11 +291,12 @@ def own_branch(branch: str) -> dict:
     spec = rf"""["']?\+?(?:HEAD|(?:HEAD:)?(?:refs/heads/)?{own}){END}["']?"""
     gap = r"(?:[ \t]|\\\n)+"
     near = r"(?:[ \t]{1,2}|\\\n[ \t]*)(?![ \t])"
+    wide = r"(?:[ \t]|\\\n)+(?![ \t]|\\\n|[A-Za-z]:[\\/])"
     redirect = r"\d*&?[<>]+[ \t]*(?:&\d+|[^\s;&|<>]+)"
     skip = rf"""(?:-[^\s;&|<>]*|{redirect}|{spec})"""
     word = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>"'])+"""
     push = rf"{GIT_HEAD}{gap}push(?![\w-])"
-    named = (rf"""{push}(?:{gap}(?:{redirect}|{word}))*?{near}(?![-\d]*[<>]|-)"""
+    named = (rf"""{push}(?:{gap}(?:{redirect}|{word}))*?{wide}(?![-\d]*[<>]|-)"""
              rf"""(?=[^\s;&|<>]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other}))""")
     extra = (rf"""{push}(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
              rf"""(?!{skip}(?:\s|$|[;&|)]))[^\s;&|<>]""")

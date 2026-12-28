@@ -55,6 +55,8 @@ PUSH_PASS = [
     f"git push -q -u origin HEAD:refs/heads/{OWN} &> X:/s/out.txt",
     f"git -C {WT}/dispatch-r2-0 push -u origin HEAD 2>&1 | tail -3",
     "git stash push -m wip -- a.py", "git grep -n push -- tasks tests",
+    f"git push -u origin    HEAD   >   {WT}/.scratch/r2/out.txt   2>&1", f"git push -u origin\t\tHEAD:refs/heads/{OWN}",
+    f"git push -u origin HEAD &>{WT}/.scratch/r2/out.txt", "git push X:/s/bare.git HEAD",
 ]
 PUSH_REFUSED = [
     "git push origin HEAD:dispatch/other > X:/s/out.txt 2>&1",
@@ -63,6 +65,9 @@ PUSH_REFUSED = [
     "git push origin HEAD v9 > X:/s/out.txt", "git push origin HEAD:refs/heads/main2 2>&1 | tail -3",
     "git push origin 'HEAD:dispatch/r2-tools-ab' >X:/s/o.txt", "git push origin refs/heads/feature-x 2>X:/s/e.txt",
     f"git -C {WT}/dispatch-r2-0 push -q -u origin HEAD:refs/heads/{OWN}-fix 2>&1 | tail -3",
+    "git push origin   HEAD:fix/r2", "git push origin\t\tHEAD:fix/r2", "git push origin \t HEAD:dispatch/other",
+    "git push origin \\\n   HEAD:fix/r2", "git push origin    HEAD:refs/heads/main2 &> X:/s/out.txt",
+    "git push X:/s/bare.git   HEAD:dispatch/other",
 ]
 
 
