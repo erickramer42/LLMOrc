@@ -1,4 +1,4 @@
-"""`gpu-stop` and `service-restart`: who holds the GPU and the end of a run's tree, a service's scheduled task run again and its answer read, the fix lines of health, and the docs block that lists them."""
+"""`gpu-stop` and `service-restart`: who holds the GPU and the end of a run's tree, a service's old process ended by the pid and start time it recorded, its scheduled task run again and only a new process's answer read, the fix lines of health, and the docs block that lists them."""
 
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
@@ -33,7 +33,8 @@ from agent_tools import (  # noqa: E402
 )
 from agent_tools.health import Row  # noqa: E402
 from tasks import __main__ as tasks_cli  # noqa: E402
-from tasks import job_guard, service_restart  # noqa: E402
+from tasks import gh_webhook_service, job_guard, pr_service, service_restart, worker_pool  # noqa: E402
+from tasks.board import Board  # noqa: E402
 
 LISTING = "NAME ID SIZE PROCESSOR UNTIL\nqwen3:14b abc123 11 GB 100% GPU 4 minutes from now\n"
 LIVE, GONE, REUSED, UNVERIFIED, UNREADABLE = (gpu_stop.LIVE, gpu_stop.GONE, gpu_stop.REUSED, gpu_stop.UNVERIFIED,
@@ -208,16 +209,22 @@ class WhoHoldsTheGpu(Case):
 
 
 class FakeScheduler(schedule_os.Scheduler):
-    def __init__(self, tasks, fail=""):
-        self.listed, self.fail, self.ran = tasks, fail, []
+    """A scheduler whose rerun ends no process (as `schtasks /End` leaves the python child running), notes each run in
+    `calls` and calls `on_run`, which stands for the new run writing its record."""
+
+    def __init__(self, tasks, fail="", calls=None, on_run=lambda: None):
+        self.listed, self.fail, self.ran, self.calls, self.on_run = tasks, fail, [], calls, on_run
 
     def tasks(self):
         return dict(self.listed)
 
     def rerun(self, name):
         self.ran.append(name)
+        if self.calls is not None:
+            self.calls.append(("rerun", name))
         if self.fail:
             raise schedule_os.ScheduleError(self.fail)
+        self.on_run()
 
 
 ENTRY = {"root": ".", "github": "o/demo", "tribunal_task": "llmorch tribunal-worker demo", "watch_task": "llmorch pr-watch demo"}
@@ -229,6 +236,9 @@ SERVICE_TASKS = {"pr-watch": "llmorch pr-watch demo", "worker-pool": "llmorch wo
                  "webhook": "llmorch gh-webhook demo", "lumo-keeper": "llmorch lumo-keeper", "mcp-http": "llmorch mcp-http",
                  "dispatch-fill": "llmorch dispatch-fill demo"}
 T0 = base.NOW
+OLD = (T0 - timedelta(minutes=10)).isoformat()
+NEW_RUN = {"pr-watch": {"last_pass": {"started": T0.isoformat()}}, "worker-pool": {"last_pass": {"started": T0.isoformat()}},
+           "webhook": {"pid": 5151, "started": T0.isoformat()}}
 
 
 def fresh(service, minutes_after=1.0):
@@ -236,14 +246,73 @@ def fresh(service, minutes_after=1.0):
 
 
 class ServiceRestart(Case):
-    def restart(self, service, scheduler=None, apply=True, reason="why", rows=None, wait_s=30.0):
+    def write_records(self, records):
+        """Each service's record file: a run begun at the restart unless `records` names another body."""
+        board = Board(self.records / "tasks")
+        paths = {"pr-watch": pr_service.paths(board, "demo").health, "worker-pool": worker_pool.paths(board, "demo").health,
+                 "webhook": gh_webhook_service.state_path(board, "demo")}
+        for service, path in paths.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(records.get(service, NEW_RUN[service])), encoding="utf-8")
+
+    def restart(self, service, scheduler=None, apply=True, reason="why", rows=None, wait_s=30.0, world=None,
+                mcp=(0, "no server to stop"), records=None):
         rows = list(rows or [fresh(service)])
         clock = iter(range(0, 10_000, 5))
-        scheduler = scheduler or FakeScheduler(TASKS)
+        world = world or World({})
+        scheduler = scheduler or FakeScheduler(TASKS, calls=world.calls, on_run=lambda: self.write_records({}))
+        self.write_records(records or {})
+        probes = service_restart.Probes(world.is_alive, world.start_of, world.end,
+                                        lambda: (world.calls.append(("stop", "mcp-http")), mcp)[1])
         code = service_restart.restart("demo", service, apply, reason, self.say, scheduler, ENTRY,
                                        lambda: rows.pop(0) if len(rows) > 1 else rows[0], wait_s, lambda s: None,
-                                       lambda: next(clock), lambda: T0, self.records, "me (test)")
+                                       lambda: next(clock), lambda: T0, self.records, "me (test)", probes)
         return code, scheduler
+
+    def test_the_old_process_is_ended_by_the_pid_and_start_time_it_recorded_before_the_task_runs_again(self):
+        hung = {"pr-watch": {"last_pass": {"started": OLD}, "running": {"pid": 4242, "started": OLD}},
+                "webhook": {"pid": 4242, "started": OLD}}
+        before, after = T0 - timedelta(minutes=10, seconds=3), T0 - timedelta(minutes=2)
+        cases = [("pr-watch's hung pass outlives its task's end", "pr-watch", {4242: before}, True, None, 0,
+                  [("end", 4242), ("rerun", "llmorch pr-watch demo")], "ended pr-watch pid 4242"),
+                 ("the webhook supervisor outlives its task's end", "webhook", {4242: before}, True, None, 0,
+                  [("end", 4242), ("rerun", "llmorch gh-webhook demo")], "ended webhook pid 4242"),
+                 ("a pid another process took since", "webhook", {4242: after}, True, None, 0,
+                  [("rerun", "llmorch gh-webhook demo")], "another process took its pid since: nothing to end"),
+                 ("a start time that cannot be read", "webhook", {4242: None}, True, None, 0,
+                  [("rerun", "llmorch gh-webhook demo")], "not ended, and the old process may still run"),
+                 ("a process that will not end", "pr-watch", {4242: before}, False, None, 1, [("end", 4242)],
+                  "could not end pr-watch pid 4242 (demo.health.json, began"),
+                 ("mcp-http's server ended by its pid file", "mcp-http", {}, True, (0, "ended the server, pid 9"), 0,
+                  [("stop", "mcp-http"), ("rerun", "llmorch mcp-http")], "mcp-http: ended the server, pid 9"),
+                 ("mcp-http's server that will not end", "mcp-http", {}, True, (1, "could not end pid 9"), 1,
+                  [("stop", "mcp-http")], "mcp-http: could not end pid 9"),
+                 ("a service that records no pid", "worker-pool", {}, True, None, 0,
+                  [("rerun", "llmorch worker-pool demo")], "records no pid, so an old run of it may still run")]
+        for label, service, procs, ends, mcp, code, calls, text in cases:
+            with self.subTest(label):
+                self.said.clear()
+                world = World(procs, ends)
+                got, _ = self.restart(service, world=world, mcp=mcp or (0, "no server to stop"), records=hung)
+                self.assertEqual((got, world.calls), (code, calls))
+                self.assertIn(text, "\n".join(self.said))
+                self.assertIn(text, self.log()[-1]["old"])
+
+    def test_an_answer_from_the_old_process_is_not_taken_as_the_restart_s(self):
+        cases = [("the old webhook supervisor still beats", "webhook", {"started": OLD}, 1, "came from a run begun"),
+                 ("the old supervisor recorded no start", "webhook", {}, 1, "came from a run that recorded no start"),
+                 ("pr-watch's old pass finished after the restart", "pr-watch", {"last_pass": {"started": OLD}}, 1,
+                  "not from the new one"),
+                 ("the pool's last pass began before the restart", "worker-pool", {"last_pass": {"started": OLD}}, 1,
+                  "not from the new one"),
+                 ("a supervisor begun at the restart", "webhook", NEW_RUN["webhook"], 0, "answers: its last pass")]
+        for label, service, record, code, text in cases:
+            with self.subTest(label):
+                self.said.clear()
+                scheduler = FakeScheduler(TASKS)
+                got, _ = self.restart(service, scheduler, records={service: record})
+                self.assertEqual(got, code)
+                self.assertIn(text, self.said[-1])
 
     def test_each_service_runs_its_own_scheduled_task_and_says_it_answers(self):
         self.assertEqual(set(SERVICE_TASKS), set(service_restart.NAMES))

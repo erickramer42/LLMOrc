@@ -1,17 +1,18 @@
-"""`service-restart --project P --service S`: a service of a project started again through its own scheduled task (the task's run ended, if any, and run again), and a read of whether the service answers after it. A dry run unless `--apply --reason`; refused to a dispatcher job; logged with who, when and why."""
+"""`service-restart --project P --service S`: a service of a project started again through its own scheduled task, and a read of whether the service answers after it. The service's old process is ended first by the pid and start time it recorded (mcp-http through mcp_server.lifecycle), since `schtasks /End` ends the task's run but leaves its python child running; then the task's run is ended, if any, and run again, and only an answer from a new process counts. A dry run unless `--apply --reason`; refused to a dispatcher job; logged with who, when and why."""
 
 import json
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
-from agent_tools import health, recovery_log, schedule_os
+from agent_tools import gpu_stop, health, lane_status, recovery_log, schedule_os
 from agent_tools.health import Row
-from tasks import job_guard, profile_pin
-from tasks.board import TaskError, records_dir
+from tasks import gh_webhook_service, job_guard, pr_ci, pr_service, profile_pin, worker_pool
+from tasks.board import Board, TaskError, records_dir
 from tasks.projects import ProjectError, projects_path
 
 COMMAND = "service-restart"
@@ -19,6 +20,11 @@ DISPATCH_FILL = "dispatch-fill"
 NAMES = (*health.SERVICES, DISPATCH_FILL)
 WAIT_S = 90.0
 POLL_S = 5.0
+END_WAIT_S = 10.0
+END_POLL_S = 0.5
+SLACK = timedelta(seconds=1)
+OWN_PID = (health.PR_WATCH, health.WEBHOOK)
+BEGUN = (health.PR_WATCH, health.POOL, health.WEBHOOK)
 TASKS = "python -m tasks"
 INSTALL = {
     health.PR_WATCH: TASKS + " pr-watch-service --project {p} --install --apply",
@@ -105,9 +111,124 @@ def _clock(when: Optional[datetime]) -> str:
     return when.astimezone().strftime("%H:%M:%S") if when else "never"
 
 
-def judge(service: str, project: str, row: Optional[Row], since: datetime) -> Answer:
-    """Whether the service answers, from its health row: a pass or heartbeat after `since` (mcp-http: its /healthz); idle, off
-    or no row says nothing can tell, and a stale or absent row says it does not answer."""
+@dataclass(frozen=True)
+class Own:
+    """The process a service recorded as its own: its pid (None when the record names none now), the time it wrote as it
+    began (a process that took the pid later began after it) and the file that says so."""
+    pid: Optional[int]
+    began: Optional[datetime]
+    where: Path
+
+
+@dataclass
+class Probes:
+    """What the restart reads of the service's old process and does to it, each replaceable: whether a pid runs, when its
+    process began, the end of its tree, and mcp-http's stop by its pid file (mcp_server.lifecycle)."""
+    is_alive: Callable[[int], bool] = lane_status.alive
+    began: Callable[[int], Optional[datetime]] = gh_webhook_service.process_started
+    end: Callable[[int], Optional[str]] = gpu_stop.end_tree
+    mcp_stop: Optional[Callable[[], Tuple[int, str]]] = None
+
+
+def _when(text) -> Optional[datetime]:
+    try:
+        when = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.astimezone()
+
+
+def _record(path: Path, key: Optional[str] = None) -> dict:
+    got = pr_ci.read_json(path)
+    got = got.get(key) if key else got
+    return got if isinstance(got, dict) else {}
+
+
+def own(service: str, project: str, records: Path) -> Optional[Own]:
+    """The process the service recorded as its own now: pr-watch's pass in progress (`running` in its health file), the
+    webhook's supervisor (its state file); None for a service that records no pid."""
+    board = Board(records / "tasks")
+    if service == health.PR_WATCH:
+        where, got = pr_service.paths(board, project).health, "running"
+    elif service == health.WEBHOOK:
+        where, got = gh_webhook_service.state_path(board, project), None
+    else:
+        return None
+    found = _record(where, got)
+    pid = found.get("pid")
+    return Own(pid if type(pid) is int and pid > 0 else None, _when(found.get("started")), where)
+
+
+def began_of(service: str, project: str, records: Path) -> Optional[datetime]:
+    """When the pass or process behind the service's last answer began, by its own record: pr-watch's and the pool's last
+    pass, the webhook supervisor's start; None when the record says nothing."""
+    board = Board(records / "tasks")
+    if service in (health.PR_WATCH, health.POOL):
+        where = (pr_service.paths if service == health.PR_WATCH else worker_pool.paths)(board, project).health
+        return _when(_record(where, "last_pass").get("started"))
+    if service == health.WEBHOOK:
+        return _when(_record(gh_webhook_service.state_path(board, project)).get("started"))
+    return None
+
+
+def _same(old: Own, p: Probes) -> Optional[bool]:
+    """True when the pid runs the process the record names (it began no later than the time that process wrote), False
+    when the pid does not run or runs a process that began after it, None when a start time cannot be read."""
+    if not p.is_alive(old.pid):
+        return False
+    now = p.began(old.pid)
+    if now is None or old.began is None:
+        return None
+    return now <= old.began + SLACK
+
+
+def _mcp_stop(records: Optional[Path]) -> Tuple[int, str]:
+    from mcp_server import lifecycle
+    try:
+        return lifecycle.stop(lifecycle.pid_path(records))
+    except (OSError, ValueError, KeyError) as exc:
+        return 1, f"the server's pid file cannot be read ({type(exc).__name__}: {exc}), so the old server may still run"
+
+
+def end_old(service: str, project: str, records: Optional[Path], p: Probes,
+            sleep: Callable[[float], None] = time.sleep) -> Tuple[str, bool]:
+    """(line, go): the service's old process tree ended before its task runs again, since `schtasks /End` ends the task's run
+    but leaves its python child running (mcp_server/lifecycle.py), which keeps the lock or port the new run needs. The pid
+    is ended only when its process began no later than the time it recorded, so a pid another process took is never
+    ended. `go` is False only when that process was found and could not be ended; a service that records no pid, or a pid
+    whose start time cannot be matched, is said to maybe still run."""
+    if service == health.MCP:
+        code, said = (p.mcp_stop or (lambda: _mcp_stop(records)))()
+        return f"{service}: {said}", code == 0
+    if service not in OWN_PID:
+        return (f"{service} records no pid, so an old run of it may still run: schtasks /End leaves its python child "
+                "running, and the new run then meets its lock and exits"), True
+    old = own(service, project, records or records_dir())
+    if old.pid is None:
+        return f"{service}: {old.where.name} names no running process: nothing to end", True
+    who = f"{service} pid {old.pid} ({old.where.name}, began {_clock(old.began) if old.began else 'unrecorded'})"
+    same = _same(old, p)
+    if same is False:
+        return f"{who}: it has ended, or another process took its pid since: nothing to end", True
+    if same is None:
+        return (f"{who}: its start time cannot be matched, so a pid another process took cannot be told from it: not "
+                "ended, and the old process may still run"), True
+    try:
+        said = p.end(old.pid)
+    except (OSError, subprocess.SubprocessError) as exc:
+        said = type(exc).__name__
+    for _ in range(int(END_WAIT_S / END_POLL_S)):
+        if _same(old, p) is False:
+            return f"ended {who} and its tree", True
+        sleep(END_POLL_S)
+    return (f"could not end {who}: still running" + (f", the OS said: {said}" if said else "") +
+            "; its task was not run again, since the new run would meet its lock or port"), False
+
+
+def judge(service: str, project: str, row: Optional[Row], since: datetime, began: Optional[datetime] = None) -> Answer:
+    """Whether the service answers, from its health row: a pass or heartbeat after `since` (mcp-http: its /healthz), and for
+    pr-watch, the pool and the webhook one whose pass or process `began` after it too, so an old process's answer is not
+    the restart's; idle, off or no row says nothing can tell, and a stale or absent row says it does not answer."""
     if service == DISPATCH_FILL:
         return Answer(None, "a fill leaves no heartbeat to read; "
                             f"`{TASKS} dispatch fill --project {project} --dry-run` shows it reads the queue")
@@ -122,9 +243,13 @@ def judge(service: str, project: str, row: Optional[Row], since: datetime) -> An
                              f", last pass {_clock(row.last)}")
     if service == health.MCP:
         return Answer(True, "answers /healthz")
-    if row.last is not None and row.last >= since:
-        return Answer(True, f"answers: its last pass or heartbeat was at {_clock(row.last)}, after the restart")
-    return Answer(False, f"does not answer yet: its last pass or heartbeat was at {_clock(row.last)}, before the restart")
+    if row.last is None or row.last < since:
+        return Answer(False, f"does not answer yet: its last pass or heartbeat was at {_clock(row.last)}, before the restart")
+    if service in BEGUN and (began is None or began < since.replace(microsecond=0)):
+        run = f"begun {_clock(began)}, before the restart" if began else "that recorded no start"
+        return Answer(False, f"does not answer yet: its last pass or heartbeat, at {_clock(row.last)}, came from a run {run}, "
+                             "not from the new one")
+    return Answer(True, f"answers: its last pass or heartbeat was at {_clock(row.last)}, after the restart")
 
 
 def answer_row(project: str, service: str, records: Optional[Path] = None, projects_file: Optional[Path] = None) -> Optional[Row]:
@@ -134,12 +259,14 @@ def answer_row(project: str, service: str, records: Optional[Path] = None, proje
 
 
 def wait_answer(service: str, project: str, read: Callable[[], Optional[Row]], since: datetime, wait_s: float = WAIT_S,
-                sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> Answer:
-    """The service's answer, read every POLL_S seconds until it answers, nothing can tell, or `wait_s` passes."""
+                sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+                began: Callable[[], Optional[datetime]] = lambda: None) -> Answer:
+    """The service's answer, read every POLL_S seconds until it answers, nothing can tell, or `wait_s` passes; `began` reads
+    when the run behind the answer began (began_of)."""
     end = clock() + wait_s
     while True:
         try:
-            found = judge(service, project, read(), since)
+            found = judge(service, project, read(), since, began())
         except (ProjectError, TaskError, OSError, ValueError, KeyError) as exc:
             found = Answer(False, f"its health cannot be read: {exc}")
         if found.ok is not False or clock() >= end:
@@ -152,10 +279,10 @@ def restart(project: str, service: str, apply: bool, reason: str, say: Callable 
             read: Optional[Callable[[], Optional[Row]]] = None, wait_s: float = WAIT_S,
             sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
             now: Callable[[], datetime] = lambda: datetime.now().astimezone(), records: Optional[Path] = None,
-            who: Optional[str] = None) -> int:
-    """The service's scheduled task run again and the answer read; dry run unless `apply` with a reason. 0 when the service
-    answers or nothing can tell, 1 when it does not or the task could not be run, 2 for a name, a project, a task or a
-    reason that cannot be used."""
+            who: Optional[str] = None, probes: Optional[Probes] = None) -> int:
+    """The service's old process ended (end_old), its scheduled task run again and the answer read; dry run unless `apply`
+    with a reason. 0 when the service answers or nothing can tell, 1 when it does not, its old process could not be ended
+    or the task could not be run, 2 for a name, a project, a task or a reason that cannot be used."""
     scheduler = scheduler or schedule_os.default_scheduler()
     try:
         if service not in NAMES:
@@ -166,8 +293,8 @@ def restart(project: str, service: str, apply: bool, reason: str, say: Callable 
         return 2
     say(f"{service} of {project}: scheduled task {task!r} is registered and enabled")
     if not apply:
-        say("dry run: nothing restarted; add `--apply --reason \"<why>\"` to end the task's run, if any, run it again and "
-            "read whether the service answers")
+        say("dry run: nothing restarted; add `--apply --reason \"<why>\"` to end the service's old process by the pid it "
+            "recorded, end the task's run, if any, run it again and read whether a new process answers")
         return 0
     if not reason.strip():
         say(f"{COMMAND}: --apply needs --reason \"<why>\", which the recovery log keeps")
@@ -178,18 +305,25 @@ def restart(project: str, service: str, apply: bool, reason: str, say: Callable 
     except OSError as exc:
         say(f"{COMMAND}: the recovery log cannot be written ({type(exc).__name__}), so nothing was restarted")
         return 1
+    old, go = end_old(service, project, records, probes or Probes(), sleep)
+    say(old)
     since = now()
-    try:
-        scheduler.rerun(task)
-    except schedule_os.ScheduleError as exc:
-        done, code = f"could not run {task!r}: {exc}", 1
+    if not go:
+        done, code = old, 1
     else:
-        say(f"restarted {task!r}; reading whether {service} answers (up to {wait_s:g} s)")
-        found = wait_answer(service, project, read or (lambda: answer_row(project, service, records)), since, wait_s, sleep, clock)
-        done, code = f"{service}: {found.text}", 1 if found.ok is False else 0
-    say(done)
+        try:
+            scheduler.rerun(task)
+        except schedule_os.ScheduleError as exc:
+            done, code = f"could not run {task!r}: {exc}", 1
+        else:
+            say(f"restarted {task!r}; reading whether {service} answers (up to {wait_s:g} s)")
+            found = wait_answer(service, project, read or (lambda: answer_row(project, service, records)), since, wait_s, sleep,
+                                clock, lambda: began_of(service, project, records or records_dir()))
+            done, code = f"{service}: {found.text}", 1 if found.ok is False else 0
+        say(done)
     try:
-        recovery_log.append(COMMAND, "end", reason.strip(), {**detail, "result": done, "code": code}, records, who_=who)
+        recovery_log.append(COMMAND, "end", reason.strip(), {**detail, "old": old, "result": done, "code": code}, records,
+                            who_=who)
     except OSError as exc:
         say(f"{COMMAND}: the recovery log's closing line could not be written ({type(exc).__name__})")
         code = 1
