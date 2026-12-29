@@ -38,6 +38,7 @@ from tests.test_dispatch_owns import Base, job  # noqa: E402
 HEAD = "a" * 40
 MIN = 60.0
 LEFT = "write the test for b"
+COST_PRICES = (("sonnet", (("output", 10000.0),)),)
 REFUSED = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "is_error": True,
                                                     "content": "denied: " + dispatch_pause.TOLD.format(kind="tokens")}]}}
 PLAIN = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c0", "content": "ok"}]}}
@@ -66,6 +67,16 @@ class NearBudget(Base):
                     self.assertIsNone(m.pause_due(early * MIN))
                 self.assertEqual((m.pause_due(late * MIN), m.pause_due(late * MIN)), (kind, None))
         self.assertIsNone(dispatch_budget.Monitor({"max_cost_usd": 1.0, "stall_min": 1.0}, 0.0).pause_due(999 * MIN))
+
+    def test_the_monitor_names_cost_at_80_percent_of_the_cap_by_the_estimate_once_and_only_when_asked(self):
+        for name, tokens, on, prices, want in (("at 80 percent", 80, True, {"output": 10000.0}, ("cost", None)),
+                                               ("under it", 79, True, {"output": 10000.0}, (None, None)),
+                                               ("without the key", 80, False, {"output": 10000.0}, (None, None)),
+                                               ("without prices, so no estimate", 80, True, {}, (None, None))):
+            with self.subTest(name):
+                m = dispatch_budget.Monitor({"max_cost_usd": 1.0}, 0.0, prices, on)
+                m.feed(assistant("m", tokens), 0.0)
+                self.assertEqual((m.pause_due(0.0), m.pause_due(0.0)), want)
 
     def rules(self, deny):
         return [r.id for r in deny_rules.load_rules(deny)]
@@ -100,8 +111,8 @@ class NearBudget(Base):
         pause.arm("wall")
         self.assertEqual((pause.armed, deny.exists()), (False, False))
 
-    def run_job(self, events, budgets=(("max_tokens", 100.0),), hub=None):
-        self.cfg = make_config(self.root, state_dir=self.root / f"state{len(self.said)}", budgets=budgets)
+    def run_job(self, events, budgets=(("max_tokens", 100.0),), hub=None, **cfg_kw):
+        self.cfg = make_config(self.root, state_dir=self.root / f"state{len(self.said)}", budgets=budgets, **cfg_kw)
         self.said.append("run")
         self.cfg.repo.mkdir(parents=True, exist_ok=True)
 
@@ -122,6 +133,63 @@ class NearBudget(Base):
         self.assertEqual(dispatch_retry.paused([out]), [out])
         rules = json.loads((self.cfg.state_dir / "job-files" / "x-0" / "deny.json").read_text(encoding="utf-8"))["rules"]
         self.assertNotIn(dispatch_pause.RULE, [r["id"] for r in rules])
+
+    def test_the_cost_telling_comes_once_at_80_percent_of_max_cost_usd_by_the_estimate_and_only_behind_the_key(self):
+        for name, tokens, on, told in (("at 80 percent", 80, True, [("cost",)]), ("under 80 percent", 79, True, []),
+                                       ("the key absent", 80, False, []), ("far past 80 percent", 95, True, [("cost",)])):
+            with self.subTest(name):
+                near = assistant("m1", tokens, tool="Bash", args={"command": "make"}, call_id="c1")
+                armed = []
+                arm = dispatch_pause.Pause.arm
+                with mock.patch.object(dispatch_pause.Pause, "arm", autospec=True,
+                                       side_effect=lambda me, kind, armed=armed, arm=arm: (armed.append((kind,)), arm(me, kind))):
+                    self.run_job([near, REFUSED, assistant("m2", 0), assistant("m3", 0)], (("max_cost_usd", 1.0),), None,
+                                 prices=COST_PRICES, cost_pause=on)
+                self.assertEqual(armed, told)
+
+    def test_the_cost_text_has_a_job_without_an_open_pull_request_open_its_draft_and_one_with_one_only_push(self):
+        gone = FakeHub()
+        gone.down = True
+        cases = [
+            ("no pull request", job(), FakeHub(), True),
+            ("the record's own pull request", job(kind="fix", round=1, pr=7), FakeHub(), False),
+            ("one open on its branch", job(), FakeHub(raw_pull()), False),
+            ("one closed on its branch", job(), FakeHub(raw_pull(state="CLOSED")), True),
+            ("GitHub unread", job(), gone, True),
+        ]
+        for name, rec, hub, opens in cases:
+            with self.subTest(name):
+                deny = self.root / name.replace(" ", "-").replace("'", "") / "deny.json"
+                dispatch_pause.Pause(self.cfg, rec, deny, hub).arm("cost")
+                (rule,) = [r for r in deny_rules.load_rules(deny) if r.id == dispatch_pause.RULE]
+                self.assertEqual(("since your branch has no open pull request" in rule.message, "open no pull request (one is open)" in rule.message),
+                                 (opens, not opens))
+                self.assertTrue(all(m in rule.message for m in ("RESUME:", "80 percent", dispatch_pause.PAUSE_MARK)))
+        wall = self.root / "wall" / "deny.json"
+        dispatch_pause.Pause(self.cfg, job(), wall, FakeHub()).arm("wall")
+        self.assertIn("open no pull request, and end", [r for r in deny_rules.load_rules(wall) if r.id == dispatch_pause.RULE][0].message)
+
+    def test_a_round_told_on_cost_that_ends_on_its_resume_line_stops_on_cost_as_a_wall_pause_does_and_waits_for_a_person(self):
+        near = assistant("m1", 80, tool="Bash", args={"command": "make"}, call_id="c1")
+        out = self.run_job([near, REFUSED, assistant("m2", 3), ended(f"committed a\nRESUME: {LEFT}")], (("max_cost_usd", 1.0),),
+                           None, prices=COST_PRICES, cost_pause=True)
+        self.assertEqual((out["state"], out["stop"], out["paused"], out["resume_note"], out["head"], out["denials"]),
+                         ("stopped", "cost", True, LEFT, HEAD, 0))
+        self.assertIn(LEFT, out["note"])
+        self.assertEqual(dispatch_retry.paused([out]), [])
+        rules = json.loads((self.cfg.state_dir / "job-files" / "x-0" / "deny.json").read_text(encoding="utf-8"))["rules"]
+        self.assertNotIn(dispatch_pause.RULE, [r["id"] for r in rules])
+
+    def test_the_config_takes_cost_pause_as_true_or_false_and_an_absent_key_is_off(self):
+        proj = mock.Mock(github="o/r", coordination=None, owner=None)
+        proj.name = "demo"
+        base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}
+        for extra, want in (({}, False), ({"cost_pause": False}, False), ({"cost_pause": True}, True)):
+            with self.subTest(extra=extra):
+                self.assertIs(dispatch_config.parse({**base, **extra}, proj, self.root, self.root).cost_pause, want)
+        for bad in ("yes", 1, None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(dispatch_config.DispatchError, "dispatch.cost_pause takes true"):
+                dispatch_config.parse({**base, "cost_pause": bad}, proj, self.root, self.root)
 
     def test_what_ends_as_before(self):
         near = assistant("m1", 92, tool="Bash", args={"command": "make"}, call_id="c1")

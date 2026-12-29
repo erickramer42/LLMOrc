@@ -586,7 +586,7 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
-        pause = dispatch_pause.Pause(cfg, rec, files.deny)
+        pause = dispatch_pause.Pause(cfg, rec, files.deny, hub)
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub, files.hooks) if cfg.run_in else None
         rec["start_head"] = dispatch_strand.tree_head(tree, run)
         dispatch_state.write(cfg.state_dir, rec)
@@ -669,7 +669,7 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
     elif client.code != 0 and not done:
         changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
     elif pause is not None and pause.told and dispatch_pause.left(log):
-        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
+        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run), cfg, run))
     elif rec.get("report"):
         changes.update(_reported(cfg, rec, tree, log, run))
     elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to, rec["branch"]) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
