@@ -80,11 +80,16 @@ def docs_refusal(repo: str, body: str, base: Optional[str], run=subprocess.run) 
                 f"fix: git fetch origin {base or '<base>'}, or pass --base <branch>"]
     done = run([sys.executable, str(script), "check", ref, "HEAD"], capture_output=True, check=False, cwd=repo,
                env={**os.environ, "PR_BODY": body})
-    if done.returncode == 0:
-        return []
     text = (done.stdout or b"").decode("utf-8", "replace") + (done.stderr or b"").decode("utf-8", "replace")
+    return docs_lines(done.returncode, text)
+
+
+def docs_lines(code: int, text: str) -> List[str]:
+    """The refusal lines of a docs_map.py check that exited `code` with output `text`; empty when it passed."""
+    if code == 0:
+        return []
     lines = [ERROR_MARK.sub("", line).strip() for line in text.splitlines() if line.strip()]
-    return ["pull request docs map refused: " + (lines[0] if lines else f"docs_map.py exited {done.returncode}"),
+    return ["pull request docs map refused: " + (lines[0] if lines else f"docs_map.py exited {code}"),
             *lines[1:], "fix: touch the mapped doc, or add a line `Docs: none (<why>)` to the body, then rerun"]
 
 

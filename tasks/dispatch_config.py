@@ -642,3 +642,13 @@ def load(name: str, path: Optional[Path] = None) -> Config:
         raise NoDispatch(f"project {name!r} has no dispatch block: add one with worktree_root to its projects.json "
                             "entry to turn the dispatcher on")
     return parse(entry, proj, path.parent, records_dir(), path.resolve())
+
+
+def runs_in(name: str, path: Optional[Path] = None) -> bool:
+    """Whether the project's dispatch block sets run_in (ADR-0184), read from the projects file with no other check of the
+    block; a file, project or block that is not there says no, as the dispatcher then starts no job."""
+    try:
+        entry = json.loads(profile_pin.read_path(Path(path or projects_path())).read_text(encoding="utf-8"))["projects"][name].get("dispatch")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return isinstance(entry, dict) and entry.get("run_in") is not None

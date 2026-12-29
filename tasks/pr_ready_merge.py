@@ -279,7 +279,8 @@ class _Busy(Exception):
 
 def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project, str], str] = trunk_sha,
             step=preland.run_step, build_of=None, fix: Optional[Fix] = None) -> Optional[str]:
-    """None when the ready may go on: the setting is off, or the head merged with the trunk's current head passed (kept
+    """None when the ready may go on: the setting is off, the project's jobs run under dispatch.run_in (nothing of their
+    commits runs on the host, ADR-0184), or the head merged with the trunk's current head passed (kept
     by head, trunk and setting, so a pass is not run again). Else why the draft stays one, for after `not ready: `: a
     failure or a conflict, its fix note sent once to the pull request's job (fix), or a tree that cannot be made, which
     is reported and checked again at the next pass. A state file that cannot be read or written holds the ready with
@@ -290,12 +291,19 @@ def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project
         return f"the ready check's state {state_path(board, proj.name)} cannot be read or written: {exc}"
 
 
+def _sandboxed(board: Board, proj: Project) -> bool:
+    """Whether the project's dispatcher jobs run under dispatch.run_in, whose commits nothing on the host runs (ADR-0184),
+    so the merged tree's steps are left to CI. Imported here, as in send_fix."""
+    from tasks import dispatch_config
+    return dispatch_config.runs_in(proj.name, board.projects_file)
+
+
 def _refusal(board: Board, proj: Project, pull: dict, trunk_of, step, build_of, fix: Optional[Fix]) -> Optional[str]:
     try:
         cfg = read_config(proj.profile)
     except ReadyCheckError as exc:
         return f"the ready check setting does not load: {exc}"
-    if cfg is None:
+    if cfg is None or _sandboxed(board, proj):
         return None
     number, head, base = pull["number"], pull["head"], pull.get("base_ref") or "main"
     trunk = trunk_of(proj, base)

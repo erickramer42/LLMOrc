@@ -3,13 +3,14 @@
 import shlex
 import sys
 from pathlib import Path
-from typing import Callable, Iterable, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence, Tuple
 
 from agent_tools import brief_pr, ci
 from tasks.dispatch_push_guard import GATE
 
 MARK = ": dispatch rerun gate"
 SAY = "dispatch push gate"
+CLONE_PYTHON = "python3"
 
 
 def here(platform: str = sys.platform) -> str:
@@ -63,9 +64,17 @@ def script(command: Sequence[str], jobs: Iterable[ci.Job], local: str, cwd: str 
     return "\n".join([*lines, ""])
 
 
-def write(cfg, rec: dict, folder: Optional[Path], run: Optional[Callable] = None, local: Optional[str] = None) -> str:
+def for_clone(command: Sequence[str]) -> Tuple[str, ...]:
+    """The rerun command as a run_in clone runs it: a leading `python`, as a command written for the host names it, is
+    `python3`, the one Python the job distro's setup installs (ADR-0184)."""
+    return tuple(CLONE_PYTHON if i == 0 and word == "python" else word for i, word in enumerate(command))
+
+
+def write(cfg, rec: dict, folder: Optional[Path], run: Optional[Callable] = None, local: Optional[str] = None,
+          clone: bool = False) -> str:
     """The gate written into the job's push guard folder for a fix round of a project with dispatch.rerun, from the pull
-    request's red jobs; what it holds, or why there is none, as one line, empty when the project has no rerun command."""
+    request's red jobs (for a run_in clone, `clone`, with the command for_clone gives); what it holds, or why there is
+    none, as one line, empty when the project has no rerun command."""
     if not cfg.rerun or rec.get("kind") != "fix" or not rec.get("pr") or not isinstance(folder, Path):
         return ""
     try:
@@ -73,7 +82,7 @@ def write(cfg, rec: dict, folder: Optional[Path], run: Optional[Callable] = None
     except brief_pr.FAILS as exc:
         return f"rerun gate: none, CI not read ({brief_pr._why(exc)})"
     jobs = [job for flow in rep.flows if flow.red_now for job in flow.jobs]
-    text = script(cfg.rerun, jobs, local or here(), getattr(cfg, "rerun_cwd", ""))
+    text = script(for_clone(cfg.rerun) if clone else cfg.rerun, jobs, local or here(), getattr(cfg, "rerun_cwd", ""))
     if not text:
         return "rerun gate: none, no red job named a failed test"
     (folder / GATE).write_text(text, encoding="utf-8", newline="\n")

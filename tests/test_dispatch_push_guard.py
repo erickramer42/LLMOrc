@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +19,17 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import precheck_hook  # noqa: E402
 from plugin.hooks import deny_rules  # noqa: E402
-from tasks import dispatch_batch_run, dispatch_deny, dispatch_env, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_batch_run,
+    dispatch_deny,
+    dispatch_env,
+    dispatch_job,
+    dispatch_push_guard,
+    dispatch_rerun,
+    dispatch_run,
+    dispatch_state,
+)
+from tasks.dispatch_iso import RunIn  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, with_hooks  # noqa: E402
 
 SH = shutil.which("sh")
@@ -110,8 +121,8 @@ class PushGuard(unittest.TestCase):
         git(self.tree, self.base, "tag", "-a", "v1", "-m", "v1")
         self.before = self.remote()
 
-    def job(self, report=False, batch=None):
-        cfg = make_config(self.root, repo=self.root / "repo")
+    def job(self, report=False, batch=None, run_in=None):
+        cfg = make_config(self.root, repo=self.root / "repo", run_in=run_in)
         rec = dict(dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None), report=report, batch=batch)
         files = dispatch_env.build(cfg, rec)
         dispatch_env.guard(cfg, self.tree, files)
@@ -175,6 +186,31 @@ class PushGuard(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("precheck refused", done.stderr)
         self.assertEqual(self.remote(), self.before)
+
+    def test_a_run_in_jobs_guard_runs_none_of_the_repositorys_hooks_and_a_later_host_job_clears_its_attributes(self):
+        self.own_hook("pre-push", "echo precheck refused >&2; exit 1")
+        self.own_hook("post-commit", "echo ran > committed.txt")
+        done = self.sh(f"git push origin HEAD:refs/heads/{OWN}", self.job(run_in=RunIn("distro", "d", (), "/srv", user="job")))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["pre-push"])
+        self.assertEqual(git(self.tree, self.base, "config", "--worktree", "attr.tree"), dispatch_push_guard.EMPTY_TREE)
+        self.job()
+        cleared = subprocess.run(["git", "config", "--worktree", "--get", "attr.tree"], cwd=self.tree, env=self.base, capture_output=True)
+        self.assertEqual(cleared.returncode, 1)
+
+    def test_a_fix_rounds_rerun_gate_is_built_for_the_clones_os_and_python_under_run_in_and_the_hosts_without(self):
+        jobs = [SimpleNamespace(name=f"core-{os_}", os=os_, tests=[f"tests.test_{os_}.C.test_a"]) for os_ in ("linux", "windows")]
+        rep = SimpleNamespace(flows=[SimpleNamespace(red_now=True, jobs=jobs)])
+        rec = dict(dispatch_state.new_record("x", "fix", "t", "sonnet", "low", False, None), pr=7)
+        for run_in, runs, skips, python in ((RunIn("distro", "d", (), "/srv", user="job"), "linux", "windows", "python3"),
+                                            (None, "windows", "linux", "python")):
+            with self.subTest(run_in=bool(run_in)), mock.patch.object(dispatch_rerun, "here", return_value="windows"), \
+                    mock.patch.object(dispatch_rerun.ci, "report", return_value=rep):
+                cfg = make_config(self.root, repo=self.root / "repo", run_in=run_in, rerun=("python", "-m", "unittest"))
+                gate = (dispatch_env.build(cfg, rec).hooks / dispatch_push_guard.GATE).read_text(encoding="utf-8")
+                self.assertIn(f"running the 1 tests CI failed on core-{runs} again: tests.test_{runs}.C.test_a", gate)
+                self.assertIn(f"skipped the 1 failed tests of core-{skips}: it ran on {skips}, this machine is {runs}", gate)
+                self.assertIn(f"\n{python} -m unittest tests.test_{runs}.C.test_a 1>&2\n", gate)
 
     def test_other_repositories_keep_their_own_hooks_and_never_write_the_guard_folder(self):
         env = self.job()
