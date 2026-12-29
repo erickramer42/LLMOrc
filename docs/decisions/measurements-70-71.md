@@ -186,12 +186,12 @@ lost, with only a summary row per read left. Those 27 reads are
 taken again, once, as the three models' smoke: the new reads alone decide their drop and count toward the 45, whatever the
 summaries say, and the lost ones enter no figure. A third amendment the same day (owner's ask 2026-12-28), before any read of the
 ten models it names, caps their CPU threads (CPU threads, below). A fourth amendment, made after reads were seen, lets a model over
-the smoke's drop line skip its other smoke reads (Skip over the line, below); of the other six models, `gpt-oss:20b` and `qwen3-coder:30b` have only their lost smoke, not yet taken again, and the other four have no read.
+the smoke's drop line skip its other smoke reads (Skip over the line, below). Nine models have finished or ended their smoke, Cascade-3 is dropped under the fourth amendment, `gpt-oss:20b` and `qwen3-coder:30b` have only their lost smoke, and `qwen3.8`, `nemotron-3.5-lightning:30b`, SWE-Review and Inkling-2-Mini had no read when the amendment was made.
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
 Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
-Amended: pending
+Amended: 371f582a32307dae576d009e325695575e2dcdbd
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
@@ -249,7 +249,7 @@ Sample, in two stages:
 
 1. Smoke, 1 first attempt per fixture (9 reads per model). A model is dropped when more than 2 of its 9 reads fail closed, hit the
    `NUM_PREDICT` cap or are refused, or when its median wall time is over 225 s (3 times laguna's 75 s). The first condition
-   applies as the reads come (fourth amendment): at the third failed first attempt the model is dropped, its other reads not taken.
+   applies as the reads come (fourth amendment), from Cascade-3's seventh read on, so a model already over the line by then is dropped at that point.
 2. Survivors take 5 first attempts per fixture (45 reads, M-72's size); the smoke's reads count toward the 45 as the first
    attempt per fixture, and no smoke read is dropped or redone, the 27 lost ones named in the Status apart. After 3 per fixture
    (27 reads) a model is stopped when its mean recall over the eleven known bugs is under 0.20 and its false blockers per run are
