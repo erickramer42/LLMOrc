@@ -1,6 +1,6 @@
 # LLMOrc
 
-LLMOrc is an orchestration layer for AI coding. It takes a queued roadmap
+LLMOrc is an orchestration layer for coding. It takes a queued roadmap
 item, runs a coding agent on it in its own worktree, and carries the pull
 request through checks, review and fix rounds to a merge. Models write and
 critique; deterministic Python routes the work, checks the answers and
