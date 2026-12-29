@@ -36,6 +36,7 @@ from tasks import (
     dispatch_prepare,
     dispatch_preread,
     dispatch_quick,
+    dispatch_round_push,
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
@@ -405,7 +406,9 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     its worktree locked, and a reused or taken worktree left clean is unlocked; a job the stop-writes switch stopped keeps
     its worktree locked, clean or not. A round its client's outage ended (a waiting task, or a fix round held with its round
     kept in `fix_due`) keeps its worktree locked and its state, dirty or not: it is never stopped on its work, so nothing is
-    disarmed and no continued round is opened (ADR-0201)."""
+    disarmed and no continued round is opened (ADR-0201). A round whose hook-on push of its own commit failed
+    (`round_push_failed`, dispatch_round_push), whatever its end, keeps its worktree locked and gets no rescue push: the
+    rescue's --no-verify would put the commit the hook refused on origin's branch."""
     if changes.get("wait"):
         dispatch_job.keep_worktree(cfg, tree, run)
         return {}
@@ -426,7 +429,9 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     if out and not wip and dispatch_unpushed.changed(tree, run):
         wip = dispatch_wip.save(cfg, rec, {**changes, **out}, tree, run)
         changes.update(wip)
-    if mine and out.get("state", changes["state"]) in dispatch_strand.STRAND:
+    if changes.get("round_push_failed"):
+        dispatch_job.keep_worktree(cfg, tree, run)
+    elif mine and out.get("state", changes["state"]) in dispatch_strand.STRAND:
         wip = {**wip, **dispatch_strand.push(cfg, hub, rec, tree, run)}
     if out:
         dispatch_job.keep_worktree(cfg, tree, run)
@@ -581,7 +586,7 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
-        pause = dispatch_pause.Pause(cfg, rec, files.deny)
+        pause = dispatch_pause.Pause(cfg, rec, files.deny, hub)
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub, files.hooks) if cfg.run_in else None
         rec["start_head"] = dispatch_strand.tree_head(tree, run)
         dispatch_state.write(cfg.state_dir, rec)
@@ -630,7 +635,13 @@ def _end_round(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log:
 def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path, client: Optional[dispatch_job.Client],
           pause, iso, notify: Notify, run: Callable) -> dict:
     """The record's change at the client's exit: its usage, denials and end read from its stream log, then what it left in
-    its worktree (_kept). A pass end (client None) reads as a client that exited 0 with nothing of its own (NO_CLIENT), told
+    its worktree (_kept). Before the end is read, a commit the round made that origin's branch lacks is pushed with its
+    pre-push hook on, so the end reads the pushed head (dispatch_round_push; not under run_in, whose clone _left reads). A
+    push that fails keeps `round_push_failed` and `round_push_note` (git's reason) on the record in every end, and _kept
+    then locks the worktree and sends no rescue push of that head; a client stop (a budget trip or a person's), its cost
+    cap and its outage keep their own end (stopped, waiting or held, so the outage still counts toward the breaker and a
+    task still gets its resume, ADR-0201), and only a round that ended by itself ends blocked with that reason, never
+    draft. A pass end (client None) reads as a client that exited 0 with nothing of its own (NO_CLIENT), told
     no pause, and its log's usage windows and outage streak are not observed (only its outage is read): the dead round's
     events would put older windows over newer ones and clear a streak counted since."""
     dispatch_job.restore_mutants(tree)
@@ -643,6 +654,8 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
     if not done and client.cost_est is not None:
         changes.update(cost=round(client.cost_est, 4), cost_est=True)
     left = _left(cfg, hub, rec, iso, client, tree, run)
+    own = {} if left or iso or not tree else dispatch_round_push.push(cfg, rec, tree, run)
+    changes.update({k: v for k, v in own.items() if k not in ("state", "note")})
     if left:
         changes.update(left)
     elif client.stop:
@@ -651,10 +664,12 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
         changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
     elif outage is not None:
         changes.update(_waiting(cfg, rec, outage, notify))
+    elif own.get("round_push_failed"):
+        changes.update(own)
     elif client.code != 0 and not done:
         changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
     elif pause is not None and pause.told and dispatch_pause.left(log):
-        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
+        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run), cfg, run))
     elif rec.get("report"):
         changes.update(_reported(cfg, rec, tree, log, run))
     elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to, rec["branch"]) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:

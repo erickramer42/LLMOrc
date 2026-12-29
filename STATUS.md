@@ -15,7 +15,7 @@ file in [file-map.md](docs/file-map.md).
 | Judge | `j36-hosted-refuted-demotes` ([review-pipeline-checks.md](docs/decisions/review-pipeline-checks.md)) |
 | Context-pack format | `f6-diff-facts` for the local reader, computed facts on by default ([ADR-0069](docs/decisions/pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader)); `f3-diff-authoritative` with the facts off |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | over 6300 regression tests and 115 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | over 6400 regression tests and 115 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; 272 pull requests read by 2026-12-16 ([scorecard](README.md#dispatcher-and-agent-tools-results)) |
 
@@ -30,6 +30,7 @@ carry comments that name the bug.
 
 Open measurements only, one line each; the entry holds the rest, and a measurement leaves once its result is in it.
 
+- [M-91](docs/decisions/measurements-82-on.md#m-91-qwen4-35b-a3b-and-thinkingcap-qwen4-35b-with-a-higher-output-cap-on-corpus-v2) Qwen4 and ThinkingCap at `num_predict` 20,480 on corpus v2: registered 2026-12-29, no read yet.
 - [M-90](docs/decisions/measurements-55-60.md#m-90-lumos-development-reads-of-corpus-v2-through-the-board-three-per-fixture) Lumo's development reads of corpus v2: scripts built (#510), no repository or read; next the canary, then 27 reads.
 - [M-88](docs/decisions/measurements-01-12.md#m-88-a-planted-bug-pilot-one-plant-per-kind-per-project-read-by-every-stage) planted-bug pilot, 12 plants and 4 controls: tools built (#506), no plant or read; next the two repositories and the plants.
 - [M-87](docs/decisions/measurements-61-on.md#m-87-the-combined-local-reader-against-the-facts-on-default-on-corpus-v3-held-out) combined reader against facts-on, corpus v3 held out: 4 of the 240 reads taken; the other 236 follow M-80 on a free GPU.
