@@ -31,16 +31,16 @@ def data(controls=(H3,)) -> dict:
             "controls": [{"pr": 3 + n, "head": h, "safety": False} for n, h in enumerate(controls)], "left_out": []}
 
 
-def replay_git(head=H1, subjects="add the thing\nfix the thing", calls=None):
+def replay_git(head=H1, subjects="add the thing\nfix the thing", calls=None, when=HEAD_AT, **diff):
     """git as the replay calls it, then as the reader calls it (git_run)."""
-    inner = git_run(head)
+    inner = git_run(head, **diff)
 
     def run(argv, **kw):
         if calls is not None:
             calls.append(argv[3:])
         ok = lambda out="": subprocess.CompletedProcess(argv, 0, out, "")  # noqa: E731
         if argv[3] == "show":
-            return ok(HEAD_AT + "\n")
+            return ok(when + "\n")
         if argv[3] == "log":
             return ok(subjects)
         if argv[3:5] == ["diff", "--name-only"]:
@@ -55,6 +55,7 @@ class Base(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.cfg = make_config(self.root, trunk="main")
         self.out, self.reviews, self.said = self.root / "replay", self.root / "reviews", []
+        self.client = FakeClient(answer([]))
         self.reviews.mkdir()
         (self.cfg.state_dir / "jobs").mkdir(parents=True)
 
@@ -65,18 +66,19 @@ class Base(unittest.TestCase):
         (self.cfg.state_dir / "jobs" / f"{name}.json").write_text(json.dumps(kw), encoding="utf-8")
 
     def stub(self, *answers):
-        """hr.at_head replaced: each call takes the next answer, a (state, cost, findings) triple."""
+        """hr.at_head replaced: each call calls the client and takes the next answer, a (state, cost, findings) triple."""
         calls, left = [], list(answers)
 
         def at_head(cfg, rec, pr, head, out, run, client, packet):
             calls.append((cfg.hand_read.model, pr, head))
+            client(["agent"], "", None, 0.0)
             state, cost, fs = left.pop(0)
             return {**out, "state": state, "cost": cost, "findings": fs, "note": state}
         return calls, mock.patch.object(hr, "at_head", at_head)
 
     def run_all(self, d, run=None, now=None):
         kw = {"now": now} if now else {}
-        return rp.run_all(self.cfg, d, self.out, self.reviews, self.said.append, run or replay_git(), None, **kw)
+        return rp.run_all(self.cfg, d, self.out, self.reviews, self.said.append, run or replay_git(), self.client, **kw)
 
     def put(self, h, model, attempts, **kw):
         hr._write(rp.path_of(self.out, h, model), {"pr": h["pr"], "head": h["head"], "model": model, "attempts": attempts,
@@ -152,12 +154,15 @@ class Caps(Base):
 
     def test_each_read_runs_at_the_4_usd_cap_with_effort_high_and_its_own_model(self):
         self.job("a-0", pr=1, item="a", round=0, started="2026-12-20T10:00:00-06:00", text="add the thing", branch="dispatch/a")
-        client = FakeClient(answer([found()]))
-        rec = rp.read_one(self.cfg, self.out, rp.sample(data())[0], "fable", rp._jobs(self.cfg), [], replay_git(), client)
+        client, h = FakeClient(answer([found()])), rp.sample(data())[0]
+        rec = rp.read_one(self.cfg, self.out, h, "fable", rp._jobs(self.cfg), [], replay_git(), client)
         cmd = client.calls[0][0]
         self.assertEqual((cmd[cmd.index("--model") + 1], cmd[cmd.index("--effort") + 1]), ("fable", "high"))
         self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "4")
         self.assertEqual(rec["attempts"][-1]["state"], hr.DONE)
+        kept = hr._load(rp.path_of(self.out, h, "fable"))
+        self.assertEqual({k: kept.get(k) for k in ("pr", "head", "kind", "model", "effort")},
+                         {"pr": 1, "head": H1, "kind": rp.NON_SAFETY, "model": "fable", "effort": "high"})
 
 
 class Records(Base):
@@ -169,7 +174,7 @@ class Records(Base):
                 self.setUp()
                 calls, patch = self.stub(*answers)
                 with patch:
-                    rec = rp.read_one(self.cfg, self.out, rp.sample(data())[0], "opus", [], [], replay_git())
+                    rec = rp.read_one(self.cfg, self.out, rp.sample(data())[0], "opus", [], [], replay_git(), self.client)
                 self.assertEqual([a["state"] for a in rec["attempts"]], states)
                 self.assertEqual(len(calls), 2)
                 self.assertAlmostEqual(rp.spent(self.out), cost)
@@ -181,6 +186,19 @@ class Records(Base):
         rec = rp.read_one(self.cfg, self.out, rp.sample(data())[0], "opus", rp._jobs(self.cfg), [], replay_git(),
                           FakeClient(subprocess.TimeoutExpired("agent", 1)))
         self.assertEqual([a["cost"] for a in rec["attempts"]], [4.0, 4.0])
+
+    def test_a_try_that_ends_before_the_client_is_called_stops_the_run_and_leaves_the_read_open(self):
+        for why, git in (("no diff against origin/main", {"diff": ""}), ("commit time of 1111111 cannot be read", {"when": ""})):
+            with self.subTest(why=why):
+                self._tmp.cleanup()
+                self.setUp()
+                with self.assertRaises(rp.DispatchError) as got:
+                    self.run_all(data(), run=replay_git(**git))
+                self.assertIn(why, str(got.exception))
+                self.assertIn("the client was not called, so the read stays open", str(got.exception))
+                self.assertEqual((self.client.calls, [r["attempts"] for r in rp.records(self.out)]), ([], [[]]))
+                self.run_all(data())
+                self.assertEqual(len(self.client.calls), 6, "the next run reads the head the first left open")
 
     def test_a_resumed_run_reads_only_what_is_not_over_and_a_read_cut_off_counts_the_cap(self):
         heads = rp.sample(data())
@@ -285,7 +303,8 @@ class Score(Base):
         listed = "\n".join(self.said)
         self.assertNotIn("opus", listed)
         self.assertNotIn("fable", listed)
-        self.assertIn(f"{ids['defect two']} defect two", listed)
+        self.assertIn(f"  {ids['defect two']} defect two\n", listed + "\n")
+        self.assertIn(f"  {ids['two']} two\n", listed + "\n", "a finding is listed in a defect's shape, its claim alone")
         self.said.clear()
         got = rp.score(d, self.out, labels, self.said.append, second={**labels, ids["two"]: "false"})
         one, two = (got["by"][m] for m in rp.MODELS)
@@ -298,6 +317,22 @@ class Score(Base):
         self.assertEqual([round(x, 4) for x in rp.wilson(1, 2)], [0.0945, 0.9055])
         self.assertTrue(got["ship"].startswith("undecided: 1 valid serious"))
         self.assertEqual(self.said[-1], "labelers agree on 5 of 6 item(s) (83%)")
+
+    def test_a_head_is_listed_once_both_reads_are_over_and_an_unlabeled_item_holds_back_the_ship_line(self):
+        d = data(controls=())
+        h = rp.sample(d)[0]
+        self.put(h, "opus", [{"state": hr.DONE, "cost": 1.0, "findings": [found(claim="one")]}])
+        self.put(h, "fable", [{"state": hr.FAILED, "cost": 4.0}])
+        self.assertEqual(rp._over(self.out, h), {})
+        rp.label_list(d, self.out, self.said.append)
+        self.assertEqual(self.said, [])
+        self.put(h, "fable", [{"state": hr.DONE, "cost": 1.0, "findings": []}])
+        its = rp.items(h, rp._over(self.out, h))
+        got = rp.score(d, self.out, {i: "minor" for i, _, _, _ in its[1:]}, self.said.append)
+        first = its[0][1]
+        self.assertIn(f"unlabeled: {int(first == rp.REF)} reference defect(s) and {int(first == rp.FINDING)} finding(s) of the "
+                      "scored heads", self.said)
+        self.assertTrue(got["ship"].startswith("undecided: 1 item(s) of the scored heads carry no label"), got["ship"])
 
     def test_the_ship_rule(self):
         def m(serious, all_, false, cost, of=8):

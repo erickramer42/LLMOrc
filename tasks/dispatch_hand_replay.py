@@ -147,10 +147,17 @@ def path_of(out: Path, h: dict, model: str) -> Path:
 
 
 def final(rec: dict) -> bool:
-    """A read that is over: done, skipped, or failed twice (a read with no finding)."""
+    """A read that is over: done, or failed twice (a read with no finding). A try that stopped before the client was called
+    is not kept (read_one), so it counts for neither."""
     tries = rec.get("attempts") or []
-    return bool(tries) and (tries[-1].get("state") in (hr.DONE, hr.SKIPPED) or
-                            sum(1 for a in tries if a.get("state") == hr.FAILED) >= 2)
+    return bool(tries) and (tries[-1].get("state") == hr.DONE or sum(1 for a in tries if a.get("state") == hr.FAILED) >= 2)
+
+
+def _counting(client: Optional[hr.Client], called: List[bool]) -> hr.Client:
+    def call(*args):
+        called.append(True)
+        return (client or dispatch_preread.run_client)(*args)
+    return call
 
 
 def _settle(rec: dict) -> dict:
@@ -219,10 +226,11 @@ def delta_of(cfg: Config, h: dict, priors: List[str], run: Callable) -> str:
 def read_one(cfg: Config, out: Path, h: dict, model: str, jobs: List[dict], priors: List[str], run: Callable = subprocess.run,
              client: Optional[hr.Client] = None) -> dict:
     """The model's read of the head, made or resumed: one attempt, and a second when the first failed; the record kept after
-    each step, so a run that stops resumes at the first read not over."""
+    each step, so a run that stops resumes at the first read not over. A try that ends before the client is called (the
+    settings, the tree, the commit time, the diff) is dropped and stops the run with its reason: the read stays open."""
     path = path_of(out, h, model)
-    rec = _settle(hr._load(path)) or {"pr": h["pr"], "head": h["head"], "kind": h["kind"], "model": model, "effort": EFFORT,
-                                      "attempts": []}
+    rec = _settle(hr._load(path) or {"pr": h["pr"], "head": h["head"], "kind": h["kind"], "model": model, "effort": EFFORT,
+                                     "attempts": []})
     if "delta" not in rec:
         rec["delta"] = delta_of(cfg, h, priors, run)
         hr._write(path, rec)
@@ -233,14 +241,18 @@ def read_one(cfg: Config, out: Path, h: dict, model: str, jobs: List[dict], prio
                  "at": dispatch_state.stamp(), "findings": [], "dropped": 0, "cost": 0.0, "secs": 0.0}
         rec["attempts"] = rec["attempts"] + [{**start, "state": hr.RUNNING, "pid": os.getpid()}]
         hr._write(path, rec)
+        called: List[bool] = []
         try:
             task, branch = task_of(cfg, h, jobs, run)
             got = hr.at_head(reading, {"branch": branch, "text": task, "item": h.get("item")}, h["pr"], h["head"], start,
-                             run, client, lambda _cfg, _pr: PACKET)
+                             run, _counting(client, called), lambda _cfg, _pr: PACKET)
         except DispatchError as exc:
             got = {**start, "state": hr.FAILED, "note": f"failed: {hr._words(exc)}"}
-        rec["attempts"] = rec["attempts"][:-1] + [got]
+        rec["attempts"] = rec["attempts"][:-1] + ([got] if called else [])
         hr._write(path, rec)
+        if not called:
+            raise DispatchError(f"#{h['pr']} {h['head'][:7]} {model}: {got.get('note')}; the client was not called, so the "
+                                "read stays open: fix that and run again")
     return rec
 
 
@@ -292,18 +304,23 @@ def findings_of(rec: dict) -> List[dict]:
 
 
 def _over(out: Path, h: dict) -> Dict[str, dict]:
+    """Both models' reads of the head with their findings, once both are over, else nothing: a head listed with one read's
+    findings would take new ids when the second lands."""
     got = {m: _settle(hr._load(path_of(out, h, m))) for m in MODELS}
-    return {m: {**r, "findings": findings_of(r)} for m, r in got.items() if r and final(r)}
+    if not all(r.get("attempts") and final(r) for r in got.values()):
+        return {}
+    return {m: {**r, "findings": findings_of(r)} for m, r in got.items()}
 
 
 def label_list(data: dict, out: Path, say: Say) -> int:
+    """Each head's list, every item in one shape (a defect's line, a finding's claim), so neither model nor source shows."""
     for h in sample(data):
         recs = _over(out, h)
         if not recs:
             continue
         say(f"#{h['pr']} at {h['head'][:7]}:")
         for ident, src, _, it in items(h, recs):
-            say(f"  {ident} " + (it["text"] if src == REF else f"{it['file']}:{it['line']} {it['claim']} Fix: {it['fix']}"))
+            say(f"  {ident} " + " ".join(str(it["text"] if src == REF else it["claim"]).split()))
     return 0
 
 
@@ -328,16 +345,18 @@ def _resolved(labels: Dict[str, object], its: List[Tuple[str, str, object, dict]
     return out
 
 
-def score_heads(data: dict, out: Path, labels: Dict[str, object]) -> List[dict]:
+def score_heads(data: dict, out: Path, labels: Dict[str, object]) -> Tuple[List[dict], Dict[str, int]]:
     """Per head and model: the valid reference defects (serious or not, model-confirmed or not), those found, the false and
-    the new valid findings, the reads and their cost."""
-    rows = []
+    the new valid findings, the reads and their cost; with the scored heads' reference defects and findings no label holds."""
+    rows, unlabeled = [], {REF: 0, FINDING: 0}
     for h in sample(data):
         recs = _over(out, h)
         if not recs:
             continue
         its = items(h, recs)
         got = _resolved(labels, its)
+        for i, src, _, _ in its:
+            unlabeled[src] += i not in got
         refs = {i: (who, got.get(i, ("", None))[0]) for i, src, who, _ in its if src == REF}
         for m, rec in recs.items():
             found, false, new = set(), 0, set()
@@ -355,7 +374,7 @@ def score_heads(data: dict, out: Path, labels: Dict[str, object]) -> List[dict]:
             rows.append({"pr": h["pr"], "head": h["head"], "kind": h["kind"], "delta": rec.get("delta") or CODE, "model": m,
                          "refs": [(lab, conf, i in found) for i, lab, conf in valid], "false": false, "new": len(new),
                          "cost": sum(float(a.get("cost") or 0.0) for a in rec.get("attempts") or [])})
-    return rows
+    return rows, unlabeled
 
 
 def measures(rows: List[dict]) -> dict:
@@ -424,8 +443,8 @@ def _pct(r: dict) -> str:
 
 
 def score(data: dict, out: Path, labels: Dict[str, object], say: Say, second: Optional[Dict[str, object]] = None) -> dict:
-    rows = score_heads(data, out, labels)
-    by = {m: {g: measures([r for r in rows if r["model"] == m and keep(r)]) for g, keep in GROUPS.items()} for m in MODELS}
+    rows, unlabeled = score_heads(data, out, labels)
+    by ={m: {g: measures([r for r in rows if r["model"] == m and keep(r)]) for g, keep in GROUPS.items()} for m in MODELS}
     for m in MODELS:
         for g, x in by[m].items():
             if not x["reads"]:
@@ -434,7 +453,10 @@ def score(data: dict, out: Path, labels: Dict[str, object], say: Say, second: Op
             say(f"{m} {g}: {x['reads']} read(s); found all {_pct(x['all'])}, serious {_pct(x['serious'])}; by hand alone all "
                 f"{_pct(x['all_by_hand'])}, serious {_pct(x['serious_by_hand'])}; false {per(x['false_per_read'])}/read, "
                 f"new valid {per(x['new_per_read'])}/read; ${x['cost']:.2f} (${per(x['cost_per_read'])}/read)")
-    verdict = ship(by)
+    missing = unlabeled[REF] + unlabeled[FINDING]
+    say(f"unlabeled: {unlabeled[REF]} reference defect(s) and {unlabeled[FINDING]} finding(s) of the scored heads")
+    verdict = (f"undecided: {missing} item(s) of the scored heads carry no label, so no ship line is given" if missing
+               else ship(by))
     say(verdict)
     if second is not None:
         s, n = agreement(data, out, labels, second)
