@@ -22,6 +22,7 @@ from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
 HEAD = "595" + "a" * 37
 STEPS = "1. rebase on dev; 2. rerun the m68 replay; 3. update docs/usage.md"
+FIX_HOLD = "fix: " + STEPS
 RED = "checks failed: build=failure"
 REQUESTED = "posted: REQUEST_CHANGES at " + HEAD[:12]
 MERGE_ORDER = "reviewed: COMMENT at " + HEAD[:12] + "; not ready: waits for #600, open before it and changing src/a.py and 4 more"
@@ -32,7 +33,7 @@ def at(minutes_ago: float) -> str:
     return (NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def item(pr=595, state="held: " + STEPS, move="reviewer", since=13 * 60, head=HEAD, draft=False, need=None):
+def item(pr=595, state="held: " + FIX_HOLD, move="reviewer", since=13 * 60, head=HEAD, draft=False, need=None):
     return {"key": f"#{pr}", "what": "pull", "pr": pr, "head": head, "draft": draft, "move": move,
             "need": need or pr_actions.classify(state)[1], "state": state, "since": at(since)}
 
@@ -69,15 +70,15 @@ class Cases(PullTestCase):
         return [json.loads(data.decode("utf-8").splitlines()[1])["message"]["content"] for data in self.sent]
 
     def test_595_a_hold_naming_work_starts_one_round_on_the_hold_s_reason_and_the_hold_stays(self):
-        pr_watch.hold(self.board, "demo", 595, STEPS)
+        pr_watch.hold(self.board, "demo", 595, FIX_HOLD)
         self.pulls(595)
         lines = self.step(item())
         round_, = self.started
         self.assertEqual((round_["kind"], round_["pr"], round_["branch"], round_["started_by"]), ("fix", 595, "feat/595", "stale-fix"))
         self.assertIn(STEPS, round_["owner_note"])
         self.assertTrue(any("fix job 1 for #595 started" in line for line in lines), lines)
-        self.assertEqual(pr_watch.holds(self.board, "demo"), {595: STEPS})
-        self.assertEqual((self.step(item()), len(self.started), self.told()), ([], 1, []))
+        self.assertEqual(pr_watch.holds(self.board, "demo"), {595: FIX_HOLD})
+        self.assertEqual((self.step(item(), busy=lambda n, b: True), len(self.started), self.told()), ([], 1, []))
         self.assertEqual(dispatch_m68.record_steps("pr-595", [round_]), [], "the dispatcher's round is no hand step in m68")
 
     def test_a_cause_one_job_can_fix_starts_a_round_on_it_and_a_new_head_is_a_new_cause(self):
@@ -111,7 +112,8 @@ class Cases(PullTestCase):
         first = self.told()[0]
         self.assertIn("#601", first)
         self.assertIn("wait for #600 to merge first", first)
-        self.assertIn("the author of the earlier pull request it waits for: run `python -m tasks pr-actions --project demo`", first)
+        self.assertIn("wait for #600 to merge: nothing is to be run on #601", first)
+        self.assertNotIn("pr-actions", first)
 
     def test_a_cause_no_job_fixes_is_told_once_naming_the_person_and_the_command_and_gets_no_job(self):
         cases = [("a hold for the owner", OWNER_HOLD, "owner",
@@ -119,7 +121,13 @@ class Cases(PullTestCase):
                  ("refused text", "blocked: refused text (the review's)", "author",
                   "its author: remove the refused text the review names and push"),
                  ("a held text", "held: text check: the review's; the text is in x.json", "reviewer",
-                  "ana: run `python -m tasks pr-hold --project demo --pr 595 --release`")]
+                  "ana: run `python -m tasks pr-hold --project demo --pr 595 --release`"),
+                 ("a hold on merge order", "held: merge order: after #600, which gives it the shared file", "reviewer",
+                  "wait for #600 to merge: nothing is to be run on #595"),
+                 ("a hold with a spend reason", "held: pool reads passed the 25 USD day line while the owner is away", "reviewer",
+                  "ana: run `python -m tasks pr-hold --project demo --pr 595 --release` (a hold that starts a round opens its reason with `fix:`)"),
+                 ("a hold on one lane", "held: waits on one lane: lane3", "reviewer",
+                  "ana: run `python -m tasks pr-hold --project demo --pr 595 --release` (a hold that starts a round opens its reason with `fix:`)")]
         for n, (why, state, move, tail) in enumerate(cases):
             with self.subTest(why):
                 head = f"{n:02d}" + "e" * 38
@@ -134,6 +142,51 @@ class Cases(PullTestCase):
                 self.assertEqual(len(self.told()), before + 1)
         self.assertEqual(self.started, [])
 
+    def test_a_hold_stands_at_a_new_head_so_it_gets_one_round_and_the_owner_is_told_once_to_release_it(self):
+        pr_watch.hold(self.board, "demo", 595, FIX_HOLD)
+        self.pulls(595)
+        self.step(item())
+        self.record(kind="fix", round=1, started_by="stale-fix")
+        self.assertEqual((self.step(item(), busy=lambda n, b: True), len(self.started), self.told()), ([], 1, []))
+        for head in ("1" * 40, "2" * 40):
+            self.pulls(595, head=head)
+            self.step(item(head=head))
+            self.step(item(head=head))
+        text, = self.told()
+        self.assertIn("ana: run `python -m tasks pr-hold --project demo --pr 595 --release`", text)
+        self.assertIn("fix round on the hold's reason has run", text)
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_hold_whose_round_never_ran_is_not_told_to_be_released(self):
+        self.cfg = self.cfg._replace(round_cap=0)
+        self.pulls(595)
+        self.step(item())
+        self.step(item())
+        text, = self.told()
+        self.assertNotIn("has run", text)
+
+    def test_a_job_that_had_its_fix_rounds_is_told_to_the_owner_and_the_extra_round_stays_the_person_s(self):
+        self.cfg = self.cfg._replace(fix_rounds=1)
+        self.pulls(595)
+        self.record()
+        self.record(kind="fix", round=1)
+        lines = self.step(item(595, RED, "author"))
+        self.assertEqual(self.started, [])
+        self.assertTrue(any("no round" in line and "extra round is a person's" in line for line in lines), lines)
+        text, = self.told()
+        self.assertIn("has had its 1 fix rounds", text)
+        self.assertIn("ana: run `python -m tasks dispatch fix 595 --project demo", text)
+        self.assertEqual((self.step(item(595, RED, "author")), len(self.told())), ([], 1))
+
+    def test_a_pull_request_whose_only_problem_is_a_conflict_gets_a_round_on_it(self):
+        self.pulls(701, mergeable="CONFLICTING")
+        self.step(item(701, "skipped: no pool read", "author"))
+        round_, = self.started
+        self.assertEqual((round_["pr"], round_["owner_note"], round_.get("extra_round")), (701, pr_stale_fix.CONFLICT_NOTE, False))
+        self.pulls(702)
+        self.assertEqual(self.step(item(702, "skipped: no pool read", "author")), [])
+        self.assertEqual((len(self.started), self.told()), (1, []))
+
     def record(self, safety=False, **fields):
         rec = dispatch_state.new_record("pr-595", "task", "t", "sonnet", "high", safety, None)
         rec.update({"pr": 595, "branch": "feat/595", "head": HEAD, "state": "ended", **fields})
@@ -146,14 +199,18 @@ class Cases(PullTestCase):
                 self.pulls(595, **kw)
                 if record:
                     self.record(safety=True)
-                for state, move in (("held: " + STEPS, "reviewer"), (RED, "author"), (OWNER_HOLD, "owner")):
+                for state, move in (("held: " + FIX_HOLD, "reviewer"), (RED, "author"), (OWNER_HOLD, "owner")):
                     self.assertEqual(self.step(item(595, state, move)), [])
         self.assertEqual((self.started, self.told()), ([], []))
 
     def test_a_job_a_person_stopped_or_blocked_at_fix_rounds_is_told_to_the_owner_and_gets_no_round(self):
-        cases = [("stopped by a person", {"state": "stopped", "stop": "stop"}, "was stopped"),
-                 ("blocked at fix_rounds", {"state": "blocked", "stop": "fix_rounds", "note": "red after 2 fix rounds"}, "blocked after")]
-        for n, (why, fields, words) in enumerate(cases):
+        fix = "ana: run `python -m tasks dispatch fix 595 --project demo"
+        status = "ana: decide what its job needs, see `python -m tasks dispatch status --project demo`"
+        cases = [("stopped by a person", {"state": "stopped", "stop": "stop"}, "was stopped", fix),
+                 ("blocked at fix_rounds", {"state": "blocked", "stop": "fix_rounds", "note": "red after 2 fix rounds"}, "blocked after", fix),
+                 ("failed", {"state": "failed"}, "pr-595 is failed", status),
+                 ("a question", {"state": "question", "question": "which base?"}, "pr-595 is question", status)]
+        for n, (why, fields, words, command) in enumerate(cases):
             with self.subTest(why):
                 head = f"{n:02d}" + "f" * 38
                 self.pulls(595, head=head)
@@ -161,7 +218,7 @@ class Cases(PullTestCase):
                 self.step(item(595, RED, "author", head=head))
                 text = self.told()[-1]
                 self.assertIn(words, text)
-                self.assertIn("ana: run `python -m tasks dispatch fix 595 --project demo", text)
+                self.assertIn(command, text)
                 self.assertEqual((self.started, len(self.told())), ([], n + 1))
 
     def test_a_read_that_failed_or_a_note_not_kept_spends_no_round_and_the_next_pass_tries_again(self):
@@ -276,7 +333,11 @@ class CandidateTests(unittest.TestCase):
                          ("clean-comment", notice_level.KEPT))
 
     def test_each_step_has_the_cause_the_round_or_the_note_takes(self):
-        cases = [("held: " + STEPS, pr_stale_fix.HOLD), (OWNER_HOLD, pr_stale_fix.OWNER_HOLD),
+        cases = [("held: " + FIX_HOLD, pr_stale_fix.HOLD), (OWNER_HOLD, pr_stale_fix.OWNER_HOLD),
+                 ("held: " + STEPS, pr_stale_fix.FREE), ("held: fix:", pr_stale_fix.FREE),
+                 ("held: merge order: after #600, which gives it the shared file", pr_stale_fix.ORDER),
+                 ("held: pool reads passed the 25 USD day line while the owner is away", pr_stale_fix.FREE),
+                 ("held: waits on one lane: lane3", pr_stale_fix.FREE),
                  ("held: text check: x; the text is in y.json", pr_stale_fix.TEXT), ("held: ", pr_stale_fix.TEXT),
                  (RED, pr_stale_fix.RED), (REQUESTED, pr_stale_fix.REVIEW), (REQUESTED + " (withdrew x)", pr_stale_fix.REVIEW),
                  ("blocked: refused text (x)", pr_stale_fix.REFUSED), (MERGE_ORDER, pr_stale_fix.ORDER),

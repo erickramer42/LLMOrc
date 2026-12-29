@@ -214,7 +214,8 @@ def _watch_parsers(sub) -> None:
     ph.add_argument("--project", required=True)
     ph.add_argument("--pr", type=int, required=True)
     held = ph.add_mutually_exclusive_group(required=True)
-    held.add_argument("--reason", help="why it is held")
+    held.add_argument("--reason", help="why it is held; a reason that opens with `fix:` names work a dispatch fix round may do "
+                                       "(pr-watch's stale fix starts one after an hour), any other reason starts none")
     held.add_argument("--release", action="store_true")
     sv = sub.add_parser("pr-watch-service",
                         help="One fetched, locked, logged pr-watch pass for a scheduled task")

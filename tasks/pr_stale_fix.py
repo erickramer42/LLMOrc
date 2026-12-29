@@ -1,5 +1,7 @@
 """A non-safety pull request that waited an hour on its author or a hold with no live job, lane or running check gets one dispatch fix round on its cause, or its coordinator is told once who acts and the exact command; off unless the project's dispatch block sets fix_stale."""
 
+import hashlib
+import re
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -9,6 +11,7 @@ from tasks import (
     dispatch_event,
     dispatch_hold,
     dispatch_orphan,
+    dispatch_own,
     dispatch_state,
     post_text,
     pr_actions,
@@ -27,9 +30,14 @@ NOTE_LIMIT = 2500
 UNREAD = (*dispatch_orphan.LANES_UNREAD, DispatchError, KeyError, HubError)
 HOLD, RED, REVIEW = "hold", "red", "review"
 OWNER_HOLD, TEXT, REFUSED, ORDER, OTHER = "owner-hold", "text", "refused-text", "merge-order", "other"
-PERSON = "for-a-person"
-FIXABLE = (HOLD, RED, REVIEW)
-LASTING = ("round cap reached", "is not a dispatcher job's pull request", "has had its extra round")
+CONFLICT, FREE, RELEASE = "conflict", "free-hold", "release"
+PERSON, DECIDE = "for-a-person", "for-a-person-to-decide"
+FIXABLE = (HOLD, RED, REVIEW, CONFLICT)
+FIX = "fix:"
+ORDER_REASON = "merge order"
+CONFLICT_NOTE = "the branch conflicts with its base and nothing else holds it: merge or rebase it on its base, run the checks and push"
+EXTRA = "fix rounds: the extra round is a person's"
+LASTING = ("round cap reached", "is not a dispatcher job's pull request", "has had its extra round", EXTRA)
 Busy = Callable[[int, str], bool]
 
 
@@ -49,8 +57,10 @@ def candidates(actions: Optional[dict], now: datetime, minutes: float = MINUTES)
 
 def cause(item: dict) -> Tuple[str, str]:
     """(kind, the note a fix round takes or the words that say why none starts) for a pull request waiting: a hold whose
-    reason names work, red checks or a review to answer is one a job can fix; a hold for the owner, a held text, refused text,
-    a wait on merge order or a step no job answers is not."""
+    reason opens with `fix:` (what `pr-hold` names), red checks or a review to answer is one a job can fix; a hold for the
+    owner, a held text, a hold on merge order (its reason opens with `merge order`), any other hold (its reason is free
+    text), refused text, a wait on merge order or a step no job answers is not. A step that is none of these is OTHER:
+    step reads the pull request for a conflict."""
     state = _state(item)
     if state.startswith("held: " + pr_escalate.HOLD):
         return OWNER_HOLD, state
@@ -58,7 +68,10 @@ def cause(item: dict) -> Tuple[str, str]:
         reason = state[len("held:"):].strip()
         if post_text.TEXT in reason or not reason:
             return TEXT, state
-        return HOLD, f"the pull request is held and the hold's reason names the work, do it and push (the hold stays for a person to release): {reason[:NOTE_LIMIT]}"
+        if reason.startswith(FIX) and reason[len(FIX):].strip():
+            return HOLD, ("the pull request is held and the hold's reason names the work, do it and push (the hold stays for "
+                          f"a person to release): {reason[len(FIX):].strip()[:NOTE_LIMIT]}")
+        return (ORDER if reason.startswith(ORDER_REASON) else FREE), state
     if state.startswith("checks failed"):
         return RED, f"fix the failed checks and push: {state[:NOTE_LIMIT]}"
     if item["need"].startswith(pr_actions.MERGE_WAIT):
@@ -71,16 +84,24 @@ def cause(item: dict) -> Tuple[str, str]:
 
 
 def key(item: dict, kind: str) -> str:
-    """One round or tell per cause and head."""
+    """One round or tell per cause and head; a hold stands at every head until a person releases it, so it is one per pull
+    request and reason."""
+    state = _state(item)
+    if state.startswith("held:"):
+        return f"#{item['pr']} stale-fix {kind} {hashlib.sha1(state.encode('utf-8')).hexdigest()[:12]}"
     return f"#{item['pr']} {item['head']} stale-fix {kind}"
 
 
 def _who(cfg: Config, item: dict, kind: str) -> str:
-    if kind in (OWNER_HOLD, TEXT, PERSON):
+    if kind in (OWNER_HOLD, TEXT, FREE, RELEASE, PERSON, DECIDE):
         return cfg.owner or "the owner"
-    if kind == ORDER:
-        return "the author of the earlier pull request it waits for"
     return "its author"
+
+
+def _earlier(text: str) -> str:
+    """The earlier pull request a wait on merge order names, `#N`, or the words for it when none is named."""
+    found = re.search(r"#\d+", text)
+    return found[0] if found else "the earlier pull request"
 
 
 def _act(cfg: Config, item: dict, kind: str) -> str:
@@ -89,10 +110,13 @@ def _act(cfg: Config, item: dict, kind: str) -> str:
     who, number, project = _who(cfg, item, kind), item["pr"], cfg.project
     if kind == REFUSED:
         return f"{who}: {item['need']} and push"
-    if kind in (OWNER_HOLD, TEXT):
-        return f"{who}: run `python -m tasks pr-hold --project {project} --pr {number} --release`"
+    if kind in (OWNER_HOLD, TEXT, FREE, RELEASE):
+        return f"{who}: run `python -m tasks pr-hold --project {project} --pr {number} --release`" + (
+            f" (a hold that starts a round opens its reason with `{FIX}`)" if kind == FREE else "")
     if kind == ORDER:
-        return f"{who}: run `python -m tasks pr-actions --project {project}`"
+        return f"wait for {_earlier(item['need'] if item['need'].startswith(pr_actions.MERGE_WAIT) else _state(item))} to merge: nothing is to be run on #{number}"
+    if kind == DECIDE:
+        return f"{who}: decide what its job needs, see `python -m tasks dispatch status --project {project}`"
     return f'{who}: run `python -m tasks dispatch fix {number} --project {project} --note "<what to fix>"`'
 
 
@@ -113,14 +137,20 @@ def _safety(cfg: Config, pull: dict, rec: Optional[dict]) -> bool:
     return dispatch_end.is_safety(cfg, pull) or bool(rec and rec.get("safety"))
 
 
-def _left(cfg: Config, rec: Optional[dict]) -> Optional[str]:
-    """Why the job record that holds the pull request is a person's to decide (a round started on it would take what the
-    record left for them): one a person stopped, or one blocked at fix_rounds."""
-    if rec and rec["state"] == "stopped":
-        return f"its job {rec['item']} was stopped and stays stopped until a person takes it"
-    if rec and rec["state"] == "blocked" and rec.get("stop") == "fix_rounds":
-        return f"its job {rec['item']} is blocked after {cfg.fix_rounds} fix rounds, which a person decides"
-    return None
+def _left(cfg: Config, rec: Optional[dict]) -> Tuple[Optional[str], str]:
+    """(why, the kind to tell it as) for a job record that holds the pull request and is a person's to decide (a round
+    started on it would take what the record left for them): one a person stopped, one blocked at fix_rounds, or any other
+    state dispatch leaves to a person (failed, question, lost, dropped, stale ...) that `dispatch fix` does not take itself;
+    (None, "") when a round may start."""
+    if not rec:
+        return None, ""
+    if rec["state"] == "stopped":
+        return f"its job {rec['item']} was stopped and stays stopped until a person takes it", PERSON
+    if rec["state"] == "blocked" and rec.get("stop") == "fix_rounds":
+        return f"its job {rec['item']} is blocked after {cfg.fix_rounds} fix rounds, which a person decides", PERSON
+    if rec["state"] in dispatch.PERSONS and rec["state"] not in dispatch_own.ENDED:
+        return f"its job {rec['item']} is {rec['state']}, which a person or the retry decides", DECIDE
+    return None, ""
 
 
 def _round(board: Board, cfg: Config, item: dict, kind: str, note: str, pull: dict, now: datetime, hub: Hub) -> List[str]:
@@ -129,25 +159,36 @@ def _round(board: Board, cfg: Config, item: dict, kind: str, note: str, pull: di
     if why:
         line = _tell(board, cfg, item, kind, now, why, mark + " paused")
         return [line] if line else []
-    if pull["mergeable"] == "CONFLICTING":
-        note += "; the branch also conflicts with its base: merge or rebase it"
+    if pull["mergeable"] == "CONFLICTING" and kind != CONFLICT:
+        note +="; the branch also conflicts with its base: merge or rebase it"
     try:
         said = dispatch.pre_fix(cfg, number, note, hub, by=BY)
     except DispatchError as exc:
         text = " ".join(str(exc).split())
         if not any(words in text for words in LASTING):
             return [f"stale fix: #{number} no round yet, tried again next pass: {text}"]
-        line = _tell(board, cfg, item, kind, now, text[:400], mark)
+        line = _tell(board, cfg, item, PERSON if EXTRA in text else kind, now, text[:400], mark)
         return [f"stale fix: #{number} no round: {exc}"] + ([line] if line else [])
     pr_notify.tell(board, cfg.project, mark)
     return [f"stale fix: #{number} {said}"]
+
+
+def _release(board: Board, cfg: Config, item: dict, records: List[dict], now: datetime) -> List[str]:
+    """After a hold's round has run (a stale-fix round is on record for the pull request, and nothing is live on it), the
+    owner is told once to release the hold, which stands at every head until a person does."""
+    if not any(r["kind"] == "fix" and r.get("pr") == item["pr"] and r.get("started_by") == BY for r in records):
+        return []
+    why = "its fix round on the hold's reason has run and the hold stands until a person releases it"
+    line = _tell(board, cfg, item, RELEASE, now, why, key(item, HOLD) + " release")
+    return [line] if line else []
 
 
 def step(board: Board, project: str, actions: Optional[dict], now: datetime, branches: Optional[Dict[int, str]],
          busy: Busy, hub: Optional[Hub] = None) -> List[str]:
     """The pass's lines for the pull requests that waited MINUTES with no live job, lane or running check on them (busy says
     whether a lane or job holds one): one fix round on the cause, or one note to the project's session naming who acts and
-    the command, each once per cause and head. A safety pull request is left alone, and a hold is never released. A project
+    the command, each once per cause and head (a hold: once per pull request and reason; after its round has run the owner is
+    told once to release it). A safety pull request is left alone, and a hold is never released. A project
     whose dispatch block does not set fix_stale is left alone."""
     try:
         cfg = dispatch_event.load(board, project)
@@ -159,19 +200,29 @@ def step(board: Board, project: str, actions: Optional[dict], now: datetime, bra
     for item in candidates(actions, now):
         number = item["pr"]
         kind, note = cause(item)
-        if kind == OTHER or pr_notify.told(board, project, key(item, kind)):
+        done = kind != OTHER and pr_notify.told(board, project, key(item, kind))
+        if done and kind != HOLD:
             continue
         try:
             if busy(number, (branches or {}).get(number) or ""):
                 continue
             hub = hub or Hub(cfg.github, acts=cfg.state_dir)
             pull = hub.view(number)
-            rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
+            records = dispatch_state.read_all(cfg.state_dir)
+            rec = dispatch_state.for_pr(records, number)
             if pull["state"] != "OPEN" or pull["head"] != item["head"] or pull.running or _safety(cfg, pull, rec):
                 continue
-            left = _left(cfg, rec) if kind in FIXABLE else None
+            if kind == OTHER and pull["mergeable"] == "CONFLICTING":
+                kind, note = CONFLICT, CONFLICT_NOTE
+                done = pr_notify.told(board, project, key(item, kind))
+            if kind == OTHER or done and kind != HOLD:
+                continue
+            if done:
+                out += _release(board, cfg, item, records, now)
+                continue
+            left, who = _left(cfg, rec) if kind in FIXABLE else (None, "")
             if left:
-                if line := _tell(board, cfg, item, PERSON, now, left, key(item, kind)):
+                if line := _tell(board, cfg, item, who, now, left, key(item, kind)):
                     out.append(line)
             elif kind in FIXABLE:
                 out += _round(board, cfg, item, kind, note, pull, now, hub)
