@@ -533,6 +533,15 @@ def claim(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None
         dispatch_state.write(cfg.state_dir, rec)
 
 
+def _memory_gate(cfg: Config) -> None:
+    """Transient when min_free_gb is set and free memory cannot be read, or free memory is under it."""
+    free = dispatch_job.free_gb()
+    if cfg.min_free_gb and (not isinstance(free, (int, float)) or free != free):
+        raise dispatch_job.Transient(f"memory: free memory cannot be read, so min_free_gb {cfg.min_free_gb:g} holds the start")
+    if free is not None and free < cfg.min_free_gb:
+        raise dispatch_job.Transient(f"memory: {free:.1f} GB free is under min_free_gb {cfg.min_free_gb:g}")
+
+
 def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable = subprocess.run,
             popen: Callable = subprocess.Popen, contain: Callable = lambda proc: None,
             fill: Callable[[], object] = lambda: None) -> dict:
@@ -545,11 +554,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         return _close(cfg, rec, gone, started, notify, fill)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
-        free = dispatch_job.free_gb()
-        if cfg.min_free_gb and (not isinstance(free, (int, float)) or free != free):
-            raise dispatch_job.Transient(f"memory: free memory cannot be read, so min_free_gb {cfg.min_free_gb:g} holds the start")
-        if free is not None and free < cfg.min_free_gb:
-            raise dispatch_job.Transient(f"memory: {free:.1f} GB free is under min_free_gb {cfg.min_free_gb:g}")
+        _memory_gate(cfg)
         files = dispatch_env.build(cfg, rec, run)
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
