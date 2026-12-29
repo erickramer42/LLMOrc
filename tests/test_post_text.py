@@ -50,6 +50,8 @@ class HubWrites(unittest.TestCase):
         cases = [("a body", lambda: self.hub.create("b", "fix(x): keep it", DIRTY, "dev", [])),
                  ("a title", lambda: self.hub.create("b", "fix(x): a robust counter", "Keeps it.\n", "dev", [])),
                  ("an edited body", lambda: self.hub.edit_body(7, DIRTY)),
+                 ("an edited body and title", lambda: self.hub.edit_text(7, "fix(x): keep it", DIRTY)),
+                 ("an edited title", lambda: self.hub.edit_text(7, "fix(x): a robust counter", "Keeps it.\n")),
                  ("a closing comment", lambda: self.hub.close(7, DIRTY))]
         for name, write in cases:
             with self.subTest(name), self.assertRaises(TextHeld) as held:
@@ -62,7 +64,10 @@ class HubWrites(unittest.TestCase):
         self.assertEqual(self.hub.create("b", "a batch title, not a subject", "Keeps the counter.\n", "dev", []), 7)
         self.hub.edit_body(7, "Design intent: keep the counter.\n\nKeeps it.\n")
         self.hub.close(7, "superseded by the batch")
-        self.assertEqual(self.run.call_count, 3)
+        self.hub.edit_text(7, "fix(x): keep the counter", "Keeps it.\n")
+        self.assertEqual(self.run.call_count, 4)
+        self.assertEqual(self.run.call_args.args[0][:5], ["gh", "pr", "edit", "7", "--repo"])
+        self.assertIn("--title", self.run.call_args.args[0])
 
     def test_a_held_closing_comment_leaves_the_drop_undone(self):
         hub = mock.Mock()

@@ -359,7 +359,7 @@ class JobFiles(unittest.TestCase):
         files = dispatch_env.build(cfg, self.rec, self.git)
         data = json.loads(files.settings.read_text(encoding="utf-8"))
         commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
-        self.assertTrue(any("deny_commands.py" in c and "--project demo" in c and "--projects-file" in c for c in commands))
+        self.assertTrue(any("job_hook.py" in c and "--project demo" in c and "--projects-file" in c and c.endswith(" pre") for c in commands))
         self.assertEqual(data["hooks"].get("SessionStart", [{}])[0]["hooks"][0]["command"].count("ci_inbox"), 0)
         self.assertEqual(files.mcp, None)
         rules = {r["id"]: r for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]}
@@ -392,7 +392,7 @@ class JobFiles(unittest.TestCase):
         with mock.patch.dict("os.environ", tokens), mock.patch("tasks.stop_writes.reason", return_value=None):
             hub = dispatch_hub.Hub("o/demo", run=run, acts=self.root / "state")
             writes = [lambda: hub.create("dispatch/x", "t", "body", "dev", ["a"]), lambda: hub.edit_body(9, "body"),
-                      lambda: hub.label(9, "a"), lambda: hub.close(9, "why"), lambda: hub.arm(9, "merge", "h" * 40),
+                      lambda: hub.edit_text(9, "t", "body"), lambda: hub.label(9, "a"), lambda: hub.close(9, "why"), lambda: hub.arm(9, "merge", "h" * 40),
                       lambda: hub.disarm(9)]
             for write in writes:
                 write()
@@ -402,8 +402,8 @@ class JobFiles(unittest.TestCase):
             self.assertEqual({k for k in call.kwargs["env"] if k in tokens}, {"KEEP"}, call.args[0])
         acts = dispatch_acts.read(self.root / "state")
         self.assertEqual([(a["pr"], a["action"]) for a in acts],
-                         [(9, "create"), (9, "edit"), (9, "label"), (9, "close"), (9, "arm"), (9, "disarm")])
-        self.assertEqual(acts[4]["head"], "h" * 40)
+                         [(9, "create"), (9, "edit"), (9, "edit"), (9, "label"), (9, "close"), (9, "arm"), (9, "disarm")])
+        self.assertEqual(acts[5]["head"], "h" * 40)
 
     def test_a_hub_with_no_state_folder_takes_no_write_and_an_arm_is_recorded_before_gh_runs(self):
         run = mock.Mock(return_value=completed(""))

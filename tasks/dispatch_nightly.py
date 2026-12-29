@@ -9,7 +9,7 @@ from agent_tools import capacity
 from tasks import dispatch_hold, dispatch_m68, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError
-from tasks.dispatch_m68 import Step
+from tasks.dispatch_step import Step
 
 HOURS = 24
 SHORT = 160

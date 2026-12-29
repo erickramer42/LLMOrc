@@ -25,6 +25,7 @@ from tasks import (
     dispatch_fill_holds,
     dispatch_fold,
     dispatch_gate,
+    dispatch_hand_read,
     dispatch_hc,
     dispatch_hold,
     dispatch_hold_text,
@@ -63,7 +64,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -86,7 +87,10 @@ def add_parser(sub) -> None:
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole; on a running job it waits for its next round")
     d.add_argument("--note-file", help="fix: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
     d.add_argument("--checklist", help="safety-read: the findings file the read checks (JSON from an earlier read, or any text); default the last read's")
-    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on")
+    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest)")
+    d.add_argument("--findings-file", help="hand-read-record: the coordinator's findings, JSON: a list of {file, line, claim, fix, severity}, [] for none")
+    d.add_argument("--cost-usd", type=float, help="hand-read-record: what the coordinator's hand check cost, priced as the client prices tokens")
+    d.add_argument("--labels", help="hand-read-report: the labels file (finding id to serious, minor or false, or {\"label\": ..., \"same\": id}); without it the list is printed for labeling")
     d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
     d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
     d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
@@ -762,6 +766,9 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             return dispatch_resume.command(cfg, say, args.install, apply=args.apply, os_name=args.os)
         elif args.action == "pre-read":
             return pre_read(cfg, int(args.target or 0), say, args.dry_run)
+        elif args.action in dispatch_hand_read.ACTIONS:
+            return dispatch_hand_read.command(cfg, args.action, int(args.target or 0), args.head, say, args.findings_file,
+                                              args.cost_usd, args.labels, notifier(cfg))
         elif args.action == "built-on":
             return dispatch_built_on.command(cfg, args.target or "", say)
         elif args.action == "canary":
@@ -800,6 +807,9 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     done = dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
     if isinstance(done, dict):
         dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
+        line = dispatch_hand_read.after_round(cfg, done, notify)
+        if line:
+            print(f"dispatch: {line}", file=sys.stderr)
     return 0
 
 

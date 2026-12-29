@@ -24,6 +24,7 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
 - A Standing Pull Request From Dev to Main Is Kept and Armed by a Nightly Workflow (0173)
 - The macOS Job Runs in Its Own Workflow, Gates Only the Way to Main, and a Job No Runner Took Is Rerun (0190)
+- A Job's Refusal Names the Working Form, a Rule Reads What a Command Does, and a Job Starts One Hook Process per Event (0200)
 
 ## [Dispatch](dispatch.md)
 
@@ -136,6 +137,7 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 - Every Pull Request Record Carries Its Diff Class, Reader and Model (0112)
 - A Model of the Claim, Lease and Finish Protocol, Checked in CI (0131)
 - A Weekly Outcome Report Reads Only Records, and a Part It Cannot Read Is Not Shown as Zero (0195)
+- Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job (0201)
 
 ## [Task Board Claims](task-board-claims.md)
 
@@ -175,7 +177,7 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route (0080)
 - One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields (0197)
 - A Headless Job Loads Only the Tools, Skills and Servers It Uses (0198)
-- Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job (0201)
+- A Headless Hand-Check Read Is Kept Sealed Until the Coordinator's Own Findings Are Recorded (0202)
 
 ## [Agent Tools](agent-tools.md)
 

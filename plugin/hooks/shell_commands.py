@@ -182,6 +182,21 @@ def lines(texts: Iterable[str], powershell: bool = False, ticks: bool = False) -
     return tuple(dict.fromkeys(line for text in texts for line in commands(text, powershell, ticks) if line))
 
 
+def assigned(text: str, powershell: bool = False) -> bool:
+    """Whether a live text sets a variable a command could read: a command that starts with an assignment, or an assignment
+    word before a git word in one command (`W=x git log`, `env W=x git log`); the canonical lines drop both."""
+    for segment in _segments(shell_text.bare(text), powershell):
+        words = segment.split()
+        if words and ASSIGNMENT.match(words[0]):
+            return True
+        for word in words:
+            if canonical(word, powershell) == "git":
+                break
+            if ASSIGNMENT.match(word):
+                return True
+    return False
+
+
 class Slots(NamedTuple):
     """A git or gh line read for a rule: tool is git or gh, subcommand the command it runs (gh's group and its command, as
     `pr create`), options the words after it starting with `-` and operands the rest, an option's separate value among
