@@ -281,6 +281,7 @@ class CliTest(unittest.TestCase):
         warn = precheck.Result("docs-cap", "warn", ["docs/surrogate.md: 300 lines here"])
         with mock.patch.object(cli_precheck.precheck, "check", return_value=[precheck.Result("docs_size", "pass", [])]), \
                 mock.patch.object(cli.open_claims, "precheck_results", return_value=[warn]) as called, \
+                mock.patch.object(cli_precheck.precheck_adr, "results", return_value=[]), \
                 mock.patch.object(cli_precheck, "_precheck_project", return_value=None), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             status = cli.main(["precheck", "a..b", "--repo", "checkout"])
