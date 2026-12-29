@@ -437,6 +437,7 @@ class Taken(unittest.TestCase):
         slow = inside()
         slow.stdin.write(b"sleep 3\necho slow-done\n")
         slow.stdin.close()
+        slow.stdin = None  # trap: communicate flushes a stdin it still holds, and on Python 3.11 that raises on a closed file
         time.sleep(1)
         quick = inside()
         quick_out, _ = quick.communicate(b"echo quick-done\n", timeout=60)
