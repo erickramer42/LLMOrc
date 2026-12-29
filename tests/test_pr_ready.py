@@ -19,6 +19,7 @@ for p in (TESTS.parent, TESTS):
 from tasks import (  # noqa: E402
     dispatch_acts,
     main_precheck,
+    pr_check_pass,
     pr_github,
     pr_open_items,
     pr_ready,
@@ -412,6 +413,27 @@ class DraftFlowTests(PullTestCase):
         self.assertIn("; not ready: the ready check of abc on main failed: abi", line)
         self.assertEqual(self.fake.readied, [])
         self.assertIn("; ready: made ready", self.watch()[0])
+
+    def test_a_check_passed_by_hand_at_the_head_lets_the_ready_past_that_check_only(self):
+        """A pass logged at another head, or of the other check, holds as before; one at the head is shown in the line."""
+        self.read_answered()
+        log = pr_check_pass.log_path(self.board.dir.parent)
+        for check, refuses in (("ready-check", (pr_ready_merge, "refusal")), ("overlap", (pr_ready, "overlap_why"))):
+            for at, passed, ready in ((self.head, "overlap" if check == "ready-check" else "ready-check", False),
+                                      ("f" * 40, check, False), (self.head, check, True)):
+                self.fake.pull["draft"], self.fake.readied = True, []
+                record = self.record()
+                record.pop("made_ready", None)
+                pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+                log.write_text(json.dumps({"project": "demo", "pr": 5, "check": passed, "head": at, "reason": "r",
+                                          "utc": "2026-12-28T00:00:00+00:00"}) + "\n",
+                               encoding="utf-8")
+                with self.subTest(check=check, at=at[:7], passed=passed), \
+                        mock.patch.object(*refuses, return_value="wrongly refused"):
+                    line, = self.watch()
+                    self.assertEqual(bool(self.fake.readied), ready)
+                    self.assertIn(f"; passed by hand at {self.head[:7]}: {check} (r)" if ready else "; not ready: wrongly refused",
+                                  line)
 
     def test_a_hand_hold_is_no_ready(self):
         self.read_answered()

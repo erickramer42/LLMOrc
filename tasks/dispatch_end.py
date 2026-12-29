@@ -17,6 +17,7 @@ from tasks import (
     dispatch_preread,
     dispatch_state,
     post_text,
+    pr_check_pass,
     pr_hand_check,
     pr_review,
     text_stand_in,
@@ -478,7 +479,8 @@ def _draft(cfg: Config, hub: Hub, rec: dict, pull: Pull) -> dict:
 
 
 def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> dict:
-    """The state of a ready or armed job pull request: armed only after the head, safety, overlap and body checks."""
+    """The state of a ready or armed job pull request: armed only after the head, safety, overlap and body checks; a
+    coordinator's pass of the overlap at this head (pr_check_pass, ADR-0204) skips that hold and is named in the note."""
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
@@ -495,7 +497,8 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
         if dispatch_hold.arm_held(cfg) and rec["state"] == "ready":
             out["hand_armed"] = True
         return out
-    other = overlapping(pull, others)
+    passed = pr_check_pass.standing(records_dir(), cfg.project, pull["number"], "overlap", pull["head"])
+    other = None if passed else overlapping(pull, others)
     if other and any(o["number"] == other and o.get("unread") for o in others):
         return {"state": "held", "note": f"overlap: #{other} could not be read, held until it can"}
     if other:
@@ -509,7 +512,7 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
     except (HubError, WritesStopped) as exc:
         return {"state": "blocked", "note": f"no auto-merge: {exc}"}
-    return {"state": "armed", "note": "auto-merge armed"}
+    return {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "")}
 
 
 def _held_note(held: str) -> str:

@@ -25,6 +25,7 @@ from tasks import (
     pool_budget,
     post_text,
     pr_actions,
+    pr_check_pass,
     pr_ci,
     pr_decide,
     pr_hand_check,
@@ -163,7 +164,13 @@ def _pr_parsers(sub) -> None:
     pc.add_argument("--reason", required=True, help="why it does not hold, one line")
     pc.add_argument("--quote", required=True, help="the refuting text, verbatim from the file at the head")
     pc.add_argument("--file", help="the file the quote is in, the item's own by default")
-    for p in (ps, pv, pa, pd, pc):
+    pk = sub.add_parser("pr-check-pass", help="Pass one of LLMOrc's own checks that refused a non-safety pull request "
+                        "wrongly, at one head (ADR-0204): logged, shown in its status, sent to the LLMOrc coordinator as "
+                        "a bug report; a new head ends it")
+    pk.add_argument("--check", required=True, help=f"the check: {', '.join(pr_check_pass.PASSABLE)}")
+    pk.add_argument("--head", required=True, help="the head the check refused, 7 or more characters of its SHA")
+    pk.add_argument("--reason", required=True, help="why the refusal is wrong, one line")
+    for p in (ps, pv, pa, pd, pc, pk):
         p.add_argument("--project", required=True)
         p.add_argument("--pr", type=int, required=True)
     ps.add_argument("--pair", action="store_true",
@@ -677,6 +684,8 @@ def _board_command(board: Board, args) -> dict:
         out = pr_decide.decide(args.project, args.pr, args.item, args.why)
     elif args.command == "pr-hold-clear":
         out = pr_hold_clear.clear(args.project, args.pr, args.item, args.reason, args.quote, args.file)
+    elif args.command == "pr-check-pass":
+        out = pr_check_pass.grant(board, args.project, args.pr, args.check, args.reason, args.head)
     elif args.command == "pr-reapprove":
         out = pr_reapprove.reapprove(board, args.project, args.pr)
     elif args.command == "pr-review":

@@ -260,7 +260,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, and a UI flow's word budget.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, a UI flow's word budget, and a coordinator's pass of one of LLMOrc's own checks over a wrong refusal.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
@@ -270,6 +270,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
 - A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
+- A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head (0204)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
