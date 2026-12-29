@@ -26,6 +26,7 @@ from tasks import (  # noqa: E402
     dispatch_retry,
     dispatch_run,
     dispatch_state,
+    dispatch_usage,
 )
 from tasks.dispatch_hub import Hub  # noqa: E402
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
@@ -363,28 +364,65 @@ class RefusedPid(Base):
         """The client's log last changed when the client exited; the pre-read, up to 15 minutes, runs after it."""
         cfg = make_config(self.root)
         cfg.repo.mkdir(parents=True)
-        rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
-        rec.update(lane="dispatch1")
         seen = []
 
         def pre_read(cfg, rec, changes, tree, run):
             log = Path(dispatch_state.on_disk(cfg.state_dir, rec)["log"])
-            log.parent.mkdir(parents=True, exist_ok=True)
-            log.open("ab").close()
             os.utime(log, (time.time() - dispatch_state.BEAT_FRESH_S - 60,) * 2)
             seen.append(self.fresh_soon(log))
             return {}
+        self.run_round(cfg, "x", pre_read)
+        self.assertEqual(seen, [True])
+
+    def run_round(self, cfg, item: str, pre_read=lambda cfg, rec, changes, tree, run: {}, free=None) -> dict:
+        """One round of `item` through run_job with its client, worktree and pre-read faked; its record on disk."""
+        rec = dispatch_state.new_record(item, "task", f"do {item}", "sonnet", "high", False, None)
+        rec.update(lane="dispatch1")
         with mock.patch("tasks.dispatch_run.dispatch_env.build", return_value=mock.Mock()), \
                 mock.patch("tasks.dispatch_run.dispatch_job.make_worktree", return_value=self.root / "tree"), \
                 mock.patch("tasks.dispatch_run.dispatch_job.footer", return_value="You are dispatch1."), \
                 mock.patch("tasks.dispatch_run.dispatch_job.run_client", return_value=dispatch_job.Client(0, None, 5)), \
                 mock.patch("tasks.dispatch_run.dispatch_job.dirty", return_value=False), \
                 mock.patch("tasks.dispatch_unpushed.changed", return_value=False), \
-                mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=None), \
+                mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=free), \
                 mock.patch("tasks.dispatch_run.dispatch_preread.fields", side_effect=pre_read), \
+                mock.patch("tasks.dispatch_run.dispatch_env.guard"), \
+                mock.patch("tasks.dispatch_run.dispatch_leave.rebase", return_value=""), \
+                mock.patch("tasks.dispatch_run.dispatch_prepare.prepare"), \
+                mock.patch("tasks.dispatch_run.dispatch_strand.tree_head", return_value=HEAD), \
                 mock.patch.object(dispatch_state, "BEAT_S", 0.01):
-            dispatch_run.run_job(cfg, mock.Mock(), rec, mock.Mock(), self.notify, run=mock.Mock(), fill=lambda: None)
-        self.assertEqual(seen, [True])
+            dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(raw_pull(draft=True)), self.notify, run=mock.Mock(),
+                                 fill=lambda: None)
+        return dispatch_state.on_disk(cfg.state_dir, rec)
+
+    def test_the_usage_read_orders_a_round_whose_pre_read_closes_late_at_its_clients_exit(self):
+        """x's client exits first and its pre-read runs while y's round runs and closes; x's beat touches its log after y's
+        close, yet x's usage windows are the older and must not pass y's."""
+        cfg = make_config(self.root)
+        cfg.repo.mkdir(parents=True)
+        later = []
+
+        def pre_read(cfg, rec, changes, tree, run):
+            later.append(self.run_round(cfg, "y"))
+            log, other, end = Path(rec["log"]), Path(later[0]["log"]), time.time() + 5.0
+            while os.path.getmtime(log) <= os.path.getmtime(other) and time.time() < end:
+                time.sleep(0.01)
+            self.assertGreater(os.path.getmtime(log), os.path.getmtime(other))
+            return {}
+        x = self.run_round(cfg, "x", pre_read)
+        self.assertEqual(dispatch_usage.recent_logs(dispatch_state.read_all(cfg.state_dir)),
+                         [Path(x["log"]), Path(later[0]["log"])])
+
+    def test_a_new_rounds_log_is_made_empty_at_its_claim_when_an_earlier_job_left_one_of_its_name(self):
+        """A requeued item starts at round 0 again; a round that ends before its client (the memory gate here) leaves no
+        dropped job's events under its record's log."""
+        cfg = make_config(self.root, min_free_gb=8)
+        cfg.repo.mkdir(parents=True)
+        log = cfg.state_dir / "logs" / "x-0.stream.log"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b'{"type": "result"}\n')
+        rec = self.run_round(cfg, "x", free=1.0)
+        self.assertEqual((rec["state"], rec["log"], log.read_bytes()), ("blocked", str(log), b""))
 
 
 class Continued(Base):

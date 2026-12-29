@@ -187,7 +187,8 @@ def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
     """The runner's untracked body file moved into the worktree's git folder while the block runs, then back, since
     precheck's read of a clean tree counts any untracked file where dispatch_unpushed.changed skips this one; each move
     tried again a short while, and a put-back that still fails said on stderr. A body file an earlier read left in the git
-    folder is put back first when the worktree has none. False when the body file is there and cannot be moved aside."""
+    folder is put back first when the worktree has none, and is replaced by the worktree's when the worktree has one, a
+    later round's runner having written it since. False when the body file is there and cannot be moved aside."""
     body = tree / dispatch_unpushed.BODY_FILE
     folder = _out(tree, run, "rev-parse", "--absolute-git-dir")
     aside = Path(folder) / f"aside{dispatch_unpushed.BODY_FILE}" if folder else None
@@ -197,8 +198,11 @@ def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
         yield True
         return
     try:
-        if aside is None or aside.exists():
-            raise OSError("no free place to set the body file aside")
+        if aside is None:
+            raise OSError("no git folder to set the body file aside in")
+        if aside.exists():
+            print(f"dispatch: {aside}, a body file an earlier read left, is replaced by the worktree's newer {body}",
+                  file=sys.stderr)
         _move(body, aside)
     except OSError as exc:
         print(f"dispatch: {body} not set aside for the read of a kept pass: {exc}", file=sys.stderr)

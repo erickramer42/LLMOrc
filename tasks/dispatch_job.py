@@ -897,6 +897,14 @@ def touch(log: Path) -> None:
             log.open("ab").close()
 
 
+def empty_log(log: Path) -> None:
+    """The stream log made empty, its folder made when missing: a new round's log at its claim, so a log of the same name
+    that an earlier job of the item left (a requeued item that starts at its round again) is not read as this round's."""
+    with contextlib.suppress(OSError):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.open("wb").close()
+
+
 class Beat:
     """The round's stream log touched at once and every BEAT_S on a thread of its own from the runner's claim of the round
     to its close, whatever the runner does meanwhile: the steps before the client, the client's run, the end check, a

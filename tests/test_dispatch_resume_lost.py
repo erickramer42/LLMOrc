@@ -427,6 +427,13 @@ class PassEnd(Base):
         with dispatch_strand._body_aside(self.tree, run) as moved:
             self.assertEqual((moved, body.exists(), aside.exists()), (True, False, True))
         self.assertEqual((body.read_text(encoding="utf-8"), aside.exists()), ("the body\n", False))
+        aside.write_text("a stale body\n", encoding="utf-8")
+        body.write_text("a later round's body\n", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), dispatch_strand._body_aside(self.tree, run) as moved:
+            self.assertEqual((moved, body.exists()), (True, False))
+        self.assertEqual((body.read_text(encoding="utf-8"), aside.exists(), "is replaced" in err.getvalue()),
+                         ("a later round's body\n", False, True))
 
     def test_a_pass_end_under_web_guard_keeps_the_rounds_web_use(self):
         self.cfg = make_config(self.root, web_guard=True)

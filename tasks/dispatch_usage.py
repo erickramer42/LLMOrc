@@ -91,14 +91,15 @@ def backoff(tries: int) -> timedelta:
 
 def recent_logs(records: Sequence[dict], now: Optional[datetime] = None) -> List[Path]:
     """The stream logs of the jobs that ran in the last LOG_HOURS, oldest change first, so the newest reading of a window wins;
-    a pass end's log, the lost round's, which its end runner's beat keeps touching, counts at its change before that
-    (`log_at`), so the dead round's readings never pass newer ones."""
+    a log counts at `log_at` when the record has it (its change at the client's exit, or a pass end's lost log's change
+    before its end runner's beat), since the runner's beat keeps touching it to the close, so an older round's readings
+    never pass newer ones; else at its change time."""
     now = now or _now()
     found = []
     for rec in records:
         try:
             log = Path(rec["log"])
-            at = rec.get("log_at") if rec.get("pass_end") and isinstance(rec.get("log_at"), (int, float)) else None
+            at = rec.get("log_at") if isinstance(rec.get("log_at"), (int, float)) else None
             changed = datetime.fromtimestamp(log.stat().st_mtime if at is None else at).astimezone()
         except (KeyError, TypeError, OSError, ValueError, OverflowError):
             continue
