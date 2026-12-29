@@ -25,7 +25,7 @@ MESSAGES = (
     ("an owner decision on a review item", re.compile(r"owner[- ](?:decision|decided)|\bpr-decide\b", re.I), "tasks pr-decide"),
     ("an approval carried across a merge", re.compile(r"re-?approv|\bcarr(?:y|ied)\b[^.\n]{0,30}approv|approv\w*[^.\n]{0,30}\b(?:merge of main|rebase)", re.I),
      "tasks pr-reapprove"),
-    ("a change or a feature asked for", re.compile(r"\brequests?\b|\bfeature\b|\bnew command\b|\bplease add\b", re.I), NONE),
+    ("a change or a feature asked for", re.compile(r"(?<!pull )(?<!pull-)\brequests?\b|\bfeature\b|\bnew command\b|\bplease add\b", re.I), NONE),
     ("an extra round, resume or drop of a job", re.compile(r"extra[- ]round|\bresume\b|\bdrop\b|\bblocked job\b|\bdispatch(?:er)? (?:job|status)", re.I),
      "tasks dispatch"),
     ("a review or re-read of a pull request", self_serve.ASK, "tasks pr-actions"),
@@ -61,16 +61,22 @@ def kind_of(text: str, table: tuple) -> Optional[Tuple[str, str]]:
 
 
 def markers(proj) -> re.Pattern:
-    """The ways a command names the project: --project NAME, its GitHub repository, or its checkout's folder name."""
-    names = [rf"--project[ =]{re.escape(proj.name)}\b", rf"\b{re.escape(Path(proj.root).name)}\b"]
+    """The ways a command names the project: --project NAME, its GitHub repository, or its checkout's folder as a path
+    component (a branch or a worktree folder that merely holds the name is not the project)."""
+    end = r"(?![\w.-])"
+    names = [rf"--project[ =]{re.escape(proj.name)}{end}", rf"(?<=[\\/]){re.escape(Path(proj.root).name)}(?=[\\/\s\"']|$)"]
     if proj.github:
-        names.append(re.escape(proj.github))
+        names.append(rf"(?<![\w.-]){re.escape(proj.github)}{end}")
     return re.compile("|".join(names), re.I)
+
+
+def _plain(name: object) -> str:
+    return str(name).replace("-", "").lower()
 
 
 def peer_names(to: str) -> set:
     """The names a message to the outside coordinator goes under: its own and its name with the number left off."""
-    plain = to.replace("-", "").lower()
+    plain = _plain(to)
     return {plain, plain.rstrip("0123456789")} - {""}
 
 
@@ -133,17 +139,29 @@ def tool_calls(path: Path, name: str, since: datetime, until: datetime, sidechai
 def is_lane(path: Path, opener: re.Pattern) -> bool:
     """Whether the transcript is a lane's: a message in it opens with the project's lane opener."""
     return any(row.get("type") == "user" and not row.get("isSidechain") and opener.match(task_tokens._text(row).lstrip())
-               for row in rows(path, "You are"))
+               for row in rows(path, '"user"'))
+
+
+def addresses(path: Path, names: set) -> set:
+    """The addresses the outside coordinator's messages came from in the transcript: a reply to one reaches it too."""
+    found = set()
+    for row in rows(path, '"user"'):
+        origin = row.get("origin")
+        if row.get("type") == "user" and isinstance(origin, dict) and _plain(origin.get("name")) in names and isinstance(origin.get("from"), str):
+            found.add(_plain(origin["from"]))
+    return found
 
 
 def sent_messages(files: List[Path], opener: re.Pattern, to: str, since: datetime, until: datetime) -> List[str]:
-    """The text of each message a coordinator session (a lane's transcript is skipped) sent to the outside coordinator."""
-    names, found, seen = peer_names(to), [], set()
+    """The text of each message a coordinator session (a lane's transcript is skipped) sent to the outside coordinator, by
+    its name or an address its messages came from."""
+    found, seen = [], set()
     for path in files:
         if is_lane(path, opener):
             continue
+        names = peer_names(to) | addresses(path, peer_names(to))
         for args in tool_calls(path, "SendMessage", since, until, False, seen):
-            if str(args.get("to", "")).replace("-", "").lower() in names:
+            if _plain(args.get("to", "")) in names:
                 message = args.get("message")
                 found.append(message if isinstance(message, str) else json.dumps(message))
     return found

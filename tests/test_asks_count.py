@@ -57,6 +57,10 @@ class KindTest(unittest.TestCase):
                 (asks_count.MESSAGES, "#320 is stuck", "where a pull request or a job stands", "tasks pr-actions"),
                 (asks_count.MESSAGES, "arm #320 so it can merge", "a merge or a land", none),
                 (asks_count.MESSAGES, "the owner is away", other, none),
+                (asks_count.MESSAGES, "please review pull request #320", "a review or re-read of a pull request", "tasks pr-actions"),
+                (asks_count.MESSAGES, "pull request #330 is stuck", "where a pull request or a job stands", "tasks pr-actions"),
+                (asks_count.MESSAGES, "merge the pull-request now", "a merge or a land", none),
+                (asks_count.MESSAGES, "give review-docs one extra round on pull requests", "an extra round, resume or drop of a job", "tasks dispatch"),
                 (asks_count.COMMANDS, "python -m tasks pr-decide --project havne --pr 4 --item 1 --why x", "an owner decision on a review item", "tasks pr-decide"),
                 (asks_count.COMMANDS, "python -m tasks pr-reapprove --project havne --pr 4", "an approval carried across a merge", "tasks pr-reapprove"),
                 (asks_count.COMMANDS, "python -m tasks dispatch resume --project havne", "a dispatcher job (status, drop, resume, fix)", "tasks dispatch"),
@@ -74,14 +78,17 @@ class KindTest(unittest.TestCase):
         seen = asks_count.markers(PROJ)
         for command, named in (("python -m tasks dispatch status --project havne", True), ("gh pr view 4 -R acme/havne", True),
                                ("cd work/appdir && gh pr view 4", True), ("python -m tasks dispatch status --project llmorch", False),
-                               ("python -m tasks dispatch status --project havnex", False)):
+                               ("python -m tasks dispatch status --project havnex", False),
+                               ("gh pr checks dispatch/appdir-asks-count", False), ("gh pr view 4 -R acme/appdir-docs", False),
+                               ("cd X:/wt/dispatch-appdir-0 && gh pr view 4", False), ("cd work\\appdir\\sub && gh pr view 4", True),
+                               ("gh pr view 4 -R acme/havne-docs", False), ("gh pr view 4 -R other-acme/havne", False)):
             with self.subTest(command=command):
                 self.assertEqual(bool(seen.search(command)), named)
         self.assertEqual(asks_count.peer_names("lead-1"), {"lead1", "lead"})
 
 
 class ReadTest(unittest.TestCase):
-    def read(self, havne_rows, llmorc_rows, **extra):
+    def read(self, havne_rows, llmorc_rows, block=BLOCK, **extra):
         with tempfile.TemporaryDirectory() as tmp:
             mine, peer = Path(tmp, "havne"), Path(tmp, "llmorc")
             mine.mkdir(), peer.mkdir()
@@ -89,7 +96,7 @@ class ReadTest(unittest.TestCase):
                 write(mine, f"h{n}.jsonl", rows)
             for n, rows in enumerate(llmorc_rows):
                 write(peer, f"l{n}.jsonl", rows)
-            with mock.patch.object(asks_count.task_tokens, "load_config", return_value=(BLOCK, "havne", None)):
+            with mock.patch.object(asks_count.task_tokens, "load_config", return_value=(block, "havne", None)):
                 return asks_count.read(PROJ, SINCE, NOW, [str(mine)] if havne_rows else ["none"], [str(peer)] if llmorc_rows else ["none"], **extra)
 
     def test_messages_count_once_inside_the_window_from_the_coordinator_session_only(self):
@@ -102,6 +109,13 @@ class ReadTest(unittest.TestCase):
         self.assertEqual({k: v["n"] for k, v in got["messages"]["kinds"].items()},
                          {"a review or re-read of a pull request": 1, "where a pull request or a job stands": 1})
         self.assertEqual(got["coordinator"], "proj1")
+
+    def test_a_lane_is_known_by_the_configured_opener_and_a_reply_to_an_address_the_coordinator_wrote_from_counts(self):
+        came = {"type": "user", "timestamp": SINCE.isoformat(), "origin": {"name": "lead-1", "from": "peer@host", "body": "go"}}
+        coordinator = [came, send("peer@host", "#330 is stuck", "a"), send("lead1", "#331 is stuck", "b"), send("stranger", "#332 is stuck", "c")]
+        lane = [opener_row("Lane lane2 here. Work."), send("lead1", "a lane asks to arm #9", "f")]
+        got = self.read([coordinator, lane], [[bash("gh pr view 4 -R acme/havne", "x")]], dict(BLOCK, opener=r"^Lane (lane\d+) here"))
+        self.assertEqual({k: v["n"] for k, v in got["messages"]["kinds"].items()}, {"where a pull request or a job stands": 2})
 
     def test_commands_count_when_they_name_the_project_and_a_nested_runs_too_and_once_across_resumed_transcripts(self):
         rows = [bash("python -m tasks dispatch resume --project havne", "a"), bash("python -m tasks dispatch resume --project havne", "a"),
