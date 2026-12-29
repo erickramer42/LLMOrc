@@ -19,9 +19,9 @@ The review pipeline's measurements M-01 to M-12: each prediction as registered, 
 - Transcript Protocol v10 (M-11)
 - Feedback Section v11 (M-12)
 
-## [Measurements 13 to 24, and 89](measurements-13-24.md)
+## [Measurements 13 to 24](measurements-13-24.md)
 
-The review pipeline's measurements M-13 to M-24 and M-89: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-13 to M-24: each prediction as registered, the result and the decision.
 
 - Offline Replay of Judge Variants (M-13)
 - Corpus Baseline (M-14)

@@ -1,6 +1,6 @@
-# Measurements 13 to 24, and 89
+# Measurements 13 to 24
 
-The review pipeline's measurements M-13 to M-24 and M-89: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-13 to M-24: each prediction as registered, the result and the decision.
 
 ## M-13: Offline Replay of Judge Variants
 
