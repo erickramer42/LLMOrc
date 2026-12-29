@@ -1,12 +1,52 @@
 """The headless client's adapter: its command lines, stream events, result fields and capabilities (ADR-0197); no model."""
 
 import json
+import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Sequence, Tuple, Union
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 BUDGET_CAP, TOOL_LIST, HOOKS, SETTINGS_FILE = "budget cap", "tool list", "hooks", "settings file"
+RATE_EVENTS = "rate limit events"
 NEEDS = (SETTINGS_FILE, HOOKS, TOOL_LIST, BUDGET_CAP)
+AUTH, USAGE_LIMIT, RATE, SERVER = "authentication", "usage", "rate", "server"
+OUTAGES = (AUTH, USAGE_LIMIT, RATE, SERVER)
+REJECTED = "rejected"
+ERROR_FIELD = {"authentication_failed": AUTH, "billing_error": USAGE_LIMIT, "rate_limit": RATE, "server_error": SERVER}
+STATUS_KIND = {401: AUTH, 403: AUTH, 402: USAGE_LIMIT, 429: RATE}
+SHAPES = ((USAGE_LIMIT, re.compile(r"(?:\w+ ){0,2}usage limit reached|(?:[\w-]+ )?limit reached\s*[∙·•|]|"
+                                   r"you(?:['’]ve| have) hit your (?:usage )?limit|credit balance is too low|"
+                                   r"(?:you(?:['’]re| are) )?out of extra usage|api error:?\s*402\b|api error\b[^\n]*\bbilling_error\b",
+                                   re.I)),
+          (AUTH, re.compile(r"invalid api key|not logged in|oauth token (?:has expired|is invalid|revoked)|failed to authenticate|"
+                            r"[^\n]{0,200}please run /login|api error:?\s*40[13]\b|"
+                            r"api error\b[^\n]*\b(?:authentication_error|invalid x-api-key)", re.I)),
+          (RATE, re.compile(r"api error:?\s*429\b|api error\b[^\n]*\b(?:rate_limit_error|rate limit|too many requests)", re.I)),
+          (SERVER, re.compile(r"api error\b[^\n]*?(?:\b5\d\d\b|overloaded|api_error|internal server error|service unavailable|"
+                              r"bad gateway|gateway time-?out|timed out|econnreset|econnrefused|connection (?:error|refused|reset)|"
+                              r"fetch failed|socket hang up)", re.I)))
+PERCENT_FROM = 1.5
+EPOCH_TAIL = re.compile(r"\|\s*(\d{9,13})\b")
+TOOLS_OFF = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Read", "Glob", "Grep")
+WORDS_SAID = 200
+
+
+class Window(NamedTuple):
+    """One usage window the client reported: its name, how much of it is used (0 to 1; None when not said), when it resets
+    (None when not said), the client's status word, and whether the client is already spending overage."""
+    kind: str
+    used: Optional[float]
+    resets_at: Optional[datetime]
+    status: str
+    overage: bool
+
+
+class Outage(NamedTuple):
+    """Why a run could not go on: authentication, usage, rate or server; the client's words; when it says it can again."""
+    kind: str
+    text: str
+    resets_at: Optional[datetime]
 USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
 CACHE_READ = "cache_read_input_tokens"
 PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACHE_READ,
@@ -25,7 +65,7 @@ class PrintMode:
     object for a read, a settings file that carries the hooks, an allowed and a disallowed tool list, and a spend cap."""
 
     name = "print-mode"
-    capabilities: FrozenSet[str] = frozenset((BUDGET_CAP, TOOL_LIST, HOOKS, SETTINGS_FILE))
+    capabilities: FrozenSet[str] = frozenset((BUDGET_CAP, TOOL_LIST, HOOKS, SETTINGS_FILE, RATE_EVENTS))
 
     def require(self, needs: Sequence[str], what: str) -> None:
         """AdapterError naming what the client lacks of `needs`, so `what` never runs without its settings or its hooks."""
@@ -71,10 +111,17 @@ class PrintMode:
     @staticmethod
     def run_read(cmd: List[str], prompt: str, cwd: Path, timeout_s: float) -> dict:
         """The client's JSON object for one read run in `cwd`, the prompt on stdin; raises on a timeout or output that is
-        not JSON."""
+        not JSON, except output whose words name an outage (a login or usage message the client prints as plain text), which
+        is the error result it stands for."""
         done = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, cwd=str(cwd), timeout=timeout_s,
                               check=False)
-        return json.loads(done.stdout.decode("utf-8", "replace"))
+        text = done.stdout.decode("utf-8", "replace")
+        try:
+            return json.loads(text)
+        except ValueError:
+            if PrintMode.kind_of(text):
+                return {"is_error": True, "subtype": "error", "result": " ".join(text.split())[:500]}
+            raise
 
     @staticmethod
     def event(line: Union[str, bytes]) -> object:
@@ -137,6 +184,109 @@ class PrintMode:
     def text(result: dict) -> str:
         """The final message of the result."""
         return str(result.get("result") or "")
+
+    @staticmethod
+    def _when(value: object) -> Optional[datetime]:
+        """A reset time from epoch seconds or milliseconds, or an ISO text; None when it is neither."""
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)) and value > 0:
+            return datetime.fromtimestamp(value / 1000 if value > 1e11 else value, tz=timezone.utc).astimezone()
+        if isinstance(value, str):
+            try:
+                at = datetime.fromisoformat(value)
+            except ValueError:
+                return None
+            return at if at.tzinfo else at.astimezone()
+        return None
+
+    def rate_limit(self, event: object) -> Optional[Window]:
+        """The usage window a stream's rate limit event reports; None for any other event. A used share over PERCENT_FROM is
+        a clear percent, divided by 100; one over 1 up to it is a share past the window's end, read as the whole window."""
+        info = event.get("rate_limit_info") if isinstance(event, dict) and event.get("type") == "rate_limit_event" else None
+        if not isinstance(info, dict):
+            return None
+        used = info.get("utilization")
+        used = float(used) if isinstance(used, (int, float)) and not isinstance(used, bool) and used >= 0 else None
+        if used is not None and used > 1:
+            used = min(used / 100, 1.0) if used > PERCENT_FROM else 1.0
+        return Window(str(info.get("rateLimitType") or "window"), used, self._when(info.get("resetsAt")),
+                      str(info.get("status") or ""), info.get("isUsingOverage") is True)
+
+    def windows(self, log: Path) -> List[Window]:
+        """The stream log's rate limit events in order."""
+        return [w for w in (self.rate_limit(e) for e in self.events(log)) if w is not None]
+
+    @staticmethod
+    def kind_of(text: str) -> Optional[str]:
+        """The outage a client's error message names (usage before authentication before rate before server), or None: the
+        text must open in one of the client's own shapes (an `API Error:` line, its login or its limit message), so a job's
+        own words naming a 500, a quota or a timeout are none."""
+        start = (text or "").lstrip()
+        return next((kind for kind, shape in SHAPES if shape.match(start)), None)
+
+    def _error_kind(self, event: dict) -> Optional[str]:
+        """The outage one stream event reports: an assistant message's error field or a retry notice's error or status."""
+        if event.get("type") == "assistant":
+            return ERROR_FIELD.get(str(event.get("error")))
+        if event.get("type") == "system" and event.get("subtype") == "api_retry":
+            status = event.get("error_status")
+            return (ERROR_FIELD.get(str(event.get("error"))) or STATUS_KIND.get(status)
+                    or (SERVER if isinstance(status, int) and status >= 500 else None))
+        return None
+
+    def _reset_in(self, text: str) -> Optional[datetime]:
+        found = EPOCH_TAIL.search(text or "")
+        return self._when(int(found.group(1))) if found else None
+
+    def result_outage(self, result: dict) -> Optional[Outage]:
+        """The outage an error result (a stream's or a read's JSON object) says, from its words; None for a result that is no
+        error or whose words name none."""
+        if not result.get("is_error"):
+            return None
+        text = self.text(result)
+        kind = self.kind_of(text)
+        return Outage(kind, " ".join(text.split())[:WORDS_SAID], self._reset_in(text)) if kind else None
+
+    def outage(self, log: Path) -> Optional[Outage]:
+        """Why the stream's run could not go on, or None when it ended in a result that is no error, or in an error that is
+        none of the four. An error result is read by its words, then by the last error the stream reported before it; a
+        stream with no result is read by that last error alone. An assistant message with no error after that error ends
+        it (the client recovered), so a later end is read on its own. A rejected window gives the reset time, and the same
+        recovery drops it, so a later server or authentication error does not wait for a window that let the client go on."""
+        last: Optional[Outage] = None
+        reset: Optional[datetime] = None
+        ended: Optional[dict] = None
+        for event in self.events(log):
+            window = self.rate_limit(event)
+            if window is not None:
+                reset = window.resets_at if window.status == REJECTED and window.resets_at else reset
+                continue
+            kind = self._error_kind(event)
+            if kind:
+                said = " ".join(str(event.get("error") or event.get("message") or kind).split())[:WORDS_SAID]
+                last = Outage(kind, said, None)
+            elif event.get("type") == "assistant" and not event.get("error"):
+                last, reset = None, None
+            if self.is_result(event):
+                ended = event
+        if ended is not None:
+            if not ended.get("is_error"):
+                return None
+            found = self.result_outage(ended)
+            found = found or (Outage(last.kind, self.text(ended)[:WORDS_SAID] or last.text, None) if last else None)
+        else:
+            found = last
+        if found is None:
+            return None
+        return found._replace(kind=USAGE_LIMIT if reset and found.kind in (RATE, USAGE_LIMIT) else found.kind,
+                              resets_at=found.resets_at or reset)
+
+    def check_argv(self, client: str, model: str, cost: float) -> List[str]:
+        """A cheap check's command line: one JSON object out, every tool denied, a small spend cap, no settings file."""
+        self.require((BUDGET_CAP, TOOL_LIST), "a client check")
+        return [client, "-p", "--model", model, "--output-format", "json", "--permission-mode", "dontAsk",
+                "--disallowed-tools", *TOOLS_OFF, "--max-budget-usd", f"{cost:g}"]
 
 
 DEFAULT = PrintMode.name

@@ -4,7 +4,7 @@ from typing import Dict, NamedTuple, Tuple
 
 NONE = "none"
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost",
-          "failed", "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
+          "failed", "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable", "waiting")
 TERMINAL = ("merged", "closed", "dropped", "stale", "reported", "done")
 DERIVED_AT = "9e5c60d"
 ITEM_STATE = ("an item's state is its newest record's; a move in place changes that record, and a `new` move writes the next "
@@ -36,7 +36,8 @@ CHECKS: Dict[str, str] = {
                "`dispatch fix` by hand run despite it",
     ARM_HOLD: "the arm hold and `arm: hold`",
     START_LOCK: "the start lock",
-    START_GATE: "dispatch_run.start_gate: the stop-writes switch, job slots, memory and the machine gate",
+    START_GATE: "dispatch_run.start_gate: the stop-writes switch, job slots, memory, the machine gate and the usage hold (the "
+                "client's window over dispatch.usage_hold, or its open breaker)",
     SLOTS: "a free job slot, checked on its own", MEMORY: "min_free_gb, checked on its own",
     MACHINE: "the machine gate, checked on its own", ROUND_CAP: "dispatch.round_cap", FIX_ROUNDS: "dispatch.fix_rounds",
     CANARY: "the prepare check and its canary", SAFETY: "the safety check on files and labels",
@@ -48,9 +49,9 @@ OWN_ENDED = ("blocked", "stopped", "unfinished")
 HANDLED = ("running", *PR_OPEN, "unverified", *OWN_ENDED)
 FAULTED = ("lost", "failed", "blocked", "stopped")
 PAUSED = ("stopped", "unfinished", "lost", "failed", "blocked")
-RESUMABLE = ("unfinished", "stopped", "blocked")
+RESUMABLE = ("unfinished", "stopped", "blocked", "waiting")
 RETRY_ENDS = ("stopped", "blocked", "failed", "lost", "unfinished")
-DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost", "batched", *PR_OPEN)
+DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost", "batched", "waiting", *PR_OPEN)
 DISPOSABLE = (*PR_OPEN, "blocked", "unfinished", "question", "stopped", "lost", "failed", "unverified", "batched", "merged",
               "closed")
 CAPPED = ("lost", "failed", "blocked", "stopped", "unfinished", "question", *PR_OPEN)
@@ -127,6 +128,13 @@ MOVES: Tuple[Move, ...] = (
     Move(("running",), "blocked", FILL, "dispatch_run.launch", "a fix round of a lineage at its round cap, or a runner that could "
          "not spawn", (), (ROUND_CAP,)),
     Move(("running",), "failed", RUNNER, "dispatch_run.run_job", "the client exited non-zero with no result"),
+    Move(("running",), "waiting", RUNNER, "dispatch_run._waiting", "the client ended on an authentication, usage, rate or server "
+         "error: no retry is spent, the worktree is kept, and a fill's resume pass starts the next round once the window resets or "
+         "a cheap check passes, never while the breaker is open (dispatch_wait.resume)"),
+    Move(("running",), "held", RUNNER, "dispatch_run._waiting", "a fix round's client ended on such an error: its pull request is "
+         "held with the round kept (fix_due) for the start gate, which holds it under the usage hold"),
+    Move(("running",), "failed", RUNNER, "dispatch_run._waiting", "the item's rounds ended on such an error more than "
+         "dispatch_usage.WAITS_MAX times: it fails and report_to is told, so no round waits for good"),
     Move(("running",), "done", RUNNER, "dispatch_run.run_job", "nothing changed and nothing pushed (dispatch_done.no_change)"),
     Move(("running",), "blocked", RUNNER, "dispatch_run.run_job", "the job could not run: a passing cause, a config or environment "
          "fault, a failed prepare"),

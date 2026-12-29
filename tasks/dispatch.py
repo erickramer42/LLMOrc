@@ -55,6 +55,8 @@ from tasks import (
     dispatch_stop,
     dispatch_strand,
     dispatch_suggest,
+    dispatch_usage,
+    dispatch_wait,
     stop_writes,
 )
 from tasks.dispatch_config import Config, DispatchError
@@ -124,6 +126,12 @@ def queue_of(cfg: Config) -> dispatch_source.Queue:
     return dispatch_source.Queue(*dispatch_queue.parse(lines_of(cfg)))
 
 
+def _usage_hold(cfg: Config) -> Optional[tuple]:
+    """The client's hold on new jobs as the plan takes it: its words and whether an urgent item starts anyway; None when none."""
+    held = dispatch_usage.hold(cfg)
+    return (held.why, held.urgent_ok) if held else None
+
+
 def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait,
               admit: Optional[Callable] = None) -> List[dispatch_queue.Entry]:
@@ -131,7 +139,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.areas(),
-                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg))
+                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg), _usage_hold(cfg))
     for e in entries:
         tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
@@ -164,7 +172,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         return 0
     if scheduled and dispatch_hold.fill_paused(cfg):
         return 0
-    idle = scheduled and not slot_free(cfg)
+    idle, checked = scheduled and not slot_free(cfg), None if dry else _client_wait(cfg, say, popen, run, free, machine, hub, notify)
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
@@ -172,6 +180,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             dispatch_runtime.prune(cfg, records, run)
             dispatch_retry.take_lean(cfg, records, notify or notifier(cfg), say)
             dispatch_run.tell_asked(cfg, records, notify or notifier(cfg))
+            dispatch_wait.resume(cfg, records, say, popen, run, free, machine, checked)
             if dispatch_retry.start_queued(cfg, records, say, popen, run, free, machine):
                 say("fill starts no new item: a kept answer or resume waits for the start gate")
                 return 0
@@ -228,6 +237,21 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Callable, machine: Callable,
+                 hub: Optional[Hub], notify: Optional[Callable]) -> Optional[bool]:
+    """The fill's pass over the client's outage, made before the start lock is taken, since each part may wait on the client
+    for minutes while every start, end and event waits only 30 s for that lock: the usage file tended (the breaker closed
+    when its window resets or a cheap check passes), the reads that could not run made again (each taking the lock only to
+    claim its read and to write it), the safety reads that could not run started again, and the resume pass's cheap check
+    made. Its answer, None when no waiting job needs one; the resume itself runs under the lock."""
+    notify = notify or notifier(cfg)
+    dispatch_usage.tend(cfg, dispatch_state.read_all(cfg.state_dir), notify, say)
+    settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
+    dispatch_wait.reread(cfg, say, run, settle)
+    dispatch_wait.safety_again(cfg, say, lambda args, log: dispatch_run.detach(cfg, args, log), settle, hub)
+    return dispatch_wait.look(cfg, free, machine)
 
 
 def _start_gate(cfg: Config, run: Callable, popen: Callable, notify: Callable) -> Optional[str]:
@@ -296,8 +320,9 @@ def slot_free(cfg: Config) -> bool:
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
                                      dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.areas(),
-                                     dispatch_fold.caps(cfg))
+                                     dispatch_fold.caps(cfg), None, _usage_hold(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
+            or bool(dispatch_wait.waiting(records) or dispatch_wait.held_reads(records) or dispatch_usage.read(cfg)["breaker"])
             or any(e.blocker is None for e in entries) or dispatch_batch_rebuild.due(records)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed,
                                   dispatch_fold.caps(cfg), known=queue.known, per_area=cfg.areas(),
@@ -318,7 +343,7 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
                                          machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg),
-                                         dispatch_fill_holds.read(cfg))
+                                         dispatch_fill_holds.read(cfg), _usage_hold(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:
@@ -343,6 +368,8 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Opt
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     if item.key:
         rec["roadmap"] = item.key
+    if item.urgent:
+        rec["urgent"] = True
     rec["branch"] = dispatch_state.branch_for(item.id, records)
     return dispatch_batch.enter(rec, batch or "", records)
 
@@ -410,7 +437,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
     due = {id(r) for r in dispatch_retry.fix_due(records)}
     shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans
-             or id(r) in due]
+             or id(r) in due or (r["state"] == "waiting" and r is dispatch_state.latest(records, r["item"]))]
     if as_json:
         say(json.dumps([{**r, "age_min": int((now - datetime.fromisoformat(r["started"])).total_seconds() // 60),
                          "restart": dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""} for r in shown],
@@ -424,7 +451,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             + (f"; {r['context_warn']}" if r.get("context_warn") else "")
             + _waits(r, waiting)
             + dispatch_late.pending(r)
-            + (f"; {r['note']}" if r["state"] == "unreadable" else "")
+            + (f"; {r['note']}" if r["state"] in ("unreadable", "waiting") else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
             + (f"; {r['cap_skip']}: max_open does not count it" if r.get("cap_skip") and r.get("pr") else "")
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
@@ -437,7 +464,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(slots)
     for line in dispatch_hold.lines(cfg):
         say(line)
-    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg):
+    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
         say(line)
     if cfg.pause_fill:
         say(f"fills paused: dispatch.pause_fill is on, so {dispatch_hold.EFFECT['fill']}")

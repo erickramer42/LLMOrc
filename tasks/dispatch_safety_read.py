@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state
+from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -22,10 +22,11 @@ CHECKLIST_CHARS = 20000
 STALE_SLACK_MIN = 10
 READ_TOOLS = ("Read", "Glob", "Grep")
 NO_TOOLS = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
-RUNNING, DONE, FAILED, SKIPPED = "running", "done", "failed", "skipped"
+RUNNING, DONE, FAILED, SKIPPED, UNAVAILABLE = "running", "done", "failed", "skipped", "unavailable"
 TORN = "its marker does not parse"
 UNREADABLE = "its marker cannot be read"
 TAKING = "another starter is taking the read over"
+HELD = "held: the safety read"
 LOCK_STALE_S = 60
 FIXED, HOLDS, UNCLEAR = "fixed", "holds", "unclear"
 BRIEF = """\
@@ -87,9 +88,18 @@ def _load(path: Path) -> dict:
     return got if isinstance(got, dict) else {}
 
 
-def _marker(pr: int, head: str, pid: Optional[int] = None) -> str:
-    """A running read's marker: pid None is a pr-watch pass's claim that the read it started has not taken yet."""
-    return json.dumps({"pr": pr, "head": head, "state": RUNNING, "at": dispatch_state.stamp(), "pid": pid})
+def _marker(pr: int, head: str, pid: Optional[int] = None, tries: Optional[int] = None) -> str:
+    """A running read's marker: pid None is a pr-watch pass's claim that the read it started has not taken yet; `tries`, the
+    unavailable tries of the marker it replaced, kept for the read's own end."""
+    return json.dumps({"pr": pr, "head": head, "state": RUNNING, "at": dispatch_state.stamp(), "pid": pid,
+                       **({} if tries is None else {"tries": tries})})
+
+
+def _tries(got: Optional[dict]) -> Optional[int]:
+    """The unavailable tries a head's marker carries, None when it carries none: each marker written over one keeps them, so
+    a read that cannot run again waits one longer wait (dispatch_usage.backoff) before the next start."""
+    n = (got or {}).get("tries")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
 
 
 def _limit(cfg: Config) -> timedelta:
@@ -140,8 +150,9 @@ def _create(path: Path, text: str) -> bool:
 def held_by(cfg: Config, path: Path, now: datetime, again: bool = False, take: bool = False) -> Optional[str]:
     """What holds the read at a marker, or None when a new read may take it: no marker; one that does not parse (an empty
     or torn write, or bytes that are not UTF-8) once older than the timeout; a stale running one; with take (the read a
-    pass started), the pass's claim no read took yet; with again (a person's read), a finished one. A marker that cannot
-    be read holds the read, with the reason."""
+    pass started), the pass's claim no read took yet; an unavailable one once its next look is due (none set: at once);
+    with again (a person's read), a finished or unavailable one. A marker that cannot be read holds the read, with the
+    reason."""
     try:
         data = path.read_bytes()
         age = now - datetime.fromtimestamp(path.stat().st_mtime).astimezone()
@@ -162,16 +173,20 @@ def held_by(cfg: Config, path: Path, now: datetime, again: bool = False, take: b
             return None
         who = f"pid {got['pid']}" if got.get("pid") else "started by a pr-watch pass, not begun yet"
         return f"a read at {str(got.get('head'))[:7]} runs ({who}, since {got.get('at')}): wait for it to end"
+    if got.get("state") == UNAVAILABLE and not again:
+        due = dispatch_usage._at(got.get("next"))
+        return (f"the read at {str(got.get('head'))[:7]} could not run: it is taken again at {due:%a %H:%M}"
+                if due and due > now else None)
     return None if again else f"the read at {str(got.get('head'))[:7]} ended {got.get('state')}"
 
 
 def claim(cfg: Config, pr: int, head: str, now: datetime, pid: Optional[int] = None, again: bool = False,
-          take: bool = False) -> Optional[str]:
+          take: bool = False, tries: Optional[int] = None) -> Optional[str]:
     """Takes the read at this head for one starter: a new marker file, or one held_by lets go written over under the
-    head's take-over lock; None when taken, else what holds it."""
+    head's take-over lock, carrying `tries`; None when taken, else what holds it."""
     path = findings_path(cfg, pr, head)
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = _marker(pr, head, pid)
+    text = _marker(pr, head, pid, tries)
     if _create(path, text):
         return None
     return take_over(cfg, path, text, now, again, take)
@@ -339,8 +354,9 @@ def _git(run: Run, where: Path, *args: str) -> Optional[str]:
 @contextlib.contextmanager
 def tree_at(cfg: Config, pr: int, head: str, run: Run, kind: str = "safety-read") -> Iterator[Path]:
     """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the read's
-    kind (the hand read's too), the head and the reader's pid, so no read removes the tree of another read still running,
-    of a newer head or of the same one (a stale take-over starts a second read while the first may still live)."""
+    kind (the hand read's and the pre-read's again too), the head and the reader's pid, so no read removes the tree of
+    another read still running, of a newer head or of the same one (a stale take-over starts a second read while the first
+    may still live)."""
     path = cfg.worktree_root / f"{cfg.lane_name}-{kind}.{pr}.{head[:12]}.{os.getpid()}"
     if path.exists():
         _git(run, cfg.repo, "worktree", "remove", "--force", str(path))
@@ -395,6 +411,12 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
         obj = (client or run_client)(cmd, prompt, tree, sr.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
+            gone = adapter.result_outage(obj)
+            if gone:
+                return {**out, "state": UNAVAILABLE, "outage": gone.kind, "cost": round(cost, 4),
+                        "secs": round(time.monotonic() - started, 1),
+                        "note": f"unavailable: the client's {gone.kind} error ({gone.text}); the read has not run, so this head is "
+                                "not read clean and the read is taken again once the client is back"}
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
         answer = parse(adapter.text(obj))
         found, dropped = checked(answer["findings"], tree)
@@ -471,7 +493,9 @@ def command(cfg: Config, pr: int, head: Optional[str], given: Optional[str], dry
         say(f"#{pr}: dry run: would read {pull['head'][:7]} {since}, checklist {checklist[2]} ({len(checklist[0])} item(s)); "
             "nothing read or written")
         return 0
-    why = claim(cfg, pr, pull["head"], datetime.now().astimezone(), pid=os.getpid(), again=not head, take=bool(head))
+    prior = _tries(marker(cfg, pr, pull["head"]))
+    why = claim(cfg, pr, pull["head"], datetime.now().astimezone(), pid=os.getpid(), again=not head, take=bool(head),
+                tries=prior)
     if why is not None:
         say(f"#{pr}: refused: {why}")
         return 1
@@ -480,6 +504,9 @@ def command(cfg: Config, pr: int, head: Optional[str], given: Optional[str], dry
             got = read(cfg, rec, pull, checklist, last, tree, run, client)
     except (DispatchError, OSError, subprocess.TimeoutExpired) as exc:
         got = {"pr": pr, "head": pull["head"], "state": FAILED, "at": dispatch_state.stamp(), "note": f"failed: {_words(exc, 200)}"}
+    if got["state"] == UNAVAILABLE:
+        tries = 0 if prior is None else prior + 1
+        got.update(tries=tries, next=dispatch_usage._iso(datetime.now().astimezone() + dispatch_usage.backoff(tries)))
     note, drafted = draft(got), None
     if note:
         drafted = note_path(cfg, pr, pull["head"])
@@ -493,11 +520,32 @@ def command(cfg: Config, pr: int, head: Optional[str], given: Optional[str], dry
     return 0 if got["state"] == DONE else 1
 
 
+def marker(cfg: Config, pr: int, head: str) -> Optional[dict]:
+    """The head's read marker as it parses, None when there is none or it cannot be read."""
+    try:
+        got = json.loads(findings_path(cfg, pr, head).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def unavailable(cfg: Config, pr: int, head: str) -> Optional[str]:
+    """Why the pull request is held when the safety read at its head could not run (the client's outage, or a push while
+    the client was held): it is never read clean until a later read there has run; None otherwise."""
+    got = marker(cfg, pr, head) if cfg.safety_read and cfg.safety_read.on else None
+    if (got or {}).get("state") != UNAVAILABLE:
+        return None
+    return f"{HELD} at {head[:7]} could not run ({got.get('note')}), so it is held until a read there has run"
+
+
 def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], hub: Optional[Hub] = None,
             now: Optional[datetime] = None) -> str:
     """At a pr-watch pass on a job pull request: starts the safety read of a new head as a detached `dispatch safety-read`
-    once per head, when safety_read is on, the pull request is an open safety one and no round of its job runs. Its line,
-    or "" when nothing starts."""
+    once per head, when safety_read is on, the pull request is an open safety one and no round of its job runs. Under the
+    usage hold none starts: the head's marker says unavailable, which holds the pull request and which the fill's pass
+    (dispatch_wait.safety_again) starts again once the client is back. A read that could not run is started again only
+    once its marker's next look is due, each one wait longer (its `tries` kept through the markers written over it). Its
+    line, or "" when nothing starts."""
     if not (cfg.safety_read and cfg.safety_read.on):
         return ""
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
@@ -510,9 +558,15 @@ def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], h
     head = pull["head"] or ""
     if pull["state"] != "OPEN" or not head or not (rec.get("safety") or dispatch_end.is_safety(cfg, pull)):
         return ""
-    why = claim(cfg, number, head, now or datetime.now().astimezone())
+    held, tries = dispatch_usage.hold(cfg), _tries(marker(cfg, number, head))
+    why = claim(cfg, number, head, now or datetime.now().astimezone(), tries=tries)
     if why is not None:
         return f"safety read of {head[:7]} not started: {why}" if why.startswith((TORN, UNREADABLE)) else ""
+    if held:
+        _write(findings_path(cfg, number, head), json.dumps({"pr": number, "head": head, "state": UNAVAILABLE,
+                                                             "at": dispatch_state.stamp(), "note": f"not started: {held.why}",
+                                                             **({} if tries is None else {"tries": tries})}))
+        return f"safety read of {head[:7]} not started: {held.why}"
     try:
         pid = start(["safety-read", str(number), "--head", head], cfg.state_dir / "logs" / f"safety-read-{number}.log")
     except OSError as exc:

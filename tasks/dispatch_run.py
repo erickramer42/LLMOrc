@@ -40,6 +40,7 @@ from tasks import (
     dispatch_state,
     dispatch_strand,
     dispatch_unpushed,
+    dispatch_usage,
     dispatch_web,
     dispatch_wip,
     hidden_console,
@@ -162,6 +163,9 @@ def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Opt
                     "or set dispatch.min_free_gb to 0")
     if cfg.min_free_gb and room < cfg.min_free_gb:
         return f"free memory {room:.1f} GB is under min_free_gb {cfg.min_free_gb:g}"
+    held = dispatch_usage.hold(cfg)
+    if held and not (held.urgent_ok and (job or {}).get("urgent")):
+        return held.why
     return machine(cfg)
 
 
@@ -370,7 +374,12 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     (a safety job's is never disarmed or continued, a person sees it), so the next fill continues a non-safety one there
     once; the worktree is locked either way. A question keeps
     its worktree locked, and a reused or taken worktree left clean is unlocked; a job the stop-writes switch stopped keeps
-    its worktree locked, clean or not."""
+    its worktree locked, clean or not. A round its client's outage ended (a waiting task, or a fix round held with its round
+    kept in `fix_due`) keeps its worktree locked and its state, dirty or not: it is never stopped on its work, so nothing is
+    disarmed and no continued round is opened (ADR-0201)."""
+    if changes.get("wait"):
+        dispatch_job.keep_worktree(cfg, tree, run)
+        return {}
     out: dict = {}
     wip = dispatch_wip.save(cfg, rec, changes, tree, run)
     changes.update(wip)
@@ -434,7 +443,7 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
            hub: Optional[Hub] = None, popen: Callable = subprocess.Popen) -> dict:
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
-    changes["client_started"] = bool(rec.get("client_pid"))
+    changes["client_started"] = bool(rec.get("client_pid")) and not changes.get("wait")
     dispatch_state.keep_marks(cfg.state_dir, rec)
     dispatch_end.update(cfg.state_dir, rec, changes)
     if rec["state"] in dispatch_source.NO_PULL and not rec.get("pr"):
@@ -495,8 +504,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             fill: Callable[[], object] = lambda: None) -> dict:
     """One job from worktree to the end check; the record is claimed first (claim: RunnerTaken while another live runner
     runs the round), written at each step, and the next item is filled last."""
-    started = time.monotonic()
-    tree = None
+    started, tree = time.monotonic(), None
     claim(cfg, rec)
     gone = _gone(hub, rec) if rec["kind"] == "fix" else None
     if gone:
@@ -530,11 +538,10 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
+        outage = _observed(cfg, log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
-        changes.update(dispatch_denials.denial_record(log))
-        changes["context_warn"] = _context_warn(proj, log)
-        changes["waits"] = client.waited or {}
-        changes["wait_min"] = round(sum(changes["waits"].values()), 1)
+        changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
+        changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
         if not done and client.cost_est is not None:
             changes.update(cost=round(client.cost_est, 4), cost_est=True)
         left = _left(cfg, hub, rec, iso, client, tree, run)
@@ -544,6 +551,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, client.stop, proj))
         elif dispatch_job.capped(log):
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
+        elif outage is not None:
+            changes.update(_waiting(cfg, rec, outage, notify))
         elif client.code != 0 and not done:
             changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
         elif pause.told and dispatch_pause.left(log):
@@ -570,6 +579,37 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     return _close(cfg, rec, _ending(cfg, hub, rec, changes, tree, run), started, notify, fill, hub, popen)
+
+
+def _observed(cfg: Config, log: Path):
+    """Why the round's client could not go on (dispatch_job.outage), None when it could; the log's usage windows kept, and the
+    streak of outage ends cleared by a round that ended in a result of its own with no outage, clean or not."""
+    outage = dispatch_job.outage(log)
+    dispatch_usage.observe(cfg, [log], done=outage is None and dispatch_job.ended(log))
+    return outage
+
+
+def _waiting(cfg: Config, rec: dict, found, notify: Notify) -> dict:
+    """The change for a round the client's outage ended (an authentication, usage, rate or server error, dispatch_usage): not
+    failed, no retry or fix round spent, its worktree kept, and the outage counted toward the breaker, which two in a row across
+    jobs open (one line to report_to). A task waits for a fill's resume pass (dispatch_wait); a fix round holds its pull request
+    with the round kept (`fix_due`), which the start gate refuses while the usage hold is on. An item whose rounds ended so
+    more than dispatch_usage.WAITS_MAX times running (dispatch_usage.waiting_fields) fails instead, with one line to
+    report_to, so no round waits for good."""
+    fields = dispatch_usage.waiting_fields(rec, found, dispatch_state.read_all(cfg.state_dir))
+    try:
+        dispatch_usage.strike(cfg, rec, found, notify)
+    except OSError:
+        fields["note"] += "; the usage file could not be written, so this end did not count toward the breaker"
+    if fields["wait"]["ends"] > dispatch_usage.WAITS_MAX:
+        note = (f"failed: its client ended on an outage {fields['wait']['ends']} rounds running, past the cap of "
+                f"{dispatch_usage.WAITS_MAX} waits ({found.kind}: {fields['wait']['why']})")
+        notify(f"dispatch:{rec['item']}:waits:{rec['round']}", f"{cfg.project}: {rec['item']} {note}; it waits no more, "
+               "check the client and its last log, then retry or drop it")
+        return {"state": "failed", "fault": "failed", "note": note}
+    if rec["kind"] == "fix":
+        return {"state": "held", "fix_due": rec.get("due") or "held: its fix round waits for the client", **fields}
+    return {"state": "waiting", **fields}
 
 
 def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path], run: Callable) -> dict:
@@ -739,7 +779,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         merged = dispatch_merge.merge(cfg, hub, rec)
         if merged:
             return merged
-    waits = start_gate(cfg, disk)
+    waits = start_gate(cfg, disk, job=rec) or dispatch_usage.wait_left(rec)
     if waits:
         rec.update(fix_due=problem, fix_due_asked=asked)
         if extra:

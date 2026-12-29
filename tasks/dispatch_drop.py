@@ -6,7 +6,7 @@ from tasks import dispatch_batch_rebuild, dispatch_end, dispatch_source, dispatc
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 
-DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost", "batched")
+DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost", "batched", "waiting")
 OPEN_PULL_DROPPABLE = DROPPABLE + ("draft", "ready", "held", "armed", "merge-ready")
 
 
@@ -84,5 +84,5 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
             "its roadmap item is not touched")
     if said:
         say(f"{item_id}: {said}")
-    if was in ("unfinished", "question") and rec.get("worktree"):
+    if was in ("unfinished", "question", "waiting") and rec.get("worktree"):
         say(f"the worktree {rec['worktree']} stays locked: git worktree unlock it, then remove it or finish the work")

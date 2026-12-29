@@ -137,6 +137,7 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 - Every Pull Request Record Carries Its Diff Class, Reader and Model (0112)
 - A Model of the Claim, Lease and Finish Protocol, Checked in CI (0131)
 - A Weekly Outcome Report Reads Only Records, and a Part It Cannot Read Is Not Shown as Zero (0195)
+- Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job (0201)
 
 ## [Task Board Claims](task-board-claims.md)
 

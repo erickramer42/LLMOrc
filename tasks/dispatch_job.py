@@ -771,6 +771,17 @@ def denials(log: Path) -> Tuple[int, Optional[str]]:
     return dispatch_denials.denials(log)
 
 
+def outage(log: Path):
+    """Why the stream's run could not go on, when its client ended on an authentication, usage, rate or server error
+    (client_adapter.Outage), else None."""
+    return client_adapter.of().outage(log)
+
+
+def ended(log: Path) -> bool:
+    """Whether the stream closed in a result of the client's own, clean or not."""
+    return bool(client_adapter.of().results(log))
+
+
 def capped(log: Path) -> bool:
     """Whether the stream's result says the client stopped at its own cost cap."""
     ends = client_adapter.of().results(log)

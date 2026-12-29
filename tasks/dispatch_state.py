@@ -16,9 +16,9 @@ from agent_tools import lane_status
 from tasks import client_adapter, pool_live
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
-          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
+          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable", "waiting")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
-OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched")
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched", "waiting")
 LOCK_WAIT_S = 30.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
@@ -217,6 +217,8 @@ def carry(new: dict, rec: dict) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    if rec.get("urgent"):
+        new["urgent"] = True
     if rec.get("docs_turned"):
         new["docs_turned"] = True
     if rec.get("late_notes"):

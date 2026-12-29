@@ -347,6 +347,8 @@ class Model(unittest.TestCase):
     def test_a_state_left_with_only_a_persons_move_is_found(self):
         moves = tuple(m for m in dm.MOVES if not ("question" in m.src and m.by != dm.PERSON))
         self.assertEqual(self._planted(moves), {"no pass picks up question: only a person moves it (dispatch_drop.drop, "
+                                                "dispatch_retry._round)",
+                                                "no pass picks up waiting: only a person moves it (dispatch_drop.drop, "
                                                 "dispatch_retry._round)"})
 
     def test_a_dead_end_an_unreached_state_and_no_settled_end_are_found(self):
