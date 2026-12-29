@@ -406,6 +406,33 @@ class NextTests(Repo):
         self.assertIn(f"file: {FOLDER}/measurements-03-on.md (room;", lines[1])
         self.assertNotIn("rename", out)
 
+    def lay(self, files: dict[str, list[int]]) -> list[str]:
+        if (self.root / FILE).exists():
+            self.git("rm", "-q", "-f", FILE)
+        for name, numbers in files.items():
+            self.write(f"{FOLDER}/{name}", "\n".join(entry(n) for n in numbers))
+        self.commit("lay the files")
+        _, out, _ = call("measure", "next", "--root", str(self.root))
+        return out.splitlines()
+
+    def test_which_file_next_names_when_a_name_and_its_entries_disagree(self):
+        cases = [
+            ("a stray entry that is not the file's last heading", {"measurements-01-02.md": [1, 5, 2],
+             "measurements-03-on.md": [3, 4]}, "next: M-06", "measurements-03-on.md", False),
+            ("a name that only lags its entries", {"measurements-01-02.md": [1, 2], "measurements-03-04.md": [3, 4, 5, 6]},
+             "next: M-07", "measurements-03-04.md", "rename it to measurements-3-7.md"),
+            ("a stray entry in every file", {"measurements-01-02.md": [1, 2, 5], "measurements-03-04.md": [3, 4, 9]},
+             "next: M-10", "measurements-03-04.md", False)]
+        for name, files, nxt, where, rename in cases:
+            with self.subTest(name):
+                lines = self.lay(files)
+                self.assertEqual(lines[0], nxt)
+                self.assertIn(f"file: {FOLDER}/{where} (room;", lines[1])
+                self.assertEqual(any("rename" in ln for ln in lines), bool(rename))
+                if rename:
+                    self.assertTrue(any(rename in ln for ln in lines))
+                self.git("rm", "-q", "-f", *[f"{FOLDER}/{n}" for n in files])
+
     def test_no_entry_at_all_is_refused(self):
         status, _, err = call("measure", "next", "--root", str(self.root))
         self.assertEqual((status, "no measurement entry" in err), (2, True))
