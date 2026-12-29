@@ -393,6 +393,19 @@ class NextTests(Repo):
         _, out, _ = call("measure", "next", "--root", str(self.root))
         self.assertIn("rename measurements-01-66.md to measurements-1-1.md", out)
 
+    def test_a_closed_file_with_a_stray_entry_is_not_the_last_file(self):
+        closed = f"{FOLDER}/measurements-01-02.md"
+        self.git("mv", FILE, closed)
+        self.write(closed, "\n" + entry(1) + "\n" + entry(2) + "\n" + entry(5), "a")
+        self.write(f"{FOLDER}/measurements-03-on.md", "# Measurements 3 and after\n\n" + entry(3) + "\n" + entry(4))
+        self.write(INDEX, "\n## [Measurements 3 and after](measurements-03-on.md)\n\n- Title 3 (M-03)\n", "a")
+        self.commit("a stray M-05 in a closed file")
+        _, out, _ = call("measure", "next", "--root", str(self.root))
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "next: M-06")
+        self.assertIn(f"file: {FOLDER}/measurements-03-on.md (room;", lines[1])
+        self.assertNotIn("rename", out)
+
     def test_no_entry_at_all_is_refused(self):
         status, _, err = call("measure", "next", "--root", str(self.root))
         self.assertEqual((status, "no measurement entry" in err), (2, True))

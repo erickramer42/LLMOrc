@@ -84,14 +84,21 @@ def new_name(ids: list[str], first: int | None = None) -> str:
     return f"measurements-{first if first is not None else number(ids[0])}-{number(ids[-1])}.md"
 
 
+def _took_stray(path: Path, items: list) -> bool:
+    """A closed file whose name range ends below its last entry with a gap: that entry was filed here by mistake."""
+    ranged = RANGE_NAME.match(path.name)
+    return bool(ranged and ranged.group(2) != "on" and number(items[-1][0]) > int(ranged.group(2)) + 1)
+
+
 def next_plan(root: Path) -> dict:
     """The next measurement number, the file for its entry and the index section to add to."""
     found = holders(root)
     if not found:
         raise MeasureError(f"no measurement entry under {FOLDER}: start measurements-01-on.md by hand")
-    path, text, items = max(found, key=lambda h: number(h[2][-1][0]))
+    open_files = [h for h in found if not _took_stray(h[0], h[2])] or found
+    path, text, items = max(open_files, key=lambda h: number(h[2][-1][0]))
     ids = [e[0] for e in items]
-    follow = f"M-{number(max(ids, key=number)) + 1:02d}"
+    follow = f"M-{max(number(e[0]) for h in found for e in h[2]) + 1:02d}"
     used = len(text.splitlines())
     room = MAX_LINES - used
     plan = {"next": follow, "file": f"{FOLDER}/{path.name}", "lines": used, "room": room, "new_file": room < ENTRY_ROOM,
