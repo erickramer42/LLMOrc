@@ -181,6 +181,28 @@ class StepTest(unittest.TestCase):
         self.assertEqual(self.state["slots"][2]["changed"], ["app_version 1.4.0 -> 1.5.0"])
         self.assertEqual(self.state["slots"][2]["task_state"], "failed")
 
+    def test_four_ended_claims_lose_a_slot_whatever_its_task_state_but_those_on_a_repost_under_another_code(self):
+        four = [claim(expired_utc=stamp(T0))] * 4
+        cases = [("claimed a fifth time", "claimed", False, rd.LOST, True),
+                 ("done on a fifth claim", "done", False, rd.LOST, False),
+                 ("failed on a fifth claim", "failed", False, rd.LOST, False),
+                 ("the four on a repost under another code hash", "done", True, rd.ANSWERED, False)]
+        for name, now_state, on_code, want, withdrawn in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.step()
+                if on_code:
+                    self.board.set(self.live(), state="withdrawn", claims=four)
+                    self.state["slots"][0]["tasks"][0]["ended"] = "code"
+                    self.step()
+                over = {} if now_state == "claimed" else {"finished_utc": stamp(T0 + timedelta(minutes=5))}
+                self.board.set(self.live(), state=now_state, claim=claim(at=T0 + timedelta(minutes=1)),
+                               **({} if on_code else {"claims": four}), **over)
+                self.assertEqual(self.step(), "posted")
+                first = self.state["slots"][0]
+                self.assertEqual((first["state"], "task_state" in first), (want, want == rd.ANSWERED))
+                self.assertEqual([w[0] for w in self.board.withdrawn], [self.board.posted[0][0]] if withdrawn else [])
+
     def test_nothing_is_posted_under_board_code_other_than_the_pin(self):
         self.state["pins"] = {"code": "abc"}
         with self.assertRaisesRegex(rd.ReadError, "not the pinned abc"):

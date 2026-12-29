@@ -70,7 +70,9 @@ class VoidTest(Records):
                                   line.format("12:20:00", "web_search")]) + "\n", encoding="utf-8")
 
         def run_where_repo_2_holds_it(argv, **kw):
-            return subprocess.CompletedProcess(argv, 0 if argv[2] == "X:/r/repo-2" else 1)
+            held = argv[2] == "X:/r/repo-2"
+            return subprocess.CompletedProcess(argv, 0 if held else 1,
+                                               stdout=argv[argv.index("-e") + 1].encode() if held else b"")
         got = sc.void_check(self.state, self.tasks, log, words=["decode_length_8", "other-fp"], run=run_where_repo_2_holds_it)
         self.assertEqual((got[clean], got[held]), ([], []))
         self.assertEqual(got[named], ["names decode_length_8, which no file of its tree holds"])
@@ -85,6 +87,40 @@ class VoidTest(Records):
         record.write_text(json.dumps({**json.loads(record.read_text(encoding="utf-8")), "claim": None}), encoding="utf-8")
         with self.assertRaisesRegex(rd.ReadError, "slot 1 .* has no claim time"):
             sc.void_check(self.state, self.tasks, log, words=[], run=run_where_repo_2_holds_it)
+
+    def test_an_id_in_any_attempts_items_or_note_the_rejected_ones_included_voids_a_read(self):
+        def attempts(items, note):
+            return [{"submitted_utc": stamp(T0 + timedelta(minutes=5)), "items": items, "note": note,
+                     "outcomes": [{"finding": 1, "outcome": "rejected", "why": "the claim hedges", "item": None}]},
+                    {"submitted_utc": stamp(T0 + timedelta(minutes=10)), "items": [item(1)], "note": "app/x.cpp (full)",
+                     "outcomes": [{"finding": 1, "outcome": "passed", "item": item(1)}]}]
+        cases = [("a rejected item", [{"finding": 1, "claim": "maybe decode_length_8"}], "app/x.cpp (full)"),
+                 ("a first attempt's note", [item(1)], "app/x.cpp (full), as decode_length_8 says")]
+        for name, items, note in cases:
+            with self.subTest(name):
+                self.setUp()
+                tid = self.add(CO, 4, [item(1)], attempts=attempts(items, note))
+                got = sc.void_check(self.state, self.tasks, self.log, words=["decode_length_8"],
+                                    run=lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout=b""))
+                self.assertEqual(got[tid], ["names decode_length_8, which no file of its tree holds"])
+
+    def test_the_tree_holds_a_phrase_only_as_a_whole_word_as_the_answer_is_read(self):
+        repo = self.tasks / "repo"
+        repo.mkdir()
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                           capture_output=True, check=True)
+        git("init", "-q")
+        cases = [("a longer token", "see decode_length_80 here\n", False),
+                 ("a hyphenated one", "pre-decode_length_8\n", False),
+                 ("the id between stops", "(decode_length_8).\n", True), ("the id in capitals", "DECODE_LENGTH_8\n", True)]
+        for n, (name, text, want) in enumerate(cases):
+            with self.subTest(name):
+                (repo / "a.txt").write_text(text, encoding="utf-8")
+                git("add", "-A")
+                git("commit", "-q", "-m", str(n))
+                self.assertEqual(sc.tree_holds(str(repo), "decode_length_8"), want)
 
     def test_a_window_that_logs_no_board_call_is_refused_by_void_score_and_union(self):
         self.add(CO, 4, [item(1)])
@@ -192,6 +228,35 @@ class KeyTest(Records):
                 self.assertIn(want, said[-1])
                 self.assertEqual(key.exists(), code == 0)
 
+    def test_score_takes_the_keeper_actions_from_posts_default_and_says_when_it_read_no_row(self):
+        tid = self.add(CO, 4, [item(1)])
+        record = self.tasks / f"{tid}.json"
+        lapsed = {"claimed_utc": stamp(T0 - timedelta(hours=2)), "expired_utc": stamp(T0 - timedelta(hours=1))}
+        record.write_text(json.dumps({**json.loads(record.read_text(encoding="utf-8")), "claims": [lapsed]}),
+                          encoding="utf-8")
+        state, key, labels = self.tasks / "slots.json", self.tasks / "key.json", self.tasks / "labels.json"
+        rd.save_state(state, self.state)
+        base = ["--state", str(state), "--tasks", str(self.tasks), "--key", str(key), "--log", str(self.log)]
+        self.assertEqual(sc.main(["listing", *base, "--m76-records", "m76/*.json", "--write",
+                                  str(self.tasks / "listing.json")], [].append), 0)
+        rows, d = sc.load_key(key)
+        labels.write_text(json.dumps({"digest": d, "labels": {r["id"]: ["other-fp"] for r in rows}}), encoding="utf-8")
+        actions = self.tasks / "keeper" / "actions.jsonl"
+        relaunch = json.dumps({"utc": stamp(T0 - timedelta(minutes=90)), "action": "relaunch"})
+        cases = [("a relaunch in the lost claim's window", relaunch, "by cause: the app closed 1"),
+                 ("no keeper file", None, f"by cause: the lease 1; no keeper action row was read from {actions}, so a "
+                                          "closed app or a rate-limit hold counts as the lease or a release")]
+        for name, text, want in cases:
+            with self.subTest(name), mock.patch.object(rd, "default_keeper_actions", lambda: actions):
+                if text:
+                    actions.parent.mkdir(exist_ok=True)
+                    actions.write_text(text + "\n", encoding="utf-8")
+                elif actions.exists():
+                    actions.unlink()
+                said = []
+                self.assertEqual(sc.main(["score", *base, "--labels", str(labels)], said.append), 0)
+                self.assertTrue(any(s.startswith("claims: ") and s.endswith(want) for s in said), said)
+
     def test_void_score_and_union_report_the_reads_with_no_new_chat_and_the_rates_without_them(self):
         self.add(CO, 4, [item(1)])
         self.add(CLEAN, 2, [item(1)])
@@ -230,6 +295,12 @@ class MeasureTest(unittest.TestCase):
         self.assertEqual((m["stored"], m["valid_share"], m["clean_stored_per_read"]), (4, 0.5, 1.0))
         self.assertAlmostEqual(m["false_per_read"], 2 / 3)
         self.assertEqual(m["per_bug"]["decode_length_8"], {"stored": 1, "any": 1, "reads": 2})
+        left = [b["id"] for f in rd.load_manifest()["fixtures"] if f["id"] != CO for b in f["known_bugs"]]
+        said = []
+        sc._say_measures("counted reads", m, said.append)
+        self.assertEqual(m["left_out"], left)
+        self.assertIn(f"(over 3 of the {3 + len(left)} known bugs; left out, with no read of their fixture: "
+                      f"{', '.join(left)}); valid share", said[0])
         f = sc.measures(rs, rd.load_manifest(), {"real-defect"}, first=True)
         self.assertEqual((f["mean_recall"], f["mean_recall_any"] > 0, f["stored"]), (0.0, True, 3))
 
@@ -311,7 +382,8 @@ class ScoreTest(Records):
         said = []
         sc.score(self.state, self.tasks, rows, first, None, {}, said.append)
         self.assertIn("claims: 3.00 a slot, 2 of them on tasks posted again under another code hash; ended with no answer "
-                      "by cause: none", said)
+                      "by cause: none; no keeper action row was read, so a closed app or a rate-limit hold counts as the "
+                      "lease or a release", said)
 
     def test_a_find_of_the_four_counts_only_for_a_bug_of_the_reads_own_fixture(self):
         bugs = sc._bugs(rd.load_manifest())

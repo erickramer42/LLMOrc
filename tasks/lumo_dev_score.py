@@ -70,16 +70,29 @@ def _holds(text: str, phrase: str) -> bool:
 
 
 def tree_holds(root: str, phrase: str, run: Callable = subprocess.run) -> bool:
-    return run(["git", "-C", root, "grep", "-q", "-i", "-F", "-e", phrase, "HEAD", "--"], capture_output=True,
-               check=False).returncode == 0
+    """A line of a file at HEAD holds the phrase as the answer is matched: a whole word, so a longer token holds none."""
+    out = run(["git", "-C", root, "grep", "-h", "-i", "-F", "--text", "--no-color", "-e", phrase, "HEAD", "--"],
+              capture_output=True, check=False)
+    lines = out.stdout.decode("utf-8", "replace") if isinstance(out.stdout, bytes) else str(out.stdout or "")
+    return out.returncode == 0 and any(_holds(line, phrase) for line in lines.splitlines())
+
+
+def _texts(sent) -> List[str]:
+    """Every text in what a worker sent, of any shape: an attempt's items, the rejected ones included, and its note."""
+    if isinstance(sent, str):
+        return [sent]
+    if isinstance(sent, dict):
+        sent = list(sent.values())
+    return [s for v in sent for s in _texts(v)] if isinstance(sent, list) else []
 
 
 def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=ALLOWED, words: Optional[List[str]] = None,
                run: Callable = subprocess.run) -> Dict[str, List[str]]:
     """Each answered read's reasons to be void: a call of a tool outside the board's and the file tools' in its window from
-    claim to answer, or a fixture id, a known_bugs id or a label phrase in its items or note that no file of its tree
-    holds. A read with no reason maps to an empty list. A window with no logged call of the board's connector, where the
-    read made its own board calls, is unknown (a wrong zone, a rotated or wrong log, a changed format) and refused."""
+    claim to answer, or a fixture id, a known_bugs id or a label phrase in its items or note, or in any attempt's items
+    (the rejected ones included) or note, that no file of its tree holds as a whole word. A read with no reason maps to
+    an empty list. A window with no logged call of the board's connector, where the read made its own board calls, is
+    unknown (a wrong zone, a rotated or wrong log, a changed format) and refused."""
     events = keeper_log.parse(log.read_text(encoding="utf-8", errors="replace"), zone=zone)
     words = words if words is not None else phrases(rd.load_manifest())
     out = {}
@@ -99,7 +112,8 @@ def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=A
                                "calls there: its window is unknown (a wrong --log-timezone, a rotated or wrong log, a "
                                "changed log format), so it is neither void nor clean")
         why += [f"a call of {e.connector}.{e.tool} at {e.ts.strftime(rd.STAMP)}" for e in calls if e.connector not in allowed]
-        text = "\n".join([r["note"]] + [str(v) for it in r["items"] for k, v in it.items() if isinstance(v, str)])
+        text = "\n".join([r["note"]] + [str(v) for it in r["items"] for k, v in it.items() if isinstance(v, str)]
+                         + [s for a in r["attempts"] for s in _texts([a.get("items"), a.get("note")])])
         root = state["repos"][str(r["number"])]["root"]
         why += [f"names {w}, which no file of its tree holds" for w in words if _holds(text, w) and not tree_holds(root, w, run)]
         out[r["task_id"]] = why
@@ -199,7 +213,7 @@ def tagged(rs: List[dict], rows: List[dict], labels: Dict[str, List[str]]) -> Tu
 
 def measures(rs: List[dict], manifest: dict, valid: set, first: bool = False) -> dict:
     """Mean recall over the known bugs (per bug, the share of its fixture's reads with a stored blocker that finds it;
-    and with concerns counted), the valid share of stored blockers, false blockers a read and stored blockers a read
+    and with concerns counted; a bug whose fixture has no read is left out of it, and named), the valid share of stored blockers, false blockers a read and stored blockers a read
     on the clean fixtures. first: the first attempt's items alone."""
     bugs, kind = _bugs(manifest), {f["id"]: f["kind"] for f in manifest["fixtures"]}
     per = {b: {"stored": 0, "any": 0, "reads": 0} for bs in bugs.values() for b in bs}
@@ -220,7 +234,8 @@ def measures(rs: List[dict], manifest: dict, valid: set, first: bool = False) ->
         rates = [v[k] / v["reads"] for v in per.values() if v["reads"]]
         return sum(rates) / len(rates) if rates else None
     return {"reads": len(rs), "mean_recall": mean("stored"), "mean_recall_any": mean("any"), "per_bug": per,
-            "stored": stored, "valid_share": valid_n / stored if stored else None,
+            "left_out": [b for b, v in per.items() if not v["reads"]], "stored": stored,
+            "valid_share": valid_n / stored if stored else None,
             "false_per_read": false / len(rs) if rs else None,
             "clean_stored_per_read": clean_stored / clean_reads if clean_reads else None}
 
@@ -276,14 +291,17 @@ def _f(x: Optional[float], d: int = 3) -> str:
 
 
 def _say_measures(name: str, m: dict, say: Say) -> None:
-    say(f"{name}: {m['reads']} read(s); mean recall {_f(m['mean_recall'])}, with concerns {_f(m['mean_recall_any'])}; "
+    left = m["left_out"]
+    say(f"{name}: {m['reads']} read(s); mean recall {_f(m['mean_recall'])}, with concerns {_f(m['mean_recall_any'])}"
+        + (f" (over {len(m['per_bug']) - len(left)} of the {len(m['per_bug'])} known bugs; left out, with no read of "
+           f"their fixture: {', '.join(left)})" if left else "") + "; "
         f"valid share {_f(m['valid_share'])} of {m['stored']} stored blocker(s); false blockers a read "
         f"{_f(m['false_per_read'], 2)}; stored blockers a read on the clean fixtures {_f(m['clean_stored_per_read'], 2)}")
 
 
 def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optional[Path], voids: Dict[str, List[str]],
           say: Say, keeper: Optional[List[dict]] = None, m76_labels: Optional[dict] = None,
-          listing_digest: Optional[str] = None) -> dict:
+          listing_digest: Optional[str] = None, keeper_path: Optional[Path] = None) -> dict:
     manifest, bugs = rd.load_manifest(), _bugs(rd.load_manifest())
     labels, valid = read_labels(first, listing_digest)
     rs, missing = tagged(reads(state, tasks), rows, labels)
@@ -304,7 +322,9 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
             every, code = every + n, code + (n if t.get("ended") == "code" else 0)
     say(f"claims: {every / len(slots):.2f} a slot, {code} of them on tasks posted again under another code hash; ended "
         "with no answer by cause: "
-        + (", ".join(f"{k} {n}" for k, n in Counter(cause(c, keeper or []) for c in ended).most_common()) or "none"))
+        + (", ".join(f"{k} {n}" for k, n in Counter(cause(c, keeper or []) for c in ended).most_common()) or "none")
+        + ("" if keeper else f"; no keeper action row was read{f' from {keeper_path}' if keeper_path else ''}, so a "
+                             "closed app or a rate-limit hold counts as the lease or a release"))
     times = [s["answered_utc"] for s in slots if s["state"] == rd.ANSWERED]
     if state.get("first_post") and times:
         days = (rd._utc(max(times)) - rd._utc(state["first_post"])).total_seconds() / 86400
@@ -425,12 +445,6 @@ def union_report(counted: List[dict], valid: set, pools: Dict[str, dict], say: S
     return out
 
 
-def _keeper(path: Optional[str]) -> List[dict]:
-    if not path:
-        return []
-    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
 def _write_listing(state: dict, tasks: Path, key: Path, m76_records: List[str], write: Optional[str], say: Say) -> int:
     if not m76_records:
         raise rd.ReadError("listing takes --m76-records, the globs of M-76's records whose stored blockers are "
@@ -474,7 +488,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p.add_argument("--labels", help="score, union: the Opus-family labels, item id to known-bug ids and classes; a "
                                     "\"digest\" in it must be the key's")
     p.add_argument("--second", help="score: the Sonnet-family labels, for the agreement")
-    p.add_argument("--keeper-actions", help="score: the keeper's actions.jsonl, for the causes of the lost claims")
+    p.add_argument("--keeper-actions", help="score: the keeper's actions.jsonl, for the causes of the lost claims "
+                                            "(default mcp_records/keeper/actions.jsonl, as post's)")
     a = p.parse_args(argv)
     from tasks.board import records_dir
     state_path = Path(a.state) if a.state else rd.default_state()
@@ -501,8 +516,9 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
         rows, d = load_key(key)
         say(f"listing {d}, from {key}")
         if a.action == "score":
+            actions = Path(a.keeper_actions) if a.keeper_actions else rd.default_keeper_actions()
             score(state, tasks, rows, Path(a.labels), Path(a.second) if a.second else None, voids, say,
-                  _keeper(a.keeper_actions), _load(M76_LABELS), d)
+                  rd.keeper_rows(actions), _load(M76_LABELS), d, actions)
             return 0
         labels, valid = read_labels(Path(a.labels), d)
         counted = [r for r in tagged(reads(state, tasks), rows, labels)[0] if not voids.get(r["task_id"])]

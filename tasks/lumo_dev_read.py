@@ -272,6 +272,17 @@ def _answer(slot: dict, task: dict, given: dict, now: datetime) -> dict:
 PINNED = ("commit", "code", "kind_version", "board_version", "judge_version", "app_version", "model")
 
 
+def _lose(board, slot: dict, state_now: str, claims: int, say: Say, now: datetime) -> None:
+    """A slot whose claims ended 4 times with no answer is lost whatever its task's state: an open or claimed task is
+    withdrawn, and the answer of a later claim is never recorded."""
+    if state_now in ("open", "claimed"):
+        board.withdraw(slot["tasks"][-1]["task_id"], f"{TAG}: no answer after {MAX_CLAIMS} claims")
+    _end(slot, "lost", now)
+    slot["state"] = LOST
+    say(f"slot {slot['slot']}: lost after {claims} claims with no answer"
+        + (f"; its task is {state_now} on a later claim, not recorded" if state_now in ("done", "failed") else ""))
+
+
 def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = None,
          voids: Callable[[dict], int] = lambda state: 0, code_on_disk: Optional[Callable[[], str]] = None,
          keeper: Callable[[], List[dict]] = list) -> str:
@@ -288,6 +299,10 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
         task = raw_task(board, live["task_id"])
         claim = task.get("claim") or {}
         other = pins.get("code") and claim.get("code") and claim["code"] != pins["code"]
+        claims = len(slot_claims(board, slot))
+        if claims >= MAX_CLAIMS:
+            _lose(board, slot, state_now, claims, say, now)
+            return step(state, board, given, say, now, voids, code_on_disk, keeper)
         if state_now in ("done", "failed") and not other:
             opened, window = new_chat(state, board, live["posted_utc"], claim.get("claimed_utc"), keeper())
             rec = _answer(slot, task, given, now)
@@ -322,13 +337,6 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
             _end(slot, "withdrawn", now)
             say(f"slot {slot['slot']}: {live['task_id']} was withdrawn by another hand: posted again")
         else:
-            claims = len(slot_claims(board, slot))
-            if claims >= MAX_CLAIMS and state_now == "open":
-                board.withdraw(live["task_id"], f"{TAG}: no answer after {MAX_CLAIMS} claims")
-                _end(slot, "lost", now)
-                slot["state"] = LOST
-                say(f"slot {slot['slot']}: lost after {claims} claims with no answer")
-                return step(state, board, given, say, now, voids, code_on_disk, keeper)
             say(f"slot {slot['slot']}: {state_now}, {claims} claim(s) ended with no answer")
             return "waiting"
     if slot is None:  # pragma: no cover - stop_reason catches it
