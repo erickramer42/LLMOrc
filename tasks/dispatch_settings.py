@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from dataclasses import replace
@@ -252,6 +253,33 @@ def _backup(cfg: Config, file: Path) -> Path:
     return target
 
 
+def left_modified(file: Path) -> Optional[Tuple[Path, str]]:
+    """The checkout and the repository path of a file git tracks there and that differs from its commit, None when it is
+    untracked, as committed or git cannot say."""
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=file.parent, capture_output=True, text=True, encoding="utf-8", timeout=10,
+                              check=True).stdout
+
+    try:
+        entry = git("status", "--porcelain", "-z", "--", file.name).split("\0")[0]
+        top = git("rev-parse", "--show-toplevel").strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if len(entry) < 4 or entry.startswith(("??", "!!")) or not top:
+        return None
+    return Path(top), entry[3:]
+
+
+def _commit_note(file: Path) -> str:
+    """What a change that leaves a tracked file modified (a profile's lanes.json in the LLMOrc main checkout) adds to its line."""
+    found = left_modified(file)
+    if found is None:
+        return ""
+    top, name = found
+    return (f"; {name} is a tracked file of {top} and is left modified there: commit it (a pull request into the trunk), or a "
+            "later pull that changes it refuses")
+
+
 def _enc(raw: Any) -> dict:
     return {"absent": True} if raw is DELETE else {"value": raw}
 
@@ -365,7 +393,7 @@ def _change(cfg: Config, res: Resolved, make: Callable[[Any], Any], why: str, un
                                 f"({type(exc).__name__}), so the change is not logged and `set-undo` cannot put it back; the old "
                                 f"file is kept as {kept}") from None
     say(f"{setting.key}: {shown(_display(setting, old))} -> {shown(_display(setting, target))}; {file.name} written, the old one kept as "
-        f"{kept}; the next command that reads it (a fill, a status) uses it, no restart")
+        f"{kept}; the next command that reads it (a fill, a status) uses it, no restart{_commit_note(file)}")
     return 0
 
 

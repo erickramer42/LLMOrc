@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -82,7 +83,7 @@ class Base(unittest.TestCase):
     def lane_rules(self):
         return turn.load(projects.load_project("demo", self.projects), "verify")[1].rules
 
-    def test_places(self):
+    def queue_places(self):
         return test_places.read(self.lanes, "verify")
 
 
@@ -105,10 +106,10 @@ class Settable(Base):
             ("order_bound", '["gen/**"]', lambda s: projects.load_project("demo", s.projects).order_bound, ("gen/**",)),
             ("slots.build.count", "3", lambda s: s.lane_rules()["build"].count, 3),
             ("slots.build.idle_count", "4", lambda s: s.lane_rules()["build"].idle_count, 4),
-            ("tests.verify.count", "3", lambda s: s.test_places().count, 3),
-            ("tests.verify.min_idle_pct", "30", lambda s: s.test_places().min_idle_pct, 30.0),
-            ("tests.verify.idle_count", "4", lambda s: s.test_places().gpu_idle["count"], 4),
-            ("tests.verify.idle_min_idle_pct", "15", lambda s: s.test_places().gpu_idle["min_idle_pct"], 15.0),
+            ("tests.verify.count", "3", lambda s: s.queue_places().count, 3),
+            ("tests.verify.min_idle_pct", "30", lambda s: s.queue_places().min_idle_pct, 30.0),
+            ("tests.verify.idle_count", "4", lambda s: s.queue_places().gpu_idle["count"], 4),
+            ("tests.verify.idle_min_idle_pct", "15", lambda s: s.queue_places().gpu_idle["min_idle_pct"], 15.0),
         ]
         for key, value, read, want in cases:
             with self.subTest(key):
@@ -248,6 +249,17 @@ class Written(Base):
         self.run_set("set", "tests.verify.min_idle_pct", "30")
         self.assertEqual(self.lanes.read_bytes(), before.replace(b'"min_idle_pct": 25', b'"min_idle_pct": 30'))
         self.assertEqual([p.name[:6] for p in self.backups()], ["lanes-"])
+
+    def test_a_change_that_leaves_a_tracked_file_modified_names_it_to_commit_and_one_back_to_its_commit_does_not(self):
+        for args in (("init", "-q"), ("config", "core.autocrlf", "false"), ("add", "prof/lanes.json"), ("commit", "-qm", "lanes")):
+            subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                           capture_output=True, check=True)
+        for words, named in ((("set", "tests.verify.count", "3"), True), (("set-undo",), False), (("set", "max_jobs", "3"), False)):
+            with self.subTest(words=words):
+                self.run_set(*words)
+                self.assertEqual("; prof/lanes.json is a tracked file of " in self.said[-1], named, self.said[-1])
+                self.assertEqual(self.said[-1].endswith("left modified there: commit it (a pull request into the trunk), or a "
+                                                        "later pull that changes it refuses"), named)
 
 
 class Undo(Base):
