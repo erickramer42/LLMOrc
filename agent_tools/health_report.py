@@ -6,16 +6,18 @@ from typing import Optional
 
 from agent_tools import health
 from agent_tools.health import FAIL, OK, WARN, Problem, Report, Row
+from tasks import service_restart
 
-FILES = {
-    health.PR_WATCH: ("pr_watch/{p}.health.json", "python -m tasks pr-watch-health --project {p}"),
-    health.POOL: ("worker_pool/{p}.health.json", "python -m tasks worker-pool-health --project {p}"),
-    health.TRIBUNAL: ("tribunal", "run the project's tribunal_task, or python -m tasks tribunal-worker --project {p}"),
-    health.CI_WATCH: ("pr_watch/{p}.ci_watch.json", "python scripts/run_tasks.py ci-watch --project {p}"),
-    health.WEBHOOK: ("pr_watch/{p}.webhook_service.log", "python -m tasks gh-webhook-service --project {p}"),
-    health.KEEPER: ("keeper/actions.jsonl", "python -m tasks lumo-keeper status, then launch or watch"),
-    health.MCP: ("mcp_http-*.err", "python -m mcp_server --http"),
+LOOK = {
+    health.PR_WATCH: "pr_watch/{p}.health.json",
+    health.POOL: "worker_pool/{p}.health.json",
+    health.TRIBUNAL: "tribunal",
+    health.CI_WATCH: "pr_watch/{p}.ci_watch.json",
+    health.WEBHOOK: "pr_watch/{p}.webhook_service.log",
+    health.KEEPER: "keeper/actions.jsonl",
+    health.MCP: "mcp_http-*.err",
 }
+FILES = {service: (name, service_restart.command_line(service, "{p}")) for service, name in LOOK.items()}
 PASSES = (health.PR_WATCH, health.POOL)
 RESULTS_OK = ("ok", "ran", "up", "answers /healthz", "answered", "none")
 
@@ -67,9 +69,10 @@ def _read_problems(report: Report, down: set, off: frozenset = frozenset()) -> l
     out = []
     if old:
         first = max(old, key=lambda r: r["age_minutes"] or 0)
+        fix = (service_restart.command_line(first["services"][0], report.project) if first["services"]
+               else f"python -m tasks pr-actions --project {report.project}")
         out.append(Problem(WARN, "reads", f"{len(old)} of {_n(len(real), 'read')} wait past {report.cfg.read_minutes:g} min; "
-                           f"oldest {first['task_id']} {first['age_minutes']} min", f"mcp_records/tasks/{first['task_id']}.json",
-                           "start the worker it is held for, or let the pool take it after pool.stale_minutes"))
+                           f"oldest {first['task_id']} {first['age_minutes']} min", f"mcp_records/tasks/{first['task_id']}.json", fix))
     for service in sorted(down | off):
         held = [r for r in real if service in r["services"]]
         if held:

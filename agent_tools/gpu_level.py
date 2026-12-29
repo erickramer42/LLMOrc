@@ -53,9 +53,21 @@ def ollama_model(listing: str) -> str:
     return f"ollama {best[0]} {best[2]}" if best[0] else ""
 
 
+def model_names(listing: str) -> list[str]:
+    """The name of each model an `ollama ps` listing shows, in listing order."""
+    rows = (OLLAMA_ROW.match(line.strip()) for line in listing.splitlines()[1:])
+    return [found.group(1) for found in rows if found]
+
+
 def holder(run=subprocess.run) -> str:
     """The Ollama model loaded on the GPU now, as `ollama <name> <size>`, empty when none is or no Ollama server runs
     to hold one; GpuUnread when `ollama ps` cannot run, times out, fails another way or answers with no table."""
+    return ollama_model(listing(run))
+
+
+def listing(run=subprocess.run) -> str:
+    """What `ollama ps` lists, empty when no Ollama server runs to hold a model; GpuUnread when `ollama ps` cannot run,
+    times out, fails another way, answers with no table or lists a row that cannot be read."""
     try:
         out = run(["ollama", "ps"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
                   timeout=READ_TIMEOUT_S)
@@ -72,7 +84,7 @@ def holder(run=subprocess.run) -> str:
     bad = next((r for r in rows if not OLLAMA_ROW.match(r)), None)
     if bad is not None:
         raise GpuUnread("`ollama ps` listed a row the gate cannot read: " + bad[:80])
-    return ollama_model(out.stdout)
+    return out.stdout
 
 
 def loaded(clock=time.time, read=holder) -> str:

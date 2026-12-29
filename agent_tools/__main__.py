@@ -36,6 +36,7 @@ from agent_tools import (  # noqa: E402
     followups,
     fuzz,
     fuzz_rerun,
+    gpu_stop,
     grades,
     land,
     lane_gates,
@@ -891,7 +892,7 @@ def dispatch(args) -> int:
             "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
             "reap": reap.main, "clear-stale": clear_stale.main, "start": start_command, "batch": batch_command,
-            "outcome-report": outcome_report.main, "asks-count": asks_count.main}[args.command](args)
+            "outcome-report": outcome_report.main, "asks-count": asks_count.main, "gpu-stop": gpu_stop.main}[args.command](args)
 
 
 def main(argv=None) -> int:

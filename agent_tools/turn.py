@@ -82,6 +82,14 @@ def guard_paths(section: dict) -> tuple:
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
     """The state folder and the named queue's commands (the first queue when none is named), checked."""
+    root, plan = parse(proj, queue)
+    if root is None:
+        raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
+    return root, plan
+
+
+def parse(proj, queue: str | None) -> tuple[Path | None, Plan]:
+    """`load` for a reader that can do without the state folder: the folder is None where lanes.json names no status.verify_dir."""
     path = None if proj.profile is None else proj.profile / "lanes.json"
     try:
         section = json.loads(path.read_text(encoding="utf-8")).get("turn") if path else None
@@ -142,8 +150,6 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if isinstance(kept, bool) or not isinstance(kept, (int, float)) or kept <= 0:
         raise TurnError("turn.batch_pass_s is a number of seconds above 0: how long a batch verify's pass holds")
     root = lane_status.configured_dir(proj, "verify_dir")
-    if root is None:
-        raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
                       entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"), path)

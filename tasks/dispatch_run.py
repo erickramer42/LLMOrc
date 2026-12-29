@@ -831,9 +831,12 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
         return f"#{rec['pr']}: nothing to fix, {rec['state']}"
+    if capped and not scope and not extra:
+        scope = dispatch_cap.red_round(cfg, hub, rec, list(known), problem)
     if capped and not scope:
-        return _refused(cfg, rec, prior, f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub), notify)
-    hand = {} if extra or asked else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
+        again = problem == "red" and cfg.red_past_cap and dispatch_cap.red_ran(list(known), rec)
+        return _refused(cfg, rec, prior, f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub, again), notify)
+    hand = {} if extra or asked or scope else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
     if isinstance(hand, str):
         return _hand_held(cfg, rec, hand)
     if len(fixes) >= cfg.fix_rounds and not scope and not hand.get("extra_round"):

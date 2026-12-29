@@ -1,6 +1,6 @@
-# Measurements 13 to 24
+# Measurements 13 to 24, and 89
 
-The review pipeline's measurements M-13 to M-24: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-13 to M-24 and M-89: each prediction as registered, the result and the decision.
 
 ## M-13: Offline Replay of Judge Variants
 
@@ -268,12 +268,12 @@ Decision: Nothing ships; `MODELS["code_reviewer"]` stays `laguna-xs-2.1` and ADR
 ## M-89: A Headless Hand Check by Opus and by Fable, Replayed on Havne's Past Pull Requests
 
 Status: Registered 2026-12-28, before any sample. No read runs under this entry yet and its runner is not built. No result yet.
-Registered: pending
+Registered: 5e071163ed764387c2b7c1ee0726a32e2bafb460
 
 Question: does a headless read with a fixed input find the defects Havne's coordinator found by hand, so that it can take over the routine hand checks? [M-86](measurements-80-on.md#m-86-a-headless-hand-check-beside-the-coordinators) asks it live on LLMOrchestrator; this entry replays past Havne heads and leaves M-86's sample, counts and rule untouched. M-88 is held for the planted-bug pilot.
 Records at registration: 92 hand-check records (`mcp_records/pr_reviews/*havne*.hand_check.json`) on 66 pull requests, every head still in the clone, diffs of median 371 lines and p90 2,752; only 3 hold a blocker (#425, #426, #578), too few to measure recall alone.
 
-Reference: each defect a person's note sent back to a Havne dispatcher job after a hand check, read at the head the note was written on (the head it names, else the head of its item's last round before it), and the 3 blockers at their records' heads. Counted by a script over the 334 job records (`jobs/*.json` in Havne's dispatch state folder): 59 fix rounds from a person (`owner_note` and not `resumes`, not started by the pre-read, the ready check or a stale fix, or `fix_asked`) on 32 pull requests, every head in the clone. Kept by hand from the note text by M-84's counted-note rule, one defect per numbered ask to fix the pull request's own diff: routing (a merge, a conflict, a number main took, an adoption, a round cap's note, an extra round with no note), a CI red, an owner's design call, a change main forced and an ask a note at the same head already made are out.
+Reference: each defect a person's note sent back to a Havne dispatcher job after a hand check, read at the head the note was written on (the head it names, else the head of its item's last round before it), and the 3 blockers at their records' heads. Counted by a script over the 334 job records (`jobs/*.json` in Havne's dispatch state folder): 53 fix rounds from a person (`owner_note` and not `resumes`, not started by the pre-read, the ready check or a stale fix, or `fix_asked`) on 30 pull requests, every head in the clone (corrected 2026-12-28 before any read from 59 on 32, which this rule does not give on the job records; the kept heads below and the 53 controls do not change). Kept by hand from the note text by M-84's counted-note rule, one defect per numbered ask to fix the pull request's own diff: routing (a merge, a conflict, a number main took, an adoption, a round cap's note, an extra round with no note), a CI red, an owner's design call, a change main forced and an ask a note at the same head already made are out.
 Kept, as pull request/round (defects): non-safety 435/1 (2), 459/2 (2), 462/1 (2), 490/2 (1), 509/3 (2), 510/4 (1), 516/2 (2), 519/1 (1), 552/2 (1), 561/1 (1), 570/4 (3, with 570/3's two), 572/1 (1), 581/2, 581/5 and 581/6 (1, 1, 2), 585/1 (1), 593/2 (2), 596/2 (1), 598/2 (1), 602/2 (1) and the 3 blockers: 32 defects at 23 heads on 21 pull requests. Safety (the job record says so, or for #603 its note): 554/1, 554/3 to 554/7 (2, 1, 1, 7, 3, 7), 592/3 and 592/4 (3, 2), 599/2 (2), 603/1 (3): 31 defects at 10 heads on 4. In all 63 defects at 33 heads. 554/5 to 554/7, two of 592/3's and 603/1's come from a model's cold or safety read a person confirmed.
 Controls: the pull requests with a hand-check record, no blocker, no reference head and no person's fix round, 53 (#508 and #523 are out for a later note), diffs of median 303 lines and p90 2,686, each at its last record's head, taken in ascending order of the SHA-256 of `M-89:<number>` (#368, 229, 489, 247, 329 first), with no choice by hand.
 

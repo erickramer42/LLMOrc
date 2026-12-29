@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import dispatch_hc, dispatch_orphan, dispatch_preread, dispatch_state, pr_ready_merge
+from tasks import dispatch_cap, dispatch_hc, dispatch_orphan, dispatch_preread, dispatch_state, pr_ready_merge
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import HubError
 from tasks.dispatch_step import Step
@@ -100,7 +100,7 @@ def record_steps(item: str, rounds: List[dict]) -> List[Step]:
     out = []
     for rec in rounds:
         if (rec["kind"] == "fix" and "owner_note" in rec and not rec.get("resumes")
-                and rec.get("started_by") not in (dispatch_preread.BY, pr_ready_merge.BY, dispatch_orphan.STALE_BY)):
+                and rec.get("started_by") not in (dispatch_preread.BY, pr_ready_merge.BY, dispatch_orphan.STALE_BY, dispatch_cap.RED_BY)):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, {'extra round' if rec.get('extra_round') else 'a round on a note'}"))
         elif rec["kind"] == "fix" and rec.get("fix_asked"):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, started by a person's dispatch fix"))

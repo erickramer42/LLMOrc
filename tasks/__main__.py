@@ -39,6 +39,7 @@ from tasks import (
     pr_watch,
     profile_init,
     scratch_run,
+    service_restart,
     services_install,
     stop_writes,
     worker_pool,
@@ -68,6 +69,7 @@ def _parser() -> argparse.ArgumentParser:
     scratch_run.add_parser(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
+    _restart_parser(sub)
     for name in job_install.COMMANDS:
         _install_flags(sub.choices[name])
     pi = sub.add_parser("profile-init", help="Draft a profile, its index and its projects.json "
@@ -88,6 +90,16 @@ def _profile_init(args) -> int:
         return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0
+
+
+def _restart_parser(sub) -> None:
+    sr = sub.add_parser("service-restart", help="Start a service of a project again through its own scheduled task (its run "
+                        "ended, then run again) and say whether it answers; a dry run unless --apply with --reason; refused "
+                        "to a dispatcher job; logged with who, when and why")
+    sr.add_argument("--project", required=True)
+    sr.add_argument("--service", required=True, metavar="NAME", help="one of " + ", ".join(service_restart.NAMES))
+    sr.add_argument("--apply", action="store_true", help="restart it; needs --reason")
+    sr.add_argument("--reason", metavar="WHY", help="why, kept in mcp_records/recovery_log.jsonl with who and when")
 
 
 def _board_parsers(sub) -> None:
@@ -711,6 +723,8 @@ def main(argv=None) -> int:
         return commit_freeze.command(args)
     if args.command == "scratch-run":
         return scratch_run.command(args.script, args.args)
+    if args.command == "service-restart":
+        return service_restart.command(args)
     if args.command in job_install.COMMANDS and args.install:
         key = f"escape-loop {args.pass_name}" if args.command == "escape-loop" else args.command
         return job_install.command(key, args.project, args.apply, args.os)
