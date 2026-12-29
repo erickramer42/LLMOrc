@@ -58,28 +58,42 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
     first, so one the remote does not give, and git or the scratch repo failing too); and for one
     whose files cannot be listed. A clean overlap holds nothing. The ready check
     (ADR-0193), when on, reads only a draft, on the trunk as it stands then; once the earlier one lands,
-    the later one is covered only by GitHub's mergeability and whatever CI runs again."""
+    the later one is covered only by GitHub's mergeability and whatever CI runs again. The rule is earlier_why's,
+    which the dispatcher's arm reads too."""
+    return earlier_why(pull, gh.pull_files(pull["number"]), gh.pulls(), lambda other: gh.pull_files(other["number"]),
+                       lambda: proj, trunk_of)
+
+
+def earlier_why(pull: dict, mine: Optional[List[str]], others: List[dict],
+                files_of: Callable[[dict], Optional[List[str]]], proj_of: Callable[[], Project],
+                trunk_of: Optional[Callable[[Project, str], str]] = None) -> Optional[str]:
+    """The one overlap rule, read by pr-watch's ready (overlap_why) and the dispatcher's arm (dispatch_end.settle,
+    ADR-0143): why a lower-numbered pull request of others into pull's base holds pull back, or None. pull and each
+    other are dicts with number, base_ref and head; mine is pull's changed files and files_of(other) the other's, None
+    when they cannot be listed, which holds. A shared file holds when an order_bound glob names it, when the two
+    conflict on the base's current head or when that merge cannot be read, the project (proj_of, read once the first
+    file is shared) included; a clean overlap and one into another base hold nothing."""
     number, base_ref = pull["number"], pull.get("base_ref")
     base = base_ref or "main"
     trunk_of = trunk_of or pr_ready_merge.trunk_sha
-    mine = gh.pull_files(number)
     if mine is None:
         return f"the changed files of #{number} could not be listed"
-    trunk = ""
-    for other in gh.pulls():
+    trunk, proj = "", None
+    for other in sorted(others, key=lambda o: o["number"]):
         if other["number"] >= number or other.get("base_ref") != base_ref:
             continue
-        theirs = gh.pull_files(other["number"])
+        theirs = files_of(other)
         if theirs is None:
             return f"the changed files of #{other['number']} could not be listed"
         shared = sorted(set(mine) & set(theirs))
         if not shared:
             continue
         waits = f"waits for #{other['number']}, open before it and changing "
-        bound = proj.order_bound_of(shared)
-        if bound:
-            return waits + f"{_more(bound)}, which the project lists as order-bound"
         try:
+            proj = proj or proj_of()
+            bound = proj.order_bound_of(shared)
+            if bound:
+                return waits + f"{_more(bound)}, which the project lists as order-bound"
             if not other.get("head"):
                 raise ProjectError(f"the head of #{other['number']} is not known")
             trunk = trunk or trunk_of(proj, base)
@@ -87,7 +101,7 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
                 raise ProjectError(f"{base}'s head could not be read")
             pr_ready_merge.fetched(proj, other["head"])
             conflicts = pr_ready_merge.pair_conflicts(proj, trunk, other["head"], pull["head"])
-        except (ProjectError, OSError) as exc:
+        except (ProjectError, OSError, ValueError) as exc:
             return waits + (f"{_more(shared)}, and the merge of the two on {base} could not be read: "
                             f"{' '.join(str(exc).split())[:200]}")
         if conflicts:

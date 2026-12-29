@@ -250,9 +250,13 @@ class GrantTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)}), \
                 mock.patch.object(dispatch_end.dispatch_preread, "unavailable", return_value=None), \
                 mock.patch("tasks.dispatch_safety_read.unavailable", return_value=None), \
-                mock.patch.object(dispatch_end.dispatch_hold, "arm_held", return_value=None):
+                mock.patch.object(dispatch_end.dispatch_hold, "arm_held", return_value=None), \
+                mock.patch.object(dispatch_end, "load_project", return_value=load_project("demo", self.projects)), \
+                mock.patch.object(dispatch_end.pr_ready.pr_ready_merge, "trunk_sha", return_value=""):
             settle = lambda: dispatch_end.settle(cfg, hub, rec, hub.view(5), [hub.view(3)])  # noqa: E731
-            self.assertEqual(settle(), {"state": "held", "note": "overlap: shares files with #3, held until it merges"})
+            self.assertEqual(settle(), {"state": "held", "note": "overlap: waits for #3, open before it and changing "
+                                        "docs/a.md, and the merge of the two on main could not be read: main's head "
+                                        "could not be read"})
             self.grant("overlap", pull={**PLAIN, "head": NEW}, head=NEW)
             self.assertEqual(settle()["state"], "held")
             self.grant("overlap")
