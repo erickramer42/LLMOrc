@@ -343,8 +343,11 @@ class Keeper:
                         "line": d.line, "class": d.reply_class, "release": d.release,
                         "dry_run": self.dry_run, **({"error": error} if error else {})})
         no_fresh_chat = bool(error) and d.reason == keeper_policy.FRESH_CHAT
-        if not self.dry_run and not (error or "").startswith("WritesStopped") and not no_fresh_chat:
-            self._record(state, d, now)
+        if not self.dry_run and not (error or "").startswith("WritesStopped"):
+            if no_fresh_chat:
+                self._stamp(state, now)
+            else:
+                self._record(state, d, now)
         state["last_reason"] = d.reason
         self.store.save(state)
         return d
@@ -370,11 +373,17 @@ class Keeper:
             state["limit"] = new
         return True
 
-    def _record(self, state: dict, d: Decision, now: datetime) -> None:
-        state.pop("quiet_since", None)
+    @staticmethod
+    def _stamp(state: dict, now: datetime) -> None:
+        """The action's time, for the hourly cap and the minimum gap; a failed fresh chat takes this alone, so the next
+        pass still opens a new chat before its start line."""
         cutoff = now - timedelta(hours=1)
         state["actions"] = [a for a in state.get("actions", []) if datetime.fromisoformat(a) > cutoff][-KEEP_ACTIONS:]
         state["actions"].append(now.isoformat())
+
+    def _record(self, state: dict, d: Decision, now: datetime) -> None:
+        state.pop("quiet_since", None)
+        self._stamp(state, now)
         state["last_action"] = d.action
         nudges = state.setdefault("nudges", {})
         if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE, keeper_policy.RETRY) and state.get("limit"):

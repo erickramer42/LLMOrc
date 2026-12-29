@@ -18,7 +18,8 @@ from tasks import lumo_dev_read as rd
 HARNESS = rd.ROOT / "eval_harness"
 M76_LABELS, M44_LABELS = HARNESS / "corpus_v2_m76_labels.json", HARNESS / "corpus_v2_opus_labels.json"
 CLASS_FILES = (HARNESS / "corpus_v2_labels.json", M76_LABELS)
-BOARD_AND_FILE_TOOLS = ALLOWED = ("mcp-llm-orchestrator", "filesystem", "tool_results")
+BOARD = "mcp-llm-orchestrator"
+BOARD_AND_FILE_TOOLS = ALLOWED = (BOARD, "filesystem", "tool_results")
 FOUR = ("poll_ignored", "poll_needs_filter_at_parse", "drops_unreported_when_saturated", "cumulative_gate_freeze")
 VALID = ("real-defect",)
 LUMO, M76 = "lumo", "m76"
@@ -77,7 +78,8 @@ def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=A
                run: Callable = subprocess.run) -> Dict[str, List[str]]:
     """Each answered read's reasons to be void: a call of a tool outside the board's and the file tools' in its window from
     claim to answer, or a fixture id, a known_bugs id or a label phrase in its items or note that no file of its tree
-    holds. A read with no reason maps to an empty list."""
+    holds. A read with no reason maps to an empty list. A window with no logged call of the board's connector, where the
+    read made its own board calls, is unknown (a wrong zone, a rotated or wrong log, a changed format) and refused."""
     events = keeper_log.parse(log.read_text(encoding="utf-8", errors="replace"), zone=zone)
     words = words if words is not None else phrases(rd.load_manifest())
     out = {}
@@ -90,9 +92,13 @@ def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=A
                                "claimed_utc to the slot by hand")
         start = rd._utc(claimed)
         end = rd._utc(r["attempts"][-1]["submitted_utc"]) if r["attempts"] else rd._utc(r["answered_utc"])
-        for e in events:
-            if e.kind in (keeper_log.TOOL, keeper_log.TOOL_FAILED) and start <= e.ts <= end and e.connector not in allowed:
-                why.append(f"a call of {e.connector}.{e.tool} at {e.ts.strftime(rd.STAMP)}")
+        calls = [e for e in events if e.kind in (keeper_log.TOOL, keeper_log.TOOL_FAILED) and start <= e.ts <= end]
+        if not any(e.connector == BOARD for e in calls):
+            raise rd.ReadError(f"slot {r['slot']} ({r['task_id']}): {log} logs no call of {BOARD} from its claim at "
+                               f"{claimed} to its answer at {end.strftime(rd.STAMP)}, though the read made its board "
+                               "calls there: its window is unknown (a wrong --log-timezone, a rotated or wrong log, a "
+                               "changed log format), so it is neither void nor clean")
+        why += [f"a call of {e.connector}.{e.tool} at {e.ts.strftime(rd.STAMP)}" for e in calls if e.connector not in allowed]
         text = "\n".join([r["note"]] + [str(v) for it in r["items"] for k, v in it.items() if isinstance(v, str)])
         root = state["repos"][str(r["number"])]["root"]
         why += [f"names {w}, which no file of its tree holds" for w in words if _holds(text, w) and not tree_holds(root, w, run)]
@@ -290,7 +296,14 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
             say(f"  void: slot {r['slot']} ({r['fixture']}): " + "; ".join(voids[r["task_id"]]))
     board = type("B", (), {"dir": tasks})()
     ended = [c for s in slots for c in rd.slot_claims(board, s)]
-    say(f"claims: {(len(ended) + len(rs)) / len(slots):.2f} a slot; ended with no answer by cause: "
+    every = code = 0
+    for s in slots:
+        for t in s.get("tasks") or []:
+            task = rd.raw_task(board, t["task_id"])
+            n = len(rd.no_answer_claims(task)) + bool(task.get("claim"))
+            every, code = every + n, code + (n if t.get("ended") == "code" else 0)
+    say(f"claims: {every / len(slots):.2f} a slot, {code} of them on tasks posted again under another code hash; ended "
+        "with no answer by cause: "
         + (", ".join(f"{k} {n}" for k, n in Counter(cause(c, keeper or []) for c in ended).most_common()) or "none"))
     times = [s["answered_utc"] for s in slots if s["state"] == rd.ANSWERED]
     if state.get("first_post") and times:
@@ -302,6 +315,12 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
         say(f"  {b}: stored {v['stored']}, with concerns {v['any']}, of {v['reads']} read(s)")
     _say_measures("first attempt alone", measures(counted, manifest, valid, first=True), say)
     _say_measures("with the void reads", measures(rs, manifest, valid), say)
+    same = [r for r in counted if r.get("no_new_chat")]
+    say(f"counted reads with no new chat before their claim (reported, not void): {len(same)}"
+        + (f", slot(s) {', '.join(str(r['slot']) for r in same)}" if same else ""))
+    if same:
+        _say_measures("counted reads, no new chat reads left out",
+                      measures([r for r in counted if not r.get("no_new_chat")], manifest, valid), say)
     kinds = rejected(rs)
     say(f"rejected items: {sum(kinds.values())} in {len(rs)} read(s) (ADR-0205: {ADR_0205[0]} in {ADR_0205[1]} tasks): "
         + (", ".join(f"{k} {n}" for k, n in kinds.most_common()) or "none"))
@@ -317,8 +336,7 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
                           measures([r for r in counted if (r.get("app_version"), r.get("model")) == (app, model)],
                                    manifest, valid), say)
     two = read_labels(second, listing_digest)[0] if second else {}
-    both_four = [f"{r['task_id']}#{it['finding']}" for r in counted for it in r["items"] if it["severity"] == "blocker"
-                 for b in FOUR if b in it["tags"] and b in two.get(_id(rows, r, it), [])]
+    four = both_four(counted, rows, two, bugs)
     if second:
         s, n = agreement([x for x in rows if x["source"] == LUMO], labels, two, bugs, valid)
         say(f"labelers agree on {s} of {n} Lumo item(s)" + (f" ({100 * s / n:.0f}%)" if n else ""))
@@ -327,9 +345,16 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
                for x in rows if x["source"] == M76}
         s, n = agreement([x for x in rows if x["source"] == M76], labels, {k: v for k, v in own.items() if v}, bugs, valid)
         say(f"the first labeler agrees with M-76's own labels on {s} of {n} mixed-in item(s)")
-    verdict_line = (f"undecided: {missing} Lumo item(s) carry no label" if missing else ship(counted, m, manifest, both_four))
+    verdict_line = (f"undecided: {missing} Lumo item(s) carry no label" if missing else ship(counted, m, manifest, four))
     say(verdict_line)
     return {"measures": m, "ship": verdict_line, "rejected": dict(kinds)}
+
+
+def both_four(counted: List[dict], rows: List[dict], two: Dict[str, List[str]], bugs: Dict[str, List[str]]) -> List[str]:
+    """Ship line (4)'s finds: a stored blocker of a counted read that both labelers give one of the four bugs no stored
+    local read holds, a bug of that read's own fixture."""
+    return [f"{r['task_id']}#{it['finding']}" for r in counted for it in r["items"] if it["severity"] == "blocker"
+            for b in FOUR if b in bugs[r["fixture"]] and b in it["tags"] and b in two.get(_id(rows, r, it), [])]
 
 
 def _id(rows: List[dict], r: dict, it: dict) -> str:
@@ -349,14 +374,16 @@ def pool_reads(labels: dict, manifest: dict) -> Dict[str, List[Tuple[frozenset, 
     return out
 
 
-def union(base: Dict[str, list], k: int, manifest: dict, extra: Optional[Dict[str, list]] = None) -> dict:
+def union(base: Dict[str, list], k: int, manifest: dict, extra: Optional[Dict[str, list]] = None,
+          only: Optional[List[str]] = None) -> dict:
     """Exact over every k-subset of each fixture's stored reads, and with extra, every one of its reads added: per bug the
-    share of pools that find it, mean recall over the bugs, and false blockers a pool (each fixture's mean, averaged)."""
+    share of pools that find it, mean recall over the bugs, and false blockers a pool (each fixture's mean, averaged).
+    only: the fixtures taken, the rest left out."""
     per, false, left = {}, [], []
     for f in manifest["fixtures"]:
         fid = f["id"]
         subsets, adds = list(combinations(base.get(fid) or [], k)), (extra.get(fid) if extra is not None else [None])
-        if not subsets or not adds:
+        if not subsets or not adds or (only is not None and fid not in only):
             left.append(fid)
             continue
         pools = [list(s) + ([a] if a else []) for s in subsets for a in adds]
@@ -376,19 +403,25 @@ def lumo_reads(counted: List[dict], valid: set, manifest: dict) -> Dict[str, lis
     return out
 
 
-def union_report(counted: List[dict], valid: set, pools: Dict[str, dict], say: Say) -> dict:
+def union_report(counted: List[dict], valid: set, pools: Dict[str, dict], say: Say, tag: str = "") -> dict:
+    """Each pool alone and with one Lumo read, both over the fixtures with k stored reads and a counted Lumo read, so the
+    gain compares like sets; the fixtures left out are listed."""
     manifest, out = rd.load_manifest(), {}
     lumo = lumo_reads(counted, valid, manifest)
     found = {b for rs in lumo.values() for r in rs for b in r[0]}
     for name, labels in pools.items():
         base, k = pool_reads(labels, manifest), UNION_K[name]
-        alone, more = union(base, k, manifest), union(base, k, manifest, lumo)
+        shared = [f["id"] for f in manifest["fixtures"] if len(base.get(f["id"]) or []) >= k and lumo.get(f["id"])]
+        alone, more = union(base, k, manifest, only=shared), union(base, k, manifest, lumo, only=shared)
         out[name] = {"alone": alone, "with": more}
-        for tag, u in (("alone", alone), ("with one Lumo read", more)):
-            say(f"{name} {k} read(s) {tag}: mean recall {_f(u['mean_recall'])}, false blockers a pool "
-                f"{_f(u['false_per_pool'], 2)}" + (f"; left out: {', '.join(u['left_out'])}" if u["left_out"] else ""))
+        say(f"{name}{tag}: over {len(shared)} fixture(s) with {k} stored read(s) and a counted Lumo read"
+            + (f"; left out: {', '.join(alone['left_out'])}" if alone["left_out"] else ""))
+        for side, u in (("alone", alone), ("with one Lumo read", more)):
+            say(f"{name} {k} read(s) {side}: mean recall {_f(u['mean_recall'])}, false blockers a pool "
+                f"{_f(u['false_per_pool'], 2)}")
         theirs = {b for rs in base.values() for r in rs for b in r[0]}
-        say(f"known bugs a Lumo read stores that no stored {name} read does: {', '.join(sorted(found - theirs)) or 'none'}")
+        say(f"known bugs a Lumo read{tag} stores that no stored {name} read does: "
+            f"{', '.join(sorted(found - theirs)) or 'none'}")
     return out
 
 
@@ -407,10 +440,12 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
                         "M-44's stored labeled reads over every subset")
     p.add_argument("--state", help="the slots file (default mcp_records/m90_reads/slots.json)")
     p.add_argument("--tasks", help="the board's task folder (default mcp_records/tasks)")
-    p.add_argument("--log", help="Lumo's log (void, score, union); with none, no read is void")
+    p.add_argument("--log", help="Lumo's log (void, score and union take it); a read whose window from claim to answer "
+                                 f"logs no {BOARD} call is refused")
     p.add_argument("--log-timezone", default="utc", choices=keeper_log.TIMEZONES)
     p.add_argument("--allow", nargs="*", default=list(ALLOWED), help=f"connectors a read may call (default {' '.join(ALLOWED)})")
-    p.add_argument("--m76-records", nargs="*", default=[], help="listing: globs of M-76's records, for the mixed-in items")
+    p.add_argument("--m76-records", nargs="*", default=[],
+                   help="listing (required): globs of M-76's records, for the mixed-in items")
     p.add_argument("--write", help="listing: write the labelers' listing to this file, not stdout")
     p.add_argument("--key", help="the listing's key, item id to source, task and finding, that listing writes and score and "
                                  "union number the items by (default listing_key.json beside the slots file)")
@@ -427,23 +462,35 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     try:
         if not state.get("slots"):
             raise rd.ReadError("the slots file holds no slots: run tasks.lumo_dev_read build and post first")
-        voids = void_check(state, tasks, Path(a.log), a.log_timezone, tuple(a.allow)) if a.log else {}
-        if a.action == "void":
-            for tid, why in voids.items():
-                say(f"{tid}: " + ("void: " + "; ".join(why) if why else "not void"))
-            return 0
         if a.action == "listing":
+            if not a.m76_records:
+                raise rd.ReadError("listing takes --m76-records, the globs of M-76's records whose stored blockers are "
+                                   "mixed in: with none, every item of the listing is Lumo's")
             fixtures = [f["id"] for f in rd.load_manifest()["fixtures"]]
-            pool = m76_items(a.m76_records, _load(M76_LABELS), fixtures) if a.m76_records else []
+            pool = m76_items(a.m76_records, _load(M76_LABELS), fixtures)
+            if not pool:
+                raise rd.ReadError(f"--m76-records {' '.join(a.m76_records)} hold no stored blocker of M-76's on the "
+                                   "fixtures: with none mixed in, every item of the listing is Lumo's")
             rows = listing(reads(state, tasks), pool)
+            ours, drawn = (sum(1 for r in rows if r["source"] == s) for s in (LUMO, M76))
             d = write_key(key, rows)
             text = json.dumps(shown(rows), indent=2, ensure_ascii=False)
             if a.write:
                 Path(a.write).write_text(text + "\n", encoding="utf-8")
             else:
                 say(text)
-            say(f"listing {d}: {len(rows)} item(s), {sum(1 for r in rows if r['source'] == LUMO)} of them Lumo's; "
-                f"key in {key}")
+            say(f"listing {d}: {len(rows)} item(s), {ours} of them Lumo's; {drawn} of M-76's drawn against Lumo's {ours}"
+                + (f" (M-76's records hold only {len(pool)})" if drawn < ours else "") + f"; key in {key}")
+            return 0
+        if not a.log:
+            raise rd.ReadError(f"{a.action} takes --log, Lumo's log: with none, no read's window is checked and every "
+                               "read would count as clean")
+        voids = void_check(state, tasks, Path(a.log), a.log_timezone, tuple(a.allow))
+        if a.action == "void":
+            chats = {r["task_id"]: r.get("no_new_chat") for r in reads(state, tasks)}
+            for tid, why in voids.items():
+                say(f"{tid}: " + ("void: " + "; ".join(why) if why else "not void")
+                    + (f"; {chats[tid]} (reported, not void)" if chats.get(tid) else ""))
             return 0
         if not a.labels:
             raise rd.ReadError(f"{a.action} takes --labels")
@@ -455,7 +502,14 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
             return 0
         labels, valid = read_labels(Path(a.labels), d)
         counted = [r for r in tagged(reads(state, tasks), rows, labels)[0] if not voids.get(r["task_id"])]
-        union_report(counted, valid, {M76: _load(M76_LABELS), "m44": _load(M44_LABELS)}, say)
+        pools = {M76: _load(M76_LABELS), "m44": _load(M44_LABELS)}
+        union_report(counted, valid, pools, say)
+        same = [r for r in counted if r.get("no_new_chat")]
+        say(f"counted reads with no new chat before their claim (reported, not void): {len(same)}"
+            + (f", slot(s) {', '.join(str(r['slot']) for r in same)}" if same else ""))
+        if same:
+            union_report([r for r in counted if not r.get("no_new_chat")], valid, pools, say,
+                         " (no new chat reads left out)")
         return 0
     except (rd.ReadError, OSError, ValueError, KeyError) as exc:
         say(f"error: {exc}")

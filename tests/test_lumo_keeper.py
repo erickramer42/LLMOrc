@@ -600,6 +600,23 @@ class KeeperPassTest(unittest.TestCase):
         self.assertEqual(broken.run_once().reason, pol.FRESH_CHAT)
         self.assertEqual(self.calls, [])
 
+    def test_a_failed_fresh_chat_counts_toward_the_gap_and_the_hourly_cap(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+
+        class NoChat(FakeDriver):
+            def new_chat(self):
+                raise keeper_cdp.CdpError("no new chat control")
+        for name, wait, cfg, want in (("the minimum gap", timedelta(seconds=30), {}, "min-gap"),
+                                      ("the hourly cap", timedelta(minutes=2), {"max_per_hour": 1}, "hourly-cap")):
+            with self.subTest(name):
+                self.setUp()
+                k, store = self.make(FakeBoard(self.folder), rows, new_chat_before_start=True, **cfg)
+                k.deps.driver = lambda c, port: NoChat(self.calls)
+                self.assertEqual(k.run_once().reason, pol.FRESH_CHAT)
+                self.assertNotIn("last_action", store.load())
+                self.now += wait
+                self.assertEqual(k.run_once().reason, want)
+
     def test_app_gone_relaunches_with_a_fresh_port_and_no_debug_port_is_left_alone(self):
         self.app.update(alive=False, process=False)
         k, store = self.make(FakeBoard(self.folder), [])

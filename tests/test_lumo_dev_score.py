@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -36,6 +37,9 @@ def task(tid, items, attempts=None, note="app/x.cpp (full)"):
                        "concerns": [i for i in items if i["severity"] == "concern"], "note": note}}
 
 
+LINE = "[2026-12-30][{}][lumo_lib::tools::commands][INFO] invoke_tool connector={} tool=x"
+
+
 class Records(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -43,6 +47,8 @@ class Records(unittest.TestCase):
         self.tasks = Path(tmp.name)
         self.state = {"repos": {"4": {"root": "X:/r/repo-4"}, "2": {"root": "X:/r/repo-2"}}, "slots": [],
                       "first_post": stamp(T0 - timedelta(days=2))}
+        self.log = self.tasks / "Lumo.log"
+        self.log.write_text(LINE.format("12:05:00", "mcp-llm-orchestrator") + "\n", encoding="utf-8")
 
     def add(self, fixture, number, items, **kw):
         tid = f"task_20261230_000000_{len(self.state['slots']) + 1:06x}"
@@ -68,7 +74,8 @@ class VoidTest(Records):
         got = sc.void_check(self.state, self.tasks, log, words=["decode_length_8", "other-fp"], run=run_where_repo_2_holds_it)
         self.assertEqual((got[clean], got[held]), ([], []))
         self.assertEqual(got[named], ["names decode_length_8, which no file of its tree holds"])
-        log.write_text(line.format("12:07:00", "web_search") + "\n", encoding="utf-8")
+        log.write_text(line.format("12:07:00", "web_search") + "\n" + line.format("12:08:00", "mcp-llm-orchestrator") + "\n",
+                       encoding="utf-8")
         got = sc.void_check(self.state, self.tasks, log, words=[], run=run_where_repo_2_holds_it)
         self.assertEqual(got[clean], ["a call of web_search.x at 2026-12-30T12:07:00Z"])
         del self.state["slots"][0]["claimed_utc"]
@@ -78,6 +85,31 @@ class VoidTest(Records):
         record.write_text(json.dumps({**json.loads(record.read_text(encoding="utf-8")), "claim": None}), encoding="utf-8")
         with self.assertRaisesRegex(rd.ReadError, "slot 1 .* has no claim time"):
             sc.void_check(self.state, self.tasks, log, words=[], run=run_where_repo_2_holds_it)
+
+    def test_a_window_that_logs_no_board_call_is_refused_by_void_score_and_union(self):
+        self.add(CO, 4, [item(1)])
+        self.log.write_text(LINE.format("12:05:00", "filesystem") + "\n" + LINE.format("12:20:00", "mcp-llm-orchestrator")
+                            + "\n", encoding="utf-8")
+        state = self.tasks / "slots.json"
+        rd.save_state(state, self.state)
+        for action in ("void", "score", "union"):
+            with self.subTest(action):
+                said = []
+                self.assertEqual(sc.main([action, "--state", str(state), "--tasks", str(self.tasks), "--log", str(self.log),
+                                          "--labels", "L.json"], said.append), 1)
+                self.assertIn("slot 1 (", said[-1])
+                self.assertIn("logs no call of mcp-llm-orchestrator from its claim", said[-1])
+
+    def test_void_score_and_union_take_the_log(self):
+        self.add(CO, 4, [item(1)])
+        state = self.tasks / "slots.json"
+        rd.save_state(state, self.state)
+        for action in ("void", "score", "union"):
+            with self.subTest(action):
+                said = []
+                self.assertEqual(sc.main([action, "--state", str(state), "--tasks", str(self.tasks), "--labels", "L.json"],
+                                         said.append), 1)
+                self.assertIn(f"{action} takes --log", said[-1])
 
     def test_the_phrases_are_the_ids_and_the_classes_that_are_no_plain_word(self):
         words = sc.phrases(rd.load_manifest())
@@ -102,12 +134,24 @@ class ListingTest(Records):
         self.assertEqual((missing, [i["tags"] for i in tagged[0]["items"]]), (1, [["other-fp"], ["other-fp"]]))
 
 
+def m76(n):
+    return [{"source": sc.M76, "record": f"r{k}", "key": "#1", "fixture": CO, "file": "f", "quote": "q", "claim": f"c{k}"}
+            for k in range(n)]
+
+
 class KeyTest(Records):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(sc, "m76_items", lambda *a: m76(6))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_score_numbers_the_items_by_the_key_listing_wrote_and_refuses_another_listings_labels(self):
         self.add(CO, 4, [item(1), item(2, "concern")])
         state, key, labels = self.tasks / "slots.json", self.tasks / "key.json", self.tasks / "labels.json"
         rd.save_state(state, self.state)
-        base = ["--state", str(state), "--tasks", str(self.tasks), "--key", str(key)]
+        base = ["--state", str(state), "--tasks", str(self.tasks), "--key", str(key), "--log", str(self.log),
+                "--m76-records", "m76/*.json"]
         said = []
         self.assertEqual(sc.main(["listing", *base, "--write", str(self.tasks / "listing.json")], said.append), 0)
         rows, d = sc.load_key(key)
@@ -130,6 +174,47 @@ class KeyTest(Records):
                                          said.append), 1)
                 self.assertIn(why, said[-1])
         self.assertEqual(sc.load_key(key), (rows, d))
+
+    def test_a_listing_with_no_m76_item_is_refused_and_a_short_draw_is_said(self):
+        self.add(CO, 4, [item(1), item(2, "concern")])
+        state, key = self.tasks / "slots.json", self.tasks / "key.json"
+        rd.save_state(state, self.state)
+        base = ["listing", "--state", str(state), "--tasks", str(self.tasks), "--key", str(key), "--write",
+                str(self.tasks / "listing.json")]
+        cases = [("no --m76-records", [], 6, 1, "listing takes --m76-records"),
+                 ("records with no stored blocker", ["--m76-records", "m76/*.json"], 0, 1, "hold no stored blocker"),
+                 ("fewer than Lumo's", ["--m76-records", "m76/*.json"], 1, 0,
+                  "1 of M-76's drawn against Lumo's 2 (M-76's records hold only 1)")]
+        for name, args, pool, code, want in cases:
+            with self.subTest(name), mock.patch.object(sc, "m76_items", lambda *a, n=pool: m76(n)):
+                said = []
+                self.assertEqual(sc.main(base + args, said.append), code)
+                self.assertIn(want, said[-1])
+                self.assertEqual(key.exists(), code == 0)
+
+    def test_void_score_and_union_report_the_reads_with_no_new_chat_and_the_rates_without_them(self):
+        self.add(CO, 4, [item(1)])
+        self.add(CLEAN, 2, [item(1)])
+        self.state["slots"][1]["no_new_chat"] = "no new chat opened with no error in the keeper's actions between a and b"
+        state, key, labels = self.tasks / "slots.json", self.tasks / "key.json", self.tasks / "labels.json"
+        rd.save_state(state, self.state)
+        base = ["--state", str(state), "--tasks", str(self.tasks), "--key", str(key), "--log", str(self.log),
+                "--m76-records", "m76/*.json"]
+        self.assertEqual(sc.main(["listing", *base, "--write", str(self.tasks / "listing.json")], [].append), 0)
+        rows, d = sc.load_key(key)
+        labels.write_text(json.dumps({"digest": d, "labels": {r["id"]: ["other-fp"] for r in rows}}), encoding="utf-8")
+        wants = {"void": [f"{self.state['slots'][1]['tasks'][0]['task_id']}: not void; no new chat opened with no error "
+                          "in the keeper's actions between a and b (reported, not void)"],
+                 "score": ["counted reads with no new chat before their claim (reported, not void): 1, slot(s) 2",
+                           "counted reads, no new chat reads left out: 1 read(s)"],
+                 "union": ["counted reads with no new chat before their claim (reported, not void): 1, slot(s) 2",
+                           "m44 (no new chat reads left out): over 1 fixture(s)"]}
+        for action, lines in wants.items():
+            with self.subTest(action):
+                said = []
+                self.assertEqual(sc.main([action, *base, "--labels", str(labels)], said.append), 0)
+                for want in lines:
+                    self.assertTrue(any(s.startswith(want) for s in said), (want, said))
 
 
 class MeasureTest(unittest.TestCase):
@@ -213,6 +298,30 @@ class ScoreTest(Records):
         self.assertIn("undecided: 3 Lumo item(s) carry no label",
                       sc.score(self.state, self.tasks, rows, first, None, {}, said.append)["ship"])
 
+    def test_claims_a_slot_count_every_claim_on_every_task_a_repost_under_another_code_included(self):
+        self.add(CO, 4, [item(1)])
+        code = "task_20261230_000000_0000c0"
+        (self.tasks / f"{code}.json").write_text(json.dumps(
+            {"task_id": code, "state": "withdrawn", "claim": {"claimed_utc": stamp(T0), "code": "old"},
+             "claims": [{"claimed_utc": stamp(T0), "expired_utc": stamp(T0)}]}), encoding="utf-8")
+        self.state["slots"][0]["tasks"].insert(0, {"task_id": code, "ended": "code"})
+        rows = sc.listing(sc.reads(self.state, self.tasks), [])
+        first = self.tasks / "a.json"
+        first.write_text(json.dumps({r["id"]: ["other-fp"] for r in rows}), encoding="utf-8")
+        said = []
+        sc.score(self.state, self.tasks, rows, first, None, {}, said.append)
+        self.assertIn("claims: 3.00 a slot, 2 of them on tasks posted again under another code hash; ended with no answer "
+                      "by cause: none", said)
+
+    def test_a_find_of_the_four_counts_only_for_a_bug_of_the_reads_own_fixture(self):
+        bugs = sc._bugs(rd.load_manifest())
+        rows = [{"id": "item-001", "source": sc.LUMO, "task_id": "t1", "finding": 1},
+                {"id": "item-002", "source": sc.LUMO, "task_id": "t2", "finding": 1}]
+        counted = [{"task_id": "t1", "fixture": CO, "items": [item(1, tags=["poll_ignored"])]},
+                   {"task_id": "t2", "fixture": "scheduler_8305420", "items": [item(1, tags=["poll_ignored"])]}]
+        two = {"item-001": ["poll_ignored"], "item-002": ["poll_ignored"]}
+        self.assertEqual(sc.both_four(counted, rows, two, bugs), ["t2#1"])
+
 
 class UnionTest(unittest.TestCase):
     def test_the_union_is_exact_over_every_subset_with_and_without_one_lumo_read(self):
@@ -228,6 +337,18 @@ class UnionTest(unittest.TestCase):
                                            "drops_unreported_when_saturated": 4 / 8})
         self.assertEqual(more["false_per_pool"], 2.0)
         self.assertIn(CLEAN, more["left_out"])
+
+    def test_alone_and_with_lumo_take_the_same_fixtures_and_name_the_ones_left_out(self):
+        labels = {"records": {"a": {"fixture": CO, "labels": {"#1": ["decode_length_8"]}},
+                              "b": {"fixture": CLEAN, "labels": {"#1": ["other-fp"]}}}}
+        counted = [{"fixture": CO, "items": [item(1, tags=["staging_clear_per_frame"])]}]
+        said = []
+        got = sc.union_report(counted, {"real-defect"}, {"m44": labels}, said.append)["m44"]
+        self.assertEqual(got["alone"]["left_out"], got["with"]["left_out"])
+        self.assertIn(CLEAN, got["alone"]["left_out"])
+        self.assertEqual((got["alone"]["false_per_pool"], got["with"]["false_per_pool"]), (0.0, 0.0))
+        self.assertTrue(said[0].startswith("m44: over 1 fixture(s) with 1 stored read(s) and a counted Lumo read; left out: "))
+        self.assertIn(CLEAN, said[0])
 
     def test_stored_labeled_reads_count_only_stored_blockers(self):
         labels = {"records": {"a": {"fixture": CO, "labels": {"#1": ["decode_length_8"], "#2": ["other-fp"],

@@ -142,8 +142,9 @@ class StepTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.board, self.state, self.said = FakeBoard(Path(tmp.name)), fresh_state(), []
 
-    def step(self, now=T0, given=GIVEN, voids=0, disk="abc"):
-        return rd.step(self.state, self.board, given, self.said.append, now, voids, lambda: disk)
+    def step(self, now=T0, given=GIVEN, voids=0, disk="abc", keeper=()):
+        return rd.step(self.state, self.board, given, self.said.append, now, voids if callable(voids) else lambda st: voids,
+                       lambda: disk, lambda: list(keeper))
 
     def live(self):
         return self.board.posted[-1][0]
@@ -220,23 +221,108 @@ class StepTest(unittest.TestCase):
                 self.assertEqual((first["state"], first["task_state"], first["claimed_utc"]), ("answered", "done", stamp(T0)))
                 self.assertEqual((len(self.board.posted), self.board.withdrawn), (1, []))
 
+    def test_a_second_void_read_recorded_in_the_step_stops_the_next_post(self):
+        def every_read_void(state):
+            return sum(1 for s in state["slots"] if s["state"] == rd.ANSWERED)
+        self.step(voids=every_read_void)
+        for n, want in ((1, "posted"), (2, "stopped")):
+            self.board.set(self.live(), state="done", claim=claim(at=T0 + timedelta(minutes=10 * n)),
+                           finished_utc=stamp(T0 + timedelta(minutes=10 * n + 5)))
+            self.assertEqual(self.step(voids=every_read_void), want)
+        self.assertIn("2 reads are void", self.state["stopped"])
+        self.assertEqual(len(self.board.posted), 2)
+
+    def test_an_answer_records_whether_the_keeper_opened_a_new_chat_since_the_last_claim_ended(self):
+        def at(minutes):
+            return T0 + timedelta(minutes=minutes)
+
+        def row(minutes, **kw):
+            return {"utc": stamp(at(minutes)), "action": "new_chat", "reason": "fresh-chat", **kw}
+        keeper = [row(1)]
+        self.step(now=at(0), keeper=keeper)
+        self.board.set(self.live(), state="done", claim=claim(at=at(2)), finished_utc=stamp(at(10)))
+        self.step(now=at(10), keeper=keeper)
+        keeper += [row(11, error="CdpError: no new chat control"), row(11.5, dry_run=True),
+                   {"utc": stamp(at(11)), "action": "start_worker"}]
+        self.board.set(self.live(), state="done", claim=claim(at=at(12)), finished_utc=stamp(at(20)))
+        self.step(now=at(20), keeper=keeper)
+        third = self.live()
+        keeper.append(row(30, reason="no-progress", release=third))
+        self.board.set(third, state="done", claim=claim(at=at(31)), finished_utc=stamp(at(40)),
+                       withdrawn_claims=[claim(at=at(21), withdrawn_utc=stamp(at(30) + timedelta(seconds=1)),
+                                               reason="keeper: no progress")])
+        self.step(now=at(40), keeper=keeper)
+        first, second, third = self.state["slots"][:3]
+        self.assertEqual((first.get("new_chat_utc"), first.get("no_new_chat")), (stamp(at(1)), None))
+        self.assertEqual((second.get("new_chat_utc"), second["state"]), (None, rd.ANSWERED))
+        self.assertEqual(second["no_new_chat"], "no new chat opened with no error in the keeper's actions between "
+                                                f"{stamp(at(10))} and {stamp(at(12))}")
+        self.assertEqual((third.get("new_chat_utc"), third.get("no_new_chat")), (stamp(at(30)), None))
+        self.assertIn(f"slot 2: done; {second['no_new_chat']} (reported, not void)", self.said)
+
 
 class PostArgsTest(unittest.TestCase):
-    def test_post_takes_the_log_and_hands_its_zone_and_the_allowed_connectors_to_the_void_check(self):
+    def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "slots.json"
-        rd.save_state(path, fresh_state())
-        base = ["post", "--state", str(path), "--app-version", "1.4.0", "--model", "Lumo 2.0"]
+        self.folder = Path(tmp.name)
+        self.path = self.folder / "slots.json"
+        rd.save_state(self.path, fresh_state())
+        self.base = ["post", "--state", str(self.path), "--app-version", "1.4.0", "--model", "Lumo 2.0"]
+
+    def test_post_takes_the_log_and_hands_its_zone_and_the_allowed_connectors_to_the_void_check(self):
         seen, said = [], []
+
+        def step(state, board, given, say, **kw):
+            kw["voids"](state)
+            return "stopped"
         with mock.patch("tasks.board.Board", lambda: object()), mock.patch.object(rd, "checkout_commit", lambda: "c"), \
-                mock.patch.object(rd, "_voids", lambda *a: seen.append(a[2:]) or 0), \
-                mock.patch.object(rd, "step", lambda *a, **k: "stopped"):
-            self.assertEqual(rd.main(base, said.append), 1)
+                mock.patch.object(rd, "_voids", lambda *a: seen.append(a[2:]) or 0), mock.patch.object(rd, "step", step):
+            self.assertEqual(rd.main(self.base, said.append), 1)
             self.assertIn("--log", said[-1])
-            self.assertEqual(rd.main(base + ["--log", "L.log", "--log-timezone", "local", "--allow", "filesystem"],
+            self.assertEqual(rd.main(self.base + ["--log", "L.log", "--log-timezone", "local", "--allow", "filesystem"],
                                      said.append), 0)
         self.assertEqual(seen, [("L.log", "local", ["filesystem"])])
+
+    def test_a_watch_reads_the_checkout_commit_at_every_step(self):
+        commits, seen = iter(["c1", "c2", "c3"]), []
+
+        def step(state, board, given, say, **kw):
+            seen.append(given["commit"])
+            return "stopped" if len(seen) == 3 else "waiting"
+        with mock.patch("tasks.board.Board", lambda: object()), mock.patch.object(rd, "checkout_commit", lambda: next(commits)), \
+                mock.patch.object(rd, "step", step), mock.patch.object(rd.time, "sleep", lambda s: None):
+            self.assertEqual(rd.main(self.base + ["--log", "L.log", "--watch", "60"], [].append), 0)
+        self.assertEqual(seen, ["c1", "c2", "c3"])
+
+    def test_a_step_that_raises_after_changing_the_state_still_saves_it(self):
+        def step(state, board, given, say, **kw):
+            state["slots"][0]["tasks"].append({"task_id": "t1", "ended": "withdrawn"})
+            raise rd.TaskError("the board refused the post")
+        said = []
+        with mock.patch("tasks.board.Board", lambda: object()), mock.patch.object(rd, "checkout_commit", lambda: "c"), \
+                mock.patch.object(rd, "step", step):
+            self.assertEqual(rd.main(self.base + ["--log", "L.log"], said.append), 1)
+        self.assertIn("refused the post", said[-1])
+        self.assertEqual(rd.load_state(self.path)["slots"][0]["tasks"], [{"task_id": "t1", "ended": "withdrawn"}])
+
+    def test_post_refuses_a_read_whose_window_logs_no_board_call(self):
+        board, state = FakeBoard(self.folder), fresh_state()
+        tid = "task_20261230_000000_000001"
+        board.write({"task_id": tid, "state": "done", "claim": claim(), "result": {"blockers": [], "concerns": [], "note": ""},
+                     "attempts": [{"submitted_utc": stamp(T0 + timedelta(minutes=10)), "outcomes": []}]})
+        state["slots"][0].update(state=rd.ANSWERED, tasks=[{"task_id": tid, "posted_utc": stamp(T0)}],
+                                 claimed_utc=stamp(T0), answered_utc=stamp(T0 + timedelta(minutes=10)))
+        rd.save_state(self.path, state)
+        log = self.folder / "Lumo.log"
+        log.write_text("[2026-12-30][12:05:00][lumo_lib::tools::commands][INFO] invoke_tool connector=filesystem "
+                       "tool=fs_read\n", encoding="utf-8")
+        said = []
+        with mock.patch("tasks.board.Board", lambda: board), mock.patch.object(rd, "checkout_commit", lambda: "c"):
+            self.assertEqual(rd.main(self.base + ["--log", str(log)], said.append), 1)
+        self.assertIn("slot 1 (", said[-1])
+        self.assertIn("logs no call of mcp-llm-orchestrator", said[-1])
+        self.assertEqual(board.posted, [])
 
 
 class HelpTest(unittest.TestCase):

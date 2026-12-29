@@ -11,7 +11,7 @@ import tarfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks.board_records import TaskError
 
@@ -188,6 +188,45 @@ def slot_claims(board, slot: dict) -> List[dict]:
     return out
 
 
+def _own_end(task: dict) -> Optional[str]:
+    """When a task's own claim ended: at its last answer sent, or at the task's withdrawal; None while it holds."""
+    tries = task.get("attempts") or []
+    return ((tries[-1].get("submitted_utc") if tries else None) or task.get("finished_utc")
+            or (task.get("withdrawn") or {}).get("withdrawn_utc"))
+
+
+def ended_claims(board, state: dict) -> List[dict]:
+    """Every ended claim on every task posted for the slots, a repost under another code hash included, as its claim
+    time, end (a claim with no answer at its lapse, release or replacement) and task id."""
+    out = []
+    for s in state.get("slots") or []:
+        for t in s.get("tasks") or []:
+            task = raw_task(board, t["task_id"])
+            ends = [(c, c.get("expired_utc") or c.get("withdrawn_utc") or c.get("superseded_utc"))
+                    for c in no_answer_claims(task)]
+            if task.get("claim"):
+                ends.append((task["claim"], _own_end(task)))
+            out += [{"claimed_utc": c["claimed_utc"], "end": end, "task_id": t["task_id"]}
+                    for c, end in ends if c.get("claimed_utc") and end]
+    return out
+
+
+def new_chat(state: dict, board, posted: str, claimed: Optional[str], rows: List[dict]) -> Tuple[Optional[str], str]:
+    """The entry's new chat for each claim: the time of a new chat the keeper opened with no error between the end of
+    the last claim before this one (the task's post when there is none) and this claim, or None, with the window. A new
+    chat whose release ends that last claim counts though its row is stamped a moment before the release."""
+    if not claimed:
+        return None, "its claim has no time"
+    before = [c for c in ended_claims(board, state) if c["claimed_utc"] < claimed]
+    last = max(before, key=lambda c: c["end"]) if before else None
+    start = last["end"] if last else posted
+    got = [str(k["utc"]) for k in rows if k.get("action") == "new_chat" and not k.get("error") and not k.get("dry_run")
+           and str(k.get("utc")) <= claimed and (str(k.get("utc")) >= start
+                                                 or (last and k.get("release") == last["task_id"]
+                                                     and str(k.get("utc")) >= last["claimed_utc"]))]
+    return (max(got) if got else None), f"between {start} and {claimed}"
+
+
 def stop_reason(state: dict, now: datetime, voids: int = 0) -> Optional[str]:
     """The entry's stop rules, earliest first: every slot over, 7 days from the first post, 2 void reads, or 5 of the first
     round's 9 slots lost or failed."""
@@ -233,11 +272,13 @@ def _answer(slot: dict, task: dict, given: dict, now: datetime) -> dict:
 PINNED = ("commit", "code", "kind_version", "board_version", "judge_version", "app_version", "model")
 
 
-def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = None, voids: int = 0,
-         code_on_disk: Optional[Callable[[], str]] = None) -> str:
+def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = None,
+         voids: Callable[[dict], int] = lambda state: 0, code_on_disk: Optional[Callable[[], str]] = None,
+         keeper: Callable[[], List[dict]] = list) -> str:
     """One step of the posting: record the open slot's answer (before the stop rules, so a read sent is never dropped) or
-    end, post again or the next slot, or stop. given holds
-    the main checkout's commit and the app version and model name given by hand. Returns stopped, waiting or posted."""
+    end, post again or the next slot, or stop. given holds the main checkout's commit and the app version and model name
+    given by hand; voids counts the void reads of a state, again once an answer is recorded; keeper gives the keeper's
+    action rows, for the new chat before the answer's claim. Returns stopped, waiting or posted."""
     now = now or datetime.now(timezone.utc)
     slot = next((s for s in state["slots"] if s["state"] == OPEN), None)
     live = slot["tasks"][-1] if slot and slot.get("tasks") and not slot["tasks"][-1].get("ended") else None
@@ -248,15 +289,21 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
         claim = task.get("claim") or {}
         other = pins.get("code") and claim.get("code") and claim["code"] != pins["code"]
         if state_now in ("done", "failed") and not other:
+            opened, window = new_chat(state, board, live["posted_utc"], claim.get("claimed_utc"), keeper())
             rec = _answer(slot, task, given, now)
+            if opened:
+                slot["new_chat_utc"] = opened
+            else:
+                slot["no_new_chat"] = f"no new chat opened with no error in the keeper's actions {window}"
             if not pins:
                 state["pins"] = {k: rec.get(k) for k in PINNED}
             changed = [f"{k} {state['pins'][k]} -> {rec.get(k)}" for k in PINNED if rec.get(k) != state["pins"][k]]
             if changed:
                 slot["changed"] = changed
-            say(f"slot {slot['slot']}: {state_now}" + (f"; changed since the pin: {', '.join(changed)}" if changed else ""))
-            return step(state, board, given, say, now, voids, code_on_disk)
-    why = stop_reason(state, now, voids)
+            say(f"slot {slot['slot']}: {state_now}" + (f"; changed since the pin: {', '.join(changed)}" if changed else "")
+                + (f"; {slot['no_new_chat']} (reported, not void)" if not opened else ""))
+            return step(state, board, given, say, now, voids, code_on_disk, keeper)
+    why = stop_reason(state, now, voids(state))
     if why:
         if live and board.peek(live["task_id"])["state"] not in FINISHED:
             board.withdraw(live["task_id"], f"{TAG} stopped: {why}")
@@ -281,7 +328,7 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
                 _end(slot, "lost", now)
                 slot["state"] = LOST
                 say(f"slot {slot['slot']}: lost after {claims} claims with no answer")
-                return step(state, board, given, say, now, voids, code_on_disk)
+                return step(state, board, given, say, now, voids, code_on_disk, keeper)
             say(f"slot {slot['slot']}: {state_now}, {claims} claim(s) ended with no answer")
             return "waiting"
     if slot is None:  # pragma: no cover - stop_reason catches it
@@ -314,7 +361,8 @@ def status(state: dict, say: Say) -> int:
     for s in state.get("slots") or []:
         tasks = ", ".join(t["task_id"] + (f" ({t['ended']})" if t.get("ended") else "") for t in s.get("tasks") or [])
         say(f"{s['slot']:2}. round {s['round']} repo-{s['number']}: {s['state']}"
-            + (f" {s.get('task_state')}" if s["state"] == ANSWERED else "") + (f"; {tasks}" if tasks else ""))
+            + (f" {s.get('task_state')}" if s["state"] == ANSWERED else "") + (f"; {tasks}" if tasks else "")
+            + (f"; {s['no_new_chat']}" if s.get("no_new_chat") else ""))
     if state.get("pins"):
         say("pins: " + ", ".join(f"{k} {v}" for k, v in state["pins"].items()))
     if state.get("stopped"):
@@ -327,15 +375,30 @@ def _voids(state: dict, board, log: str, zone: str, allowed: List[str]) -> int:
     return sum(1 for v in sc.void_check(state, Path(board.dir), Path(log), zone, tuple(allowed)).values() if v)
 
 
+def default_keeper_actions() -> Path:
+    from tasks.board import records_dir
+    return records_dir() / "keeper" / "actions.jsonl"
+
+
+def keeper_rows(path: Path) -> List[dict]:
+    """The keeper's action rows; a keeper that never acted has no file, so no row."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
 def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     from tasks import keeper_log
     from tasks import lumo_dev_score as sc
     p = argparse.ArgumentParser(prog="python -m tasks.lumo_dev_read", description=__doc__.splitlines()[0])
     p.add_argument("action", choices=("build", "post", "status"),
                    help="build: the nine two-commit repositories under --folder, printing the project entries to add to "
-                        "projects.json by hand; post: one step of the 27 slots (record an answer, post again a claim "
-                        "under another code hash, end a slot lost after 4 claims, post the next), or every step with "
-                        "--watch, until a stop rule; status: each slot and the pins")
+                        "projects.json by hand; post: one step of the 27 slots (record an answer, and whether the "
+                        "keeper opened a new chat before its claim, post again a claim under another code hash, end a "
+                        "slot lost after 4 claims, post the next), or every step with --watch, until a stop rule; "
+                        "status: each slot and the pins")
     p.add_argument("--folder", help="build: a folder outside every clone for the nine repositories")
     p.add_argument("--source", help="build: the Havne clone the base trees are archived from")
     p.add_argument("--state", help="the slots file (default mcp_records/m90_reads/slots.json)")
@@ -345,6 +408,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p.add_argument("--log-timezone", default="utc", choices=keeper_log.TIMEZONES, help="post: the zone the log is stamped in")
     p.add_argument("--allow", nargs="*", default=list(sc.ALLOWED),
                    help=f"post: connectors a read may call (default {' '.join(sc.ALLOWED)})")
+    p.add_argument("--keeper-actions", help="post: the keeper's actions.jsonl, for the new chat before each answer's claim "
+                                            "(default mcp_records/keeper/actions.jsonl)")
     p.add_argument("--watch", type=float, metavar="SECONDS", help="post: step every SECONDS until a stop rule")
     a = p.parse_args(argv)
     path = Path(a.state) if a.state else default_state()
@@ -369,10 +434,14 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
                             "stop at 2 void reads")
         from tasks.board import Board
         board = Board()
-        given = {"commit": checkout_commit(), "app_version": a.app_version, "model": a.model}
+        actions = Path(a.keeper_actions) if a.keeper_actions else default_keeper_actions()
         while True:
-            got = step(state, board, given, say, voids=_voids(state, board, a.log, a.log_timezone, a.allow))
-            save_state(path, state)
+            given = {"commit": checkout_commit(), "app_version": a.app_version, "model": a.model}
+            try:
+                got = step(state, board, given, say, voids=lambda st: _voids(st, board, a.log, a.log_timezone, a.allow),
+                           keeper=lambda: keeper_rows(actions))
+            finally:
+                save_state(path, state)
             if a.watch is None or got == "stopped":
                 return 0
             time.sleep(a.watch)
