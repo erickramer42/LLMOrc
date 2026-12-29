@@ -167,7 +167,8 @@ def _until(text: Optional[str], cfg: Config, now: datetime) -> Tuple[datetime, s
     return at, source
 
 
-def command(cfg: Config, verb: Optional[str], until: Optional[str], why: str, say: Say, now: Optional[datetime] = None) -> None:
+def command(cfg: Config, verb: Optional[str], until: Optional[str], why: str, say: Say, now: Optional[datetime] = None,
+            guard: Optional[Callable[[Config, Path], None]] = None) -> None:
     """`saver on|off|status` under the start lock, as the holds are set, and says what holds now. `on` records the end first and
     writes nothing when there is none; `off` removes the overlay, and when the weekly share would turn the saver on by itself it
     records an off that lasts until the window's reset, so it stays off."""
@@ -177,6 +178,8 @@ def command(cfg: Config, verb: Optional[str], until: Optional[str], why: str, sa
         raise DispatchError("--until goes with `saver on`")
     now = now or dispatch_usage._now()
     if verb != "status":
+        if guard:
+            guard(cfg, Path.cwd())
         with dispatch_state.start_lock(cfg.state_dir):
             by = os.environ.get(cfg.role_env or "") or None
             if verb == "on":

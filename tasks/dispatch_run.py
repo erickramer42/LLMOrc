@@ -949,11 +949,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return _rekept(cfg, rec, problem, extra, asked, line, first) if prior else line
     rnd = len(fixes) + 1
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
-    model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
     first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
-    saved_model, saved_effort = dispatch_saver.step(cfg, bool(who["safety"]))
-    model = saved_model or model
-    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, saved_effort or _raised(first["effort"], rnd),
+    model, effort = _fix_model(cfg, who, first, rnd)
+    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, effort,
                                     who["safety"], who["area"], who["round"] + 1, who.get("intent"))
     dispatch_state.carry(new, rec)
     if who is not rec:
@@ -968,6 +966,14 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
     how += f" as {who['item']}, whose files hold what is held" if who is not rec else ""
     return f"fix job {rnd} for #{rec['pr']} started{on}{how}: {problem}"
+
+
+def _fix_model(cfg: Config, who: dict, first: dict, rnd: int) -> tuple:
+    """The model and effort of fix round `rnd`: the item's, stepped up by fix_models and raised by round; while the token saver is
+    on, a non-safety pull request's round takes the saver's model and effort where `dispatch.saver` names them."""
+    model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
+    saved_model, saved_effort = dispatch_saver.step(cfg, bool(who["safety"]))
+    return saved_model or model, saved_effort or _raised(first["effort"], rnd)
 
 
 def _fold_member(cfg: Config, hub: Hub, rec: dict, known: List[dict], problem: str, scope: dict) -> dict:

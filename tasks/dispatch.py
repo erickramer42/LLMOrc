@@ -785,9 +785,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
         elif args.action == "saver":
-            if args.target != "status":
-                dispatch_settings.guard(cfg, Path.cwd())
-            dispatch_saver.command(cfg, args.target, args.until, args.why or "", say)
+            dispatch_saver.command(cfg, args.target, args.until, args.why or "", say, guard=dispatch_settings.guard)
         elif args.action in dispatch_settings.ACTIONS:
             return dispatch_settings.command(cfg, args.action, args.target, args.value, args.why or "", say)
         elif args.action == "hold-text":
