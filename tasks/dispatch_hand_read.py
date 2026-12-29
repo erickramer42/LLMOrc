@@ -437,7 +437,8 @@ def _count(cfg: Config, pr: int, head: str, key, found: List[dict]) -> dict:
 def hand_check(cfg: Config, pr: int, head: str, safety: bool = False) -> Check:
     """Whether the headless read at the pull request's head counts as its hand check (dispatch.headless_check). It holds
     unless the read is of the key's model, made at this exact head, done, with no malformed finding dropped and no serious
-    finding, the key's effect is not off after a miss, and the pull request is not one of the sampled. The seal stays: a hold
+    finding, no person's record at the head holds a serious finding, the key's effect is not off after a miss, and the pull
+    request is not one of the sampled. The seal stays: a hold
     names how many serious findings, not what they are. A safety pull request is never passed."""
     key = cfg.headless_check
     if key is None:
@@ -460,6 +461,9 @@ def hand_check(cfg: Config, pr: int, head: str, safety: bool = False) -> Check:
     if serious:
         return Check(HOLD, f"the read at {head[:7]} has {len(serious)} serious finding(s); `dispatch hand-read-show` lists them "
                            "once your findings are recorded")
+    theirs = [f for f in _load(coordinator_path(cfg, pr, head)).get("findings") or [] if isinstance(f, dict) and f.get("severity") == SERIOUS]
+    if theirs:
+        return Check(HOLD, f"a person's hand check at {head[:7]} records {len(theirs)} serious finding(s)")
     minor = [f for f in items if f.get("severity") != SERIOUS]
     try:
         got = _count(cfg, pr, head, key, minor)

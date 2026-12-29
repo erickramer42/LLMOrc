@@ -558,7 +558,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: dry run: " + (f"would start a fix job: {problem}" if problem else "nothing to fix, nothing started or written"))
         return 0
     if problem:
-        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked))
+        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked, changes.get("red_jobs")))
         return 0
     if extra:
         say(f"#{number}: nothing to fix, no extra round started")
@@ -600,7 +600,7 @@ def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Sa
     changes = dispatch_end.handle(cfg, hub, rec, others, asked)
     hand = rec.get("stop") == "fix_rounds" and not asked and changes.get("trouble")
     if hand and dispatch_hc.due(cfg, hub, rec, records or []):
-        say(dispatch_run.start_fix(cfg, hub, rec, records or [], str(changes["trouble"]), notify, popen))
+        say(dispatch_run.start_fix(cfg, hub, rec, records or [], str(changes["trouble"]), notify, popen, failed=changes.get("red_jobs")))
         return 0
     if changes.get("state") not in dispatch_end.LIFTED:
         say(f"#{number}: {was}: a person decides, no fix job")

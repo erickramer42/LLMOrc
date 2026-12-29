@@ -91,6 +91,12 @@ class Verdict(Base):
                 self.assertIn(why, got.why)
                 self.assertEqual([f["claim"] for f in got.follow_ups], ["A comment is stale."] if name == "a minor finding" else [])
 
+    def test_a_serious_finding_a_person_recorded_at_the_head_holds_a_clean_read_but_a_minor_one_or_another_head_does_not(self):
+        self.put()
+        for head, findings, kind in [(HEAD, [found(severity="minor")], hr.PASS), (OTHER, [found()], hr.PASS), (HEAD, [found()], hr.HOLD)]:
+            hr._write(hr.coordinator_path(self.cfg, PLAIN[0], head), {"pr": PLAIN[0], "head": head, "findings": findings})
+            self.assertEqual(hr.hand_check(self.cfg, PLAIN[0], HEAD).kind, kind)
+
     def test_a_pull_request_with_no_read_holds(self):
         got = hr.hand_check(self.cfg, PLAIN[0], HEAD)
         self.assertEqual((got.kind, got.why), (hr.HOLD, f"no headless read at {HEAD[:7]} yet"))
@@ -250,10 +256,10 @@ class Settle(Base):
         unloaded.start()
         self.addCleanup(unloaded.stop)
 
-    def settle(self, pr=PLAIN[0], head=HEAD, pull_head=HEAD, **kw) -> tuple:
+    def settle(self, pr=PLAIN[0], head=HEAD, pull_head=HEAD, armed=False, **kw) -> tuple:
         rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", kw.pop("safety", False), None)
         rec.update({"pr": pr, "head": head, "lane": "dispatch1", "state": "ready", "intent": "keep it small.", **kw})
-        hub = FakeHub(raw_pull(number=pr, head=pull_head))
+        hub = FakeHub(raw_pull(number=pr, head=pull_head, armed=armed))
         return dispatch_end.settle(self.cfg, hub, rec, hub.view(pr), []), hub
 
     def test_without_the_key_the_arm_hold_is_what_it_was(self):
@@ -303,6 +309,36 @@ class Settle(Base):
         out, hub = self.settle()
         self.assertEqual((out["state"], f"arm {PLAIN[0]}" in hub.calls), ("ready", False))
         self.assertIn("off since the miss", out["note"])
+
+
+    def test_a_pull_request_the_read_armed_is_held_again_where_the_read_no_longer_covers_it(self):
+        passed = {"verdict": "passed", "why": "clean", "head": HEAD, "follow_ups": []}
+        pr = PLAIN[0]
+
+        def person_found(head):
+            hr._write(hr.coordinator_path(self.cfg, pr, head), {"pr": pr, "head": head, "findings": [found()]})
+
+        cases = [
+            ("the head the read covers", lambda: None, {}, {}, "merge-ready", "auto-merge armed"),
+            ("a head pushed on top, adopted", lambda: None, {"head": OTHER, "pull_head": OTHER}, {}, "ready", f"no headless read at {OTHER[:7]}"),
+            ("a head pushed on top, read", lambda: self.put(head=OTHER), {"head": OTHER, "pull_head": OTHER}, {}, "merge-ready", "auto-merge armed"),
+            ("a miss after the arm", self.miss, {}, {}, "ready", "off since the miss"),
+            ("a person's serious finding", lambda: person_found(HEAD), {}, {}, "ready", "records 1 serious finding(s)"),
+            ("armed after a person's hand check", lambda: None, {"head": OTHER, "pull_head": OTHER}, {"hand_armed": True}, "merge-ready", "auto-merge armed"),
+            ("armed by the owner", lambda: None, {"head": OTHER, "pull_head": OTHER}, {"owner_armed": True}, "merge-ready", "auto-merge armed"),
+        ]
+        for name, change, where, extra, state, note in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.put()
+                change()
+                out, hub = self.settle(armed=True, state="armed", headless=passed, **where, **extra)
+                self.assertEqual(out["state"], state)
+                self.assertIn(note, out["note"])
+                self.assertEqual(f"disarm {pr}" in hub.calls, state == "ready")
+                if state == "ready":
+                    self.assertEqual(out["headless"]["verdict"], "held")
+                    self.assertTrue(out["note"].startswith(dispatch_end.HELD))
 
 
 class Told(Base):

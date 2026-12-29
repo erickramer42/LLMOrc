@@ -11,7 +11,7 @@ from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import Notify, notifier
 
-RETAKEN = ("prepare_failed", "prepare_memory", "transient", "fix_due", "fix_due_asked", "fix_due_note", "queued")
+RETAKEN = ("prepare_failed", "prepare_memory", "transient", "fix_due", "fix_due_asked", "fix_due_first", "fix_due_note", "queued")
 RED_BY = "red-past-cap"
 RED_LINES = 40
 RED_AGAIN = "; its one automatic round for red CI (dispatch.red_past_cap) ran and CI is red again"

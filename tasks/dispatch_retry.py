@@ -10,6 +10,7 @@ from tasks import (
     dispatch_batch,
     dispatch_batch_run,
     dispatch_cap,
+    dispatch_cause,
     dispatch_done,
     dispatch_end,
     dispatch_gate,
@@ -197,6 +198,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     new.update(pr=rec.get("pr"), head=rec.get("head"), lane=f"{cfg.lane_name}{dispatch_state.lane_number(records)}",
                retry=mode, prev_worktree=rec.get("worktree"), note=f"retry after {rec['state']}",
                avoid_call=rec.get("stop_call") if rec.get("stop") == "tool" else None)
+    dispatch_cause.mark(new, dispatch_cause.RESEND)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: no retry: {new['note']}"
@@ -280,6 +282,7 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
                note=f"continued by the dispatcher after {after}" + ("; the trunk, merged clean into the tree first" if merged else ""),
                resume_note=rec.get("resume_note"), wip=rec.get("wip"),
                avoid_call=rec.get("stop_call") if stop == "tool" else None, **extra)
+    dispatch_cause.mark(new, dispatch_cause.RESEND)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: not continued: {new['note']}"
