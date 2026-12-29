@@ -72,7 +72,7 @@ def _pull(data: dict) -> dict:
             "auto_merge": bool(data.get("auto_merge")),
             "armed_by": ((data.get("auto_merge") or {}).get("enabled_by") or {}).get("login"),
             "author": (data.get("user") or {}).get("login"),
-            "intent": pr_intent.design_intent(data.get("body"))}
+            "intent": pr_intent.design_intent(data.get("body")), "body": data.get("body") or ""}
 
 
 def _started(run: dict) -> Tuple[bool, str, int]:

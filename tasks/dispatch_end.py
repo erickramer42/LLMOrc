@@ -20,6 +20,7 @@ from tasks import (
     pr_check_pass,
     pr_hand_check,
     pr_review,
+    pr_sweep_hold,
     text_stand_in,
 )
 from tasks.board import Board, records_dir
@@ -513,6 +514,9 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     held = dispatch_hold.arm_held(cfg)
     if held:
         return {"state": "ready", "note": _held_note(held)}
+    held = pr_sweep_hold.why(records_dir(), cfg.github, cfg.project, pull)
+    if held:
+        return {"state": "held", "note": held}
     try:
         hub.arm(pull["number"], cfg.merge_method, pull["head"])
         if not hub.view(pull["number"])["armed"]:
