@@ -106,6 +106,12 @@ def step(cfg: Config, safety: bool, now: Optional[datetime] = None) -> Tuple[str
     return cfg.saver.model, cfg.saver.effort
 
 
+def pick(cfg: Config, safety: bool, model: str, effort: str, now: Optional[datetime] = None) -> Tuple[str, str]:
+    """A fix round's model and effort as the item, fix_models and the round give them, or the saver's where it steps them down."""
+    down = step(cfg, bool(safety), now)
+    return down[0] or model, down[1] or effort
+
+
 def _how(held: State) -> str:
     if held.source == AUTO:
         return f"on by itself: {held.why}"
