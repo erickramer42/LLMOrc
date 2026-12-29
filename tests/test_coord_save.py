@@ -59,6 +59,7 @@ class SaveCase(unittest.TestCase):
         self.transcript = self.tmp / "t.jsonl"
         self.record = {"session_id": "s1", "transcript_path": str(self.transcript)}
         self.told = []
+        self.sent = True
         self.hashes = ("n1", "b1")
 
     def rule(self, **knobs):
@@ -67,10 +68,14 @@ class SaveCase(unittest.TestCase):
     def write(self, rows, raw=""):
         self.transcript.write_text("".join(json.dumps(r) + "\n" for r in rows) + raw, encoding="utf-8")
 
+    def tell(self, key, line):
+        self.told.append(line)
+        return self.sent
+
     def stop(self, rule, save=None, data=None, record=None):
         return coord_save.on_stop(SimpleNamespace(name="demo"), rule, {"session_id": "s1", **(data or {})},
                                   self.record if record is None else record, save or {}, lambda: self.hashes,
-                                  lambda key, line: self.told.append(line), when=lambda: "T")
+                                  self.tell, lambda: [], when=lambda: "T")
 
 
 class ConfigTests(unittest.TestCase):
@@ -130,11 +135,26 @@ class AskTests(SaveCase):
         reason, save = self.stop(self.rule(), save)
         self.assertEqual((reason is not None, save["asks"]), (True, 2))
         save = {**save, "crossing_asked": False}
+        self.sent = False
+        self.assertEqual(self.stop(self.rule(), save), (None, None))
+        self.sent, self.told = True, []
         reason, save = self.stop(self.rule(), save)
         self.assertEqual((reason, len(self.told)), (None, 1))
         self.assertEqual((self.stop(self.rule(), save), len(self.told)), ((None, None), 1))
         self.assertIn("asked to save 2 times", self.told[0])
         self.assertEqual(self.stop(self.rule(), {**save, "session_id": "old"})[1]["asks"], 1)
+
+    def test_a_confirmed_save_holds_the_ask_back_only_while_it_holds_and_a_stale_one_is_asked_again(self):
+        self.write(saved_rows(result("r1", "t1"), said("z1", "mz", text("saved"), size=200_000)))
+        rule = self.rule(min_turns=1)
+        save = {"session_id": "s1", "asks": 1, "crossing_asked": True, "asked_utc": "T", "confirmed_utc": "U",
+                "after_uuid": "a4", "notes_hash": "n1", "board_hash": "b1"}
+        self.assertEqual(self.stop(rule, save), (None, None))
+        self.hashes = ("n9", "b1")
+        reason, dropped = self.stop(rule, save)
+        self.assertEqual((reason, "confirmed_utc" in dropped, dropped["crossing_asked"]), (None, False, False))
+        reason, asked = self.stop(rule, dropped)
+        self.assertEqual((reason is not None, asked["asks"], asked["notes_at_ask"]), (True, 2, "n9"))
 
 
 class ConfirmTests(SaveCase):
@@ -224,47 +244,80 @@ class HookTests(CoordCase):
         self.transcript = self.tmp / "t.jsonl"
         self.transcript.write_text("".join(json.dumps(r) + "\n" for r in talk(25, 200_000)), encoding="utf-8")
         self.env = {coord_save.RECORD_ENV: str(self.record)}
+        self.ours = True
 
     def restart_on(self, block):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **block})
 
     def run_hook(self, event, **data):
         return hook.run(common.parse(self.argv()), {"hook_event_name": event, "session_id": "s1",
-                                                    "transcript_path": str(self.transcript), **data}, self.env)
+                                                    "transcript_path": str(self.transcript), **data}, self.env,
+                        owns=lambda pid: self.ours and pid == 7)
+
+    def session(self):
+        return coord_save.read_json(coord_save.session_path(self.record)).get("session_id")
 
     def test_with_the_key_absent_neither_event_writes_or_says_anything(self):
         self.restart_on({})
         before = self.record.read_text(encoding="utf-8")
         self.assertEqual((self.run_hook("SessionStart"), self.run_hook("Stop")), ("", ""))
         self.assertEqual(self.record.read_text(encoding="utf-8"), before)
+        self.assertFalse(coord_save.session_path(self.record).exists())
         self.assertFalse((self.tmp / "records" / "coord").exists())
         hooks = {h.script for h in settings_hooks.wanted("/r", "--project demo", False, False)}
         self.assertNotIn("coord_restart", hooks)
         self.assertEqual([h.event for h in settings_hooks.wanted("/r", "--project demo", False, False, restart=True)
                           if h.script == "coord_restart"], ["SessionStart", "Stop"])
 
-    def test_session_start_fills_the_record_and_stop_past_the_size_asks_once(self):
+    def test_session_start_fills_the_file_beside_the_record_and_stop_past_the_size_asks_once(self):
         self.restart_on({"restart": {}})
         self.assertEqual(self.run_hook("Stop"), "")
+        before = self.record.read_text(encoding="utf-8")
         self.assertEqual(self.run_hook("SessionStart"), "")
-        record = json.loads(self.record.read_text(encoding="utf-8"))
+        self.assertEqual(self.record.read_text(encoding="utf-8"), before)
+        record = coord_save.load_record(self.record)
         self.assertEqual((record["pid"], record["session_id"], record["transcript_path"]), (7, "s1", str(self.transcript)))
         out = json.loads(self.run_hook("Stop"))
         self.assertEqual(out["decision"], "block")
         self.assertTrue(out["reason"].startswith("prepare to clear"))
         self.assertEqual(json.loads(coord_save.save_path("demo", "lane1").read_text(encoding="utf-8"))["asks"], 1)
         self.assertEqual((self.run_hook("Stop"), self.run_hook("Stop", session_id="s2")), ("", ""))
-        self.env = {}
-        self.assertEqual(self.run_hook("SessionStart", session_id="s3"), "")
-        self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["session_id"], "s1")
 
-    def test_coord_saved_refuses_on_stderr_with_no_ask(self):
+    def test_only_the_recorded_pids_session_takes_the_record_and_after_it_only_its_clear(self):
         self.restart_on({"restart": {}})
+        for name, change, data, held in (("no variable", {"env": {}}, {"session_id": "s0"}, None),
+                                         ("another pid", {"ours": False}, {"session_id": "s0"}, None),
+                                         ("the coordinator", {}, {}, "s1"),
+                                         ("a client it starts", {}, {"session_id": "s3", "source": "startup"}, "s1"),
+                                         ("its clear", {}, {"session_id": "s4", "source": "clear"}, "s4")):
+            with self.subTest(name):
+                self.env, self.ours = change.get("env", {coord_save.RECORD_ENV: str(self.record)}), change.get("ours", True)
+                self.run_hook("SessionStart", **data)
+                self.assertEqual(self.session(), held)
+        table = {10: (8, "python"), 8: (7, "client"), 7: (1, "python")}
+        self.assertEqual([coord_save.own_session(pid, table, me=10) for pid in (7, 10, 99, None, 0)],
+                         [True, True, False, False, False])
+
+    def test_coord_saved_reads_the_record_the_variable_names_and_refuses_on_stderr(self):
+        self.restart_on({"restart": {}})
+        self.record = self.record.with_name("demo-lane1-x.json")
+        self.record.write_text(json.dumps({"pid": 7}), encoding="utf-8")
+        self.env = {coord_save.RECORD_ENV: str(self.record)}
         self.run_hook("SessionStart")
         args = Namespace(action="saved", project="demo", question=None, running=None)
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(coord.main(args, load=lambda name: load_project(name, self.projects)), 2)
-        self.assertIn("no ask to confirm", err.getvalue())
+        for env, cause in (({}, "is not set"), (self.env, "no ask to confirm")):
+            with self.subTest(cause), mock.patch.dict(os.environ, env), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                if not env:
+                    os.environ.pop(coord_save.RECORD_ENV, None)
+                self.assertEqual(coord.main(args, load=lambda name: load_project(name, self.projects)), 2)
+            self.assertIn(cause, err.getvalue())
+
+    def test_tell_is_false_only_when_the_inbox_lines_send_failed(self):
+        tell = coord.tell_for(SimpleNamespace(name="demo"))
+        for out, told in (("noted: x", True), ("kept: x", True), ("", True), ("notify: the line is unsent", False)):
+            with self.subTest(out):
+                self.assertEqual(tell("k", "x", note=lambda *a, said=out: said), told)
 
 
 if __name__ == "__main__":

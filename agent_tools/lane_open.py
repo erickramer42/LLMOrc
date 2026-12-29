@@ -190,6 +190,9 @@ def open_lane(proj, lane: str, model: str, effort: str, start_file: str, task: s
                 "dry run: nothing written or launched"]
     start_copy = path.with_name(path.stem + ".start.txt")
     path.parent.mkdir(parents=True, exist_ok=True)
+    from agent_tools import coord_save
+
+    coord_save.session_path(path).unlink(missing_ok=True)
     start_copy.write_text(text, encoding="utf-8")
     write_record(path, {"project": proj.name, "lane": key, "model": model, "effort": effort, "cwd": str(where),
                         "start_file": str(start_copy), "launch": argv,

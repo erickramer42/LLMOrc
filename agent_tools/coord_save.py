@@ -21,9 +21,39 @@ class SaveError(Exception):
     """The save cannot be confirmed or does not hold; the message names why and the fix."""
 
 
-def record_path(project: str, coordinator: str) -> Path:
-    """The coordinator's record, where `coord open` writes what `lane open` does and the SessionStart hook its session."""
-    return records_dir() / "lanes" / f"{schedule_os.slug(project)}-{schedule_os.slug(coordinator)}.json"
+def session_path(record: Path) -> Path:
+    """The file beside the coordinator's record where the SessionStart hook writes its session, so the hook and
+    `lane open`'s pid write never write the same file."""
+    record = Path(record)
+    return record.with_name(record.stem + ".session.json")
+
+
+def load_record(record: Path) -> dict:
+    """The record `coord open` wrote with the session the hook wrote beside it."""
+    return {**read_json(Path(record)), **read_json(session_path(record))}
+
+
+def own_session(pid, table: Optional[dict] = None, me: Optional[int] = None) -> bool:
+    """Whether pid (the one lane_session wrote) is this process or one of its ancestors."""
+    from agent_tools import push_notice
+    from tasks import dispatch_detach
+
+    me = os.getpid() if me is None else me
+    known = push_notice.process_table() if table is None else table
+    return isinstance(pid, int) and pid > 0 and (
+        pid == me or pid in dispatch_detach.ancestors({k: v[0] for k, v in known.items()}, me))
+
+
+def take_session(record: dict, session: dict, data: dict, owns: Callable = own_session) -> Optional[dict]:
+    """The session file a SessionStart writes, None to leave it: only under the recorded pid, and once a session is
+    written only on a clear (its own /clear), so a client the coordinator starts, which inherits LLMORCH_COORD_RECORD and
+    starts as `startup`, never takes the record."""
+    sid, where = data.get("session_id"), data.get("transcript_path")
+    if not (isinstance(sid, str) and sid and isinstance(where, str) and where) or not owns(record.get("pid")):
+        return None
+    if session.get("session_id") and data.get("source") != "clear":
+        return None
+    return {"session_id": sid, "transcript_path": where}
 
 
 def save_path(project: str, coordinator: str) -> Path:
@@ -164,11 +194,12 @@ def ask_reason(project: str) -> str:
             "with one short reply; nothing else in between.")
 
 
-def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable,
+def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable, pause: Callable,
             when: Callable = now_utc) -> tuple:
     """(the block reason or None, the save record to write or None) for one Stop: one ask per crossing of
-    context_tokens, none under min_turns, while stop_hook_active or once the session's save is confirmed, and past
-    max_asks a person is told once instead."""
+    context_tokens, none under min_turns, while stop_hook_active or while the session's confirmed save holds (one that
+    no longer holds is dropped, so the next Stop asks again), and past max_asks a person is told once instead: tell
+    returns whether the line went out, and one that did not is tried again on the next Stop."""
     cfg = rule.restart
     if cfg is None or data.get("stop_hook_active"):
         return None, None
@@ -181,13 +212,19 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     fresh = dict(save) if save.get("session_id") == sid else {"session_id": sid, "asks": 0}
     if read["size"] < cfg.context_tokens:
         return None, ({**fresh, "crossing_asked": False} if fresh.get("crossing_asked") else None)
-    if turns < cfg.min_turns or fresh.get("confirmed_utc") or fresh.get("crossing_asked"):
+    if fresh.get("confirmed_utc"):
+        if holds(fresh, record, digests, pause) is None:
+            return None, None if fresh == save else fresh
+        fresh = {k: v for k, v in fresh.items() if k != "confirmed_utc"}
+        return None, {**fresh, "crossing_asked": False}
+    if turns < cfg.min_turns or fresh.get("crossing_asked"):
         return None, None if fresh == save else fresh
     if fresh.get("asks", 0) >= cfg.max_asks:
         if fresh.get("told_asks"):
             return None, None
-        tell(f"coord-asks-{sid}", f"{rule.coordinator} was asked to save {fresh['asks']} times past "
-                                  f"{cfg.context_tokens:,} tokens and did not confirm: nothing is restarted")
+        if not tell(f"coord-asks-{sid}", f"{rule.coordinator} was asked to save {fresh['asks']} times past "
+                                         f"{cfg.context_tokens:,} tokens and did not confirm: nothing is restarted"):
+            return None, None if fresh == save else fresh
         return None, {**fresh, "told_asks": True}
     notes, board = digests()
     fresh.update(asks=fresh.get("asks", 0) + 1, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,

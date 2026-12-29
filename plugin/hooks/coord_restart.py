@@ -13,28 +13,31 @@ from plugin.hooks import common  # noqa: E402
 from tasks import projects  # noqa: E402
 
 
-def run(ns, data: dict, environ=os.environ) -> str:
-    """The text to print, "" for none."""
+def run(ns, data: dict, environ=os.environ, owns=None) -> str:
+    """The text to print, "" for none. The session goes into a file beside the record, never the record `lane open`
+    writes the pid's start time into; owns (coord_save.own_session) says whether the record's pid is this process's."""
     from agent_tools import coord, coord_save
 
     rule = common.load(ns)
     where = environ.get(coord_save.RECORD_ENV)
     if rule.restart is None or not where or not Path(where).is_file():
         return ""
-    record = coord_save.read_json(Path(where))
     event = data.get("hook_event_name")
     if event == "SessionStart":
-        sid, transcript = common.text(data.get("session_id")), common.text(data.get("transcript_path"))
-        if sid and transcript:
-            coord_save.write_json(Path(where), {**record, "session_id": sid, "transcript_path": transcript})
+        session = coord_save.session_path(Path(where))
+        took = coord_save.take_session(coord_save.read_json(Path(where)), coord_save.read_json(session), data,
+                                       owns or coord_save.own_session)
+        if took is not None:
+            coord_save.write_json(session, took)
         return ""
+    record = coord_save.load_record(Path(where))
     if event != "Stop" or record.get("session_id") != data.get("session_id"):
         return ""
     proj = projects.load_project(ns.project, common.projects_file(ns))
     path = coord_save.save_path(proj.name, rule.coordinator)
     save = coord_save.read_json(path)
     reason, fresh = coord_save.on_stop(proj, rule, data, record, save, coord.digests_for(proj, rule),
-                                       coord.tell_for(proj))
+                                       coord.tell_for(proj), coord.pause_for(proj))
     if fresh is not None:
         coord_save.write_json(path, fresh)
     return json.dumps({"decision": "block", "reason": reason}) if reason else ""

@@ -1,5 +1,6 @@
 """coord open and coord saved (ADR-0206): the coordinator opened as a lane is, its record named to the session, and the confirm of the save the Stop hook asks for."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -36,19 +37,27 @@ def pause_for(proj):
 
 
 def tell_for(proj):
-    """Tells a person: a line in the project's inbox and a desktop notice."""
-    def tell(key: str, text: str) -> None:
+    """Tells a person: a line in the project's inbox and a desktop notice; True unless the inbox line's send failed
+    (pr_notify.note's "notify:" reason), which is then tried again. With no inbox configured the notice alone tells."""
+    def tell(key: str, text: str, note=pr_notify.note) -> bool:
         from plugin.hooks import common
 
-        pr_notify.note(Board(), proj.name, key, text)
+        out = note(Board(), proj.name, key, text)
         common.desktop_notice(f"{proj.name} coordinator", text)
+        return not out.startswith("notify:")
     return tell
 
 
-def saved(proj, questions: list, running: list, pause=None) -> list:
+def saved(proj, questions: list, running: list, pause=None, environ=os.environ) -> list:
+    """The confirm, run from the coordinator's session: its record is the one LLMORCH_COORD_RECORD names, as the hook
+    reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote."""
     rule = rule_of(proj)
     where = coord_save.save_path(proj.name, rule.coordinator)
-    record = coord_save.read_json(coord_save.record_path(proj.name, rule.coordinator))
+    named = environ.get(coord_save.RECORD_ENV)
+    if not named:
+        raise coord_save.SaveError(f"{coord_save.RECORD_ENV} is not set: run `coord saved` from the coordinator's "
+                                   "session, which `coord open` starts with it")
+    record = coord_save.load_record(Path(named))
     out = coord_save.confirm(proj, rule, record, coord_save.read_json(where), digests_for(proj, rule),
                              pause or pause_for(proj), questions, running)
     coord_save.write_json(where, out)

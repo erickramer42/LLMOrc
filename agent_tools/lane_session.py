@@ -1,4 +1,4 @@
-"""A lane's session as lane open starts it, standard library only since the terminal runs it by path: its pid into the lane's record, then the client with the start text, exec'd on Linux and macOS so the pid is the client's, a child on Windows so the pid's tree is the session; 127 when the client cannot start. With --coord (`coord open`) the client gets LLMORCH_COORD_RECORD naming the record, which its SessionStart hook fills (ADR-0206)."""
+"""A lane's session as lane open starts it, standard library only since the terminal runs it by path: its pid into the lane's record, then the client with the start text, exec'd on Linux and macOS so the pid is the client's, a child on Windows so the pid's tree is the session; 127 when the client cannot start. With --coord (`coord open`) the client gets LLMORCH_COORD_RECORD naming the record, beside which its SessionStart hook writes the session (ADR-0206); without it the variable is dropped, so a lane the coordinator opens does not inherit it."""
 
 import json
 import os
@@ -32,6 +32,8 @@ def main(argv=None) -> int:
         return 2
     if coord:
         os.environ[COORD_ENV] = str(record.resolve())
+    else:
+        os.environ.pop(COORD_ENV, None)
     try:
         if WINDOWS:
             return subprocess.call([*client, text])

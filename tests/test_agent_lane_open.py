@@ -73,7 +73,11 @@ class OpenTests(OpenCase):
 
     def test_open_runs_the_gate_on_the_start_sets_the_row_launches_and_records_the_pid(self):
         self.rows(("lane2", "opus medium | feat/a | running"), ("lane3", "- | old | cleared"))
+        past = self.record.with_name(self.record.stem + ".session.json")
+        past.parent.mkdir(parents=True, exist_ok=True)
+        past.write_text('{"session_id": "a past session"}', encoding="utf-8")
         lines = self.open(pid=os.getpid())
+        self.assertFalse(past.exists())
         argv, call = self.gate_calls[0]
         self.assertEqual(call, {"tool_name": "SendMessage", "tool_input": {"to": "lane3", "message": START}})
         self.assertEqual(argv[1:4], [str(lane_open.GATE), "--project", "havne"])
@@ -271,14 +275,14 @@ class SessionAndCommandTests(OpenCase):
             self.assertEqual(lane_session.main(["--record", str(record)]), 2)
         self.assertIn("usage:", err.getvalue())
 
-    def test_coord_names_the_record_to_the_client_and_a_lane_does_not(self):
+    def test_coord_names_the_record_to_the_client_and_a_lane_opened_under_the_variable_drops_it(self):
         record = self.dir / "rec.json"
         record.write_text(json.dumps({"start_file": str(self.start_file)}), encoding="utf-8")
         for words, named in ((["--coord"], str(record.resolve())), ([], None)):
             with self.subTest(words=words), mock.patch.dict(os.environ, {}, clear=False), \
                     mock.patch.object(lane_session, "WINDOWS", True), \
                     mock.patch.object(lane_session.subprocess, "call", return_value=0) as call:
-                os.environ.pop(lane_session.COORD_ENV, None)
+                os.environ[lane_session.COORD_ENV] = "the coordinator's record"
                 self.assertEqual(lane_session.main(["--record", str(record), *words, "--", "agent"]), 0)
                 self.assertEqual(os.environ.get(lane_session.COORD_ENV), named)
             call.assert_called_once_with(["agent", START])
