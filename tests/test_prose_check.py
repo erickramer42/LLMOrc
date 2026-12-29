@@ -135,7 +135,7 @@ class PrecheckTest(unittest.TestCase):
 
 
 class RefuseTest(unittest.TestCase):
-    """A project's prose_rules.json `refuse` turns a finding of a kind that is never right into a failure; the cases are
+    """A project's prose_refuse.json `refuse` turns a finding of a kind that is never right into a failure; the cases are
     fix rounds of the 12-23 to 12-29 report."""
     CONFIG = {"refuse": [prose_tells.MODEL_NAME, prose_tells.OWNER_NAME, prose_tells.BRITISH_NAME],
               "refuse_docs": [prose_tells.BRITISH_NAME]}
@@ -156,7 +156,7 @@ class RefuseTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         git(self.root, "init", "-q", "-b", "main")
         self.base = commit(self.root, {"a.txt": "a\n"}, "feat(x): start")
-        (self.root / prose_tells.EXTRA_FILE).write_text(json.dumps(self.CONFIG), encoding="utf-8")
+        (self.root / prose_tells.REFUSE_FILE).write_text(json.dumps(self.CONFIG), encoding="utf-8")
 
     def check(self, message=OK, body="", files=None):
         self.base = git(self.root, "rev-parse", "HEAD")
@@ -179,7 +179,7 @@ class RefuseTest(unittest.TestCase):
                 self.assertTrue(precheck.failed([found]))
 
     def test_a_kind_the_project_does_not_name_and_a_soft_tell_stay_warnings(self):
-        (self.root / prose_tells.EXTRA_FILE).write_text(json.dumps({"refuse": [prose_tells.BRITISH_NAME]}), encoding="utf-8")
+        (self.root / prose_tells.REFUSE_FILE).write_text(json.dumps({"refuse": [prose_tells.BRITISH_NAME]}), encoding="utf-8")
         cases = [("a person credited with a decision, not named", "The owner (12-26) set the rule.\n", "warn"),
                  ("a soft tell alone", "It is robust.\n", "warn"),
                  ("a refused kind and a soft tell", "It is robust, and it keeps the behaviour.\n", "fail")]
@@ -211,15 +211,16 @@ class ConfigTest(unittest.TestCase):
     def test_refuse_names_a_rule_the_project_has(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        path = root / prose_tells.EXTRA_FILE
-        path.write_text(json.dumps({"rules": [{"pattern": "x", "name": "house", "fix": "f"}],
-                                    "refuse": ["house"], "refuse_docs": [prose_tells.BRITISH_NAME]}), encoding="utf-8")
+        (root / prose_tells.EXTRA_FILE).write_text(json.dumps({"rules": [{"pattern": "x", "name": "house", "fix": "f"}]}),
+                                                   encoding="utf-8")
+        path = root / prose_tells.REFUSE_FILE
+        path.write_text(json.dumps({"refuse": ["house"], "refuse_docs": [prose_tells.BRITISH_NAME]}), encoding="utf-8")
         extra = prose_tells.load_extra(str(root))
         self.assertEqual((extra.refuse, extra.refuse_docs), (frozenset({"house"}), frozenset({prose_tells.BRITISH_NAME})))
-        for bad in ({"refuse": ["no such rule"]}, {"refuse_docs": "British spelling"}, {"refuse": [1]}):
+        for bad in ({"refuse": ["no such rule"]}, {"refuse_docs": "British spelling"}, {"refuse": [1]}, {"allow": []}):
             with self.subTest(bad):
                 path.write_text(json.dumps(bad), encoding="utf-8")
-                with self.assertRaisesRegex(prose_tells.ProseError, "prose_rules.json"):
+                with self.assertRaisesRegex(prose_tells.ProseError, "prose_refuse.json"):
                     prose_tells.load_extra(str(root))
 
 

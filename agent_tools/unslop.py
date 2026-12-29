@@ -65,7 +65,7 @@ def ui_hits(repo: str, head: str, added: Dict[str, Set[int]], sources: List[dict
 
 
 def refused_doc_hits(repo: str, base: str, head: str, extra: prose_tells.Extra) -> List[Hit]:
-    """The findings of the rules the project's prose_rules.json `refuse_docs` names on the Markdown lines the range adds."""
+    """The findings of the rules the project's prose_refuse.json `refuse_docs` names on the Markdown lines the range adds."""
     if not extra.refuse_docs:
         return []
     added = added_lines(repo, base, head)

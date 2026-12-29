@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 EXTRA_FILE = "prose_rules.json"
+REFUSE_FILE = "prose_refuse.json"
 RECORDS = ("docs/decisions/",)
 EVIDENCE = ("coach_artifacts/", "probe_logs/", "docs/fixtures/", "gold_tests/", "profiles/")
 EM_DASH = chr(0x2014)
@@ -193,33 +194,51 @@ def compiled(rules: Iterable[Tuple[str, str]]) -> List[Tuple["re.Pattern", str]]
 
 
 def load_extra(repo: str) -> Extra:
-    """A repository's own rules from its prose_rules.json: {"rules": [{"pattern", "name", "fix"}], "allow": [words],
-    "refuse": [rule names], "refuse_docs": [rule names]}: precheck fails, in place of a warning, a finding of a rule
-    named in "refuse" in a commit message or pull request text, and one named in "refuse_docs" on an added Markdown line."""
+    """A repository's own rules from its prose_rules.json: {"rules": [{"pattern", "name", "fix"}], "allow": [words]},
+    and the rule names its prose_refuse.json holds (load_refuse)."""
     path = Path(repo) / EXTRA_FILE
+    extra = Extra()
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            items = data.get("rules", [])
+            allow = data.get("allow", [])
+            unknown = set(data) - {"rules", "allow"}
+            ok = (not unknown and isinstance(items, list) and isinstance(allow, list)
+                  and all(isinstance(w, str) for w in allow)
+                  and all(isinstance(i, dict) and set(i) == {"pattern", "name", "fix"}
+                          and all(isinstance(v, str) and v for v in i.values()) for i in items))
+            if not ok:
+                raise ProseError(f"{EXTRA_FILE} is {{\"rules\": [{{\"pattern\", \"name\", \"fix\"}}], \"allow\": [words]}}")
+            rules = tuple((re.compile(i["pattern"], re.IGNORECASE), i["name"]) for i in items)
+        except (OSError, ValueError, AttributeError, re.error) as exc:
+            raise ProseError(f"{EXTRA_FILE} cannot be read ({exc}): fix the JSON or the pattern") from None
+        extra = Extra(rules, tuple((i["name"], i["fix"]) for i in items), frozenset(w.lower() for w in allow))
+    return load_refuse(repo, extra)
+
+
+def load_refuse(repo: str, extra: Extra) -> Extra:
+    """`extra` with the rule names of the repository's prose_refuse.json: {"refuse": [names], "refuse_docs": [names]}.
+    Precheck fails, in place of a warning, a finding of a rule in `refuse` in a commit message or pull request text and
+    one in `refuse_docs` on an added Markdown line; a name is a rule's, as a finding shows it."""
+    path = Path(repo) / REFUSE_FILE
     if not path.is_file():
-        return Extra()
+        return extra
+    shape = f"{REFUSE_FILE} is {{\"refuse\": [rule names], \"refuse_docs\": [rule names]}}"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        items = data.get("rules", [])
-        lists = [data.get(key, []) for key in ("allow", "refuse", "refuse_docs")]
-        unknown = set(data) - {"rules", "allow", "refuse", "refuse_docs"}
-        ok = (not unknown and isinstance(items, list) and all(isinstance(x, list) for x in lists)
-              and all(isinstance(w, str) for x in lists for w in x)
-              and all(isinstance(i, dict) and set(i) == {"pattern", "name", "fix"}
-                      and all(isinstance(v, str) and v for v in i.values()) for i in items))
-        if not ok:
-            raise ProseError(f"{EXTRA_FILE} is {{\"rules\": [{{\"pattern\", \"name\", \"fix\"}}], \"allow\": [words], "
-                             "\"refuse\": [rule names], \"refuse_docs\": [rule names]}")
-        known = set(FIX) | {i["name"] for i in items}
-        missing = [name for x in lists[1:] for name in x if name not in known]
-        if missing:
-            raise ProseError(f"{EXTRA_FILE} refuse names no rule: {missing[0]!r}; a rule's name is the one a finding shows")
-        rules = tuple((re.compile(i["pattern"], re.IGNORECASE), i["name"]) for i in items)
-    except (OSError, ValueError, AttributeError, re.error) as exc:
-        raise ProseError(f"{EXTRA_FILE} cannot be read ({exc}): fix the JSON or the pattern") from None
-    return Extra(rules, tuple((i["name"], i["fix"]) for i in items), frozenset(w.lower() for w in lists[0]),
-                 frozenset(lists[1]), frozenset(lists[2]))
+        lists = [data.get(key, []) for key in ("refuse", "refuse_docs")]
+        ok = (not set(data) - {"refuse", "refuse_docs"} and all(isinstance(x, list) for x in lists)
+              and all(isinstance(w, str) for x in lists for w in x))
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ProseError(f"{REFUSE_FILE} cannot be read ({exc}): fix the JSON") from None
+    if not ok:
+        raise ProseError(shape)
+    known = set(FIX) | {name for _, name in extra.rules}
+    missing = [name for x in lists for name in x if name not in known]
+    if missing:
+        raise ProseError(f"{REFUSE_FILE} names no rule {missing[0]!r}: use the name a finding shows")
+    return extra._replace(refuse=frozenset(lists[0]), refuse_docs=frozenset(lists[1]))
 
 
 def non_keyboard(text: str) -> List[str]:

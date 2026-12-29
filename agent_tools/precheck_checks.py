@@ -84,7 +84,7 @@ def ui_copy_check(repo: str, base: str, head: str, sources: Optional[List[dict]]
 def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable) -> Optional[object]:
     """The prose-rule findings in the range's commit messages, in the current branch's pull request title and body and,
     for the rules its `refuse_docs` names, on the Markdown lines the range adds: a failure when a rule the project's
-    prose_rules.json refuses has a finding (those first, each with its fix), else a warning; None when there are none
+    prose_refuse.json names has a finding (those first, each with its fix), else a warning; None when there are none
     or an input cannot be read."""
     try:
         extra = prose_tells.load_extra(repo)
