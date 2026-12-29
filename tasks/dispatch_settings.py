@@ -340,9 +340,14 @@ def _change(cfg: Config, res: Resolved, make: Callable[[Any], Any], why: str, un
         at, put = path, target
         if setting.on_off is not None and isinstance(old, dict) and isinstance(target, dict):
             at, put = (*path, "on"), target["on"]
-        new_text = json_edit.edit(text, at, put)
-        if json.loads(new_text) != json_edit.put(data, at, put):
-            new_text = json.dumps(json_edit.put(data, at, put), indent=2, ensure_ascii=False) + "\n"
+        try:
+            new_text = json_edit.edit(text, at, put)
+            edited = json.loads(new_text) == json_edit.put(data, at, put)
+        except (ValueError, IndexError):
+            edited = False
+        if not edited:
+            raise SettingsError(f"{file} has a layout the in-place edit cannot change exactly, and rewriting the whole file would "
+                                "reformat it, so nothing was changed: edit it by hand")
         candidate = file.with_name(f".{file.name}.{os.getpid()}.settings.tmp")
         candidate.write_bytes(new_text.encode("utf-8"))
         try:
@@ -351,9 +356,14 @@ def _change(cfg: Config, res: Resolved, make: Callable[[Any], Any], why: str, un
             _replace(candidate, file)
         finally:
             candidate.unlink(missing_ok=True)
-        _append(cfg, {"at": dispatch_state.stamp(), "by": _by(cfg), "project": cfg.project, "key": setting.key,
-                      "old": _display(setting, old), "new": _display(setting, target), "why": why.strip(), "undo": undo,
-                      "was": _enc(old), "now": _enc(target)})
+        try:
+            _append(cfg, {"at": dispatch_state.stamp(), "by": _by(cfg), "project": cfg.project, "key": setting.key,
+                          "old": _display(setting, old), "new": _display(setting, target), "why": why.strip(), "undo": undo,
+                          "was": _enc(old), "now": _enc(target)})
+        except OSError as exc:
+            raise SettingsError(f"{setting.key} was changed and {file.name} is written, but {log_path(cfg)} could not be appended to "
+                                f"({type(exc).__name__}), so the change is not logged and `set-undo` cannot put it back; the old "
+                                f"file is kept as {kept}") from None
     say(f"{setting.key}: {shown(_display(setting, old))} -> {shown(_display(setting, target))}; {file.name} written, the old one kept as "
         f"{kept}; the next command that reads it (a fill, a status) uses it, no restart")
     return 0
@@ -390,7 +400,7 @@ def listing(cfg: Config, say: Callable[[str], None]) -> int:
     """`dispatch settings`: each settable key with its current value, then what is left out and why."""
     _, data = _read(cfg.projects_file)
     say(f"settable keys of project {cfg.project!r}, set with `dispatch set <key> <JSON value> --project {cfg.project} --why TEXT` "
-        "(null removes a key):")
+        "(null removes a key, but pre_read and safety_read take only true or false):")
     for key, setting in SETTABLE.items():
         raw = json_edit.get(data, ("projects", cfg.project, *setting.path))
         now = "(unset)" if raw is DELETE and setting.on_off is None else shown(_display(setting, raw))
@@ -420,6 +430,8 @@ def _lane_keys(cfg: Config, say: Callable[[str], None]) -> None:
 
 def command(cfg: Config, action: str, key: Optional[str], value: Optional[str], why: str, say: Callable[[str], None],
             cwd: Optional[Path] = None, **where) -> int:
+    if action != "set" and (key or value is not None):
+        raise SettingsError(f"dispatch {action} takes no key or value ({' '.join(w for w in (key, value) if w)!r}); only `dispatch set` does")
     if action in WRITES:
         guard(cfg, cwd or Path.cwd(), **where)
     if action == "set":

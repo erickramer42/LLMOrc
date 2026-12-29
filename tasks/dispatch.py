@@ -711,6 +711,8 @@ def stop_all_command(args: argparse.Namespace, say: Say = print) -> int:
 
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
+        if getattr(args, "value", None) is not None and args.action != "set":
+            raise DispatchError(f"dispatch {args.action} takes no second word ({args.value!r}); only `dispatch set <key> <JSON value>` does")
         if args.action == "stop" and getattr(args, "all", False):
             return stop_all_command(args, say)
         if not args.project:

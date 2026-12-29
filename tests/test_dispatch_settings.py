@@ -137,7 +137,7 @@ class Settable(Base):
         self.assertEqual(self.run_set("settings"), 0)
         text = "\n".join(self.said)
         for want in ("max_jobs = 2", "pre_read = true", "safety_read = false", "batch_max = (unset)", "slots.build.count = 2",
-                     "tests.verify.count = 2", "tests.verify.idle_count = 3", "not settable: client (", "arm (projects.json's arm"):
+                     "tests.verify.count = 2", "tests.verify.idle_count = 3", "pre_read and safety_read take only true or false", "not settable: client (", "arm (projects.json's arm"):
             self.assertIn(want, text)
         self.assertEqual(self.log(), [])
 
@@ -166,6 +166,7 @@ class Refused(Base):
             ("fold_areas", '{"bogus": 1}', "dispatch.fold_areas takes"), ("usage_hold", "2", "dispatch.usage_hold takes"),
             ("min_free_gb", "-1", "dispatch.min_free_gb takes"),
             ("pre_read", '"yes"', "pre_read takes true or false"), ("safety_read", "1", "safety_read takes true or false"),
+            ("pre_read", "null", "pre_read takes true or false"), ("safety_read", "null", "safety_read takes true or false"),
             ("budgets", '{"max_cost_usd": -1}', "dispatch.budgets takes"), ("budgets", '{"max_tokens_x": 1}', "dispatch.budgets takes"),
             ("order_bound", "[1]", "order_bound takes a list"),
             ("slots.build.count", "0", "turn.slots.build.count is a whole number"),
@@ -225,6 +226,22 @@ class Written(Base):
         self.assertIn('"max_jobs": 2,\r\n                "arm"', text)
         self.assertIn('\r\n                "fix_rounds": 4', text)
         self.assertEqual(len(self.backups()), 2)
+
+    def test_a_file_the_in_place_edit_cannot_change_exactly_is_refused_not_reformatted(self):
+        before = self.bytes()
+        with mock.patch.object(dispatch_settings.json_edit, "edit", return_value="{}"), \
+                self.assertRaisesRegex(SettingsError, "cannot change exactly.*nothing was changed"):
+            self.run_set("set", "max_jobs", "3")
+        self.assertEqual((self.bytes(), self.backups(), self.log()), (before, [], []))
+
+    def test_a_log_that_cannot_be_appended_to_says_the_file_was_written_and_names_the_backup(self):
+        with mock.patch.object(dispatch_settings, "_append", side_effect=PermissionError("denied")), \
+                self.assertRaises(SettingsError) as ctx:
+            self.run_set("set", "max_jobs", "3")
+        (kept,) = self.backups()
+        self.assertIn("projects.json is written", str(ctx.exception))
+        self.assertIn(str(kept), str(ctx.exception))
+        self.assertEqual(self.data()["dispatch"]["max_jobs"], 3)
 
     def test_a_lanes_change_keeps_its_formatting_and_is_backed_up_beside_it(self):
         before = self.lanes.read_bytes()
@@ -347,6 +364,23 @@ class Reaches(Base):
         self.assertEqual(len(want), 1)
         self.assertIn("the release is out; `dispatch settings --project demo` lists the keys, `dispatch set-undo --project demo`", want[0])
         self.assertEqual([r["new"] for r in self.log()], [3])
+
+    def test_a_second_word_is_refused_by_every_action_but_set_and_nothing_runs(self):
+        parser = __import__("argparse").ArgumentParser()
+        dispatch.add_parser(parser.add_subparsers(dest="command"))
+        before = self.bytes()
+        for words, said in ((["stop", "a", "b"], "dispatch stop takes no second word ('b')"),
+                            (["drop", "a", "b"], "dispatch drop takes no second word ('b')"),
+                            (["set-undo", "max_jobs", "3"], "dispatch set-undo takes no second word ('3')")):
+            with self.subTest(words), mock.patch("sys.stderr", new_callable=__import__("io").StringIO) as err, \
+                    mock.patch.object(dispatch_config, "load", side_effect=AssertionError("ran")):
+                args = parser.parse_args(["dispatch", *words, "--project", "demo", "--why", "x"])
+                self.assertEqual(dispatch.command(args, self.said.append), 1)
+                self.assertIn(said, err.getvalue())
+        for words in (("settings", "max_jobs"), ("set-undo", "max_jobs")):
+            with self.subTest(words), self.assertRaisesRegex(SettingsError, f"dispatch {words[0]} takes no key or value"):
+                self.run_set(*words)
+        self.assertEqual((self.bytes(), self.log()), (before, []))
 
     def test_status_shows_only_the_last_change_and_says_when_the_last_line_cannot_be_read(self):
         self.assertEqual(dispatch_settings.lines(self.cfg), [])

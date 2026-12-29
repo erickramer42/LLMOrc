@@ -58,6 +58,7 @@ class KindTest(unittest.TestCase):
                 (asks_count.MESSAGES, "request: lower dispatch.max_open to 2 until the release", settings, "tasks dispatch set"),
                 (asks_count.MESSAGES, "can the build slot count go to 3 and the idle floor to 30", settings, "tasks dispatch set"),
                 (asks_count.MESSAGES, "turn pre_read off for havne", settings, "tasks dispatch set"),
+                (asks_count.MESSAGES, "raise havne's budgets to 5 dollars", settings, "tasks dispatch set"),
                 (asks_count.MESSAGES, "is a job waiting on the build slot? #12 is stuck", "where a pull request or a job stands", "tasks pr-actions"),
                 (asks_count.MESSAGES, "please review havne #320 at 571d4e9c", "a review or re-read of a pull request", "tasks pr-actions"),
                 (asks_count.MESSAGES, "#320 is stuck", "where a pull request or a job stands", "tasks pr-actions"),

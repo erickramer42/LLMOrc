@@ -14,15 +14,14 @@ from typing import Dict, List, Optional, Tuple
 from agent_tools import outcome_read, review, task_tokens
 from agent_tools.outcome_read import Unread
 from plugin.hooks import self_serve
-from tasks import profile_pin
+from tasks import dispatch_settings, profile_pin
 from tasks.projects import projects_path
 
 DAYS = 14.0
 NONE = "none"
 OTHER = "anything else"
 SETTINGS_ASK = re.compile(
-    r"\b(?:max_jobs|max_open|per_area|quiet_hours|batch_max|fix_rounds|fix_stale|fold_areas|usage_hold|min_free_gb|order_bound|"
-    r"pre_read|safety_read)\b|\bdispatch\.(?:budgets|max_\w+)\b|\bdispatch (?:settings?|block|config)\b|"
+    r"\b(?:" + "|".join(map(re.escape, dispatch_settings.SETTABLE)) + r")\b|\bdispatch\.max_\w+\b|\bdispatch (?:settings?|block|config)\b|"
     r"\b(?:build slots?|test lines?|test places?) (?:count|floor)|\b(?:idle floor|min_idle_pct)\b|\bturn\.(?:slots|queues)\b", re.I)
 
 MESSAGES = (
