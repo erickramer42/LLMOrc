@@ -80,6 +80,8 @@ class LineTest(unittest.TestCase):
             ("#565 waiting: read task_20261227_014507_862aa5 is open", (wait.READ,)),
             ("#523 waiting: full read task_20261224_165414_3c0474 is claimed", (wait.READ,)),
             ("waiting: task_20261226_094926_b0ccb1 #551 at 89eb1054881c, held for stdio", (wait.READ,)),
+            ("#579 waiting on checks for a re-approval: ci-fast: 1 in progress", (wait.CHECKS,)),
+            ("#512 merge-ready (arm it): cold read task_20261226_101010_a1b2c3 at 3f9e2d1, Design intent matches", (wait.OWNER,)),
             ("#551 settling: 89eb1054881c waits for its checks (1 in progress) or 15 more quiet minutes", (wait.CHECKS,)),
             ("#486 reviewed: COMMENT at 9d943fdc3d58", ()),
             ("#554 reviewed: COMMENT at da68458d901d; dispatch #554: its job is still running", ()),

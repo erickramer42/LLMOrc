@@ -27,12 +27,12 @@ OPEN_READ = re.compile(r"^waiting: task_\S+ #(\d+) at ")
 TAGS = (
     (LANE, re.compile(r"\bheld: waits on one lane\b")),
     (MERGE_ORDER, re.compile(r"not ready: waits for #\d+, open before it|\bheld: merge order\b|\bheld \(overlap:")),
-    (HAND_CHECK, re.compile(r"^waiting: hand check\b|arm held: check it|merge-ready \(arm it\)")),
-    (OWNER, re.compile(r"safety pull request|held \(safety:")),
+    (HAND_CHECK, re.compile(r"^waiting: hand check\b|arm held: check it")),
+    (OWNER, re.compile(r"safety pull request|held \(safety:|merge-ready \(arm it\)")),
     (RED, re.compile(r"checks failed, (?:the approval|a re-approval) is not posted|held \(red\b|blocked: red after|draft \(red")),
     (CONFLICT, re.compile(r"(?:started|blocked): conflict\b")),
     (READ, re.compile(r"^waiting: (?:full |re-)?read task_\S+ is (?:open|claimed)|^submitted: (?:full |re-|resolution )?read task_")),
-    (CHECKS, re.compile(r"^waiting on checks for the approval|^settling: \S+ waits for its checks")),
+    (CHECKS, re.compile(r"^waiting on checks for (?:the approval|a re-approval)|^settling: \S+ waits for its checks")),
 )
 
 Span = Tuple[float, float]
