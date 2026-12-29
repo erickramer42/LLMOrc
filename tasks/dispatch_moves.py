@@ -113,7 +113,8 @@ MOVES: Tuple[Move, ...] = (
     *_starts(FAULTED, "dispatch_retry.start", "the one automatic retry of a lost or failed round, a block on a passing cause or a "
              "tool stop", (DISARM, START), RETRY_CHECKS, fix=True),
     *_starts(PAUSED, "dispatch_retry._continue", "the one continued round in the kept worktree after a wall, token or tool stop, "
-             "uncommitted work, a build-lock block or a lost or failed safety round", (DISARM, START), RETRY_CHECKS, fix=True),
+             "uncommitted work, a build-lock block or a lost or failed safety round, and each fresh-context handover's round (no fix "
+             "round of the cap, at most dispatch.fresh_context's `max` per item)", (DISARM, START), RETRY_CHECKS, fix=True),
     *_starts(("lost",), "dispatch_resume.resume_one", "a lost round whose runner died is resumed in its worktree",
              (DISARM, START), (*GATED,), by=(FILL, EVENT), fix=True),
     Move(("lost",), "running", PERSON, "dispatch_resume.resume_one", "`dispatch resume-lost` (or its logon task)", (DISARM, START),
