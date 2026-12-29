@@ -113,7 +113,8 @@ class ConfigBlock(Base):
         self.assertEqual(dispatch_config._hand_read({"on": True, "total_cap_usd": 30}, "demo").total_cap_usd, 30.0)
         for bad in ({"on": "yes"}, {"model": "Has Spaces"}, {"effort": 3}, {"max_cost_usd": 0}, {"total_cap_usd": -1},
                     {"max_pulls": 0}, {"days": True}, {"timeout_min": 1.5}, {"tools": ["Bash"]}, ["opus"],
-                    {"after_sample": "yes"}, {"weekly_cap_usd": 0}, {"weekly_cap_usd": True}):
+                    {"after_sample": "yes"}, {"weekly_cap_usd": 0}, {"weekly_cap_usd": True},
+                    {"weekly_cap_usd": 3}, {"max_cost_usd": 25}):
             with self.subTest(bad=bad), self.assertRaises(DispatchError):
                 dispatch_config._hand_read(bad, "demo")
 
@@ -540,6 +541,15 @@ class AfterSample(Base):
         line, client, got = self.round_end(8, "d" * 40, cost=0.5)
         self.assertEqual((len(client.calls), got["outside_sample"]), (1, True))
         self.assertEqual(hr.not_ready(self.cfg, self.job(state="draft", pr=7, head="e" * 40)), "this pull request is read already")
+
+    def test_a_pull_request_read_outside_stays_outside_when_the_stop_reopens(self):
+        self.round_end(8, OTHER)
+        first = hr.read_path(self.cfg, 7, HEAD)
+        hr._write(first, {**hr._load(first), "state": "skipped"})
+        self.assertEqual(hr.stopped(self.cfg, 8), "")
+        line, client, got = self.round_end(8, "d" * 40, cost=0.5)
+        self.assertEqual((len(client.calls), got["outside_sample"]), (1, True))
+        self.assertEqual(hr.spent(self.cfg), 0.5)
 
     def test_what_stays_in_the_sample_or_off_is_not_read_past_it(self):
         off = self.cfg._replace(hand_read=self.hand._replace(after_sample=False))

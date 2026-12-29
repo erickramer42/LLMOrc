@@ -273,15 +273,14 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
     if coordinator_path(cfg, pr, head).is_file():
         return None, f"the coordinator's findings at {head[:7]} are recorded: a read now would not be independent"
     why = stopped(cfg, pr)
-    past = False
-    if why:
-        sampled = any(r["pr"] == pr for r, _ in records(cfg) if r and r.get("state") != SKIPPED and not outside(r))
-        if not (hand.after_sample and not sampled):
-            return None, f"no read: {why}"
+    mine = [r for r, _ in records(cfg) if r and r["pr"] == pr and r.get("state") != SKIPPED]
+    past = bool(hand.after_sample and not any(not outside(r) for r in mine) and (why or any(outside(r) for r in mine)))
+    if why and not past:
+        return None, f"no read: {why}"
+    if past:
         why = weekly_stopped(cfg)
         if why:
             return None, f"no read past the sample: {why}"
-        past = True
     mark = {"pr": pr, "head": head, "item": rec.get("item"), "state": RUNNING, "pid": os.getpid(), "at": dispatch_state.stamp(),
             "cost": 0.0, **({"outside_sample": True} if past else {})}
     earlier = 0.0
@@ -309,7 +308,8 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
 def not_ready(cfg: Config, done: dict) -> str:
     """Why a job pull request is not ready for its hand check at the end of this round, or "" when it is: hand_read on, a
     non-safety pull request left open with a head, the pre-read over (clean, failed, skipped or off, or this round the fix
-    round its findings started), no read of the pull request yet."""
+    round its findings started), no read of the pull request yet, or with `after_sample` only reads outside the sample and
+    none at this head."""
     hand = cfg.hand_read
     if not (hand and hand.on):
         return "hand_read is off"

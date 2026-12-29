@@ -536,6 +536,9 @@ def _hand_read(value, name: str) -> Optional[HandRead]:
             or not number(got.total_cap_usd) or not whole(got.max_pulls) or not whole(got.days) or not whole(got.timeout_min)
             or not isinstance(got.after_sample, bool) or not number(got.weekly_cap_usd)):
         raise DispatchError(problem)
+    if got.weekly_cap_usd < got.max_cost_usd:
+        raise DispatchError(f"project {name!r}: dispatch.hand_read.weekly_cap_usd ({got.weekly_cap_usd}) is under max_cost_usd "
+                            f"({got.max_cost_usd}): no read past the sample could ever start")
     return got._replace(max_cost_usd=float(got.max_cost_usd), total_cap_usd=float(got.total_cap_usd),
                         weekly_cap_usd=float(got.weekly_cap_usd))
 
