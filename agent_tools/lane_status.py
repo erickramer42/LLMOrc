@@ -273,14 +273,15 @@ def _holder(path: Path) -> tuple[str, float] | None:
 
 
 def waiting(verify_dir: Path | None, is_alive=alive, now: float | None = None) -> list[str]:
-    """The queue's tickets in turn order, each as the tree it names, empty for a ticket that names none. A ticket
-    whose waiter is gone (the lock holder's liveness rule) is removed as it is read, so a killed waiter leaves no place."""
+    """The queue's tickets in turn order (`test_lock.in_line`: a release run ahead of later work), each as the tree it names, empty for
+    a ticket that names none. A ticket whose waiter is gone (the lock holder's liveness rule) is removed as it is read, so a killed waiter
+    leaves no place."""
     from agent_tools import test_lock  # trap: test_lock imports this module at load
+    now = time.time() if now is None else now
     try:
-        names = sorted(p.name for p in (verify_dir / "verify.queue").iterdir() if p.is_file())
+        names = test_lock.in_line([p.name for p in (verify_dir / "verify.queue").iterdir() if p.is_file()], now)
     except (OSError, TypeError):
         return []
-    now = time.time() if now is None else now
     me = test_lock.Who(0, 0, "")
     kept = []
     for name in names:

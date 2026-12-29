@@ -11,9 +11,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import build_lock, test_lock  # noqa: E402
+from agent_tools import build_lock, lane_status, test_lock  # noqa: E402
 from tasks import dispatch, dispatch_config, dispatch_env, dispatch_job, dispatch_source, dispatch_state  # noqa: E402
-from tests.dispatch_fakes import make_config  # noqa: E402
+from tasks.dispatch_prepare import prepare  # noqa: E402
+from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 LIVE = 999002
 NOW = 100_000.0
@@ -61,6 +62,16 @@ class Line(unittest.TestCase):
                     self.assertRegex(q.ticket.name, rf"^\d+-r-w{LIVE}-{LIVE}$")
                     self.assertEqual(test_lock.TICKET.match(q.ticket.name).group(3), str(LIVE))
                     self.assertEqual(q.first_ticket(), q.ticket)
+
+    def test_the_reported_line_and_a_trees_place_follow_the_order_the_line_is_served_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "verify.queue").mkdir()
+            for name, tree in ((OLD, "/w/plain"), (RELEASE, "/w/release")):
+                (root / "verify.queue" / name).write_text(f"{tree}\n", encoding="utf-8")
+            with mock.patch.object(lane_status.time, "time", return_value=NOW):
+                self.assertEqual(lane_status.waiting(root, lambda pid: True), [lane_status.native(t) for t in ("/w/release", "/w/plain")])
+                self.assertEqual([lane_status.place(root, t, lambda pid: True) for t in ("/w/release", "/w/plain")], [1, 2])
 
     def test_the_release_variable_marks_a_run_when_it_names_a_release(self):
         for env, want in (({}, False), ({test_lock.RELEASE_ENV: " "}, False), ({test_lock.RELEASE_ENV: "1.4"}, True)):
@@ -110,6 +121,21 @@ class Dispatch(unittest.TestCase):
             with self.subTest(name):
                 env = dispatch_job.env(conf, "dispatch1", files, inherited, release=dispatch_env.release_of(conf, rec))
                 self.assertEqual(env.get(test_lock.RELEASE_ENV), want)
+
+    def test_a_release_jobs_prepare_takes_the_build_slot_as_a_release_run(self):
+        cfg = make_config(self.root, release="1.4", prepare=dispatch_config.Prepare(("bash", "seed.sh"), ("build",), 5))
+        tree = self.root / "tree"
+        tree.mkdir()
+        rec = {**dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None), "branch": "dispatch/x"}
+        cases = [("the current release's job", {"release": "1.4"}, "1.4"), ("another release's job", {"release": "1.3"}, None),
+                 ("an untagged job", {}, None)]
+        for name, extra, want in cases:
+            with self.subTest(name), mock.patch.dict("os.environ", {test_lock.RELEASE_ENV: "0.9"}), \
+                    mock.patch("tasks.dispatch_prepare.turn.project_build_lock", return_value=None) as lock:
+                prepare(cfg, mock.Mock(), {**rec, **extra}, tree, lambda *a, **k: completed(""))
+                environ = lock.call_args.kwargs["environ"]
+                self.assertEqual(environ.get(test_lock.RELEASE_ENV), want)
+                self.assertIs(test_lock.release_of(environ), want is not None)
 
 
 if __name__ == "__main__":
