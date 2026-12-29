@@ -524,8 +524,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
-        outage = dispatch_job.outage(log)
-        dispatch_usage.observe(cfg, [log], done=outage is None and dispatch_job.ended(log))
+        outage = _observed(cfg, log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
         changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
         changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
@@ -566,6 +565,14 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     return _close(cfg, rec, _ending(cfg, hub, rec, changes, tree, run), started, notify, fill, hub, popen)
+
+
+def _observed(cfg: Config, log: Path):
+    """Why the round's client could not go on (dispatch_job.outage), None when it could; the log's usage windows kept, and the
+    streak of outage ends cleared by a round that ended in a result of its own with no outage, clean or not."""
+    outage = dispatch_job.outage(log)
+    dispatch_usage.observe(cfg, [log], done=outage is None and dispatch_job.ended(log))
+    return outage
 
 
 def _waiting(cfg: Config, rec: dict, found, notify: Notify) -> dict:

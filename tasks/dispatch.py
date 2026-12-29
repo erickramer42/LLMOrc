@@ -168,8 +168,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         return 0
     if scheduled and dispatch_hold.fill_paused(cfg):
         return 0
-    idle = scheduled and not slot_free(cfg)
-    checked = None if dry else _client_wait(cfg, say, popen, run, free, machine, hub, notify or notifier(cfg))
+    idle, checked = scheduled and not slot_free(cfg), None if dry else _client_wait(cfg, say, popen, run, free, machine, hub, notify)
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
@@ -237,12 +236,13 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
 
 
 def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Callable, machine: Callable,
-                 hub: Optional[Hub], notify: Callable) -> Optional[bool]:
+                 hub: Optional[Hub], notify: Optional[Callable]) -> Optional[bool]:
     """The fill's pass over the client's outage, made before the start lock is taken, since each part may wait on the client
     for minutes while every start, end and event waits only 30 s for that lock: the usage file tended (the breaker closed
     when its window resets or a cheap check passes), the reads that could not run made again (each taking the lock only to
     claim its read and to write it), the safety reads that could not run started again, and the resume pass's cheap check
     made. Its answer, None when no waiting job needs one; the resume itself runs under the lock."""
+    notify = notify or notifier(cfg)
     dispatch_usage.tend(cfg, dispatch_state.read_all(cfg.state_dir), notify, say)
     settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
     dispatch_wait.reread(cfg, say, run, settle)
