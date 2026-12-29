@@ -106,12 +106,14 @@ class Base(unittest.TestCase):
 
 class ConfigBlock(Base):
     def test_the_block_is_off_by_default_and_refuses_bad_values(self):
-        self.assertEqual(dispatch_config._hand_read({}, "demo"), HandRead(False, "opus", "high", 4.0, 60.0, 20, 21, 20))
+        self.assertEqual(dispatch_config._hand_read({}, "demo"), HandRead(False, "opus", "high", 4.0, 60.0, 20, 21, 20, False, 20.0))
+        self.assertEqual(dispatch_config._hand_read({"after_sample": True, "weekly_cap_usd": 5}, "demo")[-2:], (True, 5.0))
         self.assertIsNone(dispatch_config._hand_read(None, "demo"))
         self.assertIsNone(dispatch_config.Config._field_defaults["hand_read"])
         self.assertEqual(dispatch_config._hand_read({"on": True, "total_cap_usd": 30}, "demo").total_cap_usd, 30.0)
         for bad in ({"on": "yes"}, {"model": "Has Spaces"}, {"effort": 3}, {"max_cost_usd": 0}, {"total_cap_usd": -1},
-                    {"max_pulls": 0}, {"days": True}, {"timeout_min": 1.5}, {"tools": ["Bash"]}, ["opus"]):
+                    {"max_pulls": 0}, {"days": True}, {"timeout_min": 1.5}, {"tools": ["Bash"]}, ["opus"],
+                    {"after_sample": "yes"}, {"weekly_cap_usd": 0}, {"weekly_cap_usd": True}):
             with self.subTest(bad=bad), self.assertRaises(DispatchError):
                 dispatch_config._hand_read(bad, "demo")
 
@@ -512,6 +514,73 @@ class Report(Base):
             path.write_text(json.dumps(bad), encoding="utf-8")
             with self.subTest(bad=bad), self.assertRaises(DispatchError):
                 hr.report(self.cfg, self.said.append, str(path))
+
+
+class AfterSample(Base):
+    """hand_read.after_sample: the drafts past the sample are read outside it, under the weekly cap, and M-86's numbers stay."""
+
+    def setUp(self):
+        super().setUp()
+        self.hand = HandRead(on=True, max_cost_usd=2.0, total_cap_usd=5.0, max_pulls=1, after_sample=True, weekly_cap_usd=4.0)
+        self.cfg = self.cfg._replace(hand_read=self.hand)
+        self.round_end(7, HEAD, cost=0.5)
+
+    def round_end(self, pr, head, cost=1.5, cfg=None):
+        client = FakeClient(answer([found()], cost=cost))
+        rec = self.job(state="draft", pr=pr, head=head)
+        line = hr.after_round(cfg or self.cfg, rec, None, git_run(head), client, packet)
+        return line, client, hr._load(hr.read_path(self.cfg, pr, head))
+
+    def test_a_draft_past_the_sample_gets_one_read_per_head_marked_outside_it(self):
+        line, client, got = self.round_end(8, OTHER)
+        self.assertEqual((len(client.calls), got["state"], got["outside_sample"]), (1, "done", True))
+        self.assertIn("outside the sample", line)
+        self.assertNotIn("outside_sample", hr._load(hr.read_path(self.cfg, 7, HEAD)))
+        self.assertEqual(hr.not_ready(self.cfg, self.job(state="draft", pr=8, head=OTHER)), "this pull request is read already")
+        line, client, got = self.round_end(8, "d" * 40, cost=0.5)
+        self.assertEqual((len(client.calls), got["outside_sample"]), (1, True))
+        self.assertEqual(hr.not_ready(self.cfg, self.job(state="draft", pr=7, head="e" * 40)), "this pull request is read already")
+
+    def test_what_stays_in_the_sample_or_off_is_not_read_past_it(self):
+        off = self.cfg._replace(hand_read=self.hand._replace(after_sample=False))
+        for name, cfg, pr, head in (("setting off", off, 8, OTHER), ("safety", self.cfg, 8, OTHER)):
+            with self.subTest(name):
+                rec = self.job(state="draft", pr=pr, head=head, **({"safety": True} if name == "safety" else {}))
+                client = FakeClient(answer([]))
+                line = hr.after_round(cfg, rec, None, git_run(head), client, packet)
+                self.assertEqual(client.calls, [])
+                self.assertEqual(bool(line), name == "setting off")
+        self.assertFalse(hr.read_path(self.cfg, 8, OTHER).exists())
+        later = self.job(state="draft", pr=7, head=OTHER)
+        self.assertIsNone(hr.after_round(self.cfg, later, None, git_run(OTHER), FakeClient(answer([])), packet))
+
+    def test_the_weekly_cap_stops_the_reads_and_a_week_later_they_run_again(self):
+        for n, head in enumerate((OTHER, "d" * 40)):
+            self.assertEqual(self.round_end(8 + n, head)[2]["state"], "done")
+        line, client, got = self.round_end(10, "e" * 40)
+        self.assertEqual((client.calls, got), ([], {}))
+        self.assertIn("$3.00 is spent in the last 7 days of $4.00", line)
+        self.assertEqual(hr.weekly_stopped(self.cfg, datetime.now().astimezone() + timedelta(days=8)), "")
+        self.assertEqual(hr.spent(self.cfg), 0.5)
+
+    def test_the_reports_counts_do_not_change(self):
+        def counts():
+            self.said.clear()
+            labels = self.root / "labels.json"
+            ident = {f["claim"]: i for i, _, f in hr.blind(*hr._paired(self.cfg)[0])}
+            labels.write_text(json.dumps({i: "serious" for i in ident.values()}), encoding="utf-8")
+            hr.report(self.cfg, self.said.append, str(labels))
+            return [ln for ln in self.said if "outside the sample" not in ln]
+        self.record(pr=7, head=HEAD, findings=[found(line=4, claim="y is stale.")], cost=0.4)
+        before = counts()
+        self.round_end(8, OTHER)
+        self.assertEqual(self.record(pr=8, head=OTHER, findings=[found(line=9, claim="z is stale.")], cost=0.3), 0)
+        self.assertEqual(counts(), before)
+        self.assertEqual(len(hr._paired(self.cfg)), 1)
+        self.assertIn("1 read(s) outside the sample", "\n".join(self.said))
+        self.said.clear()
+        hr.report(self.cfg, self.said.append, None)
+        self.assertNotIn(f"#8 at {OTHER[:7]}", "\n".join(self.said))
 
 
 class Commands(Base):

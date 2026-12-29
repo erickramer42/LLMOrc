@@ -106,16 +106,41 @@ def records(cfg: Config) -> List[Tuple[dict, dict]]:
     return sorted(out, key=lambda ab: str((ab[0] or ab[1]).get("at")))
 
 
+def outside(read_: dict) -> bool:
+    """Whether a headless read was made past the sample (hand_read.after_sample): it counts in none of M-86's numbers."""
+    return bool(read_.get("outside_sample"))
+
+
+def _cost(read_: dict) -> float:
+    return float(read_.get("cost") or 0.0) + float(read_.get("earlier_cost") or 0.0)
+
+
 def spent(cfg: Config) -> float:
-    """What the headless reads cost in all, a failed one retried included."""
-    return sum(float(r.get("cost") or 0.0) + float(r.get("earlier_cost") or 0.0) for r, _ in records(cfg))
+    """What the sample's headless reads cost in all, a failed one retried included; the reads past the sample are not in it."""
+    return sum(_cost(r) for r, _ in records(cfg) if not outside(r))
+
+
+def weekly_spent(cfg: Config, now: Optional[datetime] = None) -> float:
+    """What the reads past the sample cost in the last 7 days, by the time each began."""
+    since = (now or datetime.now().astimezone()) - timedelta(days=7)
+    return sum(_cost(r) for r, _ in records(cfg) if outside(r) and r.get("at") and datetime.fromisoformat(r["at"]) > since)
+
+
+def weekly_stopped(cfg: Config, now: Optional[datetime] = None) -> str:
+    """Why no read past the sample may start now, from the weekly cap: empty when one may."""
+    hand = cfg.hand_read or HandRead()
+    week = weekly_spent(cfg, now)
+    if week + hand.max_cost_usd > hand.weekly_cap_usd:
+        return f"${week:.2f} is spent in the last 7 days of ${hand.weekly_cap_usd:.2f}, and one more read may cost ${hand.max_cost_usd:.2f}"
+    return ""
 
 
 def stopped(cfg: Config, pr: int, now: Optional[datetime] = None) -> str:
-    """Why no read of this pull request may start, from the registered stop (20 pull requests, 21 days, the spend cap):
-    empty when one may. A skipped read (the client never called) counts towards neither the pull requests nor the days."""
+    """Why no read of this pull request may start in the sample, from the registered stop (20 pull requests, 21 days, the
+    spend cap): empty when one may. A skipped read (the client never called) counts towards neither the pull requests nor the
+    days; a read past the sample counts towards none of it."""
     hand = cfg.hand_read or HandRead()
-    reads = [r for r, _ in records(cfg) if r and r.get("state") != SKIPPED]
+    reads = [r for r, _ in records(cfg) if r and r.get("state") != SKIPPED and not outside(r)]
     if pr not in {r["pr"] for r in reads} and len({r["pr"] for r in reads}) >= hand.max_pulls:
         return f"{hand.max_pulls} pull requests are read already"
     began = [datetime.fromisoformat(r["at"]) for r in reads if r.get("at")]
@@ -248,10 +273,17 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
     if coordinator_path(cfg, pr, head).is_file():
         return None, f"the coordinator's findings at {head[:7]} are recorded: a read now would not be independent"
     why = stopped(cfg, pr)
+    past = False
     if why:
-        return None, f"no read: {why}"
+        sampled = any(r["pr"] == pr for r, _ in records(cfg) if r and r.get("state") != SKIPPED and not outside(r))
+        if not (hand.after_sample and not sampled):
+            return None, f"no read: {why}"
+        why = weekly_stopped(cfg)
+        if why:
+            return None, f"no read past the sample: {why}"
+        past = True
     mark = {"pr": pr, "head": head, "item": rec.get("item"), "state": RUNNING, "pid": os.getpid(), "at": dispatch_state.stamp(),
-            "cost": 0.0}
+            "cost": 0.0, **({"outside_sample": True} if past else {})}
     earlier = 0.0
     try:
         with dispatch_state.os_lock(path.with_suffix(".lock"), CLAIM_WAIT_S, "another read of this head is starting"):
@@ -266,6 +298,8 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
     except TimeoutError:
         return None, f"another read at {head[:7]} is starting"
     got = read(cfg, rec, pr, head, run, client, packet)
+    if past:
+        got["outside_sample"] = True
     if earlier:
         got["earlier_cost"] = round(earlier, 4)
     _write(path, got)
@@ -286,7 +320,8 @@ def not_ready(cfg: Config, done: dict) -> str:
     pre = done.get("pre_read") or {}
     if pre.get("state") == dispatch_preread.FINDINGS and done.get("started_by") != dispatch_preread.BY:
         return "the pre-read's fix round is not over"
-    if any(r["pr"] == done["pr"] for r, _ in records(cfg) if r and r.get("state") != SKIPPED):
+    mine = [r for r, _ in records(cfg) if r and r["pr"] == done["pr"] and r.get("state") != SKIPPED]
+    if any(not outside(r) or not hand.after_sample or r["head"] == done["head"] for r in mine):
         return "this pull request is read already"
     return ""
 
@@ -304,7 +339,8 @@ def after_round(cfg: Config, done: dict, notify: Optional[Notify] = None, run: C
         got, why = None, " ".join(str(exc).split())[:200]
     if got is None:
         return f"#{done['pr']}: hand read not made: {why}"
-    line = f"#{done['pr']}: a headless hand read of {done['head'][:7]} is kept, sealed (${got['cost']:.2f}, {got['state']})"
+    line = (f"#{done['pr']}: a headless hand read of {done['head'][:7]} is kept, sealed (${got['cost']:.2f}, {got['state']}"
+            f"{', outside the sample' if outside(got) else ''})")
     if notify:
         notify(f"dispatch:{done['item']}:{done['round']}:hand-read", line)
     return line
@@ -424,7 +460,7 @@ def blind(mine: dict, theirs: dict) -> List[Tuple[str, str, dict]]:
 
 
 def _paired(cfg: Config) -> List[Tuple[dict, dict]]:
-    return [(a, b) for a, b in records(cfg) if a.get("state") == DONE and b]
+    return [(a, b) for a, b in records(cfg) if a.get("state") == DONE and b and not outside(a)]
 
 
 def _label(raw: object) -> Tuple[str, Optional[str]]:
@@ -466,9 +502,13 @@ def report(cfg: Config, say: Callable[[str], None], labels_file: Optional[str]) 
     made, source left out, for labeling; with labels (JSON, finding id to serious, minor or false, or {"label", "same": id}
     for a repeat), the two sides' counts and costs."""
     pairs = _paired(cfg)
-    reads = [r for r, _ in records(cfg) if r]
+    reads = [r for r, _ in records(cfg) if r and not outside(r)]
     say(f"{len({r['pr'] for r in reads})} pull request(s) read, {len(pairs)} with both reads open, headless spend "
         f"${spent(cfg):.2f} of ${(cfg.hand_read or HandRead()).total_cap_usd:.2f}")
+    past = [r for r, _ in records(cfg) if r and outside(r)]
+    if past:
+        say(f"{len(past)} read(s) outside the sample, left out of every count here: ${weekly_spent(cfg):.2f} in the last 7 days "
+            f"of ${(cfg.hand_read or HandRead()).weekly_cap_usd:.2f}")
     if not labels_file:
         for mine, theirs in pairs:
             say(f"#{mine['pr']} at {mine['head'][:7]}:")
