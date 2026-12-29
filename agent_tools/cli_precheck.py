@@ -37,8 +37,8 @@ def precheck_command(args) -> int:
             return precheck_skip.command(repo, args.owner_skip, args.why or "", args.owner_skip_clear)
         section = lane_config.precheck(proj) if proj else {}
         compile_db = args.compile_db or section.get("compile_db", "")
-        scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
         if args.pre_push and args.reuse_only:
+            scope, _ = pre_push_check(proj, repo, args.compile_db)
             return _reuse(repo, scope, args.remote or "", section.get("passed_records", []))
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
@@ -50,14 +50,16 @@ def precheck_command(args) -> int:
             return 0
         if args.pre_push:
             client = push_notice.client_pid()
-            _, checked = pre_push_check(proj, repo, args.compile_db)
+            scope, checked = pre_push_check(proj, repo, args.compile_db)
             with lane_status.marked(repo, "push", ""):
                 status, lines = precheck_pass.guarded(repo, precheck_hook.main_stdin(), checked, scope=scope)
             push_notice.after(proj.name, repo, status, lines, client)
             return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
-        generated, extra, ui, flows = _checks(proj, section, repo)
+        generated, extra, ui, flows, check_set = plan(proj, section, repo)
+        scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root(), check_set)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
+            before = precheck_pass.ranged(repo, spec, checker=scope)
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
@@ -66,6 +68,8 @@ def precheck_command(args) -> int:
             results += precheck_adr.results(repo, spec, trunk=trunk_branch(proj, ""))
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
             results += _blast_radius(repo, spec, proj)
+            precheck_pass.settle(before, precheck_pass.ranged(repo, spec, checker=scope),
+                                 1 if precheck.failed(results) else 0, precheck.describe(results))
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
         return 2
@@ -81,12 +85,20 @@ def _offline(argv):
 
 
 def _checks(proj, section: dict, repo: str = "", gh=None, push: bool = False):
-    """(generated, extra, ui sources, ui flows) of the project's precheck, the parity mode deciding the generated files;
-    while the owner's skip holds for the repo, extra is its note in place of the parity build and test steps; `gh`
-    answers the parity log's CI reads; `push` is the pre-push run, the only one a fix round's log records."""
+    """(generated, extra, ui sources, ui flows) of plan."""
+    return plan(proj, section, repo, gh, push)[:4]
+
+
+def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
+    """(generated, extra, ui sources, ui flows, check set) of the project's precheck, the parity mode deciding the
+    generated files; while the owner's skip holds for the repo, extra is its note in place of the parity build and test
+    steps; `gh` answers the parity log's CI reads; `push` is the pre-push run, the only one a fix round's log records.
+    The check set holds what this run decided beyond the project's config (the parity mode, the runner's quick push, the
+    owner's skip), so a pass a standalone precheck stores serves a push only when both chose the same checks."""
     generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
     flows = lane_config.ui_flows(proj) if proj else []
     parity_section = section.get("parity")
+    mode, quick = "", None
     if parity_section:
         mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
             parity_section, proj.github or "", gh or _gh))
@@ -98,19 +110,21 @@ def _checks(proj, section: dict, repo: str = "", gh=None, push: bool = False):
         def by_steps(r, spec, prior, steps):
             return parity.for_range(proj, r, spec, {**parity_section, "steps": steps}, prior, mode, why)
         extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push)
+        found, _ = precheck_quick.read(repo)
+        quick = [found.push, found.since] if found and precheck_quick.quick_for(section, found.push) else None
     skip = precheck_skip.read_repo(repo) if repo else None
     if skip is not None:
         def extra(r, spec, prior):
             return [precheck_skip.note(skip)]
-    return generated, extra, ui, flows
+    return generated, extra, ui, flows, {"parity": mode, "quick": quick, "skip": skip is not None}
 
 
 def pre_push_check(proj, repo: str, compile_db: str | None = None):
     """(scope, check): the scope `precheck --pre-push` keys its pass by and its checks over pushed ref lines in repo."""
     section = lane_config.precheck(proj) if proj else {}
     compile_db = compile_db or section.get("compile_db", "")
-    scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
-    generated, extra, ui, flows = _checks(proj, section, repo, _offline, push=True)
+    generated, extra, ui, flows, check_set = plan(proj, section, repo, _offline, push=True)
+    scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root(), check_set)
 
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
@@ -147,8 +161,8 @@ def _reuse(repo: str, scope: dict, remote: str = "", records: list | None = None
         return _print_unless_closed(f"repo: {shown}\nprecheck: not run, {why}", 0)
     if not precheck_pass.reuse(repo, lines, scope=scope):
         return 1
-    return _print_unless_closed(f"repo: {shown}\nprecheck: these refs passed at this HEAD and base in the last "
-                                "15 minutes (another push URL); not checked again", 0)
+    return _print_unless_closed(f"repo: {shown}\nprecheck: this HEAD passed at this base and check set in the last "
+                                "15 minutes (a precheck or an earlier push); not checked again", 0)
 
 
 def _blast_radius(repo: str, spec: str, proj) -> list:

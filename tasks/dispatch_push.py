@@ -87,7 +87,7 @@ def quick(tree: Path, hooks: Optional[Path], source: str, head: str, branch: str
     """Whether pushing `source` (at `head`) to origin's `branch` from the tree makes precheck run no long check: the hooks
     hold no pre-push hook; or they hold precheck's own (precheck_hook.installed) and the tree has another commit checked
     out, since precheck checks only the checked-out head (precheck_hook.pushed_ranges); or precheck already holds a passed
-    record of this head, as the hook's own `--reuse-only` step reads it (a pass of the ref at this HEAD in the last 15
+    record of this head, as the hook's own `--reuse-only` step reads it (a pass of this HEAD and base in the last 15
     minutes, a sha the project records as passed, or one origin already holds). A hooks folder that cannot be read, a
     pre-push hook that is not precheck's, or a read that fails is not quick."""
     if hooks is None:
