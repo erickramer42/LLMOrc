@@ -269,11 +269,13 @@ def rejected(rs: List[dict]) -> Counter:
 
 
 def cause(claim: dict, keeper: List[dict]) -> str:
-    """Why a claim ended with no answer: held when post withdrew its slot's task at the 4-claim rule, the app closed or a
-    rate-limit hold in its window by the keeper's actions, the keeper's release after max_nudges, the lease, newer board
-    code, or another hand's release."""
+    """Why a claim ended with no answer: held when post withdrew its slot's task at the 4-claim rule or at a stop rule,
+    the app closed or a rate-limit hold in its window by the keeper's actions, the keeper's release after max_nudges,
+    the lease, newer board code, or another hand's release."""
     if claim.get("reason") == rd.LOST_WHY:
         return "the 4-claim rule"
+    if str(claim.get("reason") or "").startswith(rd.STOPPED_WHY):
+        return "a stop rule"
     end = claim.get("expired_utc") or claim.get("withdrawn_utc") or claim.get("superseded_utc") or claim["claimed_utc"]
     near = [k for k in keeper if claim["claimed_utc"] <= str(k.get("utc")) <= end]
     if any(k.get("action") == "relaunch" for k in near):
@@ -336,14 +338,18 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
         if voids.get(r["task_id"]):
             say(f"  void: slot {r['slot']} ({r['fixture']}): " + "; ".join(voids[r["task_id"]]))
     board = type("B", (), {"dir": tasks})()
-    ended = [c for s in slots for c in rd.slot_claims(board, s)]
+    pins = rd._pins(state)
+    ended = [c for s in slots for c in rd.slot_claims(board, s, pins)]
     every = code = 0
-    for s in slots:
-        for t in s.get("tasks") or []:
+    posted = [s for s in slots if s.get("tasks")]
+    for s in posted:
+        for t in s["tasks"]:
             task = rd.raw_task(board, t["task_id"])
-            n = len(rd.no_answer_claims(task)) + bool(task.get("claim"))
-            every, code = every + n, code + (n if t.get("ended") == "code" else 0)
-    say(f"claims: {every / len(slots):.2f} a slot, {code} of them on tasks posted again under another code hash; ended "
+            mine = rd.no_answer_claims(task) + ([task["claim"]] if task.get("claim") else [])
+            every += len(mine)
+            code += len(mine) if t.get("ended") == "code" else sum(rd._other_code(c, pins) for c in mine)
+    say(f"claims: {_f(every / len(posted) if posted else None, 2)} a slot over the {len(posted)} posted, {code} of them "
+        "outside the 4 for another code hash (under it, or on a task posted again for its live claim under it); ended "
         "with no answer by cause: "
         + (", ".join(f"{k} {n}" for k, n in Counter(cause(c, keeper or []) for c in ended).most_common()) or "none")
         + ("" if keeper else f"; no keeper action row was read{f' from {keeper_path}' if keeper_path else ''}, so a "
@@ -484,6 +490,11 @@ def _unions(rs: List[dict], voids: Dict[str, List[str]], valid: set, say: Say) -
 
 
 def _write_listing(state: dict, tasks: Path, key: Path, m76_records: List[str], write: Optional[str], say: Say) -> int:
+    """The listing and its key, refused while posting runs: a key written then is frozen without the reads to come."""
+    still = [str(s["slot"]) for s in state["slots"] if s["state"] == rd.OPEN]
+    if still and not state.get("stopped"):
+        raise rd.ReadError(f"slot(s) {', '.join(still)} are open and post has not stopped: a key written now would "
+                           "freeze the listing without their reads; list once post stops or every slot is answered or lost")
     if not m76_records:
         raise rd.ReadError("listing takes --m76-records, the globs of M-76's records whose stored blockers are "
                            "mixed in: with none, every item of the listing is Lumo's")
@@ -509,7 +520,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p = argparse.ArgumentParser(prog="python -m tasks.lumo_dev_score", description=__doc__.splitlines()[0])
     p.add_argument("action", choices=("void", "listing", "score", "union"),
                    help="void: each read's reasons to be void from Lumo's log and its answer; listing: the shuffled items "
-                        "for the labelers, no reader, round, time or task id; score: every measure, line and agreement of "
+                        "for the labelers, no reader, round, time or task id, once post stopped or every slot is "
+                        "answered or lost; score: every measure, line and agreement of "
                         "the entry from the board's task records and the labels; union: the exact union with M-76's and "
                         "M-44's stored labeled reads over every subset")
     p.add_argument("--state", help="the slots file (default mcp_records/m90_reads/slots.json)")
