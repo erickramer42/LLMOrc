@@ -210,7 +210,8 @@ class Settle(SourceCase):
         for peer_state, number, sha, want_state, want in cases:
             with self.subTest(peer=peer_state, pr=number):
                 self.save([item("b", 1, state="doing", lane="dispatch2", taken_utc="2026-12-01T00:00:00Z")])
-                peer = self.record("b", peer_state, lane="dispatch2", pr=number, started="2026-12-10T00:00:00+00:00")
+                peer = self.record("b", peer_state, lane="dispatch2", pr=number, started="2026-12-10T00:00:00+00:00",
+                                   ended="2026-12-10T01:00:00+00:00")
                 peer["item"] = "b-2"
                 dispatch_state.write(self.cfg.state_dir, peer)
                 rec = self.record("b", "closed", lane="dispatch3", pr=8)
@@ -220,21 +221,24 @@ class Settle(SourceCase):
 
     def test_a_peer_on_a_reused_lane_is_the_latest_ended_one_from_the_take_and_never_one_beside_a_live_holder(self):
         merged = f"is done at {self.landed[:10]}, merged as #"
-        cases = [("a live job of the lane keeps the item", [("b-2", "merged", 9, "2026-12-10"), ("b-3", "running", None, "2026-12-12")],
+        cases = [("a live job of the lane keeps the item", [("b-2", "merged", 9, "2026-12-10", "2026-12-10"), ("b-3", "running", None, "2026-12-12", None)],
                   "doing", "not held by dispatch3"),
-                 ("a blocked job of the lane keeps the item", [("b-2", "closed", 9, "2026-12-10"), ("b-3", "blocked", 10, "2026-12-12")],
+                 ("a blocked job of the lane keeps the item", [("b-2", "closed", 9, "2026-12-10", "2026-12-10"), ("b-3", "blocked", 10, "2026-12-12", "2026-12-12")],
                   "doing", "not held by dispatch3"),
-                 ("the latest ended job settles it", [("b-2", "closed", 9, "2026-12-10"), ("b-3", "merged", 10, "2026-12-12")],
+                 ("the latest ended job settles it", [("b-2", "closed", 9, "2026-12-10", "2026-12-10"), ("b-3", "merged", 10, "2026-12-12", "2026-12-12")],
                   "done", f"{merged}10 by its job b-3"),
-                 ("the order of the records does not pick it", [("b-3", "closed", 10, "2026-12-12"), ("b-2", "merged", 9, "2026-12-10")],
+                 ("the order of the records does not pick it", [("b-3", "closed", 10, "2026-12-12", "2026-12-12"), ("b-2", "merged", 9, "2026-12-10", "2026-12-10")],
                   "open", "is open again"),
-                 ("a job from before the take is no holder", [("b-2", "merged", 9, "2026-11-20")], "doing", "not held by dispatch3")]
+                 ("a job that ended before the take is no holder", [("b-2", "merged", 9, "2026-11-20", "2026-11-20")], "doing", "not held by dispatch3"),
+                 ("a job that started a second before the take holds it", [("b-2", "merged", 9, "2026-11-30T23:59:59", "2026-12-01T00:10:00")],
+                  "done", f"{merged}9 by its job b-2")]
+        stamp = lambda text: f"{text if 'T' in text else text + 'T00:00:00'}+00:00"  # noqa: E731
         for name, peers, want_state, want in cases:
             with self.subTest(name):
                 shutil.rmtree(dispatch_state.jobs_dir(self.cfg.state_dir), ignore_errors=True)
                 self.save([item("b", 1, state="doing", lane="dispatch2", taken_utc="2026-12-01T00:00:00Z")])
-                for job, state, number, day in peers:
-                    peer = self.record("b", state, lane="dispatch2", pr=number, started=f"{day}T00:00:00+00:00")
+                for job, state, number, began, over in peers:
+                    peer = self.record("b", state, lane="dispatch2", pr=number, started=stamp(began), ended=over and stamp(over))
                     peer["item"] = job
                     dispatch_state.write(self.cfg.state_dir, peer)
                 rec = self.record("b", "closed", lane="dispatch3", pr=8)

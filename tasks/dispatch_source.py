@@ -95,9 +95,10 @@ def _live(every: List[dict], key: str, lane: Optional[str]) -> bool:
 
 def _peer(every: List[dict], rows: List[dict], key: str, held: dict) -> Optional[dict]:
     """The ended record of the item's own job that holds the roadmap item `key` for a lane the ending round does not run on: the
-    same roadmap item under another job name (a retagged slug is a round of the same job); the latest one that started at or after
-    the item was taken. None when the item is not doing, a lane of the ending rounds holds it, or any record of that lane for the
-    item has not ended: a running or blocked holder keeps its item."""
+    same roadmap item under another job name (a retagged slug is a round of the same job); the latest one that ended at or after the
+    item was taken (a job's record is stamped before its take, so its start can come before `taken_utc` and its end cannot). None
+    when the item is not doing, a lane of the ending rounds holds it, or any record of that lane for the item has not ended: a
+    running or blocked holder keeps its item."""
     lane, taken = held.get("lane"), _at(held.get("taken_utc"))
     if held["state"] != "doing" or not lane or taken is None or lane in {r["lane"] for r in rows if r.get("lane")}:
         return None
@@ -105,7 +106,7 @@ def _peer(every: List[dict], rows: List[dict], key: str, held: dict) -> Optional
         return None
     found = [r for r in every if r.get("roadmap") == key and r.get("lane") == lane and r["item"] != rows[-1]["item"]
              and (r["state"] in RELEASED or (r["state"] == "merged" and r.get("pr")))
-             and (began := _at(r.get("started"))) is not None and began >= taken]
+             and (over := _at(r.get("ended"))) is not None and over >= taken]
     return max(found, key=lambda r: (_at(r["started"]), str(r.get("ended") or "")), default=None)
 
 
