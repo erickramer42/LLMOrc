@@ -17,11 +17,15 @@ from tasks import (
     pr_actions,
     pr_escalate,
     pr_notify,
+    pr_open_items,
+    pr_review,
     stop_writes,
 )
 from tasks.board import Board, TaskError
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
+from tasks.pr_body import COMMENT
+from tasks.pr_github import GitHub
 from tasks.projects import ProjectError
 
 MINUTES = 60
@@ -60,7 +64,8 @@ def cause(item: dict) -> Tuple[str, str]:
     reason opens with `fix:` (what `pr-hold` names), red checks or a review to answer is one a job can fix; a hold for the
     owner, a held text, a hold on merge order (its reason opens with `merge order`), any other hold (its reason is free
     text), refused text, a wait on merge order or a step no job answers is not. A step that is none of these is OTHER:
-    step reads the pull request for a conflict."""
+    step reads the pull request for a conflict. A COMMENT is REVIEW here, but step starts a round on it only when an item
+    holds at the head (a COMMENT's concerns hold nothing, ADR-0175)."""
     state = _state(item)
     if state.startswith("held: " + pr_escalate.HOLD):
         return OWNER_HOLD, state
@@ -90,6 +95,20 @@ def key(item: dict, kind: str) -> str:
     if state.startswith("held:"):
         return f"#{item['pr']} stale-fix {kind} {hashlib.sha1(state.encode('utf-8')).hexdigest()[:12]}"
     return f"#{item['pr']} {item['head']} stale-fix {kind}"
+
+
+def _comment(item: dict) -> bool:
+    """Whether the step is the COMMENT review at the head, which holds nothing by itself: its concerns hold no approval (ADR-0175)."""
+    event = pr_actions.EVENT.match(_state(item))
+    return bool(event) and event[1] == COMMENT
+
+
+def _held(board: Board, cfg: Config, item: dict) -> List[pr_open_items.Item]:
+    """The must-fix items open at the item's head (pr_open_items: an unresolved thread, an open blocker); a TaskError when
+    they cannot be read."""
+    proj = pr_review.github_project(board, cfg.project)
+    return [i for i in pr_open_items.open_items(board, proj, GitHub(proj.github), item["pr"], item["head"])
+            if i.kind != "job"]
 
 
 def _who(cfg: Config, item: dict, kind: str) -> str:
@@ -212,6 +231,17 @@ def step(board: Board, project: str, actions: Optional[dict], now: datetime, bra
             rec = dispatch_state.for_pr(records, number)
             if pull["state"] != "OPEN" or pull["head"] != item["head"] or pull.running or _safety(cfg, pull, rec):
                 continue
+            if kind == REVIEW and _comment(item):
+                try:
+                    found = _held(board, cfg, item)
+                except TaskError as exc:
+                    out.append(f"stale fix: #{number} no round, the review items open at this head could not be read: {exc}")
+                    continue
+                if found:
+                    note += "; open at this head: " + "; ".join(i.line() for i in found[:3]) + (
+                        f"; {len(found) - 3} more" if len(found) > 3 else "")
+                else:
+                    kind, note = OTHER, _state(item)
             if kind == OTHER and pull["mergeable"] == "CONFLICTING":
                 kind, note = CONFLICT, CONFLICT_NOTE
                 done = pr_notify.told(board, project, key(item, kind))

@@ -14,7 +14,18 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_config, dispatch_m68, dispatch_state, pr_actions, pr_notify, pr_stale, pr_stale_fix, pr_watch  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_config,
+    dispatch_m68,
+    dispatch_state,
+    pr_actions,
+    pr_notify,
+    pr_open_items,
+    pr_stale,
+    pr_stale_fix,
+    pr_watch,
+)
+from tasks.board import TaskError  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from test_pr_review import PullTestCase  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
@@ -95,6 +106,42 @@ class Cases(PullTestCase):
         self.pulls(700, head="c" * 40)
         self.step(item(700, RED, "author", head="c" * 40))
         self.assertEqual([r["pr"] for r in self.started], [700, 701, 700])
+
+    def test_a_comment_starts_a_round_only_when_an_item_holds_at_the_head_and_a_failed_read_starts_none(self):
+        thread = pr_open_items.Item("thread", "src/a.py:3", "a review thread ana opened is not resolved")
+        blocker = pr_open_items.Item("blocker", "hand check", "the cache is never cleared")
+        cases = [("a non-draft with concerns alone", False, [], None, False, False),
+                 ("a draft with concerns alone", True, [], None, False, False),
+                 ("an unresolved thread", False, [thread], None, True, False),
+                 ("a thread and a blocker", False, [thread, blocker], None, True, False),
+                 ("a read that failed", False, [], TaskError("OSError: boom"), False, True)]
+        for n, (why, draft, items, error, starts, unread) in enumerate(cases):
+            with self.subTest(why):
+                head = f"{n:02d}" + "c" * 38
+                self.pulls(800 + n, head=head)
+                comment = f"reviewed: COMMENT at {head[:12]}; concerns listed"
+                before = len(self.started)
+                with mock.patch.object(pr_stale_fix.pr_review, "github_project", return_value=SimpleNamespace(github="o/r")), \
+                        mock.patch.object(pr_stale_fix, "GitHub"), \
+                        mock.patch.object(pr_stale_fix.pr_open_items, "open_items", side_effect=error, return_value=items):
+                    lines = self.step(item(800 + n, comment, "author", head=head, draft=draft, since=300))
+                self.assertEqual(len(self.started) - before, int(starts), lines)
+                self.assertEqual(self.told(), [])
+                if starts:
+                    note = self.started[-1]["owner_note"]
+                    self.assertIn("answer the COMMENT", note)
+                    self.assertIn("thread src/a.py:3: a review thread ana opened is not resolved", note)
+                    self.assertEqual("blocker hand check" in note, blocker in items)
+                self.assertEqual([line for line in lines if "could not be read: OSError: boom" in line and "no round" in line],
+                                 lines if unread else [])
+                self.assertEqual([line for line in lines if "started" not in line], lines if unread else [])
+
+    def test_a_comment_with_concerns_alone_on_a_conflicting_branch_gets_the_conflict_round(self):
+        self.pulls(801, mergeable="CONFLICTING")
+        with mock.patch.object(pr_stale_fix.pr_review, "github_project", return_value=SimpleNamespace(github="o/r")), \
+                mock.patch.object(pr_stale_fix, "GitHub"), mock.patch.object(pr_stale_fix.pr_open_items, "open_items", return_value=[]):
+            self.step(item(801, "reviewed: COMMENT at " + HEAD[:12], "author"))
+        self.assertEqual([r["owner_note"] for r in self.started], [pr_stale_fix.CONFLICT_NOTE])
 
     def test_a_conflict_is_added_to_the_note(self):
         self.pulls(701, mergeable="CONFLICTING")
