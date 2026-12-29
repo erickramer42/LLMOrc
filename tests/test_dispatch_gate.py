@@ -141,6 +141,32 @@ class RecordedWaits(unittest.TestCase):
         self.assertEqual(json.loads(dispatch_state.record_path(cfg.state_dir, rec).read_text(encoding="utf-8"))["wait_min"], 14.5)
 
 
+class StoppedWithNoVerifyFolder(unittest.TestCase):
+    def test_a_stopped_client_of_a_project_with_no_verify_folder_ends_stopped_with_its_tokens_and_no_holder(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        cfg = make_config(root)
+        cfg.repo.mkdir(parents=True)
+        for kind in ("tool", "wall"):
+            with self.subTest(kind):
+                rec = dispatch_state.new_record(kind, "task", "do x", "sonnet", "high", False, None)
+                rec.update(lane="dispatch1")
+                client = dispatch_job.Client(1, dispatch_budget.Trip(kind, f"{kind}: over"), 7)
+                with mock.patch("tasks.dispatch_run.dispatch_env.build", return_value=mock.Mock()), \
+                        mock.patch("tasks.dispatch_run.dispatch_job.make_worktree", return_value=root / "tree"), \
+                        mock.patch("tasks.dispatch_run.dispatch_job.footer", return_value="You are dispatch1."), \
+                        mock.patch("tasks.dispatch_run.dispatch_job.run_client", return_value=client), \
+                        mock.patch("tasks.dispatch_run.dispatch_job.dirty", return_value=False), \
+                        mock.patch("tasks.dispatch_unpushed.changed", return_value=False), \
+                        mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=None), \
+                        mock.patch("tasks.dispatch_run.lane_status.verify_dir", return_value=None):
+                    dispatch_run.run_job(cfg, mock.Mock(), rec, dispatch_fakes.FakeHub(), lambda key, text: text,
+                                         run=mock.Mock(), fill=lambda: None)
+                got = json.loads(dispatch_state.record_path(cfg.state_dir, rec).read_text(encoding="utf-8"))
+                self.assertEqual((got["state"], got["stop"], got["tokens"], got.get("holder")), ("stopped", kind, 7, None))
+
+
 class StartGate(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

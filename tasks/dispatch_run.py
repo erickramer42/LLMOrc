@@ -294,9 +294,10 @@ def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
 
 
 def build_holder(proj: Optional[Project]) -> Optional[str]:
-    """The tree holding the build lock now and for how long, or None."""
+    """The tree holding the build lock now and for how long, or None (also when the project has no verify folder)."""
     try:
-        return build_lock.live_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
+        root = lane_status.verify_dir(proj) if proj else None
+        return build_lock.live_holder(root, time.time()) or None if root else None
     except lane_config.LaneConfigError:
         return None
 
