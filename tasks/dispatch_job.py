@@ -97,6 +97,11 @@ RUNNER_DIED = ("The last round of this task ended when its runner died (the mach
 CONTINUED = ("The last round of this task stopped at its {stop} budget, and this worktree holds what it did: its commits and "
              "any uncommitted files. Read its commits and the changed files first, do only what is left, and do not redo a "
              "build or a check the last round passed unless a file under it changed. This is the one continued round.")
+FRESH_STOP = "fresh"
+FRESH_ROUND = ("The last round of this task ran long and handed over to you in a fresh context, and this worktree holds what it "
+               "did: its commits and any uncommitted files. Read its commits and the changed files first, do only what is left, "
+               "and do not redo a build or a check the last round passed unless a file under it changed. Its note below lists what "
+               "is done, what is left and the open work: carry each open piece on and drop none.")
 ENDED = ("The last round of this task ended with no result ({how}), and this worktree holds what it did: its commits and "
          "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
          "the one continued round.")
@@ -694,7 +699,8 @@ def continued_note(rec: dict) -> str:
     """What a continued round is told of the round before it: the budget it stopped at, that it ended with no result, or that
     it ended with uncommitted work its pull request lacks, and what that round said is left when it ended on a `RESUME:` line."""
     stop = rec["continued"]
-    text = ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else CONTINUED.format(stop=stop)
+    text = (ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else FRESH_ROUND if stop == FRESH_STOP
+            else CONTINUED.format(stop=stop))
     text = f"{text} {WIP_NOTE}" if rec.get("wip") else text
     return f"{text} {LEFT.format(left=rec['resume_note'])}" if rec.get("resume_note") else text
 
@@ -964,16 +970,18 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
                waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None,
-               switch: Callable[[], Optional[str]] = lambda: None) -> Client:
+               switch: Callable[[], Optional[str]] = lambda: None, fresh=None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
     call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
     `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push;
-    `switch` is the stop-writes switch read each poll."""
+    `switch` is the stop-writes switch read each poll; `fresh` is the project's fresh_context while the item has handovers left
+    (`dispatch_pause.fresh_for`), None when it is off or spent."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
-    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
+    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]),
+                                      cfg.cost_pause, fresh)
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=release_of(cfg, rec)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, **dispatch_budget.own_session())

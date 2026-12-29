@@ -64,7 +64,8 @@ def precheck_command(args) -> int:
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
-                                      screens=section.get("screens"), caps=precheck_caps.options(section))
+                                      screens=section.get("screens"), caps=precheck_caps.options(section),
+                                      trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")))
             results += extra(repo, spec, results) if extra else []
             results += precheck_adr.results(repo, spec, trunk=trunk_branch(proj, ""))
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
@@ -110,9 +111,15 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
     if repo and precheck_quick.on(section):
         def by_steps(r, spec, prior, steps):
             return parity.for_range(proj, r, spec, {**parity_section, "steps": steps}, prior, mode, why)
-        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push)
-        found, _ = precheck_quick.read(repo)
-        quick = [found.push, found.since] if found and precheck_quick.quick_for(section, found.push) else None
+        trunk, safety, label = (_trunk_and_safety(proj) if precheck_quick.quick_for(section, precheck_quick.DEFAULT)
+                                else ("", (), ""))
+
+        def labels(branch):
+            return precheck_quick.pr_labels(gh or _gh, proj.github or "", branch)
+        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push, trunk=trunk,
+                                     safety=safety, label=label, labels=labels)
+        found, _ = precheck_quick.decide(section, repo, trunk=trunk, safety=safety, label=label, labels=labels)
+        quick = [found.push, found.since] if found else None
     skip = precheck_skip.read_repo(repo) if repo else None
     if skip is not None:
         def extra(r, spec, prior):
@@ -130,7 +137,8 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
                                       generated=generated, checks=section.get("checks"), extra=with_adr(extra, trunk_branch(proj, "")), ui_sources=ui,
-                                      ui_flows=flows, screens=section.get("screens"), caps=precheck_caps.options(section))
+                                      ui_flows=flows, screens=section.get("screens"), caps=precheck_caps.options(section),
+                                      trunk=trunk_branch(proj, ""))
 
     return scope, checked
 
@@ -144,6 +152,18 @@ def trunk_branch(proj, default: str = "main") -> str:
         return dispatch_config.load(proj.name).trunk
     except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
         return default
+
+
+def _trunk_and_safety(proj):
+    """(the project's trunk, its safety globs, its safety label) from its dispatch config, the default push's safety
+    rule; empty when the config cannot be read, which keeps the push full."""
+    if proj is None:
+        return "", (), ""
+    try:
+        cfg = dispatch_config.load(proj.name)
+    except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
+        return "", (), ""
+    return cfg.trunk, tuple(cfg.safety_globs), cfg.safety_label or ""
 
 
 def with_adr(extra, trunk: str = ""):

@@ -14,7 +14,18 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_end, dispatch_merge, dispatch_prune, dispatch_run, dispatch_state, dispatch_strand  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_end,
+    dispatch_job,
+    dispatch_merge,
+    dispatch_prune,
+    dispatch_run,
+    dispatch_state,
+    dispatch_strand,
+    dispatch_unpushed,
+    dispatch_wip,
+)
 from tasks.dispatch_hub import HubError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 from tests.test_dispatch_owns import job  # noqa: E402
@@ -119,6 +130,74 @@ class Strand(Repos):
         self.assertEqual(self.holds(self.origin), "")
 
 
+class Scratch(Repos):
+    """A job's untracked `.dispatch-*` file at its worktree's root, a commit message file, is no uncommitted work."""
+
+    def kept(self, tree, changes, **rec):
+        return dispatch_run._kept(self.cfg, FakeHub(raw_pull()), job(branch=BRANCH, worktree=str(tree), **rec), changes, tree, subprocess.run)
+
+    def test_only_an_untracked_dispatch_file_at_the_root_is_not_work(self):
+        self.commit(self.repo, ".dispatch-tracked.txt", "t\n")
+        (self.repo / "sub").mkdir()
+        cases = (("a message file", {".dispatch-commit.txt": "m\n"}, False),
+                 ("the body file", {".dispatch-body.md": "b\n"}, False),
+                 ("two of them", {".dispatch-commit.txt": "m\n", ".dispatch-msg": "m\n"}, False),
+                 ("one and another file", {".dispatch-commit.txt": "m\n", "stray.txt": "s\n"}, True),
+                 ("a nested one", {"sub/.dispatch-commit.txt": "m\n"}, True),
+                 ("a name past the prefix", {"dispatch-commit.txt": "m\n"}, True),
+                 ("a tracked one changed", {".dispatch-tracked.txt": "changed\n"}, True))
+        for name, files, work in cases:
+            with self.subTest(name):
+                for rel, text in files.items():
+                    (self.repo / rel).write_text(text, encoding="utf-8")
+                self.assertEqual(dispatch_unpushed.changed(self.repo), work)
+                git(self.repo, "checkout", "-q", "--", ".dispatch-tracked.txt")
+                for rel in files:
+                    if rel != ".dispatch-tracked.txt":
+                        (self.repo / rel).unlink()
+
+    def test_a_round_with_only_a_scratch_file_ends_as_its_draft_with_the_file_removed_and_the_body_file_kept(self):
+        for name, safety in (("a task", False), ("a safety task", True)):
+            with self.subTest(name):
+                tree = self.tree(f"dispatch/{name.replace(' ', '-')}", name.replace(" ", "-"))
+                self.commit(tree, "w.txt")
+                for file in (".dispatch-commit.txt", ".dispatch-body.md"):
+                    (tree / file).write_text("m\n", encoding="utf-8")
+                out = self.kept(tree, {"state": "draft"}, pr=7, safety=safety)
+                self.assertEqual(out, {})
+                self.assertEqual(git(tree, "status", "--porcelain", "--untracked-files=all"), "?? .dispatch-body.md")
+                self.assertFalse(dispatch_job.dirty(tree))
+
+    def test_a_scratch_file_beside_other_work_is_removed_and_the_work_is_committed_without_it(self):
+        tree = self.tree()
+        for file in (".dispatch-commit.txt", "w.txt"):
+            (tree / file).write_text("m\n", encoding="utf-8")
+        out = self.kept(tree, {"state": "draft"}, pr=7)
+        self.assertEqual((out["state"], git(tree, "show", "--name-only", "--format=", "HEAD"), (tree / ".dispatch-commit.txt").exists()),
+                         ("stopped", "w.txt", False))
+
+    def test_a_wip_stop_commit_holds_no_untracked_scratch_file_that_was_not_removed_but_a_tracked_one_changed(self):
+        """`save` alone, as the sweep's save of a lost round and a file `clear` could not remove run it."""
+        self.commit(self.repo, ".dispatch-tracked.txt", "t\n")
+        for name, files, held in (("work and a message file", {"w.txt": "w\n", ".dispatch-commit.txt": "m\n", ".dispatch-body.md": "b\n"}, "w.txt"),
+                                  ("a tracked one changed", {".dispatch-tracked.txt": "changed\n", "w.txt": "w\n", ".dispatch-commit.txt": "m\n"},
+                                   ".dispatch-tracked.txt\nw.txt")):
+            with self.subTest(name):
+                tree = self.tree(f"dispatch/{name.replace(' ', '-')}", name.replace(" ", "-"))
+                for rel, text in files.items():
+                    (tree / rel).write_text(text, encoding="utf-8")
+                out = dispatch_wip.save(self.cfg, job(branch=BRANCH, worktree=str(tree)), {"state": "lost"}, tree)
+                self.assertEqual((out.get("wip_kind"), git(tree, "show", "--name-only", "--format=", "HEAD")), ("lost", held), out)
+                self.assertTrue((tree / ".dispatch-commit.txt").exists())
+
+    def test_a_lost_rounds_scratch_file_stays_until_its_pass_is_otherwise_established(self):
+        tree = self.tree()
+        (tree / ".dispatch-commit.txt").write_text("m\n", encoding="utf-8")
+        (tree / "w.txt").write_text("w\n", encoding="utf-8")
+        self.assertIsNone(dispatch_strand.kept_pass(self.cfg, tree, job(branch=BRANCH, worktree=str(tree), started="2026-01-01T00:00:00+00:00")))
+        self.assertTrue((tree / ".dispatch-commit.txt").exists())
+
+
 class Sweep(Repos):
     mirrored = True
 
@@ -160,6 +239,13 @@ class Sweep(Repos):
         self.assertEqual(self.holds(self.origin), "")
         git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
         self.assertEqual(self.run_sweep(self.dead(tree))[0], [])
+
+    def test_a_head_whose_hook_on_push_failed_at_the_rounds_end_is_never_pushed_past_its_hook(self):
+        tree = self.tree()
+        head = self.commit(tree, "w.txt")
+        rec = self.dead(tree, round_push_failed=head)
+        rec.update(state="blocked", fault=None)
+        self.assertEqual((self.run_sweep(rec), self.holds(self.origin)), (([], []), ""))
 
     def test_a_push_that_failed_is_tried_again_by_the_next_sweep(self):
         tree = self.tree()
@@ -345,6 +431,15 @@ class Prune(Repos):
         verdicts = dispatch_prune.apply(self.cfg, [rec], FakeHub(merged), self.said.append)
         self.assertEqual([v.delete for v in verdicts], [True])
         self.assertEqual((self.holds(self.origin, branch), tree.exists(), tried(self.repo, "rev-parse", "--verify", "--quiet", branch)), ("", False, 1))
+
+    def test_a_merged_jobs_worktree_that_held_only_its_commit_message_file_is_removed(self):
+        branch, tree = self.branch()
+        (tree / ".dispatch-commit.txt").write_text("fix(x): work\n", encoding="utf-8")
+        rec = self.record(branch, tree, state="merged", pr=7)
+        self.assertEqual(dispatch_run._kept(self.cfg, FakeHub(), rec, {"state": "draft"}, tree, subprocess.run), {})
+        merged = raw_pull(state="MERGED", branch=branch, head=git(tree, "rev-parse", "HEAD"))
+        dispatch_prune.apply(self.cfg, [rec], FakeHub(merged), self.said.append)
+        self.assertEqual((tree.exists(), self.holds(self.origin, branch)), (False, ""))
 
     def test_a_closed_or_absent_pull_request_with_every_commit_on_the_trunk_deletes_it(self):
         branch, tree = self.branch(commits=0)

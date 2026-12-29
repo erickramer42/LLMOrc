@@ -67,6 +67,7 @@ class Move(NamedTuple):
     checks: Tuple[str, ...] = ()
     new: bool = False
     fill_pass: bool = False
+    fix: bool = False
 
 
 RETRY_CHECKS = (STOP_WRITES, START_LOCK, START_GATE, ROUND_CAP)
@@ -74,11 +75,12 @@ GATED = (START_LOCK, STOP_WRITES, START_GATE, ROUND_CAP)
 FIX_CHECKS = (*GATED, FIX_ROUNDS)
 
 
-def _starts(src, writer, cause, acts, checks, by=(FILL, EVENT), fill_pass=True) -> Tuple[Move, ...]:
+def _starts(src, writer, cause, acts, checks, by=(FILL, EVENT), fill_pass=True, fix=False) -> Tuple[Move, ...]:
     """One start row per pass that reaches the writer; a fill's row and an event's recovery row (a fill pass) carry the fill hold,
-    an event's other row carries what its path checks."""
+    an event's other row carries what its path checks. `fix` marks a writer whose new record can be a fix round: it writes the
+    round's cause (dispatch_cause.mark), which tests/test_dispatch_moves.py pins."""
     return tuple(Move(src, "running", b, writer, cause, acts, (*checks, FILL_HOLD) if b == FILL or (b == EVENT and fill_pass) else checks,
-                      True, fill_pass)
+                      True, fill_pass, fix)
                  for b in by)
 
 
@@ -103,25 +105,26 @@ MOVES: Tuple[Move, ...] = (
     Move((NONE,), "unreadable", READ, "dispatch_state.unreadable_record", "a record file that does not parse, read as a record "
          "that holds its slot; never written", (), (), True),
     *_starts(PR_OPEN + OWN_ENDED, "dispatch_run._fix_locked", "a fix round: red, held or in conflict at an event, or notes "
-             "left on a running job at its runner's close", (DISARM, START), FIX_CHECKS, by=(EVENT, RUNNER), fill_pass=False),
+             "left on a running job at its runner's close", (DISARM, START), FIX_CHECKS, by=(EVENT, RUNNER), fill_pass=False, fix=True),
     *_starts(PR_OPEN + OWN_ENDED, "dispatch_run._fix_locked", "a kept fix round the start gate refused (fix_due), started by the "
-             "retry pass of a fill or of an event's recovery (dispatch._recover)", (DISARM, START), FIX_CHECKS),
+             "retry pass of a fill or of an event's recovery (dispatch._recover)", (DISARM, START), FIX_CHECKS, fix=True),
     Move(PR_OPEN + OWN_ENDED, "running", PERSON, "dispatch_run._fix_locked", "`dispatch fix <pr>` with trouble, a note or an extra "
-         "round", (DISARM, START), FIX_CHECKS, True),
+         "round", (DISARM, START), FIX_CHECKS, True, fix=True),
     *_starts(FAULTED, "dispatch_retry.start", "the one automatic retry of a lost or failed round, a block on a passing cause or a "
-             "tool stop", (DISARM, START), RETRY_CHECKS),
+             "tool stop", (DISARM, START), RETRY_CHECKS, fix=True),
     *_starts(PAUSED, "dispatch_retry._continue", "the one continued round in the kept worktree after a wall, token or tool stop, "
-             "uncommitted work, a build-lock block or a lost or failed safety round", (DISARM, START), RETRY_CHECKS),
+             "uncommitted work, a build-lock block or a lost or failed safety round, and each fresh-context handover's round (no fix "
+             "round of the cap, at most dispatch.fresh_context's `max` per item)", (DISARM, START), RETRY_CHECKS, fix=True),
     *_starts(("lost",), "dispatch_resume.resume_one", "a lost round whose runner died is resumed in its worktree",
-             (DISARM, START), (*GATED,), by=(FILL, EVENT)),
+             (DISARM, START), (*GATED,), by=(FILL, EVENT), fix=True),
     Move(("lost",), "running", PERSON, "dispatch_resume.resume_one", "`dispatch resume-lost` (or its logon task)", (DISARM, START),
-         (*GATED, FILL_HOLD), True, True),
+         (*GATED, FILL_HOLD), True, True, True),
     *(Move(("lost",), "running", b, "dispatch_resume.end_one", "a lost round whose clean head, which it moved, precheck passed "
            "since its start runs again under a runner of its own that ends it with no model round (pass_end); its push "
            "(dispatch_strand._origin) unarms the pull request first", (DISARM, PUSH, START),
            (*GATED, FILL_HOLD), False, True) for b in (FILL, EVENT, PERSON)),
     *_starts(("blocked",), "dispatch_reprepare._again", "a prepare restart after the canary passed, or a memory restart once the "
-             "GB the build needs is free", (DISARM, START), (*GATED, CANARY), by=(FILL,)),
+             "GB the build needs is free", (DISARM, START), (*GATED, CANARY), by=(FILL,), fix=True),
     Move(RESUMABLE + ("question",), "running", PERSON, "dispatch_retry._round", "`dispatch resume` or `dispatch answer` with the "
          "start gate open", (START,), GATED, True),
     *_starts(RESUMABLE + ("question",), "dispatch_retry._round", "a kept answer, resume or lean started by fill once the gate opens",
@@ -157,6 +160,9 @@ MOVES: Tuple[Move, ...] = (
     Move(("running",), "stopped", RUNNER, "dispatch_run._kept", "uncommitted work beside an open pull request",
          (DISARM, PUSH), (STOP_WRITES,)),
     Move(("running",), "blocked", RUNNER, "dispatch_run._left", "a run_in clone holds work origin's branch lacks", (DISARM,)),
+    Move(("running",), "blocked", RUNNER, "dispatch_round_push.push",
+         "the hook-on push of a commit the round made that origin's branch lacks failed and the round ended by itself "
+         "(a client stop, its cost cap and its outage keep their own end)", (PUSH,), (STOP_WRITES,)),
     Move(("running",), "stopped", RUNNER, "dispatch_pause.ended", "a told job ended on its `RESUME:` line"),
     Move(("running",), "blocked", RUNNER, "dispatch_docs._blocked", "a docs job whose diff the docs rule does not pass"),
     Move(("running",), "blocked", RUNNER, "dispatch_end.open_safety", "a safety job's draft could not be opened as a labeled draft",

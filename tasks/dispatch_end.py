@@ -9,6 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import person_review, review
 from tasks import (
+    ci_read,
     dispatch_acts,
     dispatch_cold,
     dispatch_env,
@@ -20,6 +21,7 @@ from tasks import (
     pr_check_pass,
     pr_hand_check,
     pr_review,
+    pr_sweep_hold,
     text_stand_in,
 )
 from tasks.board import Board, records_dir
@@ -502,24 +504,53 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     if safety or rec["safety"]:
         return _safety(cfg, hub, rec, pull, safety)
     if pull["armed"]:
+        held = dispatch_hold.arm_held(cfg)
+        read_armed = (rec.get("headless") or {}).get("verdict") == "passed" and not rec.get("hand_armed") and not rec.get("owner_armed")
+        if read_armed and held == dispatch_hold.DEFAULT["arm"]:
+            # trap: dispatch_hand_read imports dispatch_safety_read, which imports this module
+            from tasks import dispatch_hand_read
+            by_read = dispatch_hand_read.hand_check(cfg, pull["number"], pull["head"], safety)
+            if by_read.kind != dispatch_hand_read.PASS:
+                try:
+                    disarm_confirmed(hub, pull["number"])
+                except NotUnarmed as exc:
+                    return {"state": "blocked", "note": f"the headless hand check no longer holds ({by_read.why}) and {exc}"}
+                return {"state": "ready", "note": f"{_held_note(held)}; headless hand check: {by_read.why or 'the key is off'}",
+                        "headless": {"verdict": "sampled" if by_read.sampled else "held", "why": by_read.why, "head": pull["head"]}}
         out = {"state": "merge-ready" if _clear(pull) else "armed", "note": "auto-merge armed"}
-        if dispatch_hold.arm_held(cfg) and rec["state"] == "ready":
+        if held and rec["state"] == "ready":
             out["hand_armed"] = True
         return out
     passed = pr_check_pass.standing(records_dir(), cfg.project, pull["number"], "overlap", pull["head"])
     why = None if passed else overlap_why(cfg, pull, others)
     if why:
         return {"state": "held", "note": f"overlap: {why}"}
-    held = dispatch_hold.arm_held(cfg)
+    held, by_read = dispatch_hold.arm_held(cfg), None
     if held:
-        return {"state": "ready", "note": _held_note(held)}
+        # trap: dispatch_hand_read imports dispatch_safety_read, which imports this module
+        from tasks import dispatch_hand_read
+        is_default_hold = held == dispatch_hold.DEFAULT["arm"]
+        by_read = dispatch_hand_read.hand_check(cfg, pull["number"], pull["head"], safety) if is_default_hold else None
+        if by_read is None or by_read.kind != dispatch_hand_read.PASS:
+            out = {"state": "ready", "note": _held_note(held)}
+            if by_read is not None and by_read.kind == dispatch_hand_read.HOLD:
+                out["note"] += f"; headless hand check: {by_read.why}"
+                out["headless"] = {"verdict": "sampled" if by_read.sampled else "held", "why": by_read.why, "head": pull["head"]}
+            return out
+    held = pr_sweep_hold.why(records_dir(), cfg.github, cfg.project, pull)
+    if held:
+        return {"state": "held", "note": held}
     try:
         hub.arm(pull["number"], cfg.merge_method, pull["head"])
         if not hub.view(pull["number"])["armed"]:
             return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
     except (HubError, WritesStopped) as exc:
         return {"state": "blocked", "note": f"no auto-merge: {exc}"}
-    return {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "")}
+    out = {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "")}
+    if by_read is not None:
+        out["note"] += f"; hand check: {by_read.why}" + (f"; {len(by_read.follow_ups)} follow-up(s) recorded" if by_read.follow_ups else "")
+        out["headless"] = {"verdict": "passed", "why": by_read.why, "head": pull["head"], "follow_ups": list(by_read.follow_ups)}
+    return out
 
 
 def _held_note(held: str) -> str:
@@ -649,7 +680,17 @@ def _trouble(cfg: Config, hub: Hub, pull: Pull) -> Optional[Dict[str, object]]:
     if not problem and shared:
         return {"state": "held", "note": f"red only in {', '.join(shared)}, also red on main at {main['sha'][:12]}: "
                                          f"main's, not this pull request's; no fix round"}
+    if problem == "red":
+        return {"state": "held", "note": problem, "trouble": problem, "red_jobs": red_jobs(rest)}
     return {"state": "held", "note": problem, "trouble": problem} if problem else None
+
+
+def red_jobs(pull: Pull) -> List[dict]:
+    """The failing jobs of the checks this read found red, one {"job", "step"} each: the step is the first failed one of the CI
+    line's jobs read of the head when this process kept it (ci_read), else None. No read of its own."""
+    seen = ci_read.steps(pull["head"])
+    names = dict.fromkeys(_job_name(c) for c in latest_checks(pull["rollup"]) if (c.get("conclusion") or c.get("state")) in FAILING)
+    return [{"job": name, "step": seen.get(name)} for name in names if name]
 
 
 def _main_failed(cfg: Config, pull: Pull) -> Tuple[Optional[dict], List[str]]:
@@ -700,7 +741,7 @@ def report(rec: dict, cfg: Config) -> str:
 
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
-    rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait")})
+    rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait", "red_jobs")})
     if changes.get("state") in ("merged", "closed"):
         rec["undisposed"] = True
     if rec["state"] in FAULTS:

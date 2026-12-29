@@ -100,7 +100,7 @@ class FixTest(unittest.TestCase):
         cases = [({"started_by": "pre-read", "due": "held: x"}, "pre-read"), ({"started_by": "hand-check"}, "hand check"),
                  ({"due": "red", "owner_note": "n"}, "red CI"), ({"due": "conflict"}, "conflict"),
                  ({"due": "held: an extra round", "owner_note": "n"}, "note"), ({"due": "held: an extra round"}, "held"),
-                 ({}, "not recorded")]
+                 ({"start_cause": "resend", "started_by": "pre-read", "due": "red"}, "resend"), ({}, "not recorded")]
         for given, want in cases:
             self.assertEqual(calc.cause_of(given), want, given)
 

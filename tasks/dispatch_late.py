@@ -1,4 +1,4 @@
-"""A note that waits for a round: a running job's late fact, or a note whose fix round the start gate refused (KEPT)."""
+"""A note that waits for a round: a running job's late fact, or a note whose fix round the start gate refused (KEPT, and FIRST for a first start's failing jobs)."""
 
 import re
 from typing import Callable, List, Optional
@@ -7,6 +7,7 @@ from tasks import dispatch_state
 from tasks.dispatch_config import Config
 
 KEPT = "fix_due_note"
+FIRST = "fix_due_first"
 GATED = "kept, fill starts it when the gate opens"
 WAITS = "the note waits for its next round"
 STARTED = re.compile(r"\bfix job \d+ for #\d+ started")
@@ -84,7 +85,7 @@ def stale(records: List[dict]) -> List[tuple]:
 def drop(cfg: Config, rec: dict, why: str, notify: Callable[[str, str], object]) -> str:
     """The kept note and its fix round taken off the record, written, and report_to told once; the line that says so."""
     kept = rec.pop(KEPT, None) or {}
-    for mark in ("fix_due", "fix_due_asked"):
+    for mark in ("fix_due", "fix_due_asked", FIRST):
         rec.pop(mark, None)
     dispatch_state.write(cfg.state_dir, rec)
     n = kept.get("notes", 1)

@@ -15,7 +15,7 @@ file in [file-map.md](docs/file-map.md).
 | Judge | `j36-hosted-refuted-demotes` ([review-pipeline-checks.md](docs/decisions/review-pipeline-checks.md)) |
 | Context-pack format | `f6-diff-facts` for the local reader, computed facts on by default ([ADR-0069](docs/decisions/pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader)); `f3-diff-authoritative` with the facts off |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | over 6300 regression tests and 115 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | over 6400 regression tests and 115 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; 272 pull requests read by 2026-12-16 ([scorecard](README.md#dispatcher-and-agent-tools-results)) |
 
@@ -30,15 +30,15 @@ carry comments that name the bug.
 
 Open measurements only, one line each; the entry holds the rest, and a measurement leaves once its result is in it.
 
+- [M-91](docs/decisions/measurements-82-on.md#m-91-qwen4-35b-a3b-and-thinkingcap-qwen4-35b-with-a-higher-output-cap-on-corpus-v2) Qwen4 and ThinkingCap at `num_predict` 20,480 on corpus v2: registered 2026-12-29, no read yet.
 - [M-90](docs/decisions/measurements-55-60.md#m-90-lumos-development-reads-of-corpus-v2-through-the-board-three-per-fixture) Lumo's development reads of corpus v2: scripts built (#510), no repository or read; next the canary, then 27 reads.
-- [M-89](docs/decisions/measurements-13-24.md#m-89-a-headless-hand-check-by-opus-and-by-fable-replayed-on-havnes-past-pull-requests) Opus and Fable hand checks replayed on 86 Havne heads: running since 12-28 23:54, no total cap; next labels and score.
 - [M-88](docs/decisions/measurements-01-12.md#m-88-a-planted-bug-pilot-one-plant-per-kind-per-project-read-by-every-stage) planted-bug pilot, 12 plants and 4 controls: tools built (#506), no plant or read; next the two repositories and the plants.
 - [M-87](docs/decisions/measurements-61-on.md#m-87-the-combined-local-reader-against-the-facts-on-default-on-corpus-v3-held-out) combined reader against facts-on, corpus v3 held out: 4 of the 240 reads taken; the other 236 follow M-80 on a free GPU.
 - [M-85](docs/decisions/measurements-80-on.md#m-85-sonnet-against-opus-on-mid-size-llmorchestrator-dispatcher-items) Sonnet against Opus on mid-size dispatcher items: no sample; stop at 40 items or 21 days.
 - [M-84](docs/decisions/measurements-82-on.md#m-84-the-model-pre-read-on-havnes-dispatch-pull-requests) model pre-read on Havne's dispatch pull requests: on since 12-28 01:18; stop at 20 non-safety ones, 14 days or 40 USD.
 - [M-83](docs/decisions/measurements-82-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs) the UI-copy note as its own read: read and runner built, no sample; next 67 reads (about 0.8 h) on a free GPU.
 - [M-82](docs/decisions/measurements-82-on.md#m-82-the-plain-claim-clause-off-on-the-combined-local-reader-and-a-no-model-replay-of-hedge-demotion) plain-claim clause off: hedge replay done 12-28; next 200 reads (about 4.2 h) on a free GPU after M-80.
-- [M-80](docs/decisions/measurements-80-on.md#m-80-two-quote-arms-on-the-combined-local-reader-against-a-fresh-control-on-corpus-v2) two quote arms against a fresh control: its 135-read run is on since 12-29; next the labels, then the score.
+- [M-80](docs/decisions/measurements-80-on.md#m-80-two-quote-arms-on-the-combined-local-reader-against-a-fresh-control-on-corpus-v2) two quote arms against a fresh control: its 130-slot run is on since 12-29; next the labels, then the score.
 - [M-79](docs/decisions/measurements-70-71.md#m-79-a-screen-of-sixteen-local-reviewer-models-on-corpus-v2) screen of 16 local reviewer models: smoke done but for one idle repeat of one model; next 5 reads per fixture for the models it kept, on a free GPU.
 - [M-74](docs/decisions/measurements-72-on.md#m-74-the-refuted-only-hosted-check-on-80-fresh-havne-blockers) refuted-only hosted check (`hc6`) on 80 fresh Havne blockers: on since 12-26; stop at 80 blockers, 14 days or 35 USD.
 - [M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix) Havne dispatch jobs unattended after the prepare fix: all 20 items started; scored once each has an outcome or a person's step.

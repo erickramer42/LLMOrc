@@ -15,8 +15,10 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_acts, dispatch_config, dispatch_hold, pr_github, pr_watch  # noqa: E402
+from tasks import dispatch_acts, dispatch_config, dispatch_hold, pr_github, pr_hand_check, pr_sweep_hold, pr_watch  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
+
+SWEEP_BODY = "Nightly sweep branch `chore/llmorch-prune-tests-2026-12-29`.\n\n- test(recording): fold the cases"
 
 
 class ArmGh(FakeGh):
@@ -125,6 +127,14 @@ class ArmTests(ArmCase):
         self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}{pr_watch.READY}")
         self.assertEqual(self.fake.armed, [])
 
+    def test_a_sweeps_pull_request_is_no_ready_to_merge_until_a_hand_check_stands_at_its_head(self):
+        self.configure(dispatch=None)
+        self.answered()
+        self.fake.pull["body"] = SWEEP_BODY
+        self.assertEqual(self.watch(), f"#5 posted: APPROVE at {self.head[:12]}")
+        pr_hand_check.record(self.board, "owner/demo", 5, self.head, "read it", [])
+        self.assertIn(pr_watch.READY, self.watch())
+
 
 class NeverArmedTests(ArmCase):
 
@@ -204,7 +214,7 @@ class CleanGh(ArmGh):
         super().__init__(*args, **kwargs)
         self.arm_error, self.merges, self.merge_error = CLEAN_REFUSAL, [], None
         self.move_after_arm = self.move_at_merge = None
-        self.lands_then = None
+        self.lands_then = self.on_arm = None
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         if args[1:3] == ["pr", "merge"]:
@@ -226,6 +236,8 @@ class CleanGh(ArmGh):
             self.armed.append((args[4], args[-3], args[-1], env))
             if self.move_after_arm:
                 self.pull["head"]["sha"] = self.move_after_arm
+            if self.on_arm:
+                self.on_arm()
             return SimpleNamespace(returncode=1, stdout=b"", stderr=self.arm_error)
         return super().__call__(args, input, capture_output, env, check, timeout)
 
@@ -252,6 +264,13 @@ class CleanMergeTests(ArmCase):
              lambda: pr_watch.hold(self.board, "demo", 5, None), "#5 held: owner reads it first", 0, []),
             ("arm on hold", lambda: self.hold_patch("held by the project: release"), self.hold_unpatch,
              "; not armed: arming held by the project: release", 0, []),
+            ("a sweep's pull request with no hand check", lambda: self.fake.pull.update(body=SWEEP_BODY),
+             lambda: self.fake.pull.update(body=""), f"; not armed: held: {pr_sweep_hold.SWEEP}", 0, []),
+            ("a hold set while the arm was refused",
+             lambda: setattr(self.fake, "on_arm", lambda: pr_watch.hold(self.board, "demo", 5, "owner reads it first")),
+             lambda: (setattr(self.fake, "on_arm", None), pr_watch.hold(self.board, "demo", 5, None)),
+             "; not merged: GitHub refused the arm as clean, and the pull request is held: owner reads it first", 0,
+             ["arm", "void"]),
             ("a red head", lambda: self.fake.status.update(statuses=[{"context": "ci-result", "state": "failure"}]),
              lambda: self.fake.status.update(statuses=[{"context": "ci-result", "state": "success"}]),
              "; not armed: the checks at", 0, []),
@@ -290,6 +309,21 @@ class CleanMergeTests(ArmCase):
         acts = dispatch_acts.read(self.state)
         self.assertEqual((acts[-1]["action"], acts[-1]["head"]), ("merge", self.head))
         self.assertNotIn(pr_watch.READY, line)
+
+    def test_a_sweeps_pull_request_merges_on_approval_only_once_a_hand_check_stands_at_its_head(self):
+        """Havne #611 (12-29): a nightly sweep's pull request was approved at 11:39:54 and merged by this road at 11:40:03,
+        the arm refused as clean, with no hand check and no hold on it."""
+        self.approved_not_armed()
+        self.fake.pull["body"] = SWEEP_BODY
+        for what, check in (("no hand check", None), ("a hand check at another head", "f" * 40)):
+            with self.subTest(what):
+                if check:
+                    pr_hand_check.record(self.board, "owner/demo", 5, check, "read it", [])
+                self.assertIn(f"; not armed: held: {pr_sweep_hold.SWEEP}", self.watch())
+                self.assertEqual((self.fake.merges, self.acts(), self.fake.pull["state"]), ([], [], "open"))
+        pr_hand_check.record(self.board, "owner/demo", 5, self.head, "read it", [])
+        self.assertIn(f"; merged: GitHub refused the arm as clean, so {self.head[:12]} merged now with squash", self.watch())
+        self.assertEqual((len(self.fake.merges), self.acts(), self.fake.pull["state"]), (1, ["arm", "void", "merge"], "closed"))
 
     def landed(self, then):
         self.approved_not_armed()

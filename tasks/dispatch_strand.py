@@ -96,7 +96,7 @@ def tree_head(tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     return _out(tree, run, "rev-parse", "HEAD") or None
 
 
-def _made(rec: dict, head: str) -> bool:
+def made(rec: dict, head: str) -> bool:
     """Whether the round moved its worktree's HEAD off the head it started at, `start_head`, which the runner records just
     before the client starts (a fix round's pull request head, the earlier round's head for a retry, answer or resume, the
     base for a new task); false when the record holds no start, as when the runner died before the client started or a
@@ -216,9 +216,10 @@ def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
 
 def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
     """The worktree's HEAD when the lost round `rec` made it and precheck checked it: its tree is clean (no change, no WIP
-    stop commit at HEAD; the runner's untracked body file set aside for the read), the round moved HEAD off its recorded
-    start (_made), its stream log shows it was at its end (_at_end: a pass of a head the round made does not show it
-    finished, as a round that checked its first of several items and died has not), and the repository's own pre-push
+    stop commit at HEAD; the untracked `.dispatch-*` files a dead job left at the root do not count), the round moved HEAD
+    off its recorded start (made), its stream log shows it was at its end (_at_end: a pass of a head the round made does
+    not show it finished, as a round that checked its first of several items and died has not), those files removed then,
+    before the read, but the runner's body file, which is set aside for it, and the repository's own pre-push
     hook is precheck's (precheck_hook.installed) whose `--reuse-only --kept` step, run from the hook's root so the job's
     own tree never decides its own pass, with no remote and `--since` the round's start, finds a pass of this HEAD and
     base under the hook's check set stamped since then, or a sha the project records as passed. None otherwise, also when
@@ -227,8 +228,9 @@ def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run
     if dispatch_unpushed.dirty(tree, run):
         return None
     tip = tree_head(tree, run)
-    if not tip or not _made(rec, tip) or not _at_end(rec, tree):
+    if not tip or not made(rec, tip) or not _at_end(rec, tree):
         return None
+    dispatch_unpushed.clear(tree, run)
     try:
         since = datetime.fromisoformat(str(rec["started"])).timestamp()
         hook = dispatch_push_guard.own_hooks(cfg.repo, run) / "pre-push"
@@ -253,7 +255,8 @@ def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[str], object], run: Callable = subprocess.run) -> List[dict]:
     """No model: each item's latest record that ended with its process dead (not running, no live record of the item) and a
     worktree whose commits origin lacks is pushed as a job's end pushes; a lost job's tree with changes is committed first.
-    Each rescue is recorded on the record and said; a worktree seen at the same head is not read again."""
+    Each rescue is recorded on the record and said; a worktree seen at the same head is not read again, and a head whose
+    hook-on push at the round's end failed (`round_push_failed`, dispatch_round_push) is never pushed past its hook."""
     saved = []
     for rec in dispatch_state.latest_per_item(records):
         tree = Path(rec["worktree"]) if rec.get("worktree") else None
@@ -262,7 +265,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
         if any(r["item"] == rec["item"] and dispatch_state.live(r) for r in records):
             continue
         head = _out(tree, run, "rev-parse", "HEAD")
-        if not head or rec.get("rescue_seen") == head:
+        if not head or rec.get("rescue_seen") == head or rec.get("round_push_failed") == head:
             continue
         changes = {}
         if rec["state"] == "lost":

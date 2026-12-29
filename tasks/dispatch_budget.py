@@ -15,8 +15,10 @@ KILL = getattr(signal, "SIGKILL", 9)
 REPEAT = 8
 PUSH_LEAD_MIN = 3.0
 PAUSE_SHARE = 0.9
+COST_PAUSE_SHARE = 0.8
 PAUSE_LEAD_MIN = 5.0
 PAUSE_MARK = "budget pause:"
+CONTEXT = ("input_tokens", "cache_creation_input_tokens", CACHE_READ)
 SUBAGENT_TOOLS = ("Task", "Agent")
 
 
@@ -57,8 +59,12 @@ def _blocks(message: dict) -> list:
 class Monitor:
     """Tokens, wall time, a stalled stream, a tool call pending too long and a call repeated, from the events fed to it."""
 
-    def __init__(self, budgets: Dict[str, float], now: float, prices: Optional[Dict[str, float]] = None) -> None:
-        self.budgets, self.start, self.last, self.prices = budgets, now, now, prices or {}
+    def __init__(self, budgets: Dict[str, float], now: float, prices: Optional[Dict[str, float]] = None, cost_pause: bool = False,
+                 fresh=None) -> None:
+        self.budgets, self.start, self.last, self.prices, self.cost_pause = budgets, now, now, prices or {}, cost_pause
+        self.fresh = fresh
+        self.turns: set = set()
+        self.context = 0
         self.by_message: Dict[str, Dict[str, int]] = {}
         self.pending: Dict[str, float] = {}
         self.pending_idle: Dict[str, float] = {}
@@ -72,6 +78,7 @@ class Monitor:
         self.repeats = 0
         self.pushed = False
         self.paused = False
+        self.freshed = False
 
     def observe(self, now: float, kind: Optional[str]) -> None:
         """What the job's pending call waits on at this time: `slot`, `memory`, `test` or None; the time spent in either is kept apart from work."""
@@ -117,7 +124,7 @@ class Monitor:
             return
         message = event.get("message") if isinstance(event.get("message"), dict) else {}
         if event.get("type") == "assistant":
-            self._assistant(message, now)
+            self._assistant(message, now, bool(event.get("parent_tool_use_id")))
         elif event.get("type") == "system" and event.get("subtype") == "background_tasks_changed":
             tasks = event.get("tasks")
             self.background = len(tasks) if isinstance(tasks, list) else 0
@@ -130,10 +137,13 @@ class Monitor:
             if not self.pending:
                 self.observe(now, None)
 
-    def _assistant(self, message: dict, now: float) -> None:
+    def _assistant(self, message: dict, now: float, parent: bool = False) -> None:
         usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
         self.by_message[str(message.get("id") or f"anon{len(self.by_message)}")] = {
             k: _num(usage.get(k)) for k in (*USAGE, CACHE_READ)}
+        if not parent:
+            self.turns.add(str(message.get("id") or f"anon{len(self.turns)}"))
+            self.context = sum(_num(usage.get(k)) for k in CONTEXT)
         for block in _blocks(message):
             if block.get("type") != "tool_use":
                 continue
@@ -159,17 +169,28 @@ class Monitor:
         return True
 
     def pause_due(self, now: float) -> Optional[str]:
-        """`tokens` or `wall`, once: the budget the job is in the last tenth of (for the wall PAUSE_LEAD_MIN at least, half the
-        budget at most), which is when it is told to wind up; None before that and after the one telling."""
+        """`tokens`, `cost`, `wall` or `fresh`, once: the budget the job is in the last tenth of (for the wall PAUSE_LEAD_MIN at
+        least, half the budget at most), or, for a project that sets `cost_pause`, past COST_PAUSE_SHARE of max_cost_usd by the
+        estimated spend, or, last, for a project that sets `fresh_context`, at its turn count or context size (the job's own
+        assistant turns, never a helper's), which is when it is told to wind up; None before that and after the one telling of
+        each: the fresh telling is kept apart from the budget one, so a job told `fresh` that goes on is still told its budget
+        once, and none comes after a budget telling."""
         if self.paused:
             return None
         tokens, wall = self.budgets.get("max_tokens"), self.budgets.get("max_wall_min")
+        cap, spent = self.budgets.get("max_cost_usd"), self.cost_est
         kind = None
         if tokens and self.tokens >= tokens * PAUSE_SHARE:
             kind = "tokens"
+        elif self.cost_pause and cap and spent is not None and spent >= cap * COST_PAUSE_SHARE:
+            kind = "cost"
         elif wall and self.worked_min(now) >= wall - min(max(wall * (1 - PAUSE_SHARE), PAUSE_LEAD_MIN), wall / 2):
             kind = "wall"
-        self.paused = kind is not None
+        elif (self.fresh and not self.freshed and ((self.fresh.turns and len(self.turns) >= self.fresh.turns)
+                                                   or (self.fresh.context_tokens and self.context >= self.fresh.context_tokens))):
+            kind = "fresh"
+            self.freshed = True
+        self.paused = kind not in (None, "fresh")
         return kind
 
     def tripped(self, now: float) -> Optional[Trip]:

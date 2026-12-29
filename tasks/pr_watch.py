@@ -37,6 +37,7 @@ from tasks import (
     pr_review,
     pr_settle,
     pr_shadow,
+    pr_sweep_hold,
     pr_verify,
     stop_writes,
     text_release,
@@ -411,6 +412,8 @@ def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get(
             "attribution_hold") or text_stand_in.held(record):
+        return ""
+    if pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull):
         return ""
     try:
         return READY if gh.checks(pull["head"], proj.unrun_cancels).green else ""

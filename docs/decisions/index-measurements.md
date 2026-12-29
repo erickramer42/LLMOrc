@@ -149,6 +149,7 @@ The measurements from M-82: each prediction as registered, the result and the de
 - The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
 - The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
 - The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
+- Qwen4-35B-A3B and ThinkingCap-Qwen4-35B with a Higher Output Cap, on Corpus v2 (M-91)
 
 ## Measurements
 
