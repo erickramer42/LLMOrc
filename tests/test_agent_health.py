@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import health, health_report  # noqa: E402
+from agent_tools import health, health_digest, health_report  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
 NOW = datetime(2026, 12, 16, 9, 0).astimezone()
@@ -317,6 +317,7 @@ class ConfigCliTests(HealthCase):
         env = {"LLMORCH_RECORDS_DIR": str(self.records), "LLMORCH_PROJECTS_FILE": str(self.projects)}
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(health, "http_probe", lambda url: self.up), \
+                mock.patch.object(health_digest, "disabled_tasks", lambda: None), \
                 mock.patch.object(health, "datetime", wraps=datetime) as clock, contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             clock.now.return_value = NOW
             code = cli.main(["health", *argv])
