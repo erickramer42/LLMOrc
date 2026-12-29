@@ -435,6 +435,31 @@ class DraftFlowTests(PullTestCase):
                     self.assertIn(f"; passed by hand at {self.head[:7]}: {check} (r)" if ready else "; not ready: wrongly refused",
                                   line)
 
+    def test_a_pass_logged_at_the_head_is_not_taken_once_the_pull_request_is_a_safety_one(self):
+        """A safety label added, or a changed file matching safety_globs, after the pass at the same head takes it back,
+        as the grant would refuse it; the changed files that cannot be listed take it back too."""
+        self.configure(coordination={"lane_prefix": "lane", "coordinator": "lane1", "state_dir": str(self.tmp),
+                                     "safety_globs": ["app/**"], "safety_label": "safety"})
+        self.read_answered()
+        log = pr_check_pass.log_path(self.board.dir.parent)
+        cases = [("plain", [], ["core/a.cpp"], True), ("label", [{"name": "safety"}], ["core/a.cpp"], False),
+                 ("path", [], ["core/a.cpp", "app/main.cpp"], False), ("unlisted", [], None, False)]
+        for check, refuses in (("ready-check", (pr_ready_merge, "refusal")), ("overlap", (pr_ready, "overlap_why"))):
+            for name, labels, files, ready in cases:
+                self.fake.pull.update(draft=True, labels=labels)
+                self.fake.files[5], self.fake.readied = files, []
+                record = self.record()
+                record.pop("made_ready", None)
+                pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+                log.write_text(json.dumps({"project": "demo", "pr": 5, "check": check, "head": self.head, "reason": "r",
+                                           "utc": "2026-12-28T00:00:00+00:00"}) + "\n", encoding="utf-8")
+                with self.subTest(check=check, case=name), mock.patch.object(*refuses, return_value="wrongly refused"):
+                    line, = self.watch()
+                    self.assertEqual(bool(self.fake.readied), ready)
+                    self.assertIn("; ready: made ready" if ready else "; not ready: ", line)
+                    if not ready and name != "unlisted":
+                        self.assertIn("; not ready: wrongly refused", line)
+
     def test_a_hand_hold_is_no_ready(self):
         self.read_answered()
         pr_watch.hold(self.board, "demo", 5, "owner reads it first")

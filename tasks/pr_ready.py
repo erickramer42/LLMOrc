@@ -131,13 +131,13 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         if why:
             return f"; not ready: {why}"
         records = board.dir.parent
-        why = None if pr_check_pass.standing(records, proj.name, number, "overlap", head) else overlap_why(gh, proj, pull)
+        why = None if pr_check_pass.taken(records, proj, gh, pull, "overlap") else overlap_why(gh, proj, pull)
         if why:
             return f"; not ready: {why}"
         why = pr_open_items.refusal(board, proj, gh, number, head)
         if why:
             return f"; not ready: {why}"
-        passed = pr_check_pass.standing(records, proj.name, number, "ready-check", head)
+        passed = pr_check_pass.taken(records, proj, gh, pull, "ready-check")
         why = None if passed else pr_ready_merge.refusal(board, proj, pull)
         if why:
             return f"; not ready: {why}"

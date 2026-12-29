@@ -13,6 +13,7 @@ from tasks.projects import ProjectError, load_project
 LOG = "check_passes.jsonl"
 LLMORC = "llmorch"
 SHORT = 7
+RECORD_HEAD = " (the job record's head, which may trail the pull request's)"
 OWED = "bug report owed"
 LATER = "the next pr-watch pass or pr-check-pass sends it"
 PASSABLE: Dict[str, str] = {
@@ -112,13 +113,39 @@ def standing(records: Path, project: str, number: int, check: str, head: Optiona
                  and e.get("check") == check and e.get("head") == head), None)
 
 
-def shown(records: Path, project: str, number: int, head: Optional[str]) -> str:
+def _marks(rule) -> SimpleNamespace:
+    """The coordination rule's safety label and globs, as dispatch_end.is_safety reads them; none without a rule."""
+    return SimpleNamespace(safety_label=rule.safety_label if rule else None, safety_globs=rule.safety_globs if rule else ())
+
+
+def taken(records: Path, proj, gh, pull: dict, check: str) -> Optional[dict]:
+    """The pass of the check at the pull request's head (standing), unless the pull request is a safety one now: a safety
+    label added, or a changed file matching safety_globs, after the pass was granted at the same head ends it, as grant
+    would refuse it. The changed files are read only once a pass stands, and a list that cannot be read takes no pass."""
+    found = standing(records, proj.name, pull["number"], check, pull.get("head"))
+    if not found:
+        return None
+    from tasks import dispatch_end
+    marks = _marks(proj.coordination)
+    if marks.safety_label and marks.safety_label in pull.get("labels", ()):
+        return None
+    try:
+        files = gh.pull_files(pull["number"]) if marks.safety_globs else []
+    except (TaskError, OSError):
+        return None
+    if files is None or dispatch_end.is_safety(marks, {"labels": [], "files": files}):
+        return None
+    return found
+
+
+def shown(records: Path, project: str, number: int, head: Optional[str], of: str = "") -> str:
     """The status suffix naming each check passed by hand at this head with its reason, and OWED while its bug report
-    has not reached the LLMOrc coordinator, or ""."""
+    has not reached the LLMOrc coordinator, or "". A caller that read the head from a record, not from the pull request
+    (dispatch status), says so in `of` (RECORD_HEAD), as that head may be behind the pull request's."""
     found = [e for e in (standing(records, project, number, c, head) for c in PASSABLE) if e]
     if not found:
         return ""
-    return f"; passed by hand at {head[:SHORT]}: " + "; ".join(
+    return f"; passed by hand at {head[:SHORT]}{of}: " + "; ".join(
         f"{e['check']} ({e['reason']})" + ("" if told(records, e) else f", {OWED}") for e in found)
 
 
@@ -131,14 +158,15 @@ def _pull(github: str, number: int) -> dict:
 
 
 def _held_text(board: Board, project: str, number: int, head: str) -> None:
-    """PassError unless pr-watch holds the pull request for a text the text check held at this head, in a held-texts
-    file that can be read, so the pass can release it."""
+    """PassError unless pr-watch holds the pull request for a text the text check held at this head, with a held-texts
+    file and a holds file that can be read, so the pass can release it."""
     from tasks import pr_watch
     try:
         found = post_text.load(board.dir.parent).get(project, {}).get(str(number)) or {}
+        held = pr_watch.holds(board, project).get(number, "")
     except (OSError, ValueError) as exc:
         raise PassError(f"#{number}: the held text cannot be released, so nothing passed: {exc}") from None
-    if post_text.TEXT not in pr_watch.holds(board, project).get(number, "") or found.get("head") != head:
+    if post_text.TEXT not in held or found.get("head") != head:
         raise PassError(f"#{number} has no text the text check held at {head[:12]}, so there is nothing to pass")
 
 
@@ -164,9 +192,8 @@ def grant(board: Board, project: str, number: int, check: str, reason: str, head
         proj = load_project(project, board.projects_file)
     except (ProjectError, OSError, ValueError) as exc:
         raise PassError(str(exc)) from None
-    rule = proj.coordination
-    marks = SimpleNamespace(safety_label=rule.safety_label if rule else None, safety_globs=rule.safety_globs if rule else ())
-    pull = pull if pull is not None else _pull(proj.github, number)
+    marks = _marks(proj.coordination)
+    pull =pull if pull is not None else _pull(proj.github, number)
     if str(pull.get("state", "OPEN")).upper() != "OPEN":
         raise PassError(f"#{number} is {str(pull['state']).lower()}, not open, so nothing passed")
     if dispatch_end.is_safety(marks, pull):
