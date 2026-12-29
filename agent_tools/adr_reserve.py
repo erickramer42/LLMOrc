@@ -39,9 +39,11 @@ def numbers_at(run: Runner, repo: str, ref: str, adr_dir=open_claims.ADR_DIR) ->
 
 
 def trunk_numbers(run: Runner, repo: str, ref: str, adr_dir=open_claims.ADR_DIR) -> Set[int]:
-    """The ADR numbers the trunk `ref` holds; ReserveError when it holds none or cannot be read, as no number can be
-    chosen or compared against what is not seen."""
+    """The ADR numbers the trunk `ref` holds; ReserveError when it holds none or cannot be read (quoting git's error),
+    as no number can be chosen or compared against what is not seen."""
     code, out = _git(run, repo, ["grep", "-h", "-E", r"^## ADR-[0-9]{4}", ref, "--", *open_claims.as_dirs(adr_dir)])
+    if code not in (0, 1):
+        raise ReserveError(f"git grep of {ref} failed in {repo} (exit {code}): {out.strip()[:200]}")
     found = {int(n) for n in open_claims.MAIN_HEADING.findall(out)} if code == 0 else set()
     if not found:
         raise ReserveError(f"no '## ADR-NNNN' heading on {ref} in {repo}: git -C {repo} fetch origin to refresh it")

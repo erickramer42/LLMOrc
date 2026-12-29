@@ -216,7 +216,7 @@ class PrecheckAdrTest(unittest.TestCase):
             "the range": ("origin/dev..HEAD", lambda *a: (128, "fatal: bad revision"), "bad revision"),
             "a trunk that holds no heading": ("origin/dev..HEAD", diff_runner(added=[199]), "no '## ADR-NNNN' heading on origin/dev"),
             "a trunk git cannot grep": ("origin/dev..HEAD", diff_runner(added=[199], grep_code=128),
-                                        "no '## ADR-NNNN' heading on origin/dev"),
+                                        "git grep of origin/dev failed in repo (exit 128): fatal: bad object"),
         }
         for name, (spec, run, text) in cases.items():
             with self.subTest(name):
@@ -264,6 +264,26 @@ class CliTest(unittest.TestCase):
             self.assertEqual(cli_precheck.trunk_branch(mock.Mock()), "dev")
         with mock.patch.object(cli_precheck.dispatch_config, "load", side_effect=OSError("gone")):
             self.assertEqual(cli_precheck.trunk_branch(mock.Mock()), "main")
+
+    def test_a_project_with_no_dispatch_config_is_checked_against_the_ranges_left_side(self):
+        from agent_tools import __main__ as cli
+        from agent_tools import cli_precheck
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "lanes.json").write_text(json.dumps({"precheck": {}}), encoding="utf-8")
+            proj = types.SimpleNamespace(root=Path(tmp), github="o/r", name="p", profile=Path(tmp))
+            pushed = lambda *a, **k: k["extra"](tmp, "origin/main..HEAD", [])  # noqa: E731
+            none = cli_precheck.dispatch_config.DispatchError("no dispatch config")
+            with mock.patch.object(cli_precheck.dispatch_config, "load", side_effect=none), \
+                    mock.patch.object(cli_precheck.precheck_adr, "results", return_value=[]) as results, \
+                    mock.patch.object(cli.review, "project", return_value=proj), \
+                    mock.patch.object(cli_precheck.precheck, "check", return_value=[]), \
+                    mock.patch.object(cli.open_claims, "precheck_results", return_value=[]), \
+                    mock.patch.object(cli_precheck.trunk, "range_spec", return_value=("origin/dev..HEAD", [])), \
+                    mock.patch.object(cli_precheck.precheck_hook, "pre_push", side_effect=pushed), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["precheck", "--project", "p", "--repo", tmp])
+                cli_precheck.pre_push_check(proj, tmp)[1]([])
+        self.assertEqual([c.kwargs["trunk"] for c in results.call_args_list], ["", ""])
 
     def test_adr_reserve_exits_2_with_the_reason_when_it_cannot_reserve(self):
         from agent_tools import __main__ as cli
