@@ -149,6 +149,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
 - A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
 - The Reader Queue Moves With No Session Online (0096)
+- Each Job Reserves Its Own ADR Number Before It Writes One (0203)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
@@ -175,7 +176,6 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route (0080)
 - One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields (0197)
 - A Headless Job Loads Only the Tools, Skills and Servers It Uses (0198)
-- Each Job Reserves Its Own ADR Number Before It Writes One (0203)
 
 ## [Agent Tools](agent-tools.md)
 

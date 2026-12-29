@@ -265,3 +265,16 @@ the claim order (ADR-0050) and the pool fallback (ADR-0022, ADR-0023).
   posted review carries, else those held and not refuted. It goes to the first
   session `pr-ci` registered on the pull request's branch, else the project's
   `notify.inbox_file`; an unsent line is tried next pass.
+
+## ADR-0203: Each Job Reserves Its Own ADR Number Before It Writes One
+
+Status: Accepted
+Date: 2026-12-28
+
+Jobs took the next free ADR number from dev, so jobs running together took the same one: on 2026-12-28 #453, #454, #456, the usage breaker and the sandbox no-login job clashed on 0197 to 0199, each clash a red `adr_check` run and a fix round.
+
+- **The command.** `python -m agent_tools adr-reserve [--item <name>]` takes the next number past the highest `## ADR-NNNN` heading on the project's trunk (`origin/<dispatch trunk>`, after a `git fetch --prune origin`), on every local and origin `dispatch/*` branch (an unmerged branch's number is skipped) and in `adr-reservations.json` in the dispatch state folder. The read, the choice and the write of `{item: number}` happen under the folder's lock file (the board editor's: exclusive create, a stale one broken after 60 s, 10 s wait), so two items asking at once get different numbers.
+- **The same number again.** The item defaults to the checkout's branch, so a job asking twice gets the number its first ask took, and no later job takes it. A reservation is never released: a number a job did not use stays a gap.
+- **Where it is said.** The llmorch brief (`profiles/llmorch/lanes.json`) has one line telling a job to run it before it writes an ADR. `precheck` fails with an `adr-number` result, naming the command, when a heading the range adds is already on the trunk; the pre-push run includes it.
+
+Tests pin the number against the trunk, a local and a remote branch and another item's reservation, the same number on a second ask, four threads asking at once, the refusals, and the precheck result for a taken, a free and a retitled number; each was seen to fail with its change reverted.
