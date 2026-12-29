@@ -48,7 +48,6 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Before a Draft Is Made Ready, Its Head Merged With the Current Trunk Passes the Project's Merge Checks (0193)
 - The State Outside Git Is Copied to the Backup Host Every Night and Restores to a New Folder (0194)
 - A Job That Searched the Web Sends Nothing Out by Shell Afterwards, and Its Pull Request Says So (0196)
-- A Token Saver Is a Softer Step Before the Usage Hold and Ends Itself at the Weekly Reset (0212)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
@@ -275,6 +274,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head (0204)
 - A Sweep's Pull Request Starts Held Until a Hand Check, and Every Road That Arms, Merges or Readies Reads the Hold (0207)
 - A Clean Headless Read Counts as the Hand Check of a Non-Safety Job Pull Request, Behind a Key That Is Off When Absent (0210)
+- A Token Saver Is a Softer Step Before the Usage Hold and Ends Itself at the Weekly Reset (0212)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
