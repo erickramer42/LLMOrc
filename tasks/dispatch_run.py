@@ -208,6 +208,17 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
             **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
 
 
+def pushed_end(cfg: Config, hub: Hub, rec: dict, tree: Path, run: Callable = subprocess.run) -> dict:
+    """The change of a round that ends with no client, its work committed and on origin: the end a client's exit gives
+    (_finish, its denials unknown), a no-pull block's next step named, then what it left in its worktree (_kept)."""
+    pushed = _pushed(tree, rec["branch"], run)
+    changes = _finish(cfg, hub, rec, pushed, run)
+    if changes.get("state") == "blocked" and changes.get("note") == dispatch_done.NO_PULL:
+        changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
+    changes.update(_kept(cfg, hub, rec, changes, tree, run))
+    return changes
+
+
 def _reported(cfg: Config, rec: dict, tree: Path, log: Path, run: Callable) -> dict:
     """A report job's end: its final message kept whole in the state folder and the worktree removed; blocked when it said nothing or pushed its branch."""
     message = dispatch_job.final(log)

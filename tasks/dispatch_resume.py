@@ -111,11 +111,36 @@ def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: di
     return line
 
 
+def end_one(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, run: Callable) -> str:
+    """The lost round ended with no client start when its worktree is clean and precheck keeps a pass of its HEAD
+    (dispatch_strand.kept_pass): the head pushed to origin when origin lacks it, then the end a client's exit gives
+    (dispatch_run.pushed_end), the record leaving lost. Empty when it holds no such pass, so it resumes as before; the
+    failure when the push fails, the record staying lost for the next pass. No batch member or report job ends so."""
+    if rec.get("batch") or rec.get("report") or not rec.get("worktree"):
+        return ""
+    tree = Path(rec["worktree"])
+    head = dispatch_strand.kept_pass(cfg, tree, rec["branch"], run)
+    if not head:
+        return ""
+    sent = dispatch_strand.push(cfg, hub, rec, tree, run)
+    if sent.get("rescue_failed"):
+        dispatch_end.update(cfg.state_dir, rec, sent)
+        return f"{rec['item']}: not ended at its precheck pass of {head[:7]}: {sent['rescue_failed']}"
+    rec.pop("rescue_failed", None)
+    changes = {**sent, **dispatch_run.pushed_end(cfg, hub, rec, tree, run)}
+    changes.update(fault=None, ended=dispatch_state.stamp(), pass_end=head)
+    dispatch_end.update(cfg.state_dir, rec, changes)
+    dispatch_run.notice(cfg, rec, notify)
+    dispatch_state.write(cfg.state_dir, rec)
+    return f"{rec['item']}: its runner died after a precheck pass of {head[:7]}: ended {rec['state']} with no model round"
+
+
 def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.Notify, say: Say,
                popen: Callable = subprocess.Popen, run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb,
                machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> Set[str]:
-    """Resumes each lost job the pass takes while the start gate is open; returns the items it took, resumed or waiting on
-    the gate, which the one-retry pass leaves alone. The caller holds the start lock."""
+    """Resumes each lost job the pass takes while the start gate is open, or ends one whose clean HEAD precheck passed with
+    no client (end_one); returns the items it took, resumed, ended or waiting on the gate, which the one-retry pass leaves
+    alone. The caller holds the start lock."""
     taken: Set[str] = set()
     for rec in lost(records):
         if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
@@ -127,6 +152,10 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
             say(f"{rec['item']}: not resumed: {why}")
             continue
         taken.add(rec["item"])
+        ended = end_one(cfg, hub, rec, notify, run)
+        if ended:
+            say(ended)
+            continue
         waits = dispatch_run.start_gate(cfg, records, free, machine, job=rec)
         if waits:
             say(f"{rec['item']}: its resume waits: {waits}")

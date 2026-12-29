@@ -609,6 +609,9 @@ def _add_board_commands(sub) -> None:
                          "already holds, else 1; checks nothing")
     pc.add_argument("--remote", help="with --reuse-only: the remote git is pushing to; a branch whose remote-tracking "
                                      "ref already holds the pushed sha is not checked again")
+    pc.add_argument("--kept", action="store_true",
+                    help="with --reuse-only: any pass still kept (a day) serves, not only one from the last 15 minutes; "
+                         "the dispatcher's read of a lost job's checked head")
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
     pc.add_argument("--fix-round-report", action="store_true",

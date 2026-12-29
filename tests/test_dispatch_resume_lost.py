@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_status  # noqa: E402
+from agent_tools import lane_status, precheck_hook  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch_detach,
     dispatch_job,
@@ -148,6 +148,81 @@ class Resume(Base):
         recs = self.retry(held="the build slot is held")
         self.assertEqual([(r["round"], r["state"]) for r in recs], [(1, "lost")])
         self.assertIn("x: its resume waits: the build slot is held", self.said)
+
+
+class PassEnd(Base):
+    """A lost job whose clean HEAD precheck keeps a pass ends at the end check with no client; any other resumes as before."""
+
+    HEAD = "a" * 40
+
+    def end_run(self, status="", subject="feat(x): do x", passed=True, ours=True, origin_has=True, push_code=0):
+        hooks = self.root / "hooks"
+        hooks.mkdir(exist_ok=True)
+        hook = precheck_hook.hook_text("demo", self.root.as_posix()) if ours else "#!/bin/sh\nexit 0\n"
+        (hooks / "pre-push").write_text(hook, encoding="utf-8")
+        self.calls = []
+
+        def run(cmd, **kw):
+            self.calls.append(cmd)
+            if "precheck" in cmd:
+                return completed("", 0 if passed else 1)
+            if "symbolic-ref" in cmd:
+                return completed("dispatch/x\n")
+            if "--git-path" in cmd:
+                return completed(f"{hooks}\n")
+            if "status" in cmd:
+                return completed(status)
+            if "--format=%s" in cmd:
+                return completed(f"{subject}\n")
+            if "--is-ancestor" in cmd:
+                return completed("", 0 if origin_has else 1)
+            if "push" in cmd:
+                return completed("", push_code)
+            return completed(f"{self.HEAD}\n" if "rev-parse" in cmd else "")
+        return run
+
+    def resume(self, run, hub=None):
+        dispatch_resume.resume_all(self.cfg, hub or FakeHub(raw_pull(draft=True)), dispatch_state.read_all(self.cfg.state_dir),
+                                   self.notify, self.said.append, self.popen, run, lambda: 64.0, lambda cfg: None)
+        return dispatch_state.read_all(self.cfg.state_dir)
+
+    def test_a_clean_tree_with_a_kept_pass_ends_at_its_draft_with_no_client(self):
+        cases = [("origin holds the head", True, False), ("origin lacks the head", False, True)]
+        for name, origin_has, pushes in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.popen.reset_mock()
+                self.lost()
+                (rec,) = self.resume(self.end_run(origin_has=origin_has))
+                self.popen.assert_not_called()
+                self.assertEqual((rec["state"], rec["pr"], rec["head"], rec["fault"], rec["pass_end"]),
+                                 ("draft", 7, self.HEAD, None, self.HEAD))
+                read = next(c for c in self.calls if "precheck" in c)
+                self.assertIn("--kept", read)
+                self.assertNotIn("--remote", read)
+                self.assertEqual(any("push" in c and "--no-verify" in c for c in self.calls), pushes)
+                self.assertEqual(self.sent[-1], "x #7 draft")
+
+    def test_no_pass_a_dirty_tree_or_a_wip_head_resumes_as_before(self):
+        cases = [("no kept pass", {"passed": False}), ("a changed file", {"status": " M a.py\n"}),
+                 ("a wip stop commit at head", {"subject": "wip(x): stopped at wall"}),
+                 ("a pre-push hook that is not precheck's", {"ours": False})]
+        for name, how in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.popen.reset_mock()
+                self.lost()
+                old, new = self.resume(self.end_run(**how))
+                self.assertEqual((old["state"], new["state"], new["resumes"]), ("lost", "running", 1))
+                self.popen.assert_called_once()
+
+    def test_a_failed_push_keeps_it_lost_with_no_client(self):
+        self.lost()
+        (rec,) = self.resume(self.end_run(origin_has=False, push_code=1))
+        self.popen.assert_not_called()
+        self.assertEqual(rec["state"], "lost")
+        self.assertIn("push to origin failed", rec["rescue_failed"])
+        self.assertTrue(any("not ended at its precheck pass of aaaaaaa" in line for line in self.said), self.said)
 
 
 class ResumeLost(Base):

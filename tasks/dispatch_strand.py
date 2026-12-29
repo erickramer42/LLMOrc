@@ -1,15 +1,19 @@
 """A job's work is never left only in its worktree: commits (and, for a lost job, a tree with changes) are pushed to its own dispatch branch on origin when the job ends, and again by a sweep for a job found dead later (ADR-0143)."""
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_end, dispatch_state, dispatch_unpushed, dispatch_wip, stop_writes
+from agent_tools import precheck_hook
+from tasks import dispatch_end, dispatch_push_guard, dispatch_state, dispatch_unpushed, dispatch_wip, stop_writes
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 
 STRAND = ("stopped", "held", "blocked", "failed", "unfinished", "lost", "question")
 SHOWN = 300
+READ_S = 30.0
 
 
 def _git(tree: Path, run: Callable, *args: str):
@@ -69,6 +73,33 @@ def _origin(cfg: Config, hub: Optional[Hub], rec: dict, tree: Path, run: Callabl
         except (HubError, stop_writes.WritesStopped) as exc:
             out["rescue_draft_failed"] = str(exc)
     return out
+
+
+def kept_pass(cfg: Config, tree: Path, branch: str, run: Callable = subprocess.run) -> Optional[str]:
+    """The worktree's HEAD when its tree is clean (no change, no WIP stop commit at HEAD) and precheck keeps a pass of it:
+    the repository's own pre-push hook is precheck's (precheck_hook.installed) and its `--reuse-only --kept` step, with no
+    remote, finds a pass of this HEAD and base under the hook's check set from the last day, or a sha the project records
+    as passed. None otherwise, also when the hook or git cannot be read; origin holding the head never counts, since the
+    sweep's push of it checks nothing."""
+    if dispatch_unpushed.dirty(tree, run):
+        return None
+    head = _out(tree, run, "rev-parse", "HEAD")
+    try:
+        hook = dispatch_push_guard.own_hooks(cfg.repo, run) / "pre-push"
+        found = precheck_hook.installed(hook.read_text(encoding="utf-8", errors="replace"))
+    except (dispatch_push_guard.GuardError, OSError):
+        return None
+    if not head or found is None:
+        return None
+    root, project = os.environ.get("LLMORC_DIR") or found[0], found[1]
+    argv = [sys.executable, "-m", "agent_tools", "precheck", "--pre-push", "--reuse-only", "--kept", "--project", project,
+            "--repo", str(tree)]
+    try:
+        out = run(argv, input=f"HEAD {head} refs/heads/{branch} {precheck_hook.ZERO}\n", capture_output=True, text=True,
+                  encoding="utf-8", check=False, timeout=READ_S, cwd=str(tree), env={**os.environ, "PYTHONPATH": root})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return head if out.returncode == 0 else None
 
 
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[str], object], run: Callable = subprocess.run) -> List[dict]:
