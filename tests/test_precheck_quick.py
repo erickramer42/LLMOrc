@@ -182,7 +182,7 @@ class Push(Base):
         self.mode_file().write_text(json.dumps({"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since,
                                                 "safety_globs": ["core/src/**"]}), encoding="utf-8")
 
-    def run_extra(self, body, steps_seen, suites_rc=0, push=True, prior=(), found=None):
+    def run_extra(self, body, steps_seen, suites_rc=0, push=True, prior=(), found=None, **more):
         calls = []
 
         def run(argv, cwd, env=None):
@@ -197,8 +197,8 @@ class Push(Base):
 
         found = found or SimpleNamespace(ctest=[], pytest=["tests/test_c.py"])
         with mock.patch.object(precheck_quick.affected, "find", return_value=found):
-            got = precheck_quick.extra(body, str(self.repo), by_steps, run, iter([0.0, 30.0]).__next__, push=push)(
-                str(self.repo), "main..HEAD", list(prior))
+            got = precheck_quick.extra(body, str(self.repo), by_steps, run, iter([0.0, 30.0]).__next__, push=push,
+                                       **more)(str(self.repo), "main..HEAD", list(prior))
         return got, calls
 
     def test_a_quick_push_runs_the_round_suites_and_the_steps_ci_has_no_job_for(self):
@@ -292,6 +292,79 @@ class Push(Base):
         self.assertEqual((entry["kind"], entry["s"]), ("full", 30.0))
 
 
+class Default(Base):
+    """default_pushes quick: a push outside a dispatcher job gets the quick checks on its branch's diff from origin's
+    trunk; a safety path, a job's guard, an absent key or a safety rule it cannot read keeps it full."""
+    SAFETY = ("core/src/**",)
+    run_extra, quick_mode = Push.run_extra, Push.quick_mode
+
+    def setUp(self):
+        super().setUp()
+        (self.hooks / "pre-push").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.base = git(self.repo, "rev-list", "--max-parents=0", "HEAD")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.base)
+
+    def body(self, **more):
+        return section(self.log, on=False, default_pushes="quick", **more)
+
+    def test_a_default_push_runs_the_branch_suites_and_is_logged_as_one(self):
+        steps = []
+        got, calls = self.run_extra(self.body(), steps, trunk="main", safety=self.SAFETY)
+        self.assertEqual((steps, calls), ([["mutate"]], [[sys.executable, "-m", "pytest", "tests/test_c.py"]]))
+        self.assertEqual(got[0].detail[0], "quick push of dispatch/x's push, the project's default: skipped coverage "
+                                           "(CI job diff-coverage); not checked here, CI is the gate")
+        entry = json.loads(self.log.read_text(encoding="utf-8"))
+        self.assertEqual((entry["kind"], entry["push"], entry["pr"], entry["since"], entry["branch"]),
+                         ("quick", "default", None, self.base, "dispatch/x"))
+
+    def test_a_runner_mode_file_still_decides_a_job_while_the_default_is_on(self):
+        self.quick_mode()
+        (self.hooks / "pre-push").write_text(f"#!/bin/sh\n{dispatch_push_guard.MARKER}\n", encoding="utf-8")
+        got, _ = self.run_extra({**self.body(), "fix_rounds": "quick"}, [], trunk="main", safety=self.SAFETY)
+        self.assertIn("#7's fix round, the runner's mode", got[0].detail[0])
+        self.assertEqual(json.loads(self.log.read_text(encoding="utf-8"))["since"], self.since)
+
+    def test_what_keeps_a_default_push_full(self):
+        guard = f"#!/bin/sh\n{dispatch_push_guard.MARKER}\n"
+
+        def safety_file():
+            (self.repo / "core" / "src").mkdir(parents=True)
+            (self.repo / "core" / "src" / "b.cpp").write_text("b", encoding="utf-8")
+            git(self.repo, "add", "core/src/b.cpp")
+            git(self.repo, "commit", "-q", "-m", "safety")
+
+        job = lambda: (self.hooks / "pre-push").write_text(guard, encoding="utf-8")  # noqa: E731
+        fix_full = lambda: (job(), self.quick_mode())  # noqa: E731
+        cases = [("the key is absent", lambda: None, {"default_pushes": "full"}, {}, "no runner's mode file"),
+                 ("a job's push, no mode file", job, {}, {}, "no runner's mode file"),
+                 ("a job's fix round while fix_rounds is full", fix_full, {}, {}, "fix_rounds is full"),
+                 ("no safety paths", lambda: None, {}, {"safety": ()}, "safety rule cannot be read"),
+                 ("no trunk", lambda: None, {}, {"trunk": ""}, "safety rule cannot be read"),
+                 ("origin has no trunk", lambda: git(self.repo, "update-ref", "-d", "refs/remotes/origin/main"), {}, {},
+                  "origin/main has no merge base"),
+                 ("no branch", lambda: git(self.repo, "checkout", "-q", "--detach"), {}, {}, "on no branch"),
+                 ("a safety file in the branch", safety_file, {}, {}, "core/src/b.cpp, on a safety path")]
+        for name, arrange, body, more, why in cases:
+            with self.subTest(name):
+                self.setUp()
+                arrange()
+                steps = []
+                got, calls = self.run_extra({**self.body(), **body}, steps,
+                                            **{"trunk": "main", "safety": self.SAFETY, **more})
+                self.assertEqual((steps, calls), ([["coverage", "mutate"]], []))
+                self.assertTrue(got[0].detail[0].startswith("full precheck: "), got[0].detail)
+                self.assertIn(why, got[0].detail[0])
+
+    def test_the_check_set_names_the_default_push_so_a_stored_pass_serves_only_the_same_choice(self):
+        proj = self.lanes(self.body())
+        sec = {**lane_config.precheck(proj), "parity": PARITY}
+        with mock.patch.object(cli_precheck, "_trunk_and_safety", return_value=("main", self.SAFETY)):
+            on = cli_precheck.plan(proj, sec, str(self.repo), lambda argv: (1, ""))[4]
+            off = cli_precheck.plan(proj, {k: v for k, v in sec.items() if k != "default_pushes"}, str(self.repo),
+                                    lambda argv: (1, ""))[4]
+        self.assertEqual((on["quick"], off["quick"]), (["default", self.base], None))
+
+
 class Report(Base):
     def test_counts_quick_pushes_reds_a_skipped_step_caught_and_minutes_saved(self):
         self.log.parent.mkdir(parents=True)
@@ -309,9 +382,10 @@ class Report(Base):
         out = precheck_quick.report(section(self.log), "o/r", None, ci)
         self.assertEqual(out[:2], ["cccccccccc #7 quick: skipped coverage (CI diff-coverage: pass)",
                                    "dddddddddd #7 quick: skipped coverage (CI diff-coverage: fail)"])
-        self.assertEqual(out[2], "2 quick pushes (0 first pushes, 2 fix rounds); 1 reds a skipped step would have "
-                                 "caught (0 on first pushes, 1 on fix rounds); 27 minutes saved "
-                                 "(median full push 15.0 min over 2)")
+        self.assertEqual(out[2], "2 quick pushes (0 first pushes, 2 fix rounds, 0 default pushes); 1 reds a skipped "
+                                 "step would have caught (0 on first pushes, 1 on fix rounds, 0 on default pushes); "
+                                 "27 minutes saved (median full push 15.0 min over 2)")
+        self.assertEqual(out[3], "trial: 2 of 10 judged pushes, 1 misses")
         precheck_quick.report(section(self.log), "o/r", None, ci)
         self.assertEqual(len(asked), 2)
 
@@ -320,7 +394,27 @@ class Report(Base):
         self.log.write_text(json.dumps({"sha": "c" * 40, "kind": "quick", "pr": 7, "skipped": {}, "s": 1}) + "\n",
                             encoding="utf-8")
         out = precheck_quick.report(section(self.log), "o/r", None, lambda *a: "pass")
-        self.assertIn("minutes saved unknown", out[-1])
+        self.assertIn("minutes saved unknown", out[-2])
+        self.assertEqual(out[-1], "trial: 0 of 10 judged pushes, 0 misses")
+
+    def test_the_trial_line_counts_judged_default_pushes_and_misses_and_says_when_the_bar_is_met(self):
+        met = "; the bar is met, default_pushes can be set"
+        cases = [("clean", ["pass"] * 10, f"trial: 10 of 10 judged pushes, 0 misses{met}"),
+                 ("pending", ["pass"] * 9 + ["pending"], "trial: 9 of 10 judged pushes, 0 misses"),
+                 ("miss", ["pass"] * 9 + ["fail"], "trial: 10 of 10 judged pushes, 1 misses")]
+        for name, results, line in cases:
+            with self.subTest(name):
+                log = self.log.with_name(f"{name}.jsonl")
+                log.parent.mkdir(parents=True, exist_ok=True)
+                lines = [{"sha": f"{i:040x}", "kind": "quick", "push": "default", "pr": None, "branch": "dispatch/x",
+                          "skipped": {"coverage": "diff-coverage"}, "s": 60} for i in range(10)]
+                log.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+                answers = {f"{i:040x}": r for i, r in enumerate(results)}
+                out = precheck_quick.report(section(log, on=False), "o/r", None,
+                                            lambda gh, g, sha, job, seen=answers: seen[sha])
+                self.assertEqual(out[0], f"{0:010x} dispatch/x push quick: skipped coverage (CI diff-coverage: pass)")
+                self.assertIn("(0 first pushes, 0 fix rounds, 10 default pushes)", out[-2])
+                self.assertEqual(out[-1], line)
 
 
 class FirstPush(Base):
@@ -469,9 +563,10 @@ class FirstPush(Base):
         self.assertEqual(out[:2], ["bbbbbbbbbb dispatch/n first push quick: skipped coverage (CI diff-coverage: fail)",
                                    "cccccccccc dispatch/m first push quick: skipped coverage (CI diff-coverage: pass)"])
         self.assertEqual(out[2], "dddddddddd #7 quick: skipped coverage (CI diff-coverage: pass)")
-        self.assertEqual(out[-1], "4 quick pushes (2 first pushes, 2 fix rounds); 2 reds a skipped step would have "
-                                  "caught (1 on first pushes, 1 on fix rounds); 36 minutes saved "
-                                  "(median full push 10.0 min over 1)")
+        self.assertEqual(out[-2], "4 quick pushes (2 first pushes, 2 fix rounds, 0 default pushes); 2 reds a skipped "
+                                  "step would have caught (1 on first pushes, 1 on fix rounds, 0 on default pushes); "
+                                  "36 minutes saved (median full push 10.0 min over 1)")
+        self.assertEqual(out[-1], "trial: 4 of 10 judged pushes, 2 misses")
 
 
 class Off(Base):
@@ -498,6 +593,8 @@ class Off(Base):
         bad = [({"fix_rounds": "fast"}, "fix_rounds is full"), ({"fix_rounds": "quick"}, "needs fix_round_suites"),
                ({"first_pushes": "fast"}, "first_pushes is full"),
                ({"first_pushes": "quick"}, "first_pushes quick needs fix_round_suites"),
+               ({"default_pushes": "fast"}, "default_pushes is full"),
+               ({"default_pushes": "quick"}, "default_pushes quick needs fix_round_suites"),
                ({"fix_round_ci": {"tests": "x"}}, "fix_round_ci maps"),
                ({"fix_round_ci": {"mutate": "mutation"}}, "cannot map mutate")]
         for body, why in bad:
