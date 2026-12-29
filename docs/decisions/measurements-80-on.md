@@ -255,7 +255,8 @@ Twenty items an arm show only a large quality gap, so the result gives the inter
 
 ## M-86: A Headless Hand Check Beside the Coordinator's
 
-Status: Registered 2026-12-28, before any sample. No result yet.
+Status: Recorded 2026-12-28 on the registered 20 pull requests; the ship rule fails (the headless read missed 3 of the coordinator's
+serious findings, at most 1 allowed) and its cost condition cannot be judged: the headless read is not proposed as the hand check.
 Registered: 704a7f9a77be345754ae63a7dc10913166fb931d
 
 Question: every pull request into dev is hand-checked by the coordinator's session, whose context is large by the time it reads a diff.
@@ -281,3 +282,25 @@ Ship rule, with at least 15 pull requests (fewer: undecided): the headless read 
 valid serious finding the coordinator made, at most 30% of its findings are false, and it costs at most half as much. A sample with fewer
 than 3 valid serious findings from both reads together is undecided whatever the counts. The rule only makes the proposal: whether a
 headless record may arm a pull request is decided after the result, and until then the coordinator's hand check stays.
+
+Result (2026-12-28): 20 pull requests, both reads of the same head. One blind reader labeled the merged list in one pass, shuffled and
+with the source left out. Per read:
+
+| Read | Valid serious | Valid minor | False | Cost |
+|---|---|---|---|---|
+| Headless (`opus high`) | 10 | 35 | 1 | 13.24 USD (0.66 a pull request) |
+| Coordinator | 3 | 5 | 1 | not recorded |
+
+The two reads hold 13 valid serious findings together and none was found by both, so the headless read has 77% of them (10 of 13) and
+the coordinator 23% (3 of 13), against a prediction of 80% and 75%. The headless read's recall matches its prediction; the
+coordinator's is far under, and the third-of-cost half of the prediction cannot be checked. The coordinator's session cost was not
+recorded during the sample, so the cost bar (at most half the coordinator's) has no figure to meet. False findings: 1 of 46 for the
+headless read (2%), 1 of 9 for the coordinator (11%).
+
+Ship rule: 20 pull requests meet the 15 and 13 serious findings meet the 3. The headless read missed 3 valid serious findings the
+coordinator made, over the 1 allowed: fails. False findings at 2% meet the 30%. The cost bar cannot be judged. The rule fails on the
+misses alone.
+
+Decision: the headless read is not proposed as the hand check. Both reads stay, since each finds what the other misses: with no
+serious finding in common, either alone leaves the other's serious findings unfound. The coordinator's hand check stays as it is, and
+no headless record arms or holds a pull request.
