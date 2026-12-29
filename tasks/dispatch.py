@@ -48,6 +48,7 @@ from tasks import (
     dispatch_run,
     dispatch_runtime,
     dispatch_safety_read,
+    dispatch_saver,
     dispatch_settings,
     dispatch_share,
     dispatch_source,
@@ -67,7 +68,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", "saver", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -80,7 +81,7 @@ def add_parser(sub) -> None:
     d.add_argument("action", choices=ACTIONS,
                    help="job: runs the item's running round as its runner (fill starts it; refused while that round's "
                         "runner is alive); status views the jobs")
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it; set: the settable key (`settings` lists them)")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill, saver: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it; set: the settable key (`settings` lists them)")
     d.add_argument("value", nargs="?", help="set: the key's new value as JSON (a string in quotes, null to remove the key), checked by the dispatcher's own loader before the file is replaced")
     d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
@@ -96,7 +97,8 @@ def add_parser(sub) -> None:
     d.add_argument("--cost-usd", type=float, help="hand-read-record: what the coordinator's hand check cost, priced as the client prices tokens")
     d.add_argument("--finding", type=int, help="hand-read-miss: the number (from 1) of the serious finding in the coordinator's record at --head that the headless read did not make")
     d.add_argument("--labels", help="hand-read-report: the labels file (finding id to serious, minor or false, or {\"label\": ..., \"same\": id}); without it the list is printed for labeling")
-    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds; hand-read-miss: why the finding counts as a miss; set: why the key changes, kept in the settings log (set-undo: optional)")
+    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on, saver on: why the project holds or saves; hand-read-miss: why the finding counts as a miss; set: why the key changes, kept in the settings log (set-undo: optional)")
+    d.add_argument("--until", help="saver on: when the saver ends, an ISO time such as 2026-12-31T21:00 (local time unless it has an offset); without it the weekly usage window's reset the dispatcher read, and with neither `saver on` is refused")
     d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
     d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief; on a running job it waits for its next round")
@@ -132,8 +134,10 @@ def queue_of(cfg: Config) -> dispatch_source.Queue:
 
 
 def _usage_hold(cfg: Config) -> Optional[tuple]:
-    """The client's hold on new jobs as the plan takes it: its words and whether an urgent item starts anyway; None when none."""
-    held = dispatch_usage.hold(cfg)
+    """The client's hold on new jobs as the plan takes it: its words and whether an urgent item starts anyway; None when none.
+    The token saver is the softer step before it (dispatch_saver.hold), in the same shape, and only on the plan: a running job's
+    next round, a retry and a read start as the saver leaves them."""
+    held = dispatch_usage.hold(cfg) or dispatch_saver.hold(cfg)
     return (held.why, held.urgent_ok) if held else None
 
 
@@ -484,7 +488,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
-    for line in dispatch_hold.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
+    for line in dispatch_hold.lines(cfg) + dispatch_saver.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
         say(line)
     for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
         say(line)
@@ -780,6 +784,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                                     stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action == "saver":
+            dispatch_saver.command(cfg, args.target, args.until, args.why or "", say, guard=dispatch_settings.guard)
         elif args.action in dispatch_settings.ACTIONS:
             return dispatch_settings.command(cfg, args.action, args.target, args.value, args.why or "", say)
         elif args.action == "hold-text":
