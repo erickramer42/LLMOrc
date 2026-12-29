@@ -97,7 +97,7 @@ class StepTests(PullTestCase):
             patch = mock.patch(target, new)
             patch.start()
             self.addCleanup(patch.stop)
-        self.cfg = SimpleNamespace(state_dir=self.tmp / "state")
+        self.cfg = SimpleNamespace(state_dir=self.tmp / "state", fix_stale=False)
         patch = mock.patch.object(pr_notify, "send", lambda pipe, data: self.sent.append((pipe, data)))
         patch.start()
         self.addCleanup(patch.stop)
