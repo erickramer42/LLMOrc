@@ -737,6 +737,17 @@ def fix_command(cfg: Config, args: argparse.Namespace, say: Say) -> int:
     return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
 
 
+def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
+    """`dispatch nightly`: with --send, each merge or end left unsettled on the roadmap settled again first; then the report."""
+    stamp = datetime.now().astimezone()
+    hub = Hub(cfg.github, acts=cfg.state_dir)
+    if args.send:
+        for row in dispatch_source.retry(cfg, dispatch_state.read_all(cfg.state_dir), hub):
+            say(f"settled again: {row}")
+    dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
+                            stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         if getattr(args, "value", None) is not None and args.action != "set":
@@ -774,13 +785,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "m68":
             dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github, acts=cfg.state_dir))
         elif args.action == "nightly":
-            stamp = datetime.now().astimezone()
-            hub = Hub(cfg.github, acts=cfg.state_dir)
-            if args.send:
-                for row in dispatch_source.retry(cfg, dispatch_state.read_all(cfg.state_dir), hub):
-                    say(f"settled again: {row}")
-            dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
-                                    stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
+            nightly_command(cfg, args, say)
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
         elif args.action in dispatch_settings.ACTIONS:
