@@ -153,6 +153,25 @@ the same class; the other 81 are listed with their labels. No local
 reader runs on it and nothing is fitted to it. The notes of
 [its manifest](fixtures/corpus_v4.json) give the rules.
 
+### Since the baseline
+
+Corpus v2 is now the tuning set: the readers in M-72, M-76 and M-81 were fitted on it, so only the gates' result is
+held out.
+
+- The blocker gates
+  ([M-53](decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
+  raise the valid share from 43% to 55% on 85 runs they were not fitted on.
+- The combined local reader
+  ([M-72](decisions/measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2))
+  stores 21 of 43 valid blockers (49%) at a mean recall of 0.309 over 45 runs and misses its ship rule (50% and 0.35).
+- With a plain count claim and gates that read the base files
+  ([M-76](decisions/measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2))
+  it stores 23 of 37 (62%) at 0.364 over 45 runs and meets that rule, so it is a candidate for corpus v3.
+- Computed facts in the pack
+  ([M-81](decisions/measurements-80-on.md#m-81-the-computed-facts-rerun-at-ten-reads-per-corpus-v2-fixture))
+  lift mean recall from 0.164 to 0.300 over a fresh control at 90 runs each, with 49% of stored blockers valid; they are
+  on by default for the local reader.
+
 ## Levers that did not ship
 
 Each was registered with a prediction and a ship rule and failed it;
@@ -187,6 +206,24 @@ of 9 passed blockers and 28 of 71 settled concerns are right; the
 blockers' Wilson lower bound is 56.5%
 ([M-30](decisions/measurements-25-36.md#m-30-are-the-boards-passed-findings-right)).
 The 36th measures a check against Lumo's false blockers.
+
+## Pull request reviews in production
+
+The board's reads have been Havne's required review since 2026-12-03
+([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)). The scorecard
+(`python -m tasks pr-scorecard --project havne`,
+[ADR-0068](decisions/pr-reviews.md#adr-0068-a-scorecard-computed-from-the-stored-records)) at `e7f6517` on 2026-12-16:
+
+| Measure | Count |
+|---|---|
+| Pull requests read | 272, in 987 reads (pool 316, Lumo 516, tribunal 39) |
+| Posted reviews | 524: 295 approve, 119 request changes, 110 comment |
+| Blockers stored | 86: 10 refuted by hand, 63 dropped at a later head, 13 open at the last review |
+| First sight of a head to its first posted review | median 20 minutes, p90 120 |
+| Pool cost | $755.31 over 329 reads, $2.30 each |
+
+These count activity, not accuracy: 29 later fix commits blame to 33 of the 113 merged pull requests the pool approved,
+and those escape candidates are unlabeled.
 
 ## Other reviewers' findings
 
