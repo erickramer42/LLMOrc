@@ -251,6 +251,55 @@ class Hold(Base):
             with self.subTest(bad=bad), self.assertRaises(DispatchError):
                 dispatch_config._usage({"usage_hold": bad}, "demo")
 
+    def test_each_window_kind_holds_at_its_own_share_and_a_number_is_every_window(self):
+        weekly = {"seven_day": 0.97, "five_hour": 0.90}
+        for name, usage_hold, windows, held in (
+                ("weekly under its own higher share, short over its own", weekly, [("seven_day", 0.95), ("five_hour", 0.92)], "five_hour"),
+                ("weekly under its own higher share holds nothing", weekly, [("seven_day", 0.95)], None),
+                ("weekly at its share holds", weekly, [("seven_day", 0.97)], "seven_day"),
+                ("short under its share holds nothing", weekly, [("five_hour", 0.89)], None),
+                ("a kind with no share takes default", {"seven_day": 0.97, "default": 0.8}, [("other", 0.85)], "other"),
+                ("a kind with no share and no default takes 0.9", {"seven_day": 0.97}, [("other", 0.91), ("seven_day", 0.96)], "other"),
+                ("a 0 share turns that window off only", {"seven_day": 0, "default": 0.9}, [("seven_day", 1.0), ("five_hour", 0.8)], None),
+                ("a 0 share leaves the others", {"seven_day": 0, "default": 0.9}, [("seven_day", 1.0), ("five_hour", 0.95)], "five_hour"),
+                ("a plain number is every window", 0.9, [("seven_day", 0.95)], "seven_day"),
+                ("a plain number under it holds nothing", 0.9, [("seven_day", 0.85), ("five_hour", 0.85)], None),
+                ("a plain 0 is off", 0, [("seven_day", 1.0), ("five_hour", 1.0)], None)):
+            with self.subTest(name):
+                cfg = self.cfg._replace(usage_hold=dispatch_config._usage({"usage_hold": usage_hold}, "demo"),
+                                        usage_holds=dispatch_config._usage_windows({"usage_hold": usage_hold}, "demo"))
+                dispatch_usage.path(cfg).unlink(missing_ok=True)
+                for kind, used in windows:
+                    self.seen(limit_event(used, kind))
+                got = dispatch_usage.hold(cfg, NOW)
+                self.assertEqual(got is None, held is None)
+                if got:
+                    self.assertIn(f"{held} usage window", got.why)
+                    self.assertIn(f"share {cfg.usage_share(held):g}", got.why)
+
+    def test_the_status_names_the_window_and_the_share_that_held(self):
+        cfg = self.cfg._replace(usage_hold=0.9, usage_holds=(("seven_day", 0.97),))
+        self.seen(limit_event(0.98, "seven_day"))
+        line = dispatch_usage.lines(cfg, NOW)[0]
+        self.assertIn("seven_day", line)
+        self.assertIn("share 0.97", line)
+
+    def test_a_bad_shape_is_refused_at_load_with_the_fix_named(self):
+        for bad in ({"seven_day": 1.5}, {"seven_day": "0.9"}, {"seven_day": True}, {"default": -0.1}, {"": 0.5}, {"default": None},
+                    [0.9], ["seven_day"], "seven_day"):
+            with self.subTest(bad=bad), self.assertRaises(DispatchError) as caught:
+                dispatch_config._usage({"usage_hold": bad}, "demo")
+            self.assertIn("dispatch.usage_hold", str(caught.exception))
+            self.assertIn("seven_day", str(caught.exception))
+        for bad in ({"seven_day": 1.5}, {"seven_day": "0.9"}, {"": 0.5}):
+            with self.subTest(windows=bad), self.assertRaises(DispatchError):
+                dispatch_config._usage_windows({"usage_hold": bad}, "demo")
+        self.assertEqual(dispatch_config._usage({"usage_hold": {"seven_day": 0.97}}, "demo"), 0.9)
+        self.assertEqual(dispatch_config._usage({"usage_hold": {"default": 0.8}}, "demo"), 0.8)
+        self.assertEqual(dispatch_config._usage_windows({"usage_hold": {"seven_day": 0.97, "default": 0.8}}, "demo"),
+                         (("seven_day", 0.97),))
+        self.assertEqual(dispatch_config._usage_windows({"usage_hold": 0.8}, "demo"), ())
+
 
 class Breaker(Base):
     def test_one_outage_end_opens_nothing_and_two_jobs_in_a_row_open_it_with_one_line(self):
