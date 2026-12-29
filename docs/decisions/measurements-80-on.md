@@ -8,7 +8,7 @@ Status: Registered 2026-12-26, before any sample, and amended 2026-12-28, also b
 whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of the 23:00 to 04:00 window; the
 squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design was
 decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
-entry exists). No sample yet. Amendment 2026-12-29, before any sample of the arms: a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 135; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported.
+entry exists). By now 50 of the slots are read and none is scored or labeled (second amendment, below). Amendment 2026-12-29, before any sample of the arms: a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 135; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported. Amendment 2026-12-29 (owner decision), made when 50 of the 135 slots were read and before any sample was scored or labeled: the removal-quotes arm's request on `profile_channels_c5cc6f7` is over the input limit, so that arm's 5 slots there are not read, 130 slots are read in all, and removal quotes is scored over the other 8 fixtures (Arms, Order's cost, Measures, Noise, Bar and Selection, below).
 Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
@@ -24,8 +24,8 @@ removed-only entries) is not run. Headroom is small: in
 [M-72](measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2) only 4
 valid items in 45 runs (0.09 per run) were evidence-demoted, so the quote mechanisms have little left to recover.
 
-Arms: three, one entry, 45 first attempts each (9 corpus v2 fixtures, 5 per fixture, retries excluded, `docs/fixtures/corpus_v2.json`),
-135 reads in all:
+Arms: three, one entry, 45 first attempts each as registered (9 corpus v2 fixtures, 5 per fixture, retries excluded, `docs/fixtures/corpus_v2.json`),
+135 slots. Refused slots (amendment 2026-12-29): the removal-quotes arm's request on `profile_channels_c5cc6f7` is 36,892 characters, 28 over the input limit of 36,864 (12,288 tokens at 3 characters a token, `CHARS_PER_TOKEN_FLOOR` in `llmorch/config.py`), so the input check in `llmorch/debate.py` refuses it; the control's request there is 36,514 characters and arm A's 36,783, and both fit, as does every other fixture's request in each arm. The arm's 5 slots on that fixture are not read and enter no measure, so 130 slots are read in all, 45, 40 and 45. Removal quotes is scored against the control on the other 8 fixtures and the ten known bugs they hold (all but `poll_needs_filter_at_parse`), with the control's 40 reads on those 8 fixtures as its side of that comparison; arm A keeps all 9 fixtures and the eleven bugs, against the control's 45:
 
 1. Control, fresh: `LLMORCH_LOCAL_READER_COMBINED=1`, no arm. Not M-76's records, which were written at another commit.
 2. Removal quotes: control plus `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`.
@@ -40,8 +40,7 @@ through `laguna-xs-2.1-t4`, the same model at 4 CPU threads (amendment 2026-12-2
 [M-79](measurements-70-71.md#m-79-a-screen-of-sixteen-local-reviewer-models-on-corpus-v2) has the reason and the speeds).
 
 Order: interleaved by fixture, so a window that closes early leaves the arms matched by fixture. Per fixture, the 5 first attempts of the
-control, then of the removal-quotes arm, then of arm A. Cost: 135 reads at M-72's median of 75 s is about 2.8 h of GPU;
-the GPU is not run by this entry's pull request.
+control, then of the removal-quotes arm, then of arm A. Cost: 130 slots (the registered 135 less the 5 refused, amendment 2026-12-29) at M-72's median of 75 s a read. Derived as 130 times 75 s, that is about 2.7 h of GPU, before any extra takes; the GPU is not run by this entry's pull request.
 
 Labels: one labeling pass over the pooled unlabeled listing of all three arms, before any labeled score runs, by an Opus-family model under
 M-69's rules and classes. Each item carries a code, never the arm, the prompt version or the judge version, and the listing is shuffled
@@ -58,12 +57,12 @@ beside the arms and does not enter the bar.
 Measures, per arm: reads, reads that fail closed or hit the `NUM_PREDICT` cap, median wall time, valid share of stored blockers, mean
 recall over the eleven known bugs, false blockers per run, stored blockers per run on the two clean fixtures, valid evidence-demoted
 items per run, per class the runs whose stored blocker finds the bug, and for arm A the stored blockers that quote removed lines per run
-and its deletion class per run (removed code described as current, M-10's line).
+and its deletion class per run (removed code described as current, M-10's line). For removal quotes (amendment 2026-12-29) each measure is over its 40 reads on the 8 fixtures, mean recall over the ten known bugs they hold, and the control's side of each comparison with it is the control's 40 reads on those 8 fixtures.
 
 Noise, from M-72's per-bug counts (stored finds in 5 runs: 4, 1, 0, 2, 4, 1, 5 and four zeros, 17 of 55 = 0.309): mean recall is the
 mean of eleven per-bug rates, so one arm's SE is the square root of the sum of p(1-p)/5 over the eleven bugs, divided by 11: 0.038. The
 difference of two arms has SE 0.054, so a gain of +0.10 is about 1.9 SE and +0.05 is 0.9 SE, under 1. M-72's counts also give one arm's
-SE for false blockers per run, 0.104 (22 in 45 runs, the square root of the count over 45), and for valid share, 7.6 points (21 of 43).
+SE for false blockers per run, 0.104 (22 in 45 runs, the square root of the count over 45), and for valid share, 7.6 points (21 of 43). These figures hold for arm A. For removal quotes (amendment 2026-12-29) mean recall is the mean of ten per-bug rates; M-72 found `poll_needs_filter_at_parse` in none of its 5 runs, so the ten keep the same sum of p(1-p), 0.88, and one arm's SE is the square root of 0.88/5 divided by 10: 0.042. The difference from the control over the same ten has SE 0.059, so +0.10 is about 1.7 SE (1.9 for arm A) and +0.05 is 0.8 SE. Derived from the per-bug counts above, the ten bugs' mean is 17 finds over 50 bug-runs, 0.340, against 0.309 for the eleven: dropping a bug the reader did not find raises the mean by itself, so the 0.35 ship line read over the ten is about 0.03 easier to meet than over the eleven, while the gain over the control, read over the same ten in both, is not moved by it. Over the arm's 40 reads the same method gives wider SEs, derived from the counts above: 0.111 for false blockers per run (22 in 45 runs taken as a rate, the square root of 0.489/40) and 8.1 points for valid share (21 of 43, with stored blockers scaled to about 38 for 40 reads), which would put the widened lines at 0.71 per run and 41.9%. The registered lines, 0.70 per run and 42.4%, are kept for removal quotes regardless and read over its 40 reads, so the arm is held about 0.01 per run and 0.5 points tighter than one SE over 40 reads would allow.
 
 Prediction (before any sample): the bar is missed for both arms; no arm goes forward. Basis: the headroom above, 0.09 evidence-demoted valid
 items per run in M-72 against 0.47 valid quote failures per run in M-19's corpus v1 baseline, and M-19's gain was mostly new claims.
@@ -73,16 +72,16 @@ that quote removed lines 0.1 to 0.6 per run, its deletion class at most 0.1 per 
 Bar, per arm: both of the following.
 
 1. Mean recall over the eleven known bugs at least +0.10 over the fresh control (about 1.9 SE; M-19's partial +0.05 is under 1 SE and is
-   not enough).
+   not enough). For removal quotes (amendment 2026-12-29) over the ten bugs of its 8 fixtures, against the control's 40 reads on those fixtures (about 1.7 SE).
 2. The arm's own numbers meet M-72's ship lines: mean recall at least 0.35; at least two of the three checklist-only classes
    (`count_under_error`, `start_before_gui_owns`, `cumulative_gate_freeze`) found in 2 or more runs each; false blockers per run at most
    0.6 and valid share of stored blockers at least 50%, each widened by one SE of noise, so at most 0.70 per run and at least 42.4%.
-   Arm A's deletion class stays at most 0.2 per run (M-10's line).
+   Arm A's deletion class stays at most 0.2 per run (M-10's line). For removal quotes these numbers read over its 40 reads on its 8 fixtures and ten bugs (amendment 2026-12-29); the three checklist-only classes are all on fixtures other than `profile_channels_c5cc6f7`, so that line is the same for both arms.
 
 Selection, named before any sample: at most one arm goes forward, as a candidate for one measurement on corpus v3 (held out), the arm that
 meets the bar with the higher recall gain over the control; a tie goes to the fewer false blockers per run. Nothing ships from this
 entry and `LLMORCH_LOCAL_READER_COMBINED` stays off by default. If neither meets the bar, both settings stay off and the result says per
-arm, and by the judge-off replay for arm A, which line it missed.
+arm, and by the judge-off replay for arm A, which line it missed. Since the amendment of 2026-12-29 the two arms' gains are read over different fixture sets, removal quotes' over 8 fixtures and ten bugs and arm A's over 9 and eleven, and so are their false blockers per run. When one arm meets the bar, it is the one that goes forward, as above. When both meet it, the registered comparison of the two gains, and the tie-break on false blockers, sets numbers from two fixture sets against each other; this amendment does not decide whether the selection compares them as read or reads both arms over the 8 fixtures they share; that choice is left to the owner.
 
 ## M-81: The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture
 
