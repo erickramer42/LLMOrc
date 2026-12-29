@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import health, health_report, review, start_notes
+from agent_tools import health, health_digest, health_report, review, start_notes
 from agent_tools.health import FAIL, OK, WARN, Problem
 from tasks import pipe_inbox, profile_pin
 from tasks.board import records_dir
@@ -204,6 +204,17 @@ def _health(name: str, run: Callable) -> tuple:
     return row, found
 
 
+def _health_reader() -> Callable:
+    """health.build with the disabled scheduled tasks, listed on the first read and not again."""
+    seen: list = []
+
+    def read(name: str, records: Path):
+        if not seen:
+            seen.append(health_digest.disabled_tasks())
+        return health.build(name, records, disabled=seen[0])
+    return read
+
+
 def ci_line_projects() -> list:
     """The projects whose notify entry has ci_line on: each one's webhook must run for its CI lines to arrive (ADR-0134)."""
     try:
@@ -215,8 +226,10 @@ def ci_line_projects() -> list:
 
 
 def build(cwd: Path, name: Optional[str] = None, fetch: bool = True, now: Optional[datetime] = None,
-          gh: Callable = subprocess.run, run_health: Callable = health.build) -> Report:
-    """The start report; raises StartError for no repository, a bad config or an unknown project."""
+          gh: Callable = subprocess.run, run_health: Optional[Callable] = None) -> Report:
+    """The start report; raises StartError for no repository, a bad config or an unknown project. `run_health(name, records)`
+    reads a project's health, by default with the disabled scheduled tasks read once, as `start --health` reads them."""
+    run_health = run_health or _health_reader()
     root_guess = _out(cwd, "rev-parse", "--show-toplevel")
     if not root_guess:
         raise StartError(f"{cwd} is not in a git repository: cd into the repository or its worktree")

@@ -60,7 +60,7 @@ def _row_problems(report: Report, row: Row) -> list:
     return out
 
 
-def _read_problems(report: Report, down: set) -> list:
+def _read_problems(report: Report, down: set, off: frozenset = frozenset()) -> list:
     """Problems of the real reads only: a shadow copy is listed apart and never warns (ADR-0056)."""
     real = [r for r in report.reads if not r["shadow"]]
     old = [r for r in real if (r["age_minutes"] or 0) > report.cfg.read_minutes]
@@ -70,11 +70,12 @@ def _read_problems(report: Report, down: set) -> list:
         out.append(Problem(WARN, "reads", f"{len(old)} of {_n(len(real), 'read')} wait past {report.cfg.read_minutes:g} min; "
                            f"oldest {first['task_id']} {first['age_minutes']} min", f"mcp_records/tasks/{first['task_id']}.json",
                            "start the worker it is held for, or let the pool take it after pool.stale_minutes"))
-    for service in sorted(down):
+    for service in sorted(down | off):
         held = [r for r in real if service in r["services"]]
         if held:
             where, fix = _where(report, service)
-            out.append(Problem(WARN, "reads", f"{_n(len(held), 'read')} held for {service}, which is down", where, fix))
+            why = "whose task is disabled" if service in off else "which is down"
+            out.append(Problem(WARN, "reads", f"{_n(len(held), 'read')} held for {service}, {why}", where, fix))
     return out
 
 
@@ -91,7 +92,7 @@ def problems(report: Report) -> list:
     """Every WARN and FAIL, FAIL first."""
     out = [p for row in report.rows for p in _row_problems(report, row)]
     down = {r.service for r in report.rows if r.state in (health.STATE_STALE, health.STATE_STOPPED)}
-    out += _read_problems(report, down)
+    out += _read_problems(report, down, frozenset(r.service for r in report.rows if r.state == health.STATE_OFF) - down)
     stop = report.keeper_stop
     if stop:
         out.append(Problem(WARN, "lumo-keeper", f"STOP file takes out reader route {stop['route']} (Lumo)"

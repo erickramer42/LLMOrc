@@ -242,11 +242,18 @@ class DisabledTasks(DigestCase):
     task = base.HealthCase.task
 
     def listing(self, service, how):
-        """The schtasks stand-in: every other task enabled, the service's own task as `how` says."""
-        rows = [(n, "Ready") for n in sorted(ALL - {self.TASKS[service]})]
-        rows += {"disabled": [(self.TASKS[service], "Disabled")], "enabled": [(self.TASKS[service], "Ready")]}.get(how, [])
+        """The schtasks and PowerShell stand-in: every other task enabled, the service's own task as `how` says; the
+        schtasks status column is in French, so only PowerShell's State says which task is disabled."""
+        own = self.TASKS[service]
+        rows = [(n, "Prêt") for n in sorted(ALL - {own})]
+        rows += {"disabled": [(own, "Désactivé")], "enabled": [(own, "Prêt")]}.get(how, [])
         text = "".join(f'"\\{name}","N/A","{status}"\n' for name, status in rows)
-        return mock.Mock(return_value=mock.Mock(returncode=1 if how == "unreadable" else 0, stdout=text))
+
+        def run(argv, **_):
+            if argv[0] == "schtasks":
+                return mock.Mock(returncode=1 if how == "unreadable" else 0, stdout=text)
+            return mock.Mock(returncode=0, stdout=own + "\n" if how == "disabled" else "")
+        return mock.Mock(side_effect=run)
 
     def test_a_disabled_task_reads_as_off_with_no_warn_and_no_digest_line_whatever_else_is_listed(self):
         for service in self.TASKS:
@@ -266,7 +273,9 @@ class DisabledTasks(DigestCase):
                         self.assertEqual((row.state, row.detail), ("off", "its task is disabled"))
                         held = [p for p in report.problems if p.where == "reads"]
                         self.assertEqual([p.where for p in report.problems if p.where == service], [])
-                        self.assertEqual(len(held), 0 if service == "tribunal-worker" else 1)
+                        self.assertEqual([p.text for p in held], [
+                            "1 read held for tribunal-worker, whose task is disabled" if service == "tribunal-worker"
+                            else "1 read held for tribunal-worker, which is down"])
                         self.assertEqual(digest, [])
                         self.assertEqual(shown[0][:2], [service, "off"])
                     else:
