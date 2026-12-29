@@ -22,8 +22,8 @@ if [ "${1:-}" = check ]; then
     owner=0
     # trap: -w alone passes a mode 0444 file its owner can chmod, and any file in a folder the job user can write can be replaced
     fixed() { [ "$(stat -Lc %u "$1" 2>/dev/null)" = "$owner" ] && [ ! -w "$1" ]; }
-    # each enabled= under [interop] must be false, and a line this cannot place (a continuation, text after a header, a space inside one) is not ok
     off() {
+        # trap: WSL may read a continued line, text after a header or a space inside one otherwise than this does, so each is not ok
         # trap: mawk 1.3.3 reads no [[:space:]], so the blanks are written out
         awk '{ line = tolower($0); gsub(/^[ \t\r]+|[ \t\r]+$/, "", line) }
             line ~ /^#/ { next }

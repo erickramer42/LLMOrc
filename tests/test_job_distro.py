@@ -108,7 +108,7 @@ class InteropCheck(unittest.TestCase):
     The test cannot make a file of root's, so in the copy its own user stands for root, but for the row about the owner.
     """
 
-    CASES = (  # (name, the file's text or None for no file, its mode, its folder's mode, WSL_INTEROP, the verdict)
+    CASES = (
         ("off", OFF, 0o444, 0o555, "", "ok"),
         ("off in other case and spacing", "  [InterOp]  # c\r\n  Enabled = FALSE  # off\r\n", 0o444, 0o555, "", "ok"),
         ("on", "[interop]\nenabled=true\n", 0o444, 0o555, "", "missing"),
@@ -144,7 +144,7 @@ class InteropCheck(unittest.TestCase):
                 folder.chmod(folder_mode)
                 out = subprocess.run(["sh", str(copy), "check", Path(tmp).as_posix()], capture_output=True, text=True, check=False,
                                      env={**os.environ, "WSL_INTEROP": interop})
-                folder.chmod(0o755)  # else the temporary folder cannot be removed
+                folder.chmod(0o755)  # trap: a folder with no write bit keeps the temporary folder from being removed
                 said = [x for x in out.stdout.splitlines() if "no Windows interop" in x]
                 why = "interop off in /etc/wsl.conf, root's file, which the job user cannot write or replace"
                 self.assertEqual(said, [f"{verdict}: no Windows interop ({why})"], out.stderr)
