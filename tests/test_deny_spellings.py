@@ -105,6 +105,7 @@ DENIED = [
     ("python -m tasks pr-review --project p --pr 5 --refuted 0=x", "job-no-hand-decision"),
     ("python -m tasks --board b PR-Decide --pr 5 --item 1", "job-no-hand-decision"),
     ("cd w && PYTHONPATH=. py -3 -m tasks.__main__ pr-hold-clear --pr 5 --item 1", "job-no-hand-decision"),
+    ("python -m tasks pr-check-pass --project p --pr 5 --check overlap --head abc1234 --reason x", "job-no-hand-decision"),
     ("python -m tasks \"pr-review\" --pr 5", "job-no-hand-decision"),
     ("python -mtasks pr-hand-check-blocker --pr 5", "job-no-hand-decision"),
     ("python -m tasks pr-hand-check --pr 5 --body-file b.md", "job-no-hand-decision"),

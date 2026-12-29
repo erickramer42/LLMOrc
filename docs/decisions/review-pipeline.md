@@ -217,3 +217,21 @@ A flow is what a person reads before one action, such as a consent dialog. ADR-0
 - **Legalese.** The per-string rules add `hereby` and `you acknowledge|agree|understand that`, as `ui-copy` hits with a plain-words fix. A `ui-copy-legalese` warning covers a touched flow that holds two or more risk phrases (at your own risk, without warranty, liability, liable) or one sentence of four words or more repeated across its strings.
 
 Tests pin growth past the budget with the biggest strings, growth inside it, the over-budget note, an untouched flow, each legalese rule, the short repeated label that stays quiet, the config refusal, the row and `qsTr` keys, one risk phrase in each of three key flows staying quiet while two in one flow warn, and a flow without `keys` reading the whole file; each was seen to fail with its change reverted.
+
+## ADR-0204: A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head
+
+Status: Accepted
+Date: 2026-12-28
+
+A wrong refusal in one of LLMOrc's own checks held a pull request until the tool was fixed, and no command let a coordinator move it on meanwhile. [ADR-0165](pr-reviews-flow.md) clears a review item, not a check.
+
+- **The command.** `python -m tasks pr-check-pass --project <p> --pr <n> --check <name> --head <sha> --reason "<one line>"` passes one named check for one pull request at the head given, 7 or more characters of the pull request's own head SHA.
+- **What it passes.** Three checks: `ready-check`, the merged-tree ready check ([ADR-0193](dispatch.md)), which pr-watch then skips; `overlap`, the merge-order gate, which pr-watch's ready and the dispatcher's arm then skip; and `text-check`, a review text the text check held at that head (ADR-0150), which the pass releases as `pr-hold --release` does.
+- **What it never passes.** `review-blocker` (a hand check's: `pr-hand-check-blocker` or `pr-hold-clear`), `ci` (a red required CI check), `push-guard`, `deny-rules` and `safety` are refused by name, and any other name is refused with the three that pass. A safety pull request (the label or a changed file matching `safety_globs`), one that is not open and one GitHub cannot show pass nothing.
+- **A person's.** A dispatcher job is refused (`job_guard`, and the job deny rule `job-no-hand-decision`), as for a hand check.
+- **One head.** The pass stands only while the pull request's head is the one recorded; a new head reads the check again with no command.
+- **On record.** Each pass is one line in `<records>/check_passes.jsonl` (project, pull request, check, full head, reason, time). pr-watch's line for the pull request and `dispatch status` show `passed by hand at <head>: <check> (<reason>)`, and the dispatcher's arm note names an overlap passed by hand.
+- **A bug report.** Before the line is written, a bug report goes to the LLMOrc coordinator, the `llmorch` project's notify inbox. A report that is not sent, or no inbox, passes nothing, so no pass stands that the coordinator was not told of.
+- **Versions.** No prompt, judge or evidence check changes; `PROMPT_VERSION` and `JUDGE_VERSION` stay.
+
+Tests pin each check that passes and each that is refused, a moved head, a safety pull request by label and by path, a closed one, a report not taken, a job caller, and pr-watch's ready and the dispatcher's arm reading a pass only at its head; the last two were seen to fail with the wiring reverted.

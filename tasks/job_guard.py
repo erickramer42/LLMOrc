@@ -1,4 +1,4 @@
-"""A person's own records refuse a dispatcher job: a job runs with LLMORCH_JOB_DENY_FILE set (dispatch_job.env), so a hand check, a decision, a hold clear, a check, read or refutation by hand, or the release of a person's hold written under it is refused, whatever route called the writer."""
+"""A person's own records refuse a dispatcher job: a job runs with LLMORCH_JOB_DENY_FILE set (dispatch_job.env), so a hand check, a decision, a hold clear, a check pass, a check, read or refutation by hand, or the release of a person's hold written under it is refused, whatever route called the writer."""
 
 import os
 from typing import Dict, Optional, Tuple
@@ -7,7 +7,7 @@ from tasks.board import TaskError
 from tasks.pr_github import JOB_VAR
 
 ENV = JOB_VAR
-HAND_COMMANDS = ("pr-hand-check", "pr-hand-check-blocker", "pr-decide", "pr-hold-clear")
+HAND_COMMANDS = ("pr-hand-check", "pr-hand-check-blocker", "pr-decide", "pr-hold-clear", "pr-check-pass")
 
 
 class JobRefused(TaskError):

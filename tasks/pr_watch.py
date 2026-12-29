@@ -16,6 +16,7 @@ from tasks import (
     pr_actions,
     pr_arm_approved,
     pr_armed_approval,
+    pr_check_pass,
     pr_dismiss,
     pr_full_read,
     pr_hosted,
@@ -367,7 +368,7 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         line = str(exc)
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
-    line += pr_ready.step(board, proj, gh, pull)
+    line += pr_ready.step(board, proj, gh, pull) + pr_check_pass.shown(board.dir.parent, proj.name, number, head)
     arm = _arm_approved(board, proj, gh, pull)
     ready = "" if any(mark in arm for mark in ("; armed:", "; merged:", "; merge unread:")) else _ready(board, proj, gh, pull)
     return (line + ready + after + pr_lane.step(board, proj, pull)
