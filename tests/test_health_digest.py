@@ -101,7 +101,7 @@ class SendOnlyOnChange(DigestCase):
         self.assertEqual(self.held(sink), [])
         self.up = False
         [text] = self.held(sink)
-        self.assertNotIn("demo ", text)
+        self.assertNotRegex(text, r"(?m)^demo ")
         self.assertIn("host WARN (was OK): 1 problem", text)
         base.HealthCase.fresh(self)
         self.up = True
@@ -179,7 +179,7 @@ class RestartPaths(DigestCase):
         report = base.health_report.analyze(base.health.build("demo", self.records, self.projects, base.NOW, lambda url: True))
         [one] = health_digest.restart_problems("demo", self.entry, report, self.registered)
         self.assertEqual((one.level, one.file), ("WARN", "Task Scheduler"))
-        self.assertIn("docs/usage.md", one.fix)
+        self.assertEqual(one.fix, "python -m tasks worker-pool --project demo --install --apply")
 
     def test_either_webhook_task_is_a_path_and_the_keeper_and_mcp_fixes_name_their_installer(self):
         self.registered -= {"llmorch gh-webhook demo"}

@@ -84,19 +84,36 @@ def new_name(ids: list[str], first: int | None = None) -> str:
     return f"measurements-{first if first is not None else number(ids[0])}-{number(ids[-1])}.md"
 
 
+def _top(items: list) -> int:
+    return max(number(e[0]) for e in items)
+
+
+def _took_stray(path: Path, items: list, found: list) -> bool:
+    """A closed file with an entry past its name's end with a gap, while another file holds entries above that end.
+
+    A name that merely lags its entries (nothing filed elsewhere above it) is not this: it gets the rename note."""
+    ranged = RANGE_NAME.match(path.name)
+    if not ranged or ranged.group(2) == "on":
+        return False
+    end = int(ranged.group(2))
+    return _top(items) > end + 1 and any(number(e[0]) > end for h in found if h[0] != path for e in h[2])
+
+
 def next_plan(root: Path) -> dict:
     """The next measurement number, the file for its entry and the index section to add to."""
     found = holders(root)
     if not found:
         raise MeasureError(f"no measurement entry under {FOLDER}: start measurements-01-on.md by hand")
-    path, text, items = max(found, key=lambda h: number(h[2][-1][0]))
+    stray = {h[0] for h in found if _took_stray(h[0], h[2], found)}
+    open_files = [h for h in found if h[0] not in stray] or found
+    path, text, items = max(open_files, key=lambda h: _top(h[2]))
     ids = [e[0] for e in items]
-    follow = f"M-{number(max(ids, key=number)) + 1:02d}"
+    follow = f"M-{max(number(e[0]) for h in found for e in h[2]) + 1:02d}"
     used = len(text.splitlines())
     room = MAX_LINES - used
     plan = {"next": follow, "file": f"{FOLDER}/{path.name}", "lines": used, "room": room, "new_file": room < ENTRY_ROOM,
             "notes": []}
-    ranged = RANGE_NAME.match(path.name)
+    ranged = None if path in stray else RANGE_NAME.match(path.name)
     if plan["new_file"]:
         plan["file"] = f"{FOLDER}/measurements-{number(follow)}-on.md"
         plan["notes"].append(f"{path.name} has {room} lines free, under the {ENTRY_ROOM} an entry needs: a new file adds "
