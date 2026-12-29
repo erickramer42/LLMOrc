@@ -8,11 +8,10 @@ Status: Registered 2026-12-26, before any sample, and amended 2026-12-28, before
 whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of the 23:00 to 04:00 window, after M-75, M-76, M-79,
 M-80 and M-81 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in
 a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-28 (below): pooled valid hedge-demoted items 0.020
-per labeled run, the 0.15 trigger not reached. The arms have no sample yet.
+per labeled run, the 0.15 trigger not reached. The arms have no sample yet. Amendment 2026-12-29, before any sample of the arms (the no-model replay has run already; only the arms have no sample): a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 200; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported. The order of the 100 control-then-arm pairs is rounds: the 8 other fixtures one pair each in turn, 5 times over, with the 60 `loader_count` pairs spread evenly between.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
-Amendment 2026-12-29, before any sample of the arms (the no-model replay has run already; only the arms have no sample): a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 200; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported. The order of the 100 control-then-arm pairs is rounds: the 8 other fixtures one pair each in turn, 5 times over, with the 60 `loader_count` pairs spread evenly between.
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
 two misses were the check demoting a stated bug on "may" (49ed86, ca75f4); [M-26](measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)'s
