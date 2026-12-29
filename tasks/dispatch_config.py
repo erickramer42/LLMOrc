@@ -672,15 +672,23 @@ def load(name: str, path: Optional[Path] = None) -> Config:
 def runs_in(name: str, path: Optional[Path] = None) -> bool:
     """Whether the project's dispatch block sets run_in (ADR-0184), read from the projects file with no other check of the
     block; a project or block that is not there says no, as the dispatcher then starts no job. A file that cannot be read or
-    parsed is a DispatchError naming why, never no: the caller would run the merged tree on the host on that answer."""
+    parsed, or whose top level, "projects" or project entry is no object, is a DispatchError naming why, never no: the caller
+    would run the merged tree on the host on that answer."""
     where = Path(path or projects_path())
     try:
         data = json.loads(profile_pin.read_path(where).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise DispatchError(f"the projects file {where} cannot be read, so whether project {name!r} runs its jobs under run_in is "
                             f"not known: {' '.join(str(exc).split())[:200]}") from None
-    try:
-        entry = data["projects"][name].get("dispatch")
-    except (KeyError, TypeError, AttributeError):
+    projects = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(projects, dict):
+        raise DispatchError(f"the projects file {where} cannot be read, so whether project {name!r} runs its jobs under run_in is "
+                            f"not known: it is not a JSON object with a \"projects\" object")
+    project = projects.get(name)
+    if project is None:
         return False
+    if not isinstance(project, dict):
+        raise DispatchError(f"the projects file {where} cannot be read, so whether project {name!r} runs its jobs under run_in is "
+                            f"not known: the entry of {name!r} is not an object")
+    entry = project.get("dispatch")
     return isinstance(entry, dict) and entry.get("run_in") is not None

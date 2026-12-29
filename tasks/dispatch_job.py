@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
+from typing import BinaryIO, Callable, Iterator, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
 from tasks import (
@@ -240,10 +240,17 @@ def _branch_tree(cfg: Config, rec: dict, path: Path, start: str, run: Callable) 
         _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
         return
     _git(cfg.repo, "worktree", "add", "--no-checkout", "-B", rec["branch"], str(path), start, run=run)
+    with _no_hooks() as sealed:
+        _git(path, *sealed, "checkout", "--force", "--quiet", "HEAD", run=run)
+
+
+@contextlib.contextmanager
+def _no_hooks() -> Iterator[Tuple[str, ...]]:
+    """The git options that run no hook and read no .gitattributes of the branch for one call: an empty hooks folder and the
+    empty tree's attributes (ADR-0184). For a worktree whose own config does not yet hold the guard."""
     empty = Path(tempfile.mkdtemp(prefix="llmorc-nohooks-"))
     try:
-        _git(path, "-c", f"core.hooksPath={empty.as_posix()}", "-c", f"attr.tree={dispatch_push_guard.EMPTY_TREE}",
-             "checkout", "--force", "--quiet", "HEAD", run=run)
+        yield ("-c", f"core.hooksPath={empty.as_posix()}", "-c", f"attr.tree={dispatch_push_guard.EMPTY_TREE}")
     finally:
         shutil.rmtree(empty, ignore_errors=True)
 
@@ -272,13 +279,16 @@ def _forward(cfg: Config, rec: dict, tree: Path, run: Callable) -> None:
     """A continued or resumed round's worktree moved to its branch's remote head when that is a fast-forward, so a push made on
     top of the job's work (a lane's commit on a dispatch/* branch) is under the round; a branch with no remote head yet or an
     unreachable remote leaves the tree as it is, and a tree that has diverged from the remote head is left as it is with
-    one line on stderr, since its later push will not be a fast-forward."""
+    one line on stderr, since its later push will not be a fast-forward. Under dispatch.run_in the branch holds the job's own
+    commits, so the merge runs under no hook and the empty tree's attributes (see _no_hooks): a resumed round's worktree has
+    no guard in its config yet."""
     try:
         fetch(cfg, rec["branch"], run)
     except Transient:
         return
     try:
-        _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+        with _no_hooks() if cfg.run_in else contextlib.nullcontext(()) as sealed:
+            _git(tree, *sealed, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
     except Transient as exc:
         print(f"dispatch: {tree} could not be moved to origin/{rec['branch']} ({exc}): its push may not fast-forward",
               file=sys.stderr)

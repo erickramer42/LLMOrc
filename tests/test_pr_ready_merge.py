@@ -132,7 +132,9 @@ class ReadyCheck(unittest.TestCase):
 
     def test_a_projects_file_that_cannot_be_read_holds_the_ready_naming_the_error_and_runs_no_step(self):
         """Not knowing whether the project's jobs run under run_in is no answer of no: the merged tree is not run on the host."""
-        for label, text in (("missing", None), ("not json", "{not json"), ("not utf-8", b"\xff\xfe\x00")):
+        for label, text in (("missing", None), ("not json", "{not json"), ("not utf-8", b"\xff\xfe\x00"),
+                            ("a list", "[]"), ("a string", '"x"'), ("projects null", '{"projects": null}'),
+                            ("projects a list", '{"projects": []}'), ("the project a string", '{"projects": {"demo": "x"}}')):
             with self.subTest(label):
                 self.projects.unlink(missing_ok=True)
                 if text is not None:

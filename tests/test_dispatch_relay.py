@@ -345,6 +345,38 @@ class Taken(unittest.TestCase):
         self.assertEqual((self.origin_head(), self.git(tree, "rev-parse", "HEAD")), (tip, tip))
         self.assertEqual(sorted(p.name for p in marks.iterdir()), ["inside-test"])
 
+    def test_a_resumed_rounds_fast_forward_to_a_remote_head_ahead_runs_no_hook_or_filter_of_the_branch_on_the_host(self):
+        """The remote branch is ahead with a post-merge hook in the folder core.hooksPath names and a .gitattributes filter:
+        the resumed round's worktree is moved to it with neither run on the host."""
+        marks = self.root / "marks"
+        marks.mkdir()
+        self.git(self.host, "config", "core.hooksPath", "githooks")
+        self.git(self.host, "config", "filter.mark.smudge", f"sh -c 'touch {marks.as_posix()}/host-filter; cat'")
+        self.git(self.host, "config", "filter.mark.clean", "cat")
+        nohooks = self.root / "nohooks"
+        nohooks.mkdir()
+        self.git(self.host, "-c", f"core.hooksPath={nohooks.as_posix()}", "checkout", "-q", "dev")
+        other = self.root / "other"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(other)], check=True, capture_output=True)
+        for key, value in zip(("user.name", "user.email"), OWNER):
+            self.git(other, "config", key, value)
+        self.git(other, "checkout", "-q", "-b", "dispatch/x")
+        hook = f'#!/bin/sh\ntouch "{marks.as_posix()}/host-post-merge"\n'
+        for name, text in (("githooks/post-merge", hook), (".gitattributes", "*.dat filter=mark\n"), ("b.dat", "b\n")):
+            (other / name).parent.mkdir(parents=True, exist_ok=True)
+            (other / name).write_text(text, encoding="utf-8", newline="\n")
+        (other / "githooks" / "post-merge").chmod(0o755)
+        self.git(other, "add", "-A")
+        self.git(other, "update-index", "--chmod=+x", "githooks/post-merge")
+        self.git(other, "commit", "-q", "-m", "feat(x): add the job's scripts")
+        tip = self.git(other, "rev-parse", "HEAD")
+        self.git(other, "push", "-q", "origin", "dispatch/x")
+        self.rec.update(kind="task", retry="resume", round=2)
+        tree = dispatch_job.make_worktree(self.cfg, self.rec)
+        self.assertEqual(self.git(tree, "rev-parse", "HEAD"), tip)
+        self.assertEqual((tree / "b.dat").read_text(encoding="utf-8"), "b\n")
+        self.assertEqual(list(marks.iterdir()), [])
+
     def test_a_resumed_rounds_worktree_is_made_with_no_checkout_and_checked_out_with_no_hooks_or_attributes(self):
         """A run_in project's fix or resumed round adds its worktree with no checkout and checks it out under an empty
         hooks folder and the empty tree's attributes; another round, and a project with no run_in, add it as before."""
