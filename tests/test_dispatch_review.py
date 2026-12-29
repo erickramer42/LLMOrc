@@ -195,13 +195,20 @@ class Breakaway(Base):
 
 
 class OverlapHold(Base):
+    def setUp(self):
+        super().setUp()
+        project = SimpleNamespace(order_bound_of=lambda shared: list(shared))
+        patcher = mock.patch.object(dispatch_end, "load_project", return_value=project)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def other(self, state, pr=8, **kw):
         rec = dispatch_state.new_record("y", "task", "do y", "sonnet", "high", False, None, 0)
         rec.update(pr=pr, state=state, head=HEAD, **kw)
         dispatch_state.write(self.cfg.state_dir, rec)
         return rec
 
-    def test_a_fix_job_exit_holds_a_pull_request_that_shares_files_with_another_open_job_pull_request(self):
+    def test_a_fix_job_exit_holds_a_pull_request_that_shares_an_order_bound_file_with_another_open_job_pull_request(self):
         for state in ("armed", "running", "blocked", "stopped", "unverified", "failed"):
             with self.subTest(state):
                 self.other(state, pr=6)
@@ -209,6 +216,7 @@ class OverlapHold(Base):
                 out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
                 self.assertEqual(out["state"], "held")
                 self.assertIn("waits for #6", out["note"])
+                self.assertIn("order-bound", out["note"])
                 self.assertNotIn("arm 7", hub.calls)
 
     def test_another_job_pull_request_github_cannot_read_holds_it_unarmed(self):
