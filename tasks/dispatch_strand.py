@@ -96,7 +96,7 @@ def tree_head(tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     return _out(tree, run, "rev-parse", "HEAD") or None
 
 
-def _made(rec: dict, head: str) -> bool:
+def made(rec: dict, head: str) -> bool:
     """Whether the round moved its worktree's HEAD off the head it started at, `start_head`, which the runner records just
     before the client starts (a fix round's pull request head, the earlier round's head for a retry, answer or resume, the
     base for a new task); false when the record holds no start, as when the runner died before the client started or a
@@ -217,7 +217,7 @@ def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
 def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
     """The worktree's HEAD when the lost round `rec` made it and precheck checked it: its tree is clean (no change, no WIP
     stop commit at HEAD; the runner's untracked body file set aside for the read), the round moved HEAD off its recorded
-    start (_made), its stream log shows it was at its end (_at_end: a pass of a head the round made does not show it
+    start (made), its stream log shows it was at its end (_at_end: a pass of a head the round made does not show it
     finished, as a round that checked its first of several items and died has not), and the repository's own pre-push
     hook is precheck's (precheck_hook.installed) whose `--reuse-only --kept` step, run from the hook's root so the job's
     own tree never decides its own pass, with no remote and `--since` the round's start, finds a pass of this HEAD and
@@ -227,7 +227,7 @@ def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run
     if dispatch_unpushed.dirty(tree, run):
         return None
     tip = tree_head(tree, run)
-    if not tip or not _made(rec, tip) or not _at_end(rec, tree):
+    if not tip or not made(rec, tip) or not _at_end(rec, tree):
         return None
     try:
         since = datetime.fromisoformat(str(rec["started"])).timestamp()

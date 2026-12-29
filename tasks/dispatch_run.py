@@ -35,6 +35,7 @@ from tasks import (
     dispatch_prepare,
     dispatch_preread,
     dispatch_quick,
+    dispatch_round_push,
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
@@ -629,7 +630,9 @@ def _end_round(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log:
 def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path, client: Optional[dispatch_job.Client],
           pause, iso, notify: Notify, run: Callable) -> dict:
     """The record's change at the client's exit: its usage, denials and end read from its stream log, then what it left in
-    its worktree (_kept). A pass end (client None) reads as a client that exited 0 with nothing of its own (NO_CLIENT), told
+    its worktree (_kept). Before the end is read, a commit the round made that origin's branch lacks is pushed with its
+    pre-push hook on, so the end reads the pushed head, and a push that fails ends the round blocked with git's reason
+    (dispatch_round_push; not under run_in, whose clone _left reads). A pass end (client None) reads as a client that exited 0 with nothing of its own (NO_CLIENT), told
     no pause, and its log's usage windows and outage streak are not observed (only its outage is read): the dead round's
     events would put older windows over newer ones and clear a streak counted since."""
     dispatch_job.restore_mutants(tree)
@@ -642,8 +645,13 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
     if not done and client.cost_est is not None:
         changes.update(cost=round(client.cost_est, 4), cost_est=True)
     left = _left(cfg, hub, rec, iso, client, tree, run)
+    own = {} if left or iso or not tree else dispatch_round_push.push(cfg, rec, tree, run)
+    if own.get("round_pushed"):
+        changes.update(own)
     if left:
         changes.update(left)
+    elif own.get("round_push_failed"):
+        changes.update(own)
     elif client.stop:
         changes.update(_stopped(hub, rec, client.stop, proj))
     elif dispatch_job.capped(log):

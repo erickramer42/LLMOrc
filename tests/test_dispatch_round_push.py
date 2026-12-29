@@ -1,0 +1,111 @@
+"""A round's own unpushed commit is pushed with its hook on and ended at the new head; a refused push blocks (ADR-0143)."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tasks import dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tests.dispatch_fakes import FakeHub, raw_pull, result  # noqa: E402
+from tests.test_dispatch_owns import job  # noqa: E402
+from tests.test_dispatch_strand import BRANCH, Repos, git  # noqa: E402
+
+QUESTION = "QUESTION: keep the old flag or drop it? lean keep"
+
+
+class RoundEnd(Repos):
+    def setUp(self):
+        super().setUp()
+        self.wt = self.tree()
+        self.sent = []
+
+    def notify(self, key, text):
+        self.sent.append(text)
+        return text
+
+    def fix_round(self):
+        """A fix round on #7, whose draft and origin's branch are at the head the round started from; the hub and the record."""
+        start = self.commit(self.wt, "w.txt", message="fix(x): first round")
+        git(self.wt, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+        hub = FakeHub(raw_pull(head=start, draft=True))
+        return hub, {"kind": "fix", "round": 1, "pr": 7, "head": start, "start_head": start}
+
+    def end(self, hub, fields, final="Done."):
+        """The round ended through the runner's one end with a client that exited clean; the record and git's calls. GitHub's
+        #7 follows each push origin's branch takes."""
+        log = self.cfg.state_dir / "logs" / "x-0.stream.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(json.dumps({**result(), "result": final}) + "\n", encoding="utf-8")
+        rec = job(branch=BRANCH, worktree=str(self.wt), state="running", log=str(log), **fields)
+        dispatch_state.write(self.cfg.state_dir, rec)
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            out = subprocess.run(cmd, **kw)
+            if "push" in cmd and 7 in hub.pulls:
+                hub.pulls[7]["headRefOid"] = self.holds(self.origin) or hub.pulls[7]["headRefOid"]
+            return out
+        dispatch_run._end_round(self.cfg, None, hub, rec, self.wt, log, dispatch_job.Client(0, None, 0), self.notify, run,
+                                mock.Mock(), lambda: None, time.monotonic())
+        return rec, [c for c in calls if "push" in c]
+
+    def test_a_fix_or_first_round_that_ends_clean_with_an_unpushed_commit_is_pushed_and_ended_at_the_new_head(self):
+        for name in ("a fix round", "a first round that asks"):
+            with self.subTest(name):
+                self.setUp()
+                hub, fields = self.fix_round() if name == "a fix round" else (FakeHub(), {"start_head": git(self.wt, "rev-parse", "HEAD")})
+                head = self.commit(self.wt, "v.txt", message="fix(x): the round's own commit")
+                rec, pushes = self.end(hub, fields, "Committed.\n\n" + QUESTION if fields.get("kind") != "fix" else "Done.")
+                self.assertEqual((self.holds(self.origin), rec["head"], rec.get("round_pushed")), (head, head, head))
+                self.assertFalse(any("--no-verify" in c for c in pushes), pushes)
+                want = ("draft", "x #7 draft") if name == "a fix round" else ("question", f"{BRANCH}@{head[:7]}")
+                self.assertEqual(rec["state"], want[0])
+                self.assertIn(want[1], self.sent[-1])
+                self.assertNotIn("nothing was pushed", str(rec["note"]))
+
+    def test_a_push_the_hook_refuses_or_that_is_no_fast_forward_ends_the_round_blocked_with_the_reason(self):
+        for name in ("the hook refuses", "origin moved"):
+            with self.subTest(name):
+                self.setUp()
+                hub, fields = self.fix_round()
+                if name == "the hook refuses":
+                    hook = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "pre-push"
+                    hook.write_text("#!/bin/sh\necho 'the hook says no' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+                    why = "the hook says no"
+                else:
+                    other = self.root / "trees" / "other"
+                    git(self.repo, "worktree", "add", "-q", "--detach", str(other), fields["head"])
+                    self.commit(other, "o.txt", message="fix(x): someone else's")
+                    git(other, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+                    why = "rejected"
+                head = self.commit(self.wt, "v.txt")
+                rec, _ = self.end(hub, fields)
+                self.assertEqual((rec["state"], rec.get("round_push_failed")), ("blocked", head))
+                self.assertTrue(rec["note"].startswith(f"unpushed: the round's commit {head[:7]}"), rec["note"])
+                self.assertIn(why, rec["note"])
+                self.assertIn("blocked: unpushed", self.sent[-1])
+
+    def test_a_round_with_nothing_new_or_a_wip_stop_commit_keeps_its_end(self):
+        for name in ("nothing new", "a wip stop commit"):
+            with self.subTest(name):
+                self.setUp()
+                hub, fields = self.fix_round()
+                if name == "a wip stop commit":
+                    self.commit(self.wt, "v.txt", message="wip(x): stopped at wall")
+                rec, pushes = self.end(hub, fields)
+                self.assertNotIn("round_pushed", rec)
+                self.assertFalse(any("--no-verify" not in c for c in pushes), pushes)
+                self.assertEqual(rec["state"], "draft" if name == "nothing new" else "stopped")
+
+
+if __name__ == "__main__":
+    unittest.main()
