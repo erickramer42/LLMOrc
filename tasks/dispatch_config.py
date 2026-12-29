@@ -150,10 +150,16 @@ class Config(NamedTuple):
     fix_stale: bool = False
     tools: Tuple[str, ...] = ()
     usage_hold: float = 0.90
+    usage_holds: Tuple[Tuple[str, float], ...] = ()
     hand_read: Optional[HandRead] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
+
+    def usage_share(self, kind: str) -> float:
+        """The share of a usage window kind (as the client adapter names it) at or over which no new job starts: its own
+        entry in `usage_holds`, else `usage_hold`; 0 is that window's hold off."""
+        return dict(self.usage_holds).get(kind, self.usage_hold)
 
     def job_tools(self) -> Tuple[str, ...]:
         """The built-in tools a job loads (ADR-0198): `tools` when set, else CORE_TOOLS and each tool `allowed_tools`
@@ -328,13 +334,37 @@ def _pause(entry: dict, name: str) -> bool:
     return value
 
 
+def _share(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+
+def _usage_fix(name: str) -> str:
+    return (f"project {name!r}: dispatch.usage_hold takes a share of the client's usage window from 0 to 1 (default 0.9) for every "
+            "window, or an object with a share for each window kind the client reports and `default` for the rest "
+            '(`{"seven_day": 0.97, "default": 0.9}`): over it fill starts no new job until the window resets, except an item '
+            "tagged urgent; 0 turns that window's hold off")
+
+
 def _usage(entry: dict, name: str) -> float:
+    """The share every usage window without one of its own holds at: dispatch.usage_hold as a number, or its `default`."""
     value = entry.get("usage_hold", 0.90)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
-        raise DispatchError(f"project {name!r}: dispatch.usage_hold takes a share of the client's usage window from 0 to 1 "
-                            "(default 0.9): over it fill starts no new job until the window resets, except an item tagged urgent; "
-                            "0 turns the hold off")
+    if isinstance(value, dict):
+        _usage_windows(entry, name)
+        value = value.get("default", 0.90)
+    if not _share(value):
+        raise DispatchError(_usage_fix(name))
     return float(value)
+
+
+def _usage_windows(entry: dict, name: str) -> Tuple[Tuple[str, float], ...]:
+    """The shares of the window kinds dispatch.usage_hold names in an object (every key but `default`); none for a number."""
+    value = entry.get("usage_hold", 0.90)
+    if not isinstance(value, dict):
+        return ()
+    bad = [k for k, v in value.items() if not isinstance(k, str) or not k or not _share(v)]
+    if bad:
+        raise DispatchError(f"{_usage_fix(name)}; {', '.join(repr(k) for k in bad)} is not a window kind with a share from 0 to 1")
+    return tuple((k, float(v)) for k, v in sorted(value.items()) if k != "default")
 
 
 def _stale(entry: dict, name: str) -> bool:
@@ -595,6 +625,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=_hand_read(entry.get("hand_read"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
+        usage_holds=_usage_windows(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),

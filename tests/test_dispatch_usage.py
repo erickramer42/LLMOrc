@@ -37,11 +37,17 @@ HEAD = "a" * 40
 NOW = datetime(2026, 12, 28, 12, 0).astimezone()
 
 
-def limit_event(used=0.92, kind="five_hour", status="allowed_warning", resets=None, overage=False) -> dict:
-    """A rate limit event in the shape the client's stream gives."""
+def limit_event(used=0.92, kind="five_hour", status="allowed", resets=None, overage=False, windows=None, **info) -> dict:
+    """A rate limit event in the shape the client's stream gives (counted over its real logs): the used share of every
+    window in `unifiedWindows` (here `kind` at `used`, or `windows` as given), the top-level `utilization` only when the window
+    is past its warning mark (status allowed_warning), no share at all when `used` is None, and `info` as other fields."""
     at = int((resets or NOW + timedelta(hours=2)).timestamp())
-    return {"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": at, "rateLimitType": kind,
-                                                            "utilization": used, "isUsingOverage": overage}}
+    own = {"resetsAt": at, "status": status, **({} if used is None else {"utilization": used})}
+    body = {"status": status, "resetsAt": at, "rateLimitType": kind, "isUsingOverage": overage,
+            "unifiedWindows": {kind: own} if windows is None else windows}
+    if status == "allowed_warning" and used is not None:
+        body["utilization"] = used
+    return {"type": "rate_limit_event", "rate_limit_info": {**body, **info}}
 
 
 def error_result(text: str, **kw) -> dict:
@@ -84,22 +90,87 @@ class AdapterEvents(Base):
     client = client_adapter.of()
 
     def test_a_rate_limit_event_gives_its_window_and_a_percent_is_a_share(self):
-        got = self.client.rate_limit(limit_event(0.92, "seven_day", "rejected"))
+        [got] = self.client.rate_limit(limit_event(0.92, "seven_day", "rejected"))
         self.assertEqual((got.kind, got.used, got.status, got.overage), ("seven_day", 0.92, "rejected", False))
         self.assertEqual(got.resets_at, datetime.fromtimestamp(int(NOW.timestamp()) + 7200).astimezone())
         for raw, share in ((92, 0.92), (1.02, 1.0), (1.5, 1.0), (100, 1.0), (0.5, 0.5)):
             with self.subTest(raw=raw):
-                self.assertEqual(self.client.rate_limit(limit_event(raw)).used, share)
+                self.assertEqual(self.client.rate_limit(limit_event(raw))[0].used, share)
         in_ms = limit_event()
-        in_ms["rate_limit_info"]["resetsAt"] *= 1000
-        self.assertEqual(self.client.rate_limit(in_ms).resets_at, self.client.rate_limit(limit_event()).resets_at)
+        info = in_ms["rate_limit_info"]
+        info["resetsAt"] *= 1000
+        info["unifiedWindows"]["five_hour"]["resetsAt"] *= 1000
+        self.assertEqual(self.client.rate_limit(in_ms), self.client.rate_limit(limit_event()))
         for other in ({"type": "result"}, {"type": "rate_limit_event"}, "x", None):
-            self.assertIsNone(self.client.rate_limit(other))
-        self.assertTrue(self.client.rate_limit(limit_event(overage=True)).overage)
+            self.assertEqual(self.client.rate_limit(other), [])
+        self.assertTrue(self.client.rate_limit(limit_event(overage=True))[0].overage)
+
+    def test_every_window_of_the_event_is_read_with_its_own_share_reset_and_status(self):
+        later = NOW + timedelta(days=3)
+        both = limit_event(0.92, "seven_day", "allowed_warning", later, windows={
+            "five_hour": {"utilization": 0.34, "resetsAt": int((NOW + timedelta(hours=2)).timestamp()), "status": "allowed"},
+            "seven_day": {"utilization": 0.92, "resetsAt": int(later.timestamp()), "status": "allowed_warning"}})
+        self.assertIn("utilization", both["rate_limit_info"])
+        self.assertEqual([(w.kind, w.used, w.status, w.resets_at) for w in self.client.rate_limit(both)], [
+            ("five_hour", 0.34, "allowed", self.client._when(int((NOW + timedelta(hours=2)).timestamp()))),
+            ("seven_day", 0.92, "allowed_warning", self.client._when(int(later.timestamp())))])
+        short = limit_event(0.95)
+        self.assertNotIn("utilization", short["rate_limit_info"])
+        self.assertEqual([(w.kind, w.used) for w in self.client.rate_limit(short)], [("five_hour", 0.95)])
+
+    def test_an_event_with_no_unified_windows_is_read_from_its_top_level(self):
+        old = limit_event(0.92, "seven_day", "allowed_warning")
+        del old["rate_limit_info"]["unifiedWindows"]
+        [got] = self.client.rate_limit(old)
+        self.assertEqual((got.kind, got.used, got.status), ("seven_day", 0.92, "allowed_warning"))
+        for bad in (None, "x", [], 3):
+            old["rate_limit_info"]["unifiedWindows"] = bad
+            with self.subTest(bad=bad):
+                self.assertEqual([(w.kind, w.used) for w in self.client.rate_limit(old)], [("seven_day", 0.92)])
+
+    def test_a_top_level_rejected_status_counts_for_the_window_the_event_names(self):
+        week = {"utilization": 0.5, "resetsAt": int(NOW.timestamp()) + 99, "status": "allowed"}
+        for name, windows in (("named window listed as allowed", {"five_hour": {"utilization": 0.97, "status": "allowed"}, "seven_day": week}),
+                              ("named window missing", {"seven_day": week}), ("named window with no share", {"five_hour": {}})):
+            with self.subTest(name):
+                got = {w.kind: w for w in self.client.rate_limit(limit_event(None, "five_hour", "rejected", windows=windows))}
+                self.assertEqual(got["five_hour"].status, "rejected")
+                self.assertEqual(got["five_hour"].resets_at, datetime.fromtimestamp(int(NOW.timestamp()) + 7200).astimezone())
+                self.assertEqual({k: w.status for k, w in got.items() if k != "five_hour"}, {"seven_day": "allowed"} if "seven_day" in windows else {})
+
+    def test_only_the_five_hour_and_seven_day_windows_are_read_never_another_figure(self):
+        figure = {"utilization": 0.99, "resetsAt": int(NOW.timestamp()) + 99, "status": "allowed_warning"}
+        event = limit_event(0.3, windows={"five_hour": {"utilization": 0.3, "resetsAt": int(NOW.timestamp()) + 99, "status": "allowed"},
+                                          "seven_day_overage_included": figure, "other": figure, "seven_day": "x"},
+                            usageScopes={"opus": figure, "all": [figure]}, fastWeeklyPace=figure)
+        self.assertEqual([(w.kind, w.used) for w in self.client.rate_limit(event)], [("five_hour", 0.3)])
+        for field in ("usageScopes", "fastWeeklyPace", "unifiedWindows"):
+            with self.subTest(only=field):
+                bare = limit_event(None, "five_hour", "allowed", windows={}, **{field: figure})
+                self.assertEqual([w.used for w in self.client.rate_limit(bare)], [])
+
+    def test_the_stream_other_events_are_no_window_whatever_their_figures(self):
+        figures = {"utilization": 0.99, "context_window_usage": 0.97, "contextUsage": {"percentage": 98}, "total_cost_usd": 40.0,
+                   "usage": {"input_tokens": 900000, "output_tokens": 90000, "cache_read_input_tokens": 5000000}}
+        events = [{"type": "assistant", "message": {"id": "m", "content": [], "usage": figures["usage"]}, **figures},
+                  {"type": "result", "subtype": "success", "is_error": False, "result": "ok", **figures},
+                  {"type": "system", "subtype": "init", **figures}]
+        for event in events:
+            with self.subTest(type=event["type"]):
+                self.assertEqual(self.client.rate_limit(event), [])
+        self.seen_by_dispatch(*events)
+        self.assertEqual(dispatch_usage.read(self.cfg)["windows"], {})
+        self.assertIsNone(dispatch_usage.hold(self.cfg, NOW))
+
+    def seen_by_dispatch(self, *events):
+        dispatch_usage.observe(self.cfg, [self.log(*events)], NOW)
 
     def test_the_windows_of_a_log_come_in_order(self):
-        log = self.log(limit_event(0.5), {"type": "system"}, limit_event(0.7, "seven_day"))
-        self.assertEqual([(w.kind, w.used) for w in self.client.windows(log)], [("five_hour", 0.5), ("seven_day", 0.7)])
+        both = limit_event(0.7, "seven_day", windows={"five_hour": {"utilization": 0.6, "status": "allowed"},
+                                                      "seven_day": {"utilization": 0.7, "status": "allowed"}})
+        log = self.log(limit_event(0.5), {"type": "system"}, both)
+        self.assertEqual([(w.kind, w.used) for w in self.client.windows(log)],
+                         [("five_hour", 0.5), ("five_hour", 0.6), ("seven_day", 0.7)])
         self.assertEqual(self.client.windows(self.root / "gone.log"), [])
 
     def test_an_error_result_is_read_by_its_words(self):
@@ -205,10 +276,55 @@ class Hold(Base):
         self.seen(limit_event(0.95))
         self.seen(limit_event(0.40))
         self.assertIsNone(dispatch_usage.hold(self.cfg, NOW))
-        event = limit_event(status="rejected")
-        del event["rate_limit_info"]["utilization"]
-        self.seen(event)
+        self.seen(limit_event(None, status="rejected"))
         self.assertIn("1.00", dispatch_usage.hold(self.cfg, NOW).why)
+
+    def test_a_weekly_reading_of_both_windows_holds_on_each_ones_own_share(self):
+        soon, later = NOW + timedelta(hours=2), NOW + timedelta(days=3)
+        both = limit_event(0.92, "seven_day", "allowed_warning", later, windows={
+            "five_hour": {"utilization": 0.34, "resetsAt": int(soon.timestamp()), "status": "allowed"},
+            "seven_day": {"utilization": 0.92, "resetsAt": int(later.timestamp()), "status": "allowed_warning"}})
+        for name, usage_hold, held in (("one share over the weekly only", 0.9, "seven_day"),
+                                       ("weekly share above its use", {"seven_day": 0.95, "default": 0.9}, None),
+                                       ("short share under its use", {"five_hour": 0.3, "seven_day": 0.95}, "five_hour"),
+                                       ("both over, the later reset is named", {"five_hour": 0.3, "seven_day": 0.9}, "seven_day"),
+                                       ("weekly off, short under", {"seven_day": 0}, None)):
+            with self.subTest(name):
+                cfg = self.cfg._replace(usage_hold=dispatch_config._usage({"usage_hold": usage_hold}, "demo"),
+                                        usage_holds=dispatch_config._usage_windows({"usage_hold": usage_hold}, "demo"))
+                dispatch_usage.path(cfg).unlink(missing_ok=True)
+                dispatch_usage.observe(cfg, [self.log(both)], NOW)
+                kept = dispatch_usage.read(cfg)["windows"]
+                self.assertEqual({k: v["used"] for k, v in kept.items()}, {"five_hour": 0.34, "seven_day": 0.92})
+                got = dispatch_usage.hold(cfg, NOW)
+                self.assertEqual(got is None, held is None)
+                if got:
+                    self.assertIn(f"{held} usage window", got.why)
+
+    def test_a_short_window_at_a_share_with_status_allowed_and_no_top_level_share_holds(self):
+        event = limit_event(0.95, "five_hour", "allowed")
+        self.assertNotIn("utilization", event["rate_limit_info"])
+        self.seen(event)
+        self.assertIn("five_hour usage window is 0.95", dispatch_usage.hold(self.cfg, NOW).why)
+
+    def test_a_weekly_warning_does_not_hide_the_short_window_and_a_window_an_event_leaves_out_keeps_its_reading(self):
+        week = {"seven_day": {"utilization": 0.5, "resetsAt": int((NOW + timedelta(days=3)).timestamp()), "status": "allowed_warning"}}
+        self.seen(limit_event(0.95), limit_event(0.5, "seven_day", "allowed_warning", windows=week))
+        kept = dispatch_usage.read(self.cfg)["windows"]
+        self.assertEqual({k: v["used"] for k, v in kept.items()}, {"five_hour": 0.95, "seven_day": 0.5})
+        self.assertIn("five_hour usage window is 0.95", dispatch_usage.hold(self.cfg, NOW).why)
+
+    def test_a_share_of_another_figure_holds_nothing(self):
+        figure = {"utilization": 0.99, "resetsAt": int((NOW + timedelta(hours=2)).timestamp()), "status": "allowed_warning"}
+        short = {"utilization": 0.3, "resetsAt": figure["resetsAt"], "status": "allowed"}
+        for name, event in (
+                ("usageScopes", limit_event(0.3, usageScopes={"opus": figure}, windows={"five_hour": short})),
+                ("fastWeeklyPace", limit_event(0.3, fastWeeklyPace=figure, windows={"five_hour": short})),
+                ("seven_day_overage_included", limit_event(0.3, windows={"five_hour": short, "seven_day_overage_included": figure}))):
+            with self.subTest(name):
+                self.seen(event)
+                self.assertIsNone(dispatch_usage.hold(self.cfg, NOW))
+                self.assertEqual(list(dispatch_usage.read(self.cfg)["windows"]), ["five_hour"])
 
     def test_a_window_that_reset_is_dropped_from_the_file(self):
         self.seen(limit_event(0.95))
@@ -250,6 +366,56 @@ class Hold(Base):
         for bad in (True, -0.1, 1.5, "0.9", None):
             with self.subTest(bad=bad), self.assertRaises(DispatchError):
                 dispatch_config._usage({"usage_hold": bad}, "demo")
+
+    def test_each_window_kind_holds_at_its_own_share_and_a_number_is_every_window(self):
+        weekly = {"seven_day": 0.97, "five_hour": 0.90}
+        for name, usage_hold, windows, held in (
+                ("weekly under its own higher share, short over its own", weekly, [("seven_day", 0.95), ("five_hour", 0.92)], "five_hour"),
+                ("weekly under its own higher share holds nothing", weekly, [("seven_day", 0.95)], None),
+                ("weekly at its share holds", weekly, [("seven_day", 0.97)], "seven_day"),
+                ("short under its share holds nothing", weekly, [("five_hour", 0.89)], None),
+                ("a kind with no share takes default", {"seven_day": 0.97, "default": 0.8}, [("five_hour", 0.85)], "five_hour"),
+                ("a kind with no share and no default takes 0.9", {"seven_day": 0.97}, [("five_hour", 0.91), ("seven_day", 0.96)],
+                 "five_hour"),
+                ("a 0 share turns that window off only", {"seven_day": 0, "default": 0.9}, [("seven_day", 1.0), ("five_hour", 0.8)], None),
+                ("a 0 share leaves the others", {"seven_day": 0, "default": 0.9}, [("seven_day", 1.0), ("five_hour", 0.95)], "five_hour"),
+                ("a plain number is every window", 0.9, [("seven_day", 0.95)], "seven_day"),
+                ("a plain number under it holds nothing", 0.9, [("seven_day", 0.85), ("five_hour", 0.85)], None),
+                ("a plain 0 is off", 0, [("seven_day", 1.0), ("five_hour", 1.0)], None)):
+            with self.subTest(name):
+                cfg = self.cfg._replace(usage_hold=dispatch_config._usage({"usage_hold": usage_hold}, "demo"),
+                                        usage_holds=dispatch_config._usage_windows({"usage_hold": usage_hold}, "demo"))
+                dispatch_usage.path(cfg).unlink(missing_ok=True)
+                for kind, used in windows:
+                    self.seen(limit_event(used, kind))
+                got = dispatch_usage.hold(cfg, NOW)
+                self.assertEqual(got is None, held is None)
+                if got:
+                    self.assertIn(f"{held} usage window", got.why)
+                    self.assertIn(f"share {cfg.usage_share(held):g}", got.why)
+
+    def test_the_status_names_the_window_and_the_share_that_held(self):
+        cfg = self.cfg._replace(usage_hold=0.9, usage_holds=(("seven_day", 0.97),))
+        self.seen(limit_event(0.98, "seven_day"))
+        line = dispatch_usage.lines(cfg, NOW)[0]
+        self.assertIn("seven_day", line)
+        self.assertIn("share 0.97", line)
+
+    def test_a_bad_shape_is_refused_at_load_with_the_fix_named(self):
+        for bad in ({"seven_day": 1.5}, {"seven_day": "0.9"}, {"seven_day": True}, {"default": -0.1}, {"": 0.5}, {"default": None},
+                    [0.9], ["seven_day"], "seven_day"):
+            with self.subTest(bad=bad), self.assertRaises(DispatchError) as caught:
+                dispatch_config._usage({"usage_hold": bad}, "demo")
+            self.assertIn("dispatch.usage_hold", str(caught.exception))
+            self.assertIn("seven_day", str(caught.exception))
+        for bad in ({"seven_day": 1.5}, {"seven_day": "0.9"}, {"": 0.5}):
+            with self.subTest(windows=bad), self.assertRaises(DispatchError):
+                dispatch_config._usage_windows({"usage_hold": bad}, "demo")
+        self.assertEqual(dispatch_config._usage({"usage_hold": {"seven_day": 0.97}}, "demo"), 0.9)
+        self.assertEqual(dispatch_config._usage({"usage_hold": {"default": 0.8}}, "demo"), 0.8)
+        self.assertEqual(dispatch_config._usage_windows({"usage_hold": {"seven_day": 0.97, "default": 0.8}}, "demo"),
+                         (("seven_day", 0.97),))
+        self.assertEqual(dispatch_config._usage_windows({"usage_hold": 0.8}, "demo"), ())
 
 
 class Breaker(Base):

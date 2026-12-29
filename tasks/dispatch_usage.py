@@ -134,8 +134,9 @@ def _locked(cfg: Config):
 
 
 def hold(cfg: Config, now: Optional[datetime] = None) -> Optional[Hold]:
-    """What stops a new job now: the open breaker, else a window whose used share is at or over dispatch.usage_hold and has not
-    reset (a window the client is already spending overage in does not count); None when nothing does."""
+    """What stops a new job now: the open breaker, else a window whose used share is at or over its own share of
+    dispatch.usage_hold (the share of its kind as the adapter names it, else the default one; 0 is that window's hold off) and
+    has not reset (a window the client is already spending overage in does not count); None when nothing does."""
     now, data = now or _now(), read(cfg)
     b = data["breaker"]
     if b:
@@ -143,20 +144,19 @@ def hold(cfg: Config, now: Optional[datetime] = None) -> Optional[Hold]:
         when = f"until {until:%a %H:%M}" if until and until > now else "until a cheap check passes"
         return Hold(f"the client is unavailable ({b.get('kind')}: {b.get('why')}) since {b.get('since')}: no job starts or "
                     f"retries {when}", False, until)
-    if not cfg.usage_hold:
-        return None
     worst = None
     for kind, w in sorted(data["windows"].items()):
+        share = cfg.usage_share(kind)
         reset, used = _at(w.get("resets_at")), w.get("used")
         used = 1.0 if used is None and w.get("status") == client_adapter.REJECTED else used
-        if (not isinstance(used, (int, float)) or reset is None or reset <= now or w.get("overage") or used < cfg.usage_hold
-                or (worst and reset <= worst[2])):
+        if (not share or not isinstance(used, (int, float)) or reset is None or reset <= now or w.get("overage") or used < share
+                or (worst and reset <= worst[3])):
             continue
-        worst = (kind, used, reset)
+        worst = (kind, used, share, reset)
     if worst is None:
         return None
-    kind, used, reset = worst
-    return Hold(f"the client's {kind} usage window is {used:.2f} used, at or over dispatch.usage_hold {cfg.usage_hold:g}: no new "
+    kind, used, share, reset = worst
+    return Hold(f"the client's {kind} usage window is {used:.2f} used, at or over its dispatch.usage_hold share {share:g}: no new "
                 f"job starts until it resets at {reset:%a %H:%M} (an item tagged urgent still does)", True, reset)
 
 
