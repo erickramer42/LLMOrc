@@ -196,6 +196,9 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
         if found.get("head") and pushed and found["head"] != pushed:
             return {"state": "blocked", "pr": found["pr"], "head": pushed,
                     "note": f"moved: the branch head {found['head'][:7]} is not the job's last push {pushed[:7]}"}
+        wrong_base = dispatch_end.base_check(cfg, hub, rec, found)
+        if wrong_base:
+            return wrong_base
         if found["state"] == "unverified" and pushed:
             found["head"] = pushed
         return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found

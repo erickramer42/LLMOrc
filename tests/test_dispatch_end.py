@@ -207,6 +207,45 @@ class EndCheck(unittest.TestCase):
         nameless.readied[7] = ["ann"]
         self.assertEqual(dispatch_end.end_check(nameless, {"branch": "dispatch/x"})["state"], "blocked")
 
+    def test_the_round_ends_with_a_pull_request_on_the_jobs_own_base_the_trunk_or_its_batch_branch_and_no_other(self):
+        trunk, batch = "dev", "dispatch/batch-3"
+        cases = (
+            ("on the trunk", {}, "dev", {}, {}, None, "dev", None),
+            ("the base unread", {}, None, {}, {}, None, None, None),
+            ("on the release branch", {}, "main", {}, {}, None, "dev", "base set back from main to dev"),
+            ("a batch member on its batch branch", {"batch": "3", "base": batch}, batch, {}, {}, None, batch, None),
+            ("a batch member on the trunk", {"batch": "3", "base": batch}, "dev", {}, {}, None, "dev", None),
+            ("a batch member on the release branch", {"batch": "3", "base": batch}, "main", {}, {}, None,
+             batch, f"base set back from main to {batch}"),
+            ("a stacked job on its own base", {"base": "feat/earlier"}, "feat/earlier", {}, {}, None, "feat/earlier", None),
+            ("a fix job", {"kind": "fix"}, "main", {}, {}, None, "main", None),
+            ("not a draft", {}, "main", {"state": "blocked"}, {}, None, "main", None),
+            ("github refuses the set-back", {}, "main", {}, {"base_error": "no permission"}, "blocked", "main",
+             "#7 targets main, not dev: it could not be set back (gh pr edit failed: no permission); nothing armed"),
+            ("the base stays", {}, "main", {}, {"base_works": False}, "blocked", "main",
+             "#7 targets main, not dev: still on main after the set-back; nothing armed"))
+        for name, changes, base, found_changes, hub_changes, state, after, note in cases:
+            with self.subTest(name):
+                cfg = make_config(Path("."), trunk=trunk)
+                hub = FakeHub(raw_pull(draft=True, branch="dispatch/x", base=base))
+                hub.__dict__.update(hub_changes)
+                found = {"state": "draft", "pr": 7, "head": HEAD, "note": None, **found_changes}
+                out = dispatch_end.base_check(cfg, hub, job(**changes), found)
+                self.assertEqual(out["state"] if out else None, state)
+                self.assertEqual(hub.pulls[7]["baseRefName"], after)
+                self.assertEqual((out or found)["note"], note)
+                self.assertFalse([c for c in hub.calls if c.startswith("arm")])
+
+    def test_the_round_end_reads_the_base_before_the_draft_is_kept_and_blocks_one_it_cannot_set_back(self):
+        cfg = make_config(Path("."), trunk="dev")
+        for error, state in (("", "draft"), ("denied", "blocked")):
+            with self.subTest(error):
+                hub = FakeHub(raw_pull(draft=True, base="main"))
+                hub.base_error = error
+                out = dispatch_run._finish(cfg, hub, job(branch="dispatch/x", head=HEAD, pr=None, state="running"), HEAD, mock.Mock())
+                self.assertEqual((out["state"], out["pr"]), (state, 7))
+                self.assertEqual(hub.calls.count("base 7 dev"), 1)
+
     def test_disarm_is_read_back_and_an_unconfirmed_one_raises(self):
         hub = FakeHub(raw_pull(armed=True))
         dispatch_end.disarm_confirmed(hub, 7)

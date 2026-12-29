@@ -27,6 +27,7 @@ from tasks import (
     dispatch_state,
     dispatch_state_table,
     git_seal,
+    job_guard,
     scratch_run,
 )
 from tasks.dispatch_config import Config
@@ -211,8 +212,10 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
                                            cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
-def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
+def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "") -> dict:
     out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
+    if bases:
+        out[job_guard.BASES_ENV] = bases
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
@@ -924,7 +927,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
     with log.open("wb") as out:
-        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
             contain(proc)
