@@ -259,6 +259,9 @@ class Check(Base):
         self.assertIn("#1/1: 8888888 is neither the head the note names nor its item's last head before it",
                       rp.check(self.cfg, d, self.reviews))
         self.assertTrue(any(g.startswith("heads: 2 where the entry registers 33") for g in got))
+        self.job("c-1", pr=3, item="c", round=1, head=H3, owner_note="ready", started_by="ready-check")
+        self.assertEqual([g for g in rp.check(self.cfg, d, self.reviews) if g.startswith("the controls")], [],
+                         "a round the ready check started is not a person's fix round, so #3 stays a control")
         d["controls"] = []
         self.assertIn("the controls are not the 1 the hand-check records give, in their order", rp.check(self.cfg, d, self.reviews))
 

@@ -86,7 +86,7 @@ def check(cfg: Config, data: dict, reviews: Path) -> List[str]:
         if not (named or h["head"] == _note_head(job, jobs)):
             bad.append(f"{at}: {h['head'][:7]} is neither the head the note names nor its item's last head before it")
     blockers = {r["pr"] for r in hcs if r.get("blockers")}
-    fixed = {j.get("pr") for j in jobs if j.get("owner_note") and not j.get("resumes") and not j.get("fix_asked")}
+    fixed = {j.get("pr") for j in jobs if _person(j)}
     last: Dict[int, str] = {}
     for r in sorted(hcs, key=lambda r: str(r.get("recorded_utc") or r.get("held_utc") or "")):
         last[r["pr"]] = r["head"]
