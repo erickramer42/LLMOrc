@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
+from tasks import git_seal, profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks import lane_docs as lane_docs_rule
-from tasks import profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -214,6 +214,7 @@ class Project:
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     review_followups: str = "off"
     merge_main: bool = False
+    run_in: bool = False
     sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
     generated: Tuple[str, ...] = ()
@@ -249,21 +250,22 @@ class Project:
     def git(self, *args: str, cwd: Optional[Path] = None, ok: Tuple[int, ...] = (0,),
             timeout: float = GIT_TIMEOUT_S, stdin: Optional[bytes] = None) -> str:
         """git's output, stdin given as its input; an exit status other than 0 and ok's, or a run past
-        timeout seconds (the process is killed), is a ProjectError."""
+        timeout seconds (the process is killed), is a ProjectError naming the subcommand."""
+        named = " ".join(git_seal.command(args)[:2])
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
                                  capture_output=True, check=True, timeout=timeout, input=stdin)
         except subprocess.TimeoutExpired:
-            raise ProjectError(f"git {' '.join(args[:2])} timed out after {timeout:g} s") from None
+            raise ProjectError(f"git {named} timed out after {timeout:g} s") from None
         except subprocess.CalledProcessError as exc:
             if exc.returncode in ok:
                 return exc.stdout.decode("utf-8", "replace")
             detail = exc.stderr or b""
-            raise ProjectError(f"git {' '.join(args[:2])} failed: "
+            raise ProjectError(f"git {named} failed: "
                                f"{detail.decode('utf-8', 'replace').strip() or exc}") from None
         except OSError as exc:
-            raise ProjectError(f"git {' '.join(args[:2])} failed: {exc}") from None
+            raise ProjectError(f"git {named} failed: {exc}") from None
         return out.stdout.decode("utf-8", "replace")
 
     def resolve(self, commit: str) -> str:
@@ -281,12 +283,16 @@ class Project:
                            "check out the work branch's commit in a worktree first")
 
     def add_worktree(self, commit: str, name: str) -> Path:
-        """A detached worktree at the commit in the project's worktree folder."""
+        """A detached worktree at the commit in the project's worktree folder. For a project whose dispatch block sets
+        run_in, whose pull requests hold its jobs' commits, it is checked out sealed (git_seal, ADR-0184): no hook of a
+        core.hooksPath the tree names and no filter its .gitattributes names runs as the owner. Another project's tree is
+        checked out with its attributes, since a repro command or a cleanup commit there needs their eol and text rules."""
         if self.worktrees is None:
             raise ProjectError(f"no checkout of {self.name} is at {commit[:12]} and projects.json "
                                "names no worktrees folder to make one in")
         path = (self.root / self.worktrees / name).resolve()
-        self.git("worktree", "add", "--detach", str(path), commit)
+        git_seal.add_worktree(lambda cwd, *args: self.git(*args, cwd=cwd), self.root, path, commit, "--detach",
+                              on=self.run_in)
         return path
 
     def remove_worktree(self, path: Path, commit: str) -> bool:
@@ -573,6 +579,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    lane_docs=_lane_docs(entry.get("lane_docs"), name),
                    review_followups=_review_followups(entry.get("review_followups", "off"), name),
                    merge_main=_flag(entry.get("merge_main", False), "merge_main", name),
+                   run_in=isinstance(entry.get("dispatch"), dict) and entry["dispatch"].get("run_in") is not None,
                    sweeps=_sweeps(entry.get("sweeps"), name))
 
 

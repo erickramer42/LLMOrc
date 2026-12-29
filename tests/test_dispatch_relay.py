@@ -379,13 +379,14 @@ class Taken(unittest.TestCase):
 
     def test_a_resumed_rounds_worktree_is_made_with_no_checkout_and_checked_out_with_no_hooks_or_attributes(self):
         """A run_in project's fix or resumed round adds its worktree with no checkout and checks it out under an empty
-        hooks folder and the empty tree's attributes; another round, and a project with no run_in, add it as before."""
+        hooks folder and the empty tree's attributes, as does a fresh retry, whose start can be a batch branch; a project with
+        no run_in adds it as before."""
         seen = []
 
         def run(argv, *a, **kw):
             seen.append(argv[3:])
             return completed("")
-        for retry, kind, run_in, split in (("resume", "task", True, True), (None, "fix", True, True), ("fresh", "task", True, False),
+        for retry, kind, run_in, split in (("resume", "task", True, True), (None, "fix", True, True), ("fresh", "task", True, True),
                                            ("resume", "task", False, False), (None, "fix", False, False)):
             with self.subTest(retry=retry, kind=kind, run_in=run_in):
                 seen.clear()

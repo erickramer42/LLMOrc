@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage
+from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage, git_seal
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -356,14 +356,17 @@ def tree_at(cfg: Config, pr: int, head: str, run: Run, kind: str = "safety-read"
     """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the read's
     kind (the hand read's and the pre-read's again too), the head and the reader's pid, so no read removes the tree of
     another read still running, of a newer head or of the same one (a stale take-over starts a second read while the first
-    may still live)."""
+    may still live). Under dispatch.run_in the head holds a job's commits, so the tree is checked out sealed (git_seal):
+    no hook of a core.hooksPath the tree names and no filter its .gitattributes names runs on the host (ADR-0184)."""
     path = cfg.worktree_root / f"{cfg.lane_name}-{kind}.{pr}.{head[:12]}.{os.getpid()}"
     if path.exists():
         _git(run, cfg.repo, "worktree", "remove", "--force", str(path))
     if _git(run, cfg.repo, "fetch", "--quiet", "origin", cfg.trunk, f"refs/pull/{pr}/head") is None:
         raise DispatchError(f"git fetch of origin {cfg.trunk} and #{pr}'s head failed")
-    if _git(run, cfg.repo, "worktree", "add", "--detach", str(path), head) is None:
-        raise DispatchError(f"git worktree add at {head[:7]} failed")
+    try:
+        git_seal.add_worktree(git_seal.raising(run), cfg.repo, path, head, "--detach", on=bool(cfg.run_in))
+    except git_seal.GitFailed:
+        raise DispatchError(f"git worktree add at {head[:7]} failed") from None
     try:
         yield path
     finally:

@@ -8,12 +8,11 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterator, List, NamedTuple, Optional, Tuple
+from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
 from tasks import (
@@ -24,10 +23,10 @@ from tasks import (
     dispatch_git,
     dispatch_pool,
     dispatch_push,
-    dispatch_push_guard,
     dispatch_readback,
     dispatch_state,
     dispatch_state_table,
+    git_seal,
     scratch_run,
 )
 from tasks.dispatch_config import Config
@@ -224,35 +223,32 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
 
 
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
-    """One git call, a worktree add or remove run again on a busy repository config (dispatch_git); a failure is Transient."""
+    """One git call, a worktree add or remove run again on a busy repository config (dispatch_git); a failure is Transient,
+    named by its subcommand."""
     out = dispatch_git.call(cwd, args, run)
     if out.returncode != 0:
-        raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
+        raise Transient(f"git {' '.join(git_seal.command(args)[:1])} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""
 
 
+def _add(cfg: Config, path: Path, start: str, *how: str, run: Callable) -> None:
+    """A worktree added at `start` (`how` the add's -b, -B or --detach), whose start holds a job's commits: under
+    dispatch.run_in it is added with no checkout and checked out sealed (git_seal.add_worktree), so no hook of a
+    core.hooksPath the tree names and no filter or diff driver the branch's .gitattributes names runs on the host, and a
+    failed checkout leaves no worktree registered (ADR-0184)."""
+    git_seal.add_worktree(lambda cwd, *args: _git(cwd, *args, run=run), cfg.repo, path, start, *how, on=bool(cfg.run_in))
+
+
+def _moved(cfg: Config, tree: Path, *args: str, run: Callable) -> str:
+    """One checkout or merge that moves a worktree holding a job's commits, sealed under dispatch.run_in (git_seal.options):
+    a tree whose round never reached the guard holds no guard in its config, so its own hooks would run (ADR-0184)."""
+    with git_seal.options(bool(cfg.run_in)) as sealed:
+        return _git(tree, *sealed, *args, run=run)
+
+
 def _branch_tree(cfg: Config, rec: dict, path: Path, start: str, run: Callable) -> None:
-    """A worktree on the job's branch at `start`, made with `worktree add -B`. Under dispatch.run_in the branch holds the
-    job's own commits, so it is added with no checkout and checked out here with an empty hooks folder and attributes read
-    from the empty tree: no hook of the repository or of a core.hooksPath the tree names, and no filter or diff driver the
-    branch's .gitattributes names, runs on the host (ADR-0184)."""
-    if not cfg.run_in:
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
-        return
-    _git(cfg.repo, "worktree", "add", "--no-checkout", "-B", rec["branch"], str(path), start, run=run)
-    with _no_hooks() as sealed:
-        _git(path, *sealed, "checkout", "--force", "--quiet", "HEAD", run=run)
-
-
-@contextlib.contextmanager
-def _no_hooks() -> Iterator[Tuple[str, ...]]:
-    """The git options that run no hook and read no .gitattributes of the branch for one call: an empty hooks folder and the
-    empty tree's attributes (ADR-0184). For a worktree whose own config does not yet hold the guard."""
-    empty = Path(tempfile.mkdtemp(prefix="llmorc-nohooks-"))
-    try:
-        yield ("-c", f"core.hooksPath={empty.as_posix()}", "-c", f"attr.tree={dispatch_push_guard.EMPTY_TREE}")
-    finally:
-        shutil.rmtree(empty, ignore_errors=True)
+    """A worktree on the job's branch at `start`, made with `worktree add -B`, sealed under dispatch.run_in (see _add)."""
+    _add(cfg, path, start, "-B", rec["branch"], run=run)
 
 
 def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.run) -> None:
@@ -268,8 +264,8 @@ def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
         if _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() != rec["branch"]:
             if not rec.get("batch"):
                 return False
-            _git(tree, "checkout", "-B", rec["branch"], f"origin/{rec['branch']}", run=run)
-        _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+            _moved(cfg, tree, "checkout", "-B", rec["branch"], f"origin/{rec['branch']}", run=run)
+        _moved(cfg, tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
     except Transient:
         return False
     return True
@@ -279,16 +275,14 @@ def _forward(cfg: Config, rec: dict, tree: Path, run: Callable) -> None:
     """A continued or resumed round's worktree moved to its branch's remote head when that is a fast-forward, so a push made on
     top of the job's work (a lane's commit on a dispatch/* branch) is under the round; a branch with no remote head yet or an
     unreachable remote leaves the tree as it is, and a tree that has diverged from the remote head is left as it is with
-    one line on stderr, since its later push will not be a fast-forward. Under dispatch.run_in the branch holds the job's own
-    commits, so the merge runs under no hook and the empty tree's attributes (see _no_hooks): a resumed round's worktree has
-    no guard in its config yet."""
+    one line on stderr, since its later push will not be a fast-forward. Under dispatch.run_in the merge is sealed (see
+    _moved): a resumed round's worktree has no guard in its config yet."""
     try:
         fetch(cfg, rec["branch"], run)
     except Transient:
         return
     try:
-        with _no_hooks() if cfg.run_in else contextlib.nullcontext(()) as sealed:
-            _git(tree, *sealed, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+        _moved(cfg, tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
     except Transient as exc:
         print(f"dispatch: {tree} could not be moved to origin/{rec['branch']} ({exc}): its push may not fast-forward",
               file=sys.stderr)
@@ -361,7 +355,7 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
         return Path(before)
     if kept_tree(cfg, before):
-        _git(Path(before), "checkout", "--detach", run=run)
+        _moved(cfg, Path(before), "checkout", "--detach", run=run)
         return None
     if dispatch_pool.slot_of(cfg, before) is not None:
         give_back(cfg, rec, Path(before), run)
@@ -482,7 +476,7 @@ def give_back(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run
     """A pool slot returned at its job's end: detached while it still stands on the job's branch and its lock released, its build
     folders kept; a slot a later job took is left as it is."""
     if _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == rec["branch"]:
-        _git(tree, "checkout", "--detach", run=run)
+        _moved(cfg, tree, "checkout", "--detach", run=run)
     dispatch_pool.release(cfg, rec, dispatch_pool.slot_of(cfg, tree))
 
 
@@ -494,7 +488,7 @@ def _joined(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
             return False
         if _git(tree, "rev-parse", "HEAD", run=run).strip() != _git(tree, "rev-parse", f"origin/{rec['base']}", run=run).strip():
             return False
-        _git(tree, "checkout", "-b", rec["branch"], run=run)
+        _moved(cfg, tree, "checkout", "-b", rec["branch"], run=run)
     except Transient:
         return False
     return True
@@ -525,7 +519,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         fetch(cfg, rec["base"], run)
         if before and _joined(cfg, rec, Path(before), run):
             return Path(before)
-        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), start, run=run)
+        _add(cfg, path, start, "-b", rec["branch"], run=run)
         return path
     if before and Path(before).exists() and Path(before) != path:
         warm = _retire(cfg, rec, before, run)
@@ -539,7 +533,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         _forward(cfg, rec, path, run)
     elif rec.get("retry") == "fresh":
         fetch(cfg, rec.get("base"), run)
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
+        _add(cfg, path, start, "-B", rec["branch"], run=run)
     else:
         fetch(cfg, run=run)
         path, taken = _area_start(cfg, rec, path, run)
@@ -561,11 +555,12 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
     if leftover(Path(tree), run):
         aside(cfg, rec, tree)
         return
-    if dirty(Path(tree), run):
-        raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
+    with git_seal.options(bool(cfg.run_in)) as sealed:
+        if dirty(Path(tree), run, sealed):
+            raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
     if kept_tree(cfg, tree):
         if _git(Path(tree), "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == rec["branch"]:
-            _git(Path(tree), "checkout", "--detach", run=run)
+            _moved(cfg, Path(tree), "checkout", "--detach", run=run)
         return
     if dispatch_pool.slot_of(cfg, tree) is not None:
         give_back(cfg, rec, Path(tree), run)
@@ -624,9 +619,11 @@ def _lock_spent(cfg: Config, rec: dict, tree: str, run: Callable) -> bool:
 
 
 def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
-    """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string."""
-    if dirty(Path(tree), run):
-        return UNCOMMITTED
+    """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string; its status is read sealed under
+    dispatch.run_in (dispatch_unpushed.changed)."""
+    with git_seal.options(bool(cfg.run_in)) as sealed:
+        if dirty(Path(tree), run, sealed):
+            return UNCOMMITTED
     return LOCKED if locked(cfg, tree, run) else ""
 
 
