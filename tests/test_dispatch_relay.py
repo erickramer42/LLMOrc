@@ -29,6 +29,8 @@ rest = args[args.index("llmorc-job") + 1:]
 sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "MSYS_NO_PATHCONV": "1"}}).returncode)
 """
 OWNER = ("Owner", "owner@example.com")
+GITHUB = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "other@example.com", "GIT_COMMITTER_NAME": "GitHub",
+          "GIT_COMMITTER_EMAIL": "noreply@github.com"}
 
 
 class Hub:
@@ -63,6 +65,7 @@ class Taken(unittest.TestCase):
         self.git(self.host, "commit", "-q", "-m", "chore: seed")
         subprocess.run(["git", "clone", "-q", "--bare", str(self.host), str(self.origin)], check=True)
         self.git(self.host, "remote", "add", "origin", str(self.origin))
+        self.git(self.host, "fetch", "-q", "origin")
         self.git(self.host, "checkout", "-q", "-b", "dispatch/x")
         self.start = self.git(self.host, "rev-parse", "HEAD")
         fake = self.root / "fake" / "wsl.py"
@@ -79,7 +82,7 @@ class Taken(unittest.TestCase):
 
     def make(self, cap_mb=64, run=subprocess.run):
         run_in = RunIn("distro", "job-distro", (), (self.root / "clones").as_posix(), user="job", max_bundle_mb=cap_mb)
-        self.cfg = make_config(self.root, run_in=run_in, warm_pool=None, repo=self.host)
+        self.cfg = make_config(self.root, run_in=run_in, warm_pool=None, repo=self.host, trunk="dev")
         files = Files(self.root / "s.json", None, self.root / "d.json")
         job = dispatch_iso.start(self.cfg, self.rec, self.host, dispatch_job.argv(self.cfg, self.rec, files), subprocess.run)
         self.clone = Path(job.clone)
@@ -140,6 +143,49 @@ class Taken(unittest.TestCase):
                 self.assertIn("not by the owner Owner <owner@example.com>", why)
                 self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
                 self.git(self.clone, "reset", "-q", "--hard", self.start)
+
+    def land_on_trunk(self):
+        """A commit landed on origin's dev as GitHub makes it (another author, GitHub as committer, a message the text rules
+        hit), fetched into the host tree, then the clone prepared again: it holds the head already and gets the trunk alone."""
+        work = self.root / "upstream"
+        subprocess.run(["git", "clone", "-q", "-b", "dev", str(self.origin), str(work)], check=True)
+        for n in range(2):
+            (work / f"t{n}.txt").write_text(f"{n}\n", encoding="utf-8")
+            self.git(work, "add", f"t{n}.txt")
+            self.git(work, "commit", "-q", "-m", f"Trunk change {n} \u2014 landed", env=GITHUB)
+        self.git(work, "push", "-q", "origin", "dev")
+        self.git(self.host, "fetch", "-q", "origin")
+        self.make()
+        trunk = self.git(self.host, "rev-parse", "refs/remotes/origin/dev")
+        self.assertEqual((self.git(self.clone, "rev-parse", "refs/remotes/origin/dev"), self.git(self.clone, "rev-parse", "HEAD")), (trunk, self.start))
+        return trunk
+
+    def test_a_merge_of_the_trunk_github_committed_is_taken_and_pushed(self):
+        self.land_on_trunk()
+        self.commit()
+        self.git(self.clone, "merge", "-q", "--no-edit", "origin/dev")
+        tip = self.git(self.clone, "rev-parse", "HEAD")
+        with mock.patch.object(dispatch_relay, "COMMITS_MAX", 2):
+            self.assertEqual(self.relay.sync(), "")
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), (tip, tip))
+
+    def test_beside_a_trunk_merge_a_commit_the_hosts_trunk_lacks_is_still_refused(self):
+        trunk = self.land_on_trunk()
+        for where in ("on the branch", "under the clone's own origin/dev"):
+            with self.subTest(where):
+                self.git(self.clone, "update-ref", "refs/remotes/origin/dev", trunk)
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
+                if where == "on the branch":
+                    bad = self.commit("feat(x): by mallory", "m.txt", b"m", None, "-c", "user.name=Mallory", "-c", "user.email=m@example.com")
+                else:
+                    self.git(self.clone, "checkout", "-q", "--detach", trunk)
+                    bad = self.commit("feat(x): forged", "f.txt", b"f", GITHUB)
+                    self.git(self.clone, "update-ref", "refs/remotes/origin/dev", bad)
+                    self.git(self.clone, "checkout", "-q", "dispatch/x")
+                    self.commit()
+                self.git(self.clone, "merge", "-q", "--no-edit", "origin/dev")
+                self.assertIn(f"commit {bad[:7]} is by", self.relay.sync())
+                self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
 
     def test_a_message_the_text_rules_hit_is_refused(self):
         self.commit("feat(x): add b \u2014 and c")

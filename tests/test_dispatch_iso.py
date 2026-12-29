@@ -145,8 +145,9 @@ class Isolated(unittest.TestCase):
         (mkdir, _, _), (have, _, _), (prepare, _, bundle) = self.non_git()
         host = ["-d", "Ubuntu-26.04", "--cd", "/", "--exec"]
         self.assertEqual(mkdir[1:], [*host, "mkdir", "-p", "/srv/llmorc/clones/dispatch-pool.0"])
-        self.assertEqual(have[-4:], ["llmorc-job", "have", "/work", "a" * 40])
-        self.assertEqual(prepare[prepare.index("prepare"):], ["prepare", "/work", "dispatch/iso-spike", "a" * 40, "Owner", "owner@example.com", "build"])
+        self.assertEqual(have[-5:], ["llmorc-job", "have", "/work", "a" * 40, "a" * 40])
+        self.assertEqual(prepare[prepare.index("prepare"):], ["prepare", "/work", "dispatch/iso-spike", "a" * 40, "refs/remotes/origin/main", "a" * 40,
+                                                              "Owner", "owner@example.com", "build"])
         self.assertNotIn("github.com", " ".join(prepare))
         self.assertIn("-i", prepare)
         self.assertEqual(bundle, b"BUNDLE")
@@ -177,10 +178,10 @@ class Isolated(unittest.TestCase):
         job = dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), self.run_fake())
         (have, _, _), (prepare, _, _) = self.non_git()
         self.assertEqual(have[1:], ["-d", "llmorc-job", "-u", "job", "--cd", "/", "--exec", "llmorc-job", "have",
-                                    "/srv/llmorc/clones/dispatch-pool.0", "a" * 40])
+                                    "/srv/llmorc/clones/dispatch-pool.0", "a" * 40, "a" * 40])
         self.assertEqual(prepare[1:], ["-d", "llmorc-job", "-u", "job", "--cd", "/", "--exec", "llmorc-job", "prepare",
-                                       "/srv/llmorc/clones/dispatch-pool.0", "dispatch/iso-spike", "a" * 40, "Owner",
-                                       "owner@example.com", "build"])
+                                       "/srv/llmorc/clones/dispatch-pool.0", "dispatch/iso-spike", "a" * 40, "refs/remotes/origin/main",
+                                       "a" * 40, "Owner", "owner@example.com", "build"])
         self.assertEqual(job.argv[1:12], ["-d", "llmorc-job", "-u", "job", "--cd", "/", "--exec", "llmorc-job", "run",
                                           "/srv/llmorc/clones/dispatch-pool.0", "agent"])
         self.assertNotIn("docker", job.argv)
@@ -193,7 +194,7 @@ class Isolated(unittest.TestCase):
         mkdir = self.non_git()[0][0]
         self.assertEqual([Path(mkdir[0]).stem, *mkdir[1:]], ["mkdir", "-p", "/srv/llmorc/clones/dispatch-pool.0"])
 
-    def test_a_clone_that_holds_the_head_gets_no_bundle_and_one_that_lags_gets_the_difference(self):
+    def test_a_clone_that_holds_the_head_and_the_trunk_gets_no_bundle_and_one_that_lags_gets_the_difference(self):
         cfg = self.cfg("distro", "llmorc-job")
         inner = self.run_fake()
 
@@ -201,22 +202,27 @@ class Isolated(unittest.TestCase):
             if argv[0] != "git" and "have" in argv:
                 return completed(self.have)
             return inner(argv, *a, **kw)
-        for self.have, bundled, edge in (("c" * 40 + "\nyes\n", False, None), ("c" * 40 + "\nno\n", True, "^" + "c" * 40), ("\nno\n", True, None)):
+        for self.have, bundled, edge in (("c" * 40 + "\nyes\nyes\n", False, None), ("c" * 40 + "\nyes\nno\n", True, "^" + "c" * 40),
+                                         ("c" * 40 + "\nno\nyes\n", True, "^" + "c" * 40), ("\nno\nno\n", True, None)):
             with self.subTest(have=self.have):
                 self.calls.clear()
                 dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), run)
                 made = [argv for argv, _, _ in self.calls if argv[0] == "git" and "bundle" in argv]
                 self.assertEqual(bool(made), bundled)
+                self.assertEqual(bool(made) and made[0][6:8], bool(made) and ["HEAD", "refs/remotes/origin/main"])
                 self.assertEqual(bool(made) and made[0][-1].startswith("^") and made[0][-1], edge or False)
                 self.assertEqual(self.non_git()[-1][2], b"BUNDLE" if bundled else b"")
 
-    def test_a_host_without_a_git_name_and_email_starts_no_job(self):
+    def test_a_host_without_a_git_name_and_email_or_an_origin_trunk_starts_no_job(self):
         cfg = self.cfg("distro", "llmorc-job")
         inner = self.run_fake()
-        run = lambda argv, *a, **kw: completed("", 1) if argv[0] == "git" and "config" in argv else inner(argv, *a, **kw)  # noqa: E731
-        with self.assertRaisesRegex(IsoError, "user.name and user.email are not both set"):
-            dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), run)
-        self.assertEqual(self.non_git(), [])
+        for word, said in (("config", "user.name and user.email are not both set"), ("refs/remotes/origin/main^{commit}", "has no origin/main")):
+            with self.subTest(said):
+                self.calls.clear()
+                run = lambda argv, *a, w=word, **kw: completed("", 1) if argv[0] == "git" and w in argv else inner(argv, *a, **kw)  # noqa: E731
+                with self.assertRaisesRegex(IsoError, said):
+                    dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), run)
+                self.assertEqual(self.non_git(), [])
 
     def test_a_missing_secret_or_a_refused_prepare_blocks_the_job_before_the_client(self):
         cfg = self.cfg()
@@ -293,6 +299,7 @@ class Isolated(unittest.TestCase):
 
 
 HOST, CLONE = "a" * 40, "c" * 40
+TRUNK = "refs/remotes/origin/dev"
 NOTHING = "Nothing needed changing."
 
 
@@ -317,7 +324,7 @@ class CloneEnds(Base):
                 return completed("BUNDLE")
             if "add" in args:
                 Path(args[args.index("add") + 3]).mkdir(parents=True, exist_ok=True)
-            if args[3:] == ["rev-parse", "HEAD"]:
+            if args[3:] == ["rev-parse", "HEAD"] or args[-1].startswith("refs/remotes/origin/"):
                 return completed(HOST + "\n")
             if "merge-base" in args:
                 return completed("", 0 if ancestor else 1)
@@ -391,19 +398,20 @@ class JobScript(unittest.TestCase):
             sha = self.git(seed, "rev-parse", "HEAD")
             bundle = subprocess.run(["git", "-C", str(seed), "bundle", "create", "-", "HEAD"], capture_output=True, check=True).stdout
             self.assertEqual(self.text(self.step("have", clone, sha)), "\nno\n")
-            self.assertEqual(self.step("prepare", clone, "dispatch/x", sha, "Owner", "owner@example.com", "build", data=bundle).returncode, 0)
+            self.assertEqual(self.step("prepare", clone, "dispatch/x", sha, TRUNK, sha, "Owner", "owner@example.com", "build", data=bundle).returncode, 0)
             self.assertEqual((self.git(clone, "rev-parse", "--abbrev-ref", "HEAD"), self.git(clone, "rev-parse", "HEAD")), ("dispatch/x", sha))
+            self.assertEqual(self.git(clone, "rev-parse", TRUNK), sha)
             self.assertEqual((self.git(clone, "config", "user.name"), self.git(clone, "config", "user.email")), ("Owner", "owner@example.com"))
             self.assertEqual(self.git(clone, "remote"), "")
             self.assertEqual(self.text(self.step("have", clone, sha)), f"{sha}\nyes\n")
             Path(clone, "build").mkdir()
             Path(clone, "build", "kept.o").write_text("o", encoding="utf-8")
             Path(clone, "junk.txt").write_text("j", encoding="utf-8")
-            self.assertEqual(self.step("prepare", clone, "dispatch/y", sha, "Owner", "owner@example.com", "build").returncode, 0)
+            self.assertEqual(self.step("prepare", clone, "dispatch/y", sha, TRUNK, sha, "Owner", "owner@example.com", "build").returncode, 0)
             self.assertTrue(Path(clone, "build", "kept.o").exists())
             self.assertFalse(Path(clone, "junk.txt").exists())
             Path(clone, "a.txt").write_text("changed\n", encoding="utf-8")
-            refused = self.step("prepare", clone, "dispatch/z", sha, "Owner", "owner@example.com")
+            refused = self.step("prepare", clone, "dispatch/z", sha, TRUNK, sha, "Owner", "owner@example.com")
             self.assertEqual(refused.returncode, 3)
             self.assertIn("uncommitted work", refused.stderr.decode("utf-8"))
             self.assertEqual(self.git(clone, "rev-parse", "--abbrev-ref", "HEAD"), "dispatch/y")
@@ -422,7 +430,8 @@ class JobScript(unittest.TestCase):
             self.assertEqual(self.text(self.step("body", clone, ".dispatch-body.md")), "the body\n")
             absent = self.step("body", clone, "absent.md")
             self.assertEqual((absent.returncode, absent.stdout), (0, b""))
-            self.assertEqual(self.step("prepare", clone, "dispatch/w", "f" * 40, "Owner", "owner@example.com").returncode, 4)
+            for head, trunk in (("f" * 40, sha), (sha, "f" * 40)):
+                self.assertEqual(self.step("prepare", clone, "dispatch/w", head, TRUNK, trunk, "Owner", "owner@example.com").returncode, 4)
 
     def test_ask_waits_for_the_runner_answer_and_ends_with_its_verdict(self):
         env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "60"}

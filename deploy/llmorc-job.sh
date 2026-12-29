@@ -29,9 +29,11 @@ case "$step" in
 prepare)
     branch=$1
     sha=$2
-    name=$3
-    email=$4
-    shift 4
+    trunk=$3
+    trunk_sha=$4
+    name=$5
+    email=$6
+    shift 6
     mkdir -p "$dir"
     cd "$dir"
     if [ ! -d .git ]; then
@@ -45,13 +47,16 @@ prepare)
     trap 'rm -f "$tmp"' EXIT
     cat > "$tmp"
     if [ -s "$tmp" ]; then
-        git fetch --quiet "$tmp" "+HEAD:refs/llmorc/start" || { echo "llmorc-job: the bundle could not be read" >&2; exit 5; }
+        git bundle unbundle "$tmp" >/dev/null || { echo "llmorc-job: the bundle could not be read" >&2; exit 5; }
     fi
-    if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
-        echo "llmorc-job: $sha is not in the clone and no bundle brought it" >&2
-        exit 4
-    fi
+    for want in "$sha" "$trunk_sha"; do
+        if ! git cat-file -e "$want^{commit}" 2>/dev/null; then
+            echo "llmorc-job: $want is not in the clone and no bundle brought it" >&2
+            exit 4
+        fi
+    done
     git checkout --quiet --force -B "$branch" "$sha"
+    git update-ref "$trunk" "$trunk_sha"
     git config user.name "$name"
     git config user.email "$email"
     rm -rf .git/llmorc
@@ -64,7 +69,9 @@ prepare)
     ;;
 have)
     git -C "$dir" rev-parse --verify --quiet HEAD 2>/dev/null || echo
-    if git -C "$dir" cat-file -e "$1^{commit}" 2>/dev/null; then echo yes; else echo no; fi
+    for want do
+        if git -C "$dir" cat-file -e "$want^{commit}" 2>/dev/null; then echo yes; else echo no; fi
+    done
     ;;
 run)
     cd "$dir"
@@ -141,8 +148,9 @@ stop)
 *)
     echo "llmorc-job: no step $step; the steps (ADR-0184):" >&2
     echo "  check [<clones folder> [<client>]]                        what this machine lacks for a job" >&2
-    echo "  prepare <clone> <branch> <sha> <name> <email> [<folder>...]  make or move the clone onto <branch> at <sha> from a bundle on stdin, cleaned but for the build folders" >&2
-    echo "  have <clone> <sha>                                        the clone's HEAD, then yes or no for <sha>" >&2
+    echo "  prepare <clone> <branch> <sha> <trunk ref> <trunk sha> <name> <email> [<folder>...]" >&2
+    echo "                                                            make or move the clone onto <branch> at <sha> from a bundle on stdin, set <trunk ref> to <trunk sha>, cleaned but for the build folders" >&2
+    echo "  have <clone> <sha>...                                     the clone's HEAD, then yes or no for each <sha>" >&2
     echo "  run <clone> <client> [<argument>...]                      the client in the clone" >&2
     echo "  ask <clone> push|text|wait [<argument>...]                a request the runner answers" >&2
     echo "  request <clone>, answer <clone> <id>                      the runner's side of ask" >&2

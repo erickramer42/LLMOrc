@@ -256,9 +256,10 @@ class Relay:
 
     def _accept(self, data: bytes, base: str) -> str:
         """The bundle checked in a scratch repository of the runner's own (the host's objects read through alternates, the
-        bundle's written to the scratch alone): the job's branch only, a fast-forward of `base`, every commit by the owner as
-        author and committer with a message the text rules pass, fsck on, no hook or config of the clone read; then its tip
-        fetched into the host tree and fast-forwarded there. The tip."""
+        bundle's written to the scratch alone): the job's branch only, a fast-forward of `base`, every commit the host tree's own
+        origin/<trunk> lacks by the owner as author and committer with a message the text rules pass (so a trunk merge brings
+        GitHub's commits in), fsck on, no hook or config of the clone read; then its tip fetched into the host tree and
+        fast-forwarded there. The tip."""
         branch, tree, run = self.rec["branch"], self.tree, self.run
         who = dispatch_iso.identity(tree, run)
         scratch = Path(tempfile.mkdtemp(prefix="llmorc-take-"))
@@ -287,10 +288,13 @@ class Relay:
                 raise Refused("the bundle's branch does not read back as the commit it says")
             if git("merge-base", "--is-ancestor", base, tip).returncode != 0:
                 raise Refused(f"the branch is not a fast-forward of {base[:7]}, the head the runner already holds: commits taken out earlier stay as they are")
-            log = git("log", f"--max-count={COMMITS_MAX + 1}", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", f"{base}..{tip}")
+            trunk = dispatch_iso.trunk_head(tree, self.cfg.trunk, run)
+            log = git("log", f"--max-count={COMMITS_MAX + 1}", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", f"{base}..{tip}",
+                      *([f"^{trunk}"] if trunk else []))
             records = [r.strip("\n") for r in (log.stdout or "").split("\x1e") if r.strip()]
-            if log.returncode != 0 or not records or len(records) > COMMITS_MAX:
-                raise Refused(f"the bundle holds {'no' if not records else 'over ' + str(COMMITS_MAX)} commits after {base[:7]}")
+            if log.returncode != 0 or tip == base or len(records) > COMMITS_MAX:
+                raise Refused(f"the bundle holds {'over ' + str(COMMITS_MAX) if records else 'no'} commits after {base[:7]} "
+                              f"that the host's origin/{self.cfg.trunk} lacks")
             for record in records:
                 self._commit(record, who)
             got = run(["git", "-C", str(tree), "-c", "transfer.fsckObjects=true", "fetch", "--quiet", str(repo), INCOMING],

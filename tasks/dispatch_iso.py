@@ -197,10 +197,23 @@ def _text(value) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
 
 
-def bundle(tree: Path, have: str, run: Callable = subprocess.run) -> bytes:
-    """The host tree's HEAD as a git bundle for the clone, less what the clone already holds at `have` when the host tree has
-    that commit too; the clone gets its commits from the host's repository, never from a login."""
-    argv = ["git", "-C", str(tree), "bundle", "create", "-", "HEAD"]
+def trunk_ref(trunk: str) -> str:
+    """The trunk's remote-tracking ref: the host tree's own, which the clone is given at each prepare so a job can merge the trunk with no remote."""
+    return f"refs/remotes/origin/{trunk}"
+
+
+def trunk_head(tree: Path, trunk: str, run: Callable = subprocess.run) -> str:
+    """The commit the host tree's origin/<trunk> names, empty when it has none; read in the host tree, never from a bundle."""
+    out = run(["git", "-C", str(tree), "rev-parse", "--verify", "--quiet", f"{trunk_ref(trunk)}^{{commit}}"],
+              capture_output=True, text=True, check=False)
+    sha = (out.stdout or "").strip() if out.returncode == 0 else ""
+    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+
+
+def bundle(tree: Path, have: str, trunk: str, run: Callable = subprocess.run) -> bytes:
+    """The host tree's HEAD and its origin/<trunk> as a git bundle for the clone, less what the clone already holds at `have`
+    when the host tree has that commit too; the clone gets its commits from the host's repository, never from a login."""
+    argv = ["git", "-C", str(tree), "bundle", "create", "-", "HEAD", trunk_ref(trunk)]
     if have and run(["git", "-C", str(tree), "cat-file", "-e", f"{have}^{{commit}}"], capture_output=True, check=False).returncode == 0:
         argv.append(f"^{have}")
     out = run(argv, capture_output=True, check=False)
@@ -210,20 +223,22 @@ def bundle(tree: Path, have: str, run: Callable = subprocess.run) -> bytes:
     return data
 
 
-def _held(run_in: RunIn, clone: str, name: str, sha: str, env: dict, run: Callable) -> Tuple[str, bool]:
-    """The clone's HEAD (empty when it has none) and whether it holds `sha`."""
+def _held(run_in: RunIn, clone: str, name: str, shas: Tuple[str, ...], env: dict, run: Callable) -> Tuple[str, bool]:
+    """The clone's HEAD (empty when it has none) and whether it holds every one of `shas`."""
     try:
-        out = _call(entry(run_in, clone, f"{name}-have", "have", sha), env, run, STOP_S)
+        out = _call(entry(run_in, clone, f"{name}-have", "have", *shas), env, run, STOP_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise IsoError(f"run_in: the clone {clone} could not be read: {exc}") from exc
     lines = (out.stdout or "").splitlines() if out.returncode == 0 else []
     head = lines[0].strip() if lines and re.fullmatch(r"[0-9a-f]{40}", lines[0].strip()) else ""
-    return head, bool(lines) and lines[-1].strip() == "yes"
+    answers = [x.strip() for x in lines[1:]]
+    return head, len(answers) == len(shas) and all(x == "yes" for x in answers)
 
 
 def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subprocess.run) -> Job:
     """The clone made or moved onto the job's branch at the host tree's head from a bundle of the host's repository (refused when
-    it holds uncommitted work), carrying the owner's git identity, and the command line and environment that run the client in it."""
+    it holds uncommitted work), with the host's origin/<trunk> set there each time, carrying the owner's git identity, and the
+    command line and environment that run the client in it."""
     run_in = cfg.run_in
     env = environ(run_in, read_secrets(run_in))
     clone, name = clone_dir(run_in, tree), container(cfg.project, rec)
@@ -231,14 +246,18 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
     sha = (head.stdout or "").strip()
     if head.returncode != 0 or not sha:
         raise IsoError(f"run_in: the host tree {tree} has no head to start the clone from")
+    trunk = trunk_head(tree, cfg.trunk, run)
+    if not trunk:
+        raise IsoError(f"run_in: the host tree {tree} has no origin/{cfg.trunk} for the clone to merge: fetch it there")
     who = identity(tree, run)
     keep = cfg.warm_pool.build_dirs if cfg.warm_pool else ()
     try:
         if run_in.mode == "docker":
             _call([*_host(run_in), "mkdir", "-p", clone], env, run, PREPARE_S)
-        have, held = _held(run_in, clone, name, sha, env, run)
-        data = b"" if held else bundle(tree, have, run)
-        out = _call(entry(run_in, clone, f"{name}-prepare", "prepare", rec["branch"], sha, *who, *keep, interactive=True), env, run, PREPARE_S, data)
+        have, held = _held(run_in, clone, name, (sha, trunk), env, run)
+        data = b"" if held else bundle(tree, have, cfg.trunk, run)
+        out = _call(entry(run_in, clone, f"{name}-prepare", "prepare", rec["branch"], sha, trunk_ref(cfg.trunk), trunk, *who, *keep,
+                          interactive=True), env, run, PREPARE_S, data)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise IsoError(f"run_in: the clone {clone} could not be prepared: {exc}") from exc
     if out.returncode != 0:
