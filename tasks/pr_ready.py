@@ -52,9 +52,11 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
     pull requests into the same base branch that change one of the same files and would land wrong in
     the other order, so a draft waits for a lower-numbered open pull request (draft or ready) into its
     base that shares a file with it when the shared file is one the project lists as order_bound, when
-    the draft conflicts with the earlier one landed on the base's current head
-    (pr_ready_merge.pair_conflicts) or when that merge cannot be read (git or the scratch repo failing
-    too); and for one whose files cannot be listed. A clean overlap holds nothing. The ready check
+    the earlier one landed on the base's current head brings in a conflict with the draft
+    (pr_ready_merge.pair_conflicts: a file the draft conflicts in with the base alone is left to the
+    ready check) or when that merge cannot be read (an earlier head the clone lacks is fetched once
+    first, so one the remote does not give, and git or the scratch repo failing too); and for one
+    whose files cannot be listed. A clean overlap holds nothing. The ready check
     (ADR-0193), when on, reads only a draft, on the trunk as it stands then; once the earlier one lands,
     the later one is covered only by GitHub's mergeability and whatever CI runs again."""
     number, base_ref = pull["number"], pull.get("base_ref")
@@ -83,6 +85,7 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
             trunk = trunk or trunk_of(proj, base)
             if not trunk:
                 raise ProjectError(f"{base}'s head could not be read")
+            pr_ready_merge.fetched(proj, other["head"])
             conflicts = pr_ready_merge.pair_conflicts(proj, trunk, other["head"], pull["head"])
         except (ProjectError, OSError) as exc:
             return waits + (f"{_more(shared)}, and the merge of the two on {base} could not be read: "
@@ -100,8 +103,8 @@ def _record(board: Board, proj: Project, pull: dict):
 def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     """The pass's suffix for a draft whose review at the head stands clean: one ready move under the
     user's own login once the writes switch is off, the light checks passed, no earlier open pull
-    request that shares a changed file with it conflicts with it or changes an order-bound file
-    (overlap_why) and no must-fix item is open at the head
+    request that shares a changed file with it brings in a conflict with it or changes a file the draft
+    also changes and an order_bound glob names (overlap_why) and no must-fix item is open at the head
     (pr_open_items.refusal; a safety or abi pull request is made ready too, its owner arms it) and, with the project's
     ready_check on, the head merged with the trunk passes its commands (pr_ready_merge.refusal), recorded so it is
     never made twice and, for a project with a dispatcher, on its action record first, so the

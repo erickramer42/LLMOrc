@@ -140,11 +140,25 @@ def merged_tree(proj: Project, where: Path, trunk: str, head: str) -> List[str]:
     return []
 
 
+def fetched(proj: Project, sha: str) -> None:
+    """The commit in the clone: fetched once by its id from the remote when the clone lacks it, as trunk_sha fetches the
+    base's head. ProjectError when it is still not there."""
+    try:
+        proj.resolve(sha)
+    except ProjectError:
+        try:
+            proj.git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", main_precheck.remote_url(proj), sha)
+            proj.resolve(sha)
+        except ProjectError as exc:
+            raise ProjectError(f"{sha[:7]} is not in the clone and could not be fetched: {exc}") from None
+
+
 def pair_conflicts(proj: Project, trunk: str, earlier: str, head: str) -> List[str]:
-    """The files where head conflicts with the trunk once the earlier pull request's head has landed on it, as a squash
-    lands it (git merge-tree in a scratch repo over the clone's objects); empty when the two merge clean on the trunk.
-    ProjectError when that cannot be read: a commit the clone lacks, or an earlier head that conflicts with the trunk,
-    so what it lands as is not known yet."""
+    """The conflicts the earlier pull request brings in: the files where head conflicts with the trunk once the earlier
+    head has landed on it, as a squash lands it, less those where head conflicts with the trunk alone, which the earlier
+    one does not cause and the ready check reads (git merge-tree in a scratch repo over the clone's objects); empty when
+    the two merge clean on the trunk. ProjectError when that cannot be read: a commit the clone lacks, or an earlier
+    head that conflicts with the trunk, so what it lands as is not known yet."""
     with tempfile.TemporaryDirectory(prefix="ready_pair_", ignore_cleanup_errors=True) as tmp:
         where = Path(tmp)
         main_precheck.scratch(proj, where)
@@ -152,7 +166,8 @@ def pair_conflicts(proj: Project, trunk: str, earlier: str, head: str) -> List[s
         if conflicts:
             raise ProjectError(f"{earlier[:7]} itself conflicts with the trunk at {trunk[:7]} in {conflicts[0]}")
         _, landed = main_precheck._git(where, "commit-tree", tree, "-p", trunk, "-m", "earlier landed")
-        return _merge(where, landed, head)[1]
+        alone = set(_merge(where, trunk, head)[1])
+        return [f for f in _merge(where, landed, head)[1] if f not in alone]
 
 
 def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, step=preland.run_step,

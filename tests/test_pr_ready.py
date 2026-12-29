@@ -18,6 +18,7 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import (  # noqa: E402
     dispatch_acts,
+    main_precheck,
     pr_github,
     pr_open_items,
     pr_ready,
@@ -127,8 +128,10 @@ SEVEN = "".join(f"{n}\n" for n in range(1, 8))
 
 
 class OverlapTests(unittest.TestCase):
-    """Real git: dev's first commit, a branch per pull request off it, and dev moved on in a file none of them
-    changes, so every merge is read on the trunk's current head."""
+    """Real git: dev's first commit, a branch per pull request off it, and dev moved on in trunk.txt, which the
+    off-trunk branches alone change too, so those two conflict with the trunk alone; every merge is read on the
+    trunk's current head. The remote is a clone of it with one more branch, remote-only, whose head the clone lacks
+    until it is fetched."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -136,26 +139,31 @@ class OverlapTests(unittest.TestCase):
         self.root = Path(tmp.name) / "clone"
         self.root.mkdir()
         git(self.root, "init", "-q", "-b", "dev")
-        fork = self.commit({"a.cpp": SEVEN, "gen/list.json": SEVEN})
+        fork = self.commit(self.root, {"a.cpp": SEVEN, "gen/list.json": SEVEN})
         self.heads = {}
-        for name, files in [("mine", {"a.cpp": "one\n" + SEVEN[2:], "gen/list.json": "one\n" + SEVEN[2:]}),
+        mine = {"a.cpp": "one\n" + SEVEN[2:], "gen/list.json": "one\n" + SEVEN[2:]}
+        for name, files in [("mine", mine), ("mine-off-trunk", {**mine, "trunk.txt": "mine\n"}),
                             ("clean", {"a.cpp": SEVEN[:-2] + "seven\n"}),
                             ("conflict", {"a.cpp": "uno\n" + SEVEN[2:]}),
                             ("bound", {"gen/list.json": SEVEN[:-2] + "seven\n"}),
                             ("off-trunk", {"a.cpp": SEVEN[:-2] + "seven\n", "trunk.txt": "theirs\n"})]:
             git(self.root, "checkout", "-q", "-b", name, fork)
-            self.heads[name] = self.commit(files)
+            self.heads[name] = self.commit(self.root, files)
         git(self.root, "checkout", "-q", "dev")
-        self.trunk = self.commit({"trunk.txt": "dev moved\n"})
+        self.trunk = self.commit(self.root, {"trunk.txt": "dev moved\n"})
+        self.origin = Path(tmp.name) / "origin"
+        git(tmp.name, "clone", "-q", str(self.root), str(self.origin))
+        git(self.origin, "checkout", "-q", "-b", "remote-only", fork)
+        self.heads["remote-only"] = self.commit(self.origin, {"a.cpp": SEVEN[:-2] + "VII\n"})
         self.proj = Project(name="demo", root=self.root, order_bound=("gen/**",))
 
-    def commit(self, files):
+    def commit(self, root, files):
         for path, text in files.items():
-            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / path).write_text(text, encoding="utf-8", newline="\n")
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-q", "-m", "c")
-        return git(self.root, "rev-parse", "HEAD")
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text, encoding="utf-8", newline="\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "c")
+        return git(root, "rev-parse", "HEAD")
 
     def why(self, files, heads, bases=None, trunk=None):
         trunks = []
@@ -163,15 +171,17 @@ class OverlapTests(unittest.TestCase):
         def trunk_of(proj, base):
             trunks.append(base)
             return self.trunk if trunk is None else trunk
-        gh = StubGh(files, bases, {n: self.heads.get(h, h) for n, h in heads.items()})
-        why = pr_ready.overlap_why(gh, self.proj, {"number": 5, "base_ref": "dev", "head": self.heads["mine"]},
-                                   trunk_of=trunk_of)
+        shas = {n: self.heads.get(h, h) for n, h in {5: "mine", **heads}.items()}
+        with mock.patch.object(main_precheck, "remote_url", return_value=str(self.origin)):
+            why = pr_ready.overlap_why(StubGh(files, bases, shas), self.proj,
+                                       {"number": 5, "base_ref": "dev", "head": shas[5]}, trunk_of=trunk_of)
         self.assertLessEqual(len(trunks), 1)
         return why
 
     def test_a_draft_waits_only_for_an_earlier_open_pull_request_it_shares_a_file_with_and_conflicts_with(self):
         waits = "waits for #3, open before it and changing "
         mine = ["a.cpp", "gen/list.json"]
+        off = {5: "mine-off-trunk"}
         cases = [
             ("no other pull request", {5: mine}, {}, None),
             ("an earlier one with other files", {3: ["b.cpp"], 5: mine}, {3: "f" * 40}, None),
@@ -182,10 +192,18 @@ class OverlapTests(unittest.TestCase):
              {3: "conflict"}, f"{waits}a.cpp, where the two conflict on dev at {self.trunk[:7]}"),
             ("of two earlier ones the clean one holds nothing", {2: ["a.cpp"], 3: ["a.cpp"], 5: mine},
              {2: "clean", 3: "conflict"}, f"{waits}a.cpp, where the two conflict on dev at {self.trunk[:7]}"),
+            ("a draft that conflicts with the trunk alone and shares a clean file with an earlier one",
+             {3: ["a.cpp"], 5: mine + ["trunk.txt"]}, {3: "clean", **off}, None),
+            ("a draft that conflicts with the trunk alone is held only for the earlier one's conflict",
+             {3: ["a.cpp"], 5: mine + ["trunk.txt"]}, {3: "conflict", **off},
+             f"{waits}a.cpp, where the two conflict on dev at {self.trunk[:7]}"),
             ("an earlier one changing an order-bound file that merges clean", {3: ["gen/list.json"], 5: mine},
              {3: "bound"}, f"{waits}gen/list.json, which the project lists as order-bound"),
-            ("an earlier head the clone lacks", {3: ["a.cpp"], 5: mine}, {3: "f" * 40},
-             f"{waits}a.cpp, and the merge of the two on dev could not be read: git merge-tree "),
+            ("an earlier head the clone lacks, fetched from the remote and merging clean", {3: ["a.cpp"], 5: mine},
+             {3: "remote-only"}, None),
+            ("an earlier head the remote does not give", {3: ["a.cpp"], 5: mine}, {3: "f" * 40},
+             f"{waits}a.cpp, and the merge of the two on dev could not be read: fffffff is not in the clone and "
+             "could not be fetched: git fetch "),
             ("an earlier head that conflicts with the trunk itself", {3: ["a.cpp"], 5: mine}, {3: "off-trunk"},
              f"{waits}a.cpp, and the merge of the two on dev could not be read: "
              f"{self.heads['off-trunk'][:7]} itself conflicts with the trunk at {self.trunk[:7]} in trunk.txt"),
