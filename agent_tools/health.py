@@ -36,6 +36,18 @@ MCP_URL = "http://127.0.0.1:8765"
 UNCAPPED_USD = 100_000
 STATE_OK, STATE_STALE, STATE_STOPPED, STATE_ABSENT, STATE_IDLE, STATE_OFF = "ok", "stale", "stopped", "absent", "idle", "off"
 KNOWN = {"service_minutes", "read_minutes", "skip", "routes", "mcp_http_url"}
+PREFIX = "llmorch "
+TASKS = {
+    PR_WATCH: ("pr-watch {p}",),
+    POOL: ("worker-pool {p}",),
+    TRIBUNAL: ("tribunal-worker {p}",),
+    CI_WATCH: ("ci-watch {p}",),
+    WEBHOOK: ("gh-webhook {p}", "gh-webhook-repeat {p}"),
+    KEEPER: ("lumo-keeper",),
+    MCP: ("mcp-http",),
+}
+SWITCHABLE = (TRIBUNAL, MCP)
+TASK_DISABLED = "its task is disabled"
 
 
 @dataclass
@@ -312,12 +324,26 @@ def _services(board: Board, project: str, now: datetime, cfg: Config, entry: dic
     return [r for r in rows if r and r.service not in cfg.skip]
 
 
+def task_names(service: str, project: str, entry: dict) -> list:
+    """The scheduled task names that start the service: the project's own watch_task or tribunal_task, else the llmorch defaults."""
+    own = entry.get({PR_WATCH: "watch_task", TRIBUNAL: "tribunal_task"}.get(service, ""))
+    return [own] if isinstance(own, str) and own else [PREFIX + t.format(p=project) for t in TASKS[service]]
+
+
+def _apply_disabled(rows: list, project: str, entry: dict, disabled: Optional[set]) -> None:
+    """The tribunal worker and mcp-http are off, not faulted, when their own scheduled task is registered and disabled;
+    `disabled` is the lower-cased names of the disabled tasks, None when the task list could not be read."""
+    for row in rows:
+        if row.service in SWITCHABLE and any(n.lower() in (disabled or ()) for n in task_names(row.service, project, entry)):
+            row.state, row.result, row.detail = STATE_OFF, TASK_DISABLED, TASK_DISABLED
+
+
 def _apply_demand(rows: list, waiting: list, now: datetime, stop: Optional[dict]) -> None:
     """A service that logs only when it answers is stale when a read held for it has outwaited its period with no answer since."""
     for row in rows:
         if row.service == KEEPER and stop:
             row.state = STATE_STOPPED
-        if row.service not in DEMAND or row.state == STATE_STOPPED:
+        if row.service not in DEMAND or row.state in (STATE_STOPPED, STATE_OFF):
             continue
         held = [r for r in waiting if not r["shadow"] and row.service in r["services"] and (r["age_minutes"] or 0) > (row.period or 0)]
         silent = [r for r in held if row.last is None or row.last < now - timedelta(minutes=r["age_minutes"])]
@@ -325,8 +351,8 @@ def _apply_demand(rows: list, waiting: list, now: datetime, stop: Optional[dict]
 
 
 def build(name: str, records: Path, projects_file: Optional[Path] = None, now: Optional[datetime] = None,
-          probe: Optional[Callable[[str], bool]] = None) -> Report:
-    """The project's report; raises ProjectError on a bad project entry."""
+          probe: Optional[Callable[[str], bool]] = None, disabled: Optional[set] = None) -> Report:
+    """The project's report; raises ProjectError on a bad project entry. `disabled` names the disabled scheduled tasks (lower case)."""
     now = (now or datetime.now()).astimezone()
     path = Path(projects_file or projects_path())
     board = Board(records / "tasks", projects_file=path)
@@ -334,6 +360,7 @@ def build(name: str, records: Path, projects_file: Optional[Path] = None, now: O
     entry = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"][name]
     cfg = config(entry, name)
     rows = _services(board, name, now, cfg, entry, probe or http_probe)
+    _apply_disabled(rows, name, entry, disabled)
     waiting = reads(board, name, now, cfg, proj.pool_workers)
     stop = keeper_stop(board)
     _apply_demand(rows, waiting, now, stop)
