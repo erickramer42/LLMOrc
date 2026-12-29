@@ -48,7 +48,7 @@ The parts also work alone:
 - Dispatcher: queue, worktrees, budgets, fix rounds and batches.
 - Task board: hands work to another model and checks every quote in the
   answer before anyone sees it.
-- Pull request reviews: turn checked reads into GitHub reviews by fixed
+- Pull request reviews (`pr-watch`): turn checked reads into GitHub reviews by fixed
   rules; approval only after green CI.
 - Review tribunal: two local models debate a diff, and a rule-based
   judge decides.
