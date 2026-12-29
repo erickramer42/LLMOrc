@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -9,17 +10,20 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tasks import dispatch_hand_read as hr  # noqa: E402
 from tasks import dispatch_plant_read as rd  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 from tests.test_dispatch_hand_read import answer, found  # noqa: E402
 
 H1, H2, B1, B2 = "1" * 40, "2" * 40, "a" * 40, "b" * 40
+URL = "https://github.com/o/z.git"
 WHEN = "2026-12-30T12:00:00-06:00"
 DIFF = "diff --git a/src/a.py b/src/a.py\n+x = 1\n"
 
@@ -38,18 +42,29 @@ class Seq:
         return obj
 
 
-def copy_git(trunk=B2, own=None, calls=None):
-    """git as the runner and both readers call it in the copy's clone: B1 an ancestor of B2."""
+def copy_git(trunk=B2, own=None, calls=None, origin=URL):
+    """git as the runner and both readers call it in the copy's clone: B1 an ancestor of B2; trunk None, a copy with no
+    trunk yet, whose fetch of it fails; a push to the trunk moves it."""
+    at = {"main": trunk}
+
     def run(argv, **kw):
         if calls is not None:
             calls.append(argv)
         ok = lambda out="": subprocess.CompletedProcess(argv, 0, out, "")  # noqa: E731
-        args = argv[3:]
+        args, trunk = argv[3:], at["main"]
+        if args[:2] == ["remote", "get-url"]:
+            return ok(origin + "\n")
+        if args[:1] == ["ls-remote"]:
+            return ok(f"{trunk}\trefs/heads/main\n" if trunk else "")
+        if args[:1] == ["fetch"] and trunk is None and "main" in args:
+            return subprocess.CompletedProcess(argv, 128, "", "fatal: couldn't find remote ref main")
+        if args[:1] == ["push"] and args[-1].endswith(":refs/heads/main"):
+            at["main"] = args[-1].split(":")[0]
         if args[:1] == ["rev-parse"]:
             ref = args[1]
             if ref == "HEAD":
                 return ok(rd_head(argv[2]) + "\n")
-            return ok({"origin/base-1": B1, "origin/base-2": B2, "origin/main": trunk}.get(ref, "") + "\n")
+            return ok({"origin/base-1": B1, "origin/base-2": B2, "origin/main": trunk or ""}.get(ref, "") + "\n")
         if args[:2] == ["merge-base", "--is-ancestor"]:
             return ok() if (args[2], args[3]) == (B1, B2) else subprocess.CompletedProcess(argv, 1, "", "")
         if args[:1] == ["diff"]:
@@ -128,9 +143,26 @@ class Runner(Base):
         with self.assertRaises(DispatchError) as got:
             self.run_copy(Seq(answer([])), run=copy_git(trunk=B1))
         self.assertIn("is not the newest merge base", str(got.exception))
-        calls = []
-        rd.set_trunk(self.cfg, self.entry["heads"], self.said.append, True, copy_git(trunk=B1, calls=calls))
-        self.assertIn(["push", "--quiet", "--force", "origin", f"{B2}:refs/heads/main"], [c[3:] for c in calls])
+        with self.assertRaises(DispatchError) as none:
+            self.run_copy(Seq(answer([])), run=copy_git(trunk=None))
+        self.assertIn("git fetch of z's trunk", str(none.exception), "run refuses a copy with no trunk")
+        for name, trunk, origin, said, why in (
+                ("behind", B1, URL, f"main set to {B2[:12]}", ""), ("no trunk yet", None, URL, f"main set to {B2[:12]}", ""),
+                ("the source's clone", B1, "git@github.com:o/havne.git", "", "not a repository of its own")):
+            with self.subTest(name):
+                calls, self.said[:] = [], []
+                run = copy_git(trunk=trunk, calls=calls, origin=origin)
+                if why:
+                    with self.assertRaises(DispatchError) as got:
+                        rd.set_trunk(self.cfg, self.src, self.entry["heads"], self.said.append, True, run)
+                    self.assertIn(why, str(got.exception))
+                    self.assertNotIn("push", [c[3] for c in calls])
+                    continue
+                rd.set_trunk(self.cfg, self.src, self.entry["heads"], self.said.append, False, run)
+                self.assertIn(f"main is at {(trunk or '')[:12] or 'nothing'}, not the newest", self.said[-1])
+                rd.set_trunk(self.cfg, self.src, self.entry["heads"], self.said.append, True, run)
+                self.assertIn(["push", "--quiet", "--force", URL, f"{B2}:refs/heads/main"], [c[3:] for c in calls])
+                self.assertIn(said, self.said[-1])
 
     def test_a_read_starts_only_while_the_spend_and_its_cap_fit_in_150(self):
         for other, reads in ((144.0, 3), (145.5, 1), (148.5, 0)):
@@ -187,6 +219,37 @@ class Runner(Base):
         with self.assertRaises(DispatchError) as no_time:
             rd.pilot_began(pilot, load, run)
         self.assertIn("cannot be counted", str(no_time.exception))
+
+    def test_the_14_days_are_checked_before_every_attempt_the_retry_and_the_second_stage_included(self):
+        began = datetime.fromisoformat(WHEN)
+        for name, objs in (("the retry", (subprocess.TimeoutExpired("agent", 1), answer([]))), ("the second stage", (answer([]),))):
+            with self.subTest(name):
+                shutil.rmtree(self.out, ignore_errors=True)
+                self.said.clear()
+                client = Seq(*objs)
+                self.assertEqual(self.run_copy(client, now=lambda c=client: began + timedelta(days=15 if c.calls else 13)), 1)
+                self.assertEqual((len(client.calls), self.said[-1]), (1, "stopped: 14 days have passed since the first plant"))
+
+    def test_an_attempt_running_in_a_live_process_counts_its_stages_cap(self):
+        hr._write(rd.path_of(self.out, "z", self.entry["heads"][0], rd.HEADLESS),
+                  {"pr": 1, "head": H1, "stage": rd.HEADLESS, "attempts": [{"state": hr.RUNNING, "pid": os.getpid(), "cost": 0.0}]})
+        self.assertEqual(rd.spent(self.out), rd.CAPS[rd.HEADLESS], "another runner's read in flight may cost its cap")
+
+    def test_a_read_a_dead_run_left_running_counts_the_cap_only_when_the_client_was_called(self):
+        path = rd.path_of(self.out, "z", self.entry["heads"][0], rd.PRE)
+        for mark, states, cost in ((None, [], 0.0), (WHEN, [rd.FAILED], rd.CAPS[rd.PRE])):
+            with self.subTest(called=bool(mark)), mock.patch.object(rd.dispatch_state, "alive_pid", return_value=False):
+                left = {"state": hr.RUNNING, "pid": 4242, "cost": 0.0, **({"called": mark} if mark else {})}
+                hr._write(path, {"pr": 1, "head": H1, "stage": rd.PRE, "attempts": [left]})
+                self.assertEqual(([a["state"] for a in rd.records(self.out)[0]["attempts"]], rd.spent(self.out)), (states, cost))
+        seen = []
+
+        def client(cmd, prompt, tree, timeout_s):
+            seen.append(hr._load(path)["attempts"][-1].get("called"))
+            return answer([])
+        shutil.rmtree(self.out)
+        rd.read_one(self.cfg, self.out, rd.PRE, self.entry["heads"][0], {"branch": "b", "text": "t"}, lambda: 100.0, copy_git(), client)
+        self.assertTrue(seen and seen[0], "the attempt is marked on disk before the client runs")
 
     def test_the_runner_refuses_a_copy_that_is_a_source_or_is_not_on_hold(self):
         for kw, why in (({"project": "havne"}, "is not a copy"), ({"github": "o/havne"}, "is not a copy"), ({"arm": "auto"}, "not hold")):

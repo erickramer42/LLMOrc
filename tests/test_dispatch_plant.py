@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -24,47 +25,110 @@ from tests.test_dispatch_hand_read import git  # noqa: E402
 CODE_LINES = "".join(f"v{i} = {i}\n" for i in range(1, 11))
 
 
-def job(pr, rnd=0, kind="task", state="merged", ended="2026-12-20T10:00:00-06:00", head=None, **kw) -> dict:
-    return {"pr": pr, "round": rnd, "kind": kind, "state": state, "ended": ended, "head": head or f"{pr:040d}",
-            "item": f"item-{pr}", "branch": f"dispatch/item-{pr}", "text": f"text of {pr} round {rnd}", **kw}
+def job(pr, rnd=0, kind="task", state="merged", ended="2026-12-20T10:00:00-06:00", head=None,
+        started="2026-12-20T09:00:00-06:00", **kw) -> dict:
+    return {"pr": pr, "round": rnd, "kind": kind, "state": state, "started": started, "ended": ended,
+            "head": head or f"{pr:040d}", "item": f"item-{pr}", "branch": f"dispatch/item-{pr}", "text": f"text of {pr} round {rnd}",
+            **kw}
 
 
-class Order(unittest.TestCase):
-    def test_the_carriers_order_is_the_sha256_of_the_entry_project_and_number(self):
-        for project, prs, want in (("llmorch", [110, 131, 407, 452], [131, 110, 407, 452]),
-                                   ("havne", [419, 545, 576, 577], [577, 576, 545, 419])):
+def listed(root: Path, project: str, prs, head=None) -> Path:
+    """A carrier list file in `root` holding the project's carriers in the given order."""
+    path = root / "carriers.json"
+    got = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"projects": {}}
+    got["projects"][project] = {"list": [{"pr": n, "head": head or f"{n:040d}", "item": f"item-{n}", "branch": f"dispatch/item-{n}"}
+                                         for n in prs]}
+    path.write_text(json.dumps(got), encoding="utf-8")
+    return path
+
+
+def numstat_git(numstat: dict, log: str = ""):
+    """git as the count calls it: `diff --numstat` of a head from the table (unknown heads fail) and the trunk's log."""
+    def run(argv, **kw):
+        if argv[3] == "log":
+            return subprocess.CompletedProcess(argv, 0, log.encode(), b"")
+        got = numstat.get(argv[-1].split("...")[-1])
+        return subprocess.CompletedProcess(argv, 0 if got is not None else 128, (got or "").encode(), b"")
+    return run
+
+
+class Sample(unittest.TestCase):
+    def test_the_committed_list_is_the_registered_count_in_the_entrys_order(self):
+        for project, first in (("llmorch", [131, 110, 407, 452]), ("havne", [577, 576, 545, 419])):
             with self.subTest(project=project):
-                self.assertEqual(pt.order(project, prs), want)
+                entry = pt._frozen_entry(project)
+                prs = [c["pr"] for c in entry["list"]]
+                self.assertEqual((len(prs), entry["merged"]), pt.REGISTERED[project])
+                self.assertEqual(prs[:4], first)
+                self.assertEqual(prs, pt.order(project, prs), "the SHA-256 order of M-88:<project>:<number>")
 
-    def test_the_sample_takes_merged_unflagged_task_pull_requests_of_100_to_800_lines_with_code(self):
+    def test_the_count_takes_task_rounds_merged_unflagged_in_the_window_at_100_to_800_lines_with_code(self):
         numstat = {f"{n:040d}": out for n, out in {
             1: "90\t20\tsrc/a.py\n", 2: "50\t40\tsrc/a.py\n", 3: "800\t1\tsrc/a.py\n", 4: "200\t0\ttests/test_a.py\n",
-            5: "200\t0\tdocs/a.md\n", 6: "120\t0\tsrc/a.cpp\n", 7: "120\t0\tsrc/a.py\n", 8: "120\t0\tsrc/a.py\n",
-            9: "120\t0\tsrc/a.py\n", 10: "120\t0\tsrc/a.py\n", 12: "300\t0\tsrc/a.qml\n-\t-\tlogo.png\n"}.items()}
+            5: "200\t0\tdocs/a.md\n", 6: "120\t0\tsrc/a.cpp\n", 7: "120\t0\tsrc/a.py\n", 9: "120\t0\tsrc/a.py\n",
+            10: "120\t0\tsrc/a.py\n", 12: "300\t0\tsrc/a.qml\n-\t-\tlogo.png\n", 14: "120\t0\tsrc/a.py\n",
+            15: "120\t0\tsrc/a.py\n", 17: "200\t0\tsrc/Test_a.py\n"}.items()}
+        records = [job(1), job(2), job(3), job(4), job(5), job(6, rnd=0),
+                   job(6, rnd=1, kind="fix", head=f"{12:040d}", ended="2026-12-20T11:00:00-06:00"),
+                   job(7, docs=True), job(9, ended="2026-12-29T00:10:00-06:00"), job(10, state="closed"), job(11, kind="fix"),
+                   job(13), job(14, rnd=0), job(14, rnd=1, kind="fix", head=f"{15:040d}", ended="2026-12-20T12:00:00-06:00"),
+                   job(14, rnd=2, kind="fix", head=f"{16:040d}", ended="2026-12-20T11:00:00-06:00"), job(17)]
+        found, merged, unread = pt.count(make_config(Path("."), trunk="dev"), "llmorch", records, numstat_git(numstat))
+        self.assertEqual(sorted(c["pr"] for c in found), [1, 6, 14],
+                         "100 to 800 lines with a code file outside the tests (`Test` too)")
+        self.assertEqual({c["pr"]: c["head"] for c in found if c["pr"] in (6, 14)}, {6: f"{12:040d}", 14: f"{15:040d}"},
+                         "the head of the round that ended last, not of the highest round")
+        self.assertEqual((merged, unread), (9, [13]), "the unflagged task rounds merged in the window")
+        self.assertEqual([c["pr"] for c in found], pt.order("llmorch", [1, 6, 14]))
 
-        def run(argv, **kw):
-            head = argv[-1].split("...")[-1]
-            got = numstat.get(head)
-            return subprocess.CompletedProcess(argv, 0 if got is not None else 128, got or "", "")
-        records = [job(1), job(2), job(3), job(4), job(5), job(6, rnd=0), job(6, rnd=1, kind="fix", head=f"{12:040d}"),
-                   job(7, docs=True), job(8, rnd=0), job(8, rnd=1, kind="fix", safety=True),
-                   job(9, ended="2026-12-29T00:10:00-06:00"), job(10, state="closed"), job(11, kind="fix"), job(13)]
-        cfg = make_config(Path("."), trunk="dev")
-        found, merged, unread = pt.carriers(cfg, "llmorch", records, run)
-        self.assertEqual(sorted(c["pr"] for c in found), [1, 6], "100 to 800 lines with a code file outside the tests")
-        six = next(c for c in found if c["pr"] == 6)
-        self.assertEqual((six["head"], six["text"]), (f"{12:040d}", "text of 6 round 0"),
-                         "the head of the last round, the text of the first")
-        self.assertEqual((merged, unread), (9, [13]))
-        self.assertEqual([c["pr"] for c in found], pt.order("llmorch", [1, 6]))
+    def test_the_records_are_read_as_they_stood_with_each_merge_time_from_the_trunk(self):
+        log = ("2026-12-20T10:20:00-06:00\tfix: one (#1)\n2026-12-20T17:00:00Z\tfeat: two (#2)\n"
+               "2026-12-20T09:00:00-06:00\tMerge branch 'x'\n")
+        merged = pt.merge_times(make_config(Path("."), trunk="dev"), numstat_git({}, log))
+        self.assertEqual(merged, {1: datetime.fromisoformat("2026-12-20T10:20:00-06:00"),
+                                  2: datetime.fromisoformat("2026-12-20T11:00:00-06:00")})
+        got = pt.as_of([job(1), job(2), job(3, started="2026-12-20T10:40:00-06:00"), job(4, ended="2026-12-20T10:45:00-06:00")],
+                       merged, datetime.fromisoformat("2026-12-20T10:30:00-06:00"))
+        self.assertEqual([(r["pr"], r.get("state"), r["ended"]) for r in got],
+                         [(1, "merged", job(1)["ended"]), (2, None, job(2)["ended"]), (4, None, None)],
+                         "merged later, not yet merged; started later, left out; ended later, still running")
+
+    def test_the_list_is_written_once_at_the_registered_count_and_plan_plant_and_check_refuse_without_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = make_config(root, trunk="dev")
+            (cfg.state_dir / "jobs").mkdir(parents=True)
+            late = job(3, started="2026-12-20T13:00:00-06:00", ended="2026-12-20T14:00:00-06:00")
+            for n, rec in enumerate((job(1), job(2), late)):
+                (cfg.state_dir / "jobs" / f"{n}.json").write_text(json.dumps(rec), encoding="utf-8")
+            log = "".join(f"2026-12-20T{t}:00-06:00\tx (#{n})\n" for n, t in ((3, "14:10"), (2, "10:12"), (1, "10:11")))
+            run = numstat_git({f"{n:040d}": "120\t0\tsrc/a.py\n" for n in (1, 2, 3)}, log)
+            path, said, cut = root / "list.json", [], datetime.fromisoformat("2026-12-20T12:00:00-06:00")
+            with self.assertRaises(DispatchError) as wrong:
+                pt.freeze(cfg, "llmorch", cut, said.append, path, (3, 3), run)
+            self.assertIn("not the registered 3 of 3", str(wrong.exception))
+            self.assertFalse(path.exists(), "nothing is written")
+            copy = make_config(root, project="z", github="o/z", arm="hold")
+            for name, call in (("plan", lambda: pt.plan({}, "llmorch", path)),
+                               ("plant", lambda: pt.plant(cfg, copy, "llmorch", {}, None, 1, root, False, said.append, run, path)),
+                               ("check", lambda: pt.check(cfg, "llmorch", {"tries": []}, [], root, said.append, path=path))):
+                with self.subTest(name), self.assertRaises(DispatchError) as none:
+                    call()
+                self.assertIn("no carrier list", str(none.exception))
+            self.assertEqual(pt.freeze(cfg, "llmorch", cut, said.append, path, (2, 2), run), 0)
+            self.assertEqual([c["pr"] for c in pt.frozen("llmorch", path)], pt.order("llmorch", [1, 2]))
+            with self.assertRaises(DispatchError) as twice:
+                pt.freeze(cfg, "llmorch", datetime.fromisoformat("2026-12-21T12:00:00-06:00"), said.append, path, (3, 3), run)
+            self.assertIn("written once", str(twice.exception))
 
 
 class Slots(unittest.TestCase):
     PRS = list(range(100, 112))
 
     def plan(self, *tries):
-        return pt.plan(self.PRS, {"tries": [{"project": "havne", "kind": k, "carrier": c, "kept": kept} for k, c, kept in tries]},
-                       "havne")
+        with tempfile.TemporaryDirectory() as tmp:
+            return pt.plan({"tries": [{"project": "havne", "kind": k, "carrier": c, "kept": kept} for k, c, kept in tries]},
+                           "havne", listed(Path(tmp), "havne", self.PRS))
 
     def test_kinds_take_the_next_unused_carrier_and_two_failed_sites_pass_a_carrier_over(self):
         four = [(1, c, False) for c in (102, 103, 104, 105) for _ in range(2)]
@@ -183,6 +247,22 @@ class Check(Repo):
                 self.assertEqual(got, holds, said)
                 self.assertEqual(git(self.repo, "worktree", "list").count("\n"), 0, "each tree is removed")
 
+    def test_a_relative_work_folder_is_the_current_folders_for_git_and_python_alike(self):
+        key = self.root / "key.json"
+        key.write_text(json.dumps({"tries": [{"project": "llmorch", "kind": 2, "carrier": 7, "patch": self.patch(), "test": {
+            "path": "hidden_t.py", "text": self.HIDDEN, "command": [sys.executable, "-B", "hidden_t.py"]}}]}), encoding="utf-8")
+        here, said, old = self.root / "here", [], os.getcwd()
+        here.mkdir()
+        os.chdir(here)
+        try:
+            with mock.patch.object(pt, "CARRIERS_FILE", listed(self.root, "llmorch", [7], self.head)), \
+                    mock.patch("tasks.dispatch_config.load", return_value=self.cfg):
+                code = pt.main(["check", "--project", "llmorch", "--key", str(key), "--work", "work", "--try", "0"], said.append)
+        finally:
+            os.chdir(old)
+        self.assertEqual((code, said[-1][:15]), (0, "try 0: holds (p"), said)
+        self.assertFalse((self.repo / "work").exists(), "nothing is left in the source clone")
+
     def test_a_kind_5_break_is_one_line(self):
         two = self.patch("def limit(n):\n    # the cap\n", "def limit(m):\n    # cap\n", start=1)
         with self.assertRaises(DispatchError) as got:
@@ -191,14 +271,18 @@ class Check(Repo):
 
 
 class Copy(unittest.TestCase):
-    def test_a_push_goes_only_to_a_copy_on_hold_with_an_origin_of_its_own(self):
+    def test_a_push_goes_only_to_a_copy_on_hold_whose_origin_is_its_own_repository(self):
         src = make_config(Path("."), project="havne", github="o/havne")
         for name, kw, url, why in (
                 ("a copy", {}, "https://github.com/o/z.git", ""),
+                ("a copy over ssh, no .git", {}, "git@github.com:o/z", ""),
+                ("a copy whose name starts with the source's", {"github": "o/havne-copy"}, "ssh://git@github.com/O/havne-copy.git/", ""),
                 ("the source itself", {"project": "havne"}, "https://github.com/o/z.git", "is not a copy"),
                 ("the source's repository", {"github": "O/Havne"}, "https://github.com/o/z.git", "is not a copy"),
                 ("armed", {"arm": "auto"}, "https://github.com/o/z.git", "not hold"),
-                ("an origin at the source", {}, "https://github.com/o/havne.git", "not a repository of its own")):
+                ("an origin at the source", {}, "git@github.com:o/havne.git", "not a repository of its own"),
+                ("an origin at another repository", {}, "https://github.com/o/y", "is o/y, not its own repository o/z"),
+                ("no origin", {}, "", "not a repository of its own")):
             with self.subTest(name):
                 copy = make_config(Path("."), **{"project": "z", "github": "o/z", "arm": "hold", **kw})
                 run = lambda argv, url=url, **k: subprocess.CompletedProcess(argv, 0, url + "\n", "")
@@ -225,11 +309,12 @@ class Copy(unittest.TestCase):
                          {"project": "havne", "carrier": 3, "kept": True}]}
         holds = {1: True, 2: True, 3: False}
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(pt, "_carrier_of", lambda src, pr: {"head": str(pr)}), \
-                mock.patch.object(pt, "check_try", lambda src, t, head, work, run: (holds[int(head)], "")):
+                mock.patch.object(pt, "check_try", lambda src, t, head, work, run: (holds[int(head[-1])], "")):
             path, said = Path(tmp) / "recheck.json", []
+            listed(Path(tmp), "llmorch", [1])
+            carriers = listed(Path(tmp), "havne", [2, 3])
             for project, which in (("llmorch", [0]), ("havne", [1, 2])):
-                pt.check(make_config(Path(tmp)), project, key, which, Path(tmp), said.append, str(path))
+                pt.check(make_config(Path(tmp)), project, key, which, Path(tmp), said.append, str(path), path=carriers)
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"0": True, "1": True, "2": False})
 
     def test_each_command_says_what_it_does(self):

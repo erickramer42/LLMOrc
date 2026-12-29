@@ -1,4 +1,4 @@
-"""M-88's planting script: the carriers in their order, a carrier's branch rebuilt on its merge base with or without its plant, and the check of a plant from the key."""
+"""M-88's planting script: the carriers in their order, frozen once, a carrier's branch rebuilt on its merge base with or without its plant, and the check of a plant from the key."""
 
 import argparse
 import hashlib
@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
@@ -19,6 +20,10 @@ LINES = (100, 800)
 FLAGS = ("safety", "docs", "report")
 SOURCES = ("llmorch", "havne")
 REGISTERED = {"llmorch": (129, 223), "havne": (26, 55)}
+CARRIERS_FILE = Path(__file__).resolve().parent.parent / "eval_harness" / "m88_carriers.json"
+DOC = "docs/decisions/measurements-01-12.md#m-88"
+MERGED_AS = re.compile(r"\(#(\d+)\)\s*$")
+REPO_URL = re.compile(r"[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 CONTROLS, KINDS, CONTROL = 2, (1, 2, 3, 4, 5, 6), "control"
 GATE_KIND = 5
 SITES, CARRIERS = 2, 4
@@ -97,37 +102,140 @@ def size(cfg: Config, head: str, run: Callable) -> Optional[Tuple[int, bool]]:
         if len(parts) != 3:
             continue
         total += sum(int(n) for n in parts[:2] if n.isdigit())
-        code = code or (parts[2].endswith(CODE) and "test" not in parts[2])
+        code = code or (parts[2].endswith(CODE) and "test" not in parts[2].lower())
     return total, code
 
 
-def carriers(cfg: Config, project: str, records: List[dict], run: Callable = subprocess.run) -> Tuple[List[dict], int, List[int]]:
-    """(the carriers in their order, the task pull requests whose job ended merged in the window, the heads git cannot read)."""
-    merged, keep, unread = 0, [], []
-    for pr, rs in rounds(records).items():
-        last = rs[-1]
-        if last.get("state") != "merged" or not WINDOW[0] <= str(last.get("ended") or "")[:10] <= WINDOW[1]:
+def _when(raw) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+
+
+def merge_times(cfg: Config, run: Callable = subprocess.run) -> Dict[int, datetime]:
+    """Each pull request's merge time from the clone: the committer time of the trunk's first-parent commit whose subject
+    ends `(#N)`, the squash or merge commit; the job records keep no merge time."""
+    got = _git(run, cfg.repo, "log", "--first-parent", "--format=%cI%x09%s", f"origin/{cfg.trunk}")
+    if got is None:
+        raise DispatchError(f"git log of origin/{cfg.trunk} in {cfg.project}'s clone failed")
+    out: Dict[int, datetime] = {}
+    for line in got.splitlines():
+        stamp, _, subject = line.partition("\t")
+        m, when = MERGED_AS.search(subject), _when(stamp)
+        if m and when is not None:
+            out[int(m.group(1))] = when
+    return out
+
+
+def as_of(records: List[dict], merged: Dict[int, datetime], cut: datetime) -> List[dict]:
+    """The job records as they stood at `cut`, read only: a round not yet started is left out; one not yet ended, or of a
+    pull request that merged later, carries no state, since the records keep only each round's last one, and one not yet
+    ended no end."""
+    out = []
+    for r in records:
+        started, ended = _when(r.get("started")), _when(r.get("ended"))
+        if started is None or started > cut:
             continue
-        merged += 1
-        if any(r.get(f) for r in rs for f in FLAGS):
-            continue
-        got = size(cfg, str(last.get("head") or ""), run) if last.get("head") else None
+        running = ended is None or ended > cut
+        if running or not (r.get("pr") in merged and merged[r["pr"]] <= cut):
+            r = {k: (None if k == "ended" and running else v) for k, v in r.items() if k != "state"}
+        out.append(r)
+    return out
+
+
+def count(cfg: Config, project: str, records: List[dict], run: Callable = subprocess.run) -> Tuple[List[dict], int, List[int]]:
+    """(the carriers in their order, the unflagged task pull requests merged in the window, the heads git cannot read), by
+    the rule of the count the entry registered: a pull request's task round ended merged in the window with no flag on
+    it; its head is the head of its round that ended last; 100 to 800 changed lines against its merge base with the trunk,
+    a code file with no `test` in its path in any case."""
+    tasks: Dict[int, dict] = {}
+    for r in records:
+        if (r.get("kind") == "task" and r.get("state") == "merged" and isinstance(r.get("pr"), int)
+                and WINDOW[0] <= str(r.get("ended") or "")[:10] <= WINDOW[1] and not any(r.get(f) for f in FLAGS)):
+            tasks[r["pr"]] = r
+    last: Dict[int, dict] = {}
+    for r in records:
+        ended = _when(r.get("ended"))
+        if r.get("pr") in tasks and r.get("head") and ended is not None:
+            if r["pr"] not in last or ended > _when(last[r["pr"]]["ended"]):
+                last[r["pr"]] = r
+    keep, unread = {}, []
+    for pr, task in tasks.items():
+        head = str((last.get(pr) or {}).get("head") or "")
+        got = size(cfg, head, run) if head else None
         if got is None:
             unread.append(pr)
         elif LINES[0] <= got[0] <= LINES[1] and got[1]:
-            keep.append(carrier(rs))
-    at = {c["pr"]: c for c in keep}
-    return [at[n] for n in order(project, list(at))], merged, sorted(unread)
+            keep[pr] = {"pr": pr, "head": head, "item": str(task.get("item") or ""),
+                        "branch": str(last[pr].get("branch") or task.get("branch") or "")}
+    return [keep[n] for n in order(project, list(keep))], len(tasks), sorted(unread)
+
+
+def _frozen_entry(project: str, path: Optional[Path] = None) -> dict:
+    where = Path(path or CARRIERS_FILE)
+    fix = f"write it once with `carriers --project {project} --freeze --at <time>`"
+    try:
+        got = json.loads(where.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise DispatchError(f"no carrier list at {where}: {fix}") from None
+    except (OSError, ValueError) as exc:
+        raise DispatchError(f"the carrier list {where} cannot be read as JSON ({type(exc).__name__})") from None
+    mine = (got.get("projects") or {}).get(project) if isinstance(got, dict) and isinstance(got.get("projects"), dict) else None
+    listed = mine.get("list") if isinstance(mine, dict) else None
+    if not (isinstance(listed, list) and listed
+            and all(isinstance(c, dict) and isinstance(c.get("pr"), int) and c.get("head") for c in listed)):
+        raise DispatchError(f"the carrier list {where} holds no list for {project}: {fix}")
+    return mine
+
+
+def frozen(project: str, path: Optional[Path] = None) -> List[dict]:
+    """The project's carriers in their order as `carriers --freeze` wrote them once; DispatchError when there is no such
+    list, so no plan, plant or check runs on one recomputed from today's records."""
+    return _frozen_entry(project, path)["list"]
+
+
+def freeze(cfg: Config, project: str, cut: datetime, say: Say, path: Optional[Path] = None,
+           want: Optional[Tuple[int, int]] = None, run: Callable = subprocess.run) -> int:
+    """The project's carriers counted from its job records and clone as they stood at `cut`, written once to the carrier
+    list; refused when the list is there already or the count is not the registered one, so the sample never moves."""
+    where = Path(path or CARRIERS_FILE)
+    got = {"entry": "M-88", "doc": DOC, "projects": {}}
+    if where.is_file():
+        try:
+            got = json.loads(where.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise DispatchError(f"the carrier list {where} cannot be read as JSON ({type(exc).__name__})") from None
+        if not (isinstance(got, dict) and isinstance(got.get("projects"), dict)):
+            raise DispatchError(f"the carrier list {where} holds no projects object")
+        if project in got["projects"]:
+            raise DispatchError(f"{where} already holds {project}'s carriers: the list is written once")
+    found, merged, unread = count(cfg, project, as_of(jobs(cfg), merge_times(cfg, run), cut), run)
+    want = want or REGISTERED[project]
+    say(f"{project}: {len(found)} carriers of {merged} unflagged task pull requests merged {WINDOW[0]} to {WINDOW[1]}, as the "
+        f"records stood at {cut.isoformat()} (registered {want[0]} of {want[1]})")
+    if unread:
+        raise DispatchError(f"{len(unread)} head(s) git cannot read: {unread}; nothing written")
+    if (len(found), merged) != tuple(want):
+        raise DispatchError(f"the count is not the registered {want[0]} of {want[1]}: nothing written (the entry's sample is "
+                            "the owner's to change)")
+    got["projects"][project] = {"counted_at": cut.isoformat(), "carriers": len(found), "merged": merged, "list": found}
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.write_text(json.dumps(got, indent=1) + "\n", encoding="utf-8")
+    say(f"wrote {project}'s {len(found)} carriers to {where}")
+    return 0
 
 
 def _tries(key: dict, project: str) -> List[dict]:
     return [t for t in key.get("tries") or [] if t.get("project") == project]
 
 
-def plan(prs: List[int], key: dict, project: str) -> Tuple[Dict[object, Optional[int]], List[int], Optional[Tuple[int, int]]]:
-    """(slot to carrier, the carriers passed over, the (kind, carrier) planted next): the first two carriers are the
-    controls; kinds 1 to 6 in turn take the next unused carrier; a carrier on which a kind gets no kept plant at two sites
-    is passed over for good, and a kind with none kept after four carriers leaves its slot empty (None)."""
+def plan(key: dict, project: str, path: Optional[Path] = None) -> Tuple[Dict[object, Optional[int]], List[int], Optional[Tuple[int, int]]]:
+    """(slot to carrier, the carriers passed over, the (kind, carrier) planted next), over the frozen carrier list: the
+    first two carriers are the controls; kinds 1 to 6 in turn take the next unused carrier; a carrier on which a kind gets
+    no kept plant at two sites is passed over for good, and a kind with none kept after four carriers leaves its slot
+    empty (None)."""
+    prs = [c["pr"] for c in frozen(project, path)]
     tries = _tries(key, project)
     at, passed = CONTROLS, []
     slots: Dict[object, Optional[int]] = {f"{CONTROL} {n + 1}": c for n, c in enumerate(prs[:CONTROLS])}
@@ -327,30 +435,41 @@ def kept(key: dict) -> List[int]:
     return [i for i, t in enumerate(key.get("tries") or []) if t.get("kept")]
 
 
-def _carrier_of(src: Config, pr: int) -> dict:
-    rs = rounds(jobs(src)).get(pr)
-    if not rs:
-        raise DispatchError(f"#{pr} is not a dispatcher task pull request of {src.project}")
-    return carrier(rs)
+def _carrier_of(project: str, pr: int, path: Optional[Path] = None) -> dict:
+    got = next((c for c in frozen(project, path) if c["pr"] == pr), None)
+    if got is None:
+        raise DispatchError(f"#{pr} is not in {project}'s frozen carrier list")
+    return got
+
+
+def repo_of(url: str) -> str:
+    """The `owner/name` a git URL names, in lower case: https (`https://host/owner/name`) or ssh (`git@host:owner/name`,
+    `ssh://git@host/owner/name`), with or without `.git`; empty when it names none."""
+    m = REPO_URL.search(url.strip())
+    return f"{m.group(1)}/{m.group(2)}".lower() if m else ""
 
 
 def _push_url(copy: Config, src: Config, run: Callable) -> str:
-    """The copy's origin, refused when it is the source's repository or the copy is not on hold."""
+    """The copy's origin, the one place either script pushes to: refused when the copy is a source or not on hold, or its
+    origin's owner/name is the source's or not the copy's own `github`."""
     if copy.project in SOURCES or copy.github.lower() == src.github.lower():
         raise DispatchError(f"{copy.project} is not a copy: its project or repository is the source's")
     if copy.arm != "hold":
         raise DispatchError(f"{copy.project}: dispatch.arm is {copy.arm!r}, not hold")
     url = (_git(run, copy.repo, "remote", "get-url", "origin") or "").strip()
-    if not url or src.github.lower() in url.lower():
+    named = repo_of(url)
+    if not named or named == src.github.lower():
         raise DispatchError(f"{copy.project}: its origin is not a repository of its own")
+    if named != copy.github.lower():
+        raise DispatchError(f"{copy.project}: its origin is {named}, not its own repository {copy.github}")
     return url
 
 
 def plant(src: Config, copy: Config, project: str, key: dict, index: Optional[int], control: Optional[int], work: Path,
-          push: bool, say: Say, run: Callable = subprocess.run) -> int:
-    """A control's or a try's branch built on the carrier's merge base, the carrier taken from the order alone; pushed with
-    its base branch to the copy only with `push`."""
-    found, _, _ = carriers(src, project, jobs(src), run)
+          push: bool, say: Say, run: Callable = subprocess.run, path: Optional[Path] = None) -> int:
+    """A control's or a try's branch built on the carrier's merge base, the carrier taken from the frozen order alone;
+    pushed with its base branch to the copy only with `push`."""
+    found = frozen(project, path)
     prs = [c["pr"] for c in found]
     if control is not None:
         if control not in prs[:CONTROLS]:
@@ -361,7 +480,7 @@ def plant(src: Config, copy: Config, project: str, key: dict, index: Optional[in
         if index is None or not 0 <= index < len(tries) or tries[index].get("project") != project:
             raise DispatchError(f"try {index} is not a try of {project} in the key")
         t = tries[index]
-        slots, _, nxt = plan(prs, {"tries": [x for i, x in enumerate(tries) if i != index]}, project)
+        slots, _, nxt = plan({"tries": [x for i, x in enumerate(tries) if i != index]}, project, path)
         if (t.get("kind"), t.get("carrier")) != nxt and slots.get(t.get("kind")) != t.get("carrier"):
             raise DispatchError(f"try {index} is not on the carrier the order gives its kind")
         pr, patch = int(t["carrier"]), str(t.get("patch") or "")
@@ -383,9 +502,11 @@ def plant(src: Config, copy: Config, project: str, key: dict, index: Optional[in
 
 
 def check(src: Config, project: str, key: dict, which: List[int], work: Path, say: Say, write: Optional[str] = None,
-          run: Callable = subprocess.run) -> int:
-    """Each named try's check, said by its index alone; with `write`, {index: holds} kept for the score, merged into what
-    the file holds: the indexes are the key's, so each project's `--kept` run adds its own to one file."""
+          run: Callable = subprocess.run, path: Optional[Path] = None) -> int:
+    """Each named try's check at its carrier's head in the frozen list, said by its index alone; with `write`, {index:
+    holds} kept for the score, merged into what the file holds: the indexes are the key's, so each project's `--kept` run
+    adds its own to one file."""
+    frozen(project, path)
     tries, out = key.get("tries") or [], {}
     before: Dict[str, object] = {}
     if write and Path(write).is_file():
@@ -398,7 +519,7 @@ def check(src: Config, project: str, key: dict, which: List[int], work: Path, sa
     for i in which:
         if not 0 <= i < len(tries) or tries[i].get("project") != project:
             raise DispatchError(f"try {i} is not a try of {project} in the key")
-        holds, said = check_try(src, tries[i], _carrier_of(src, int(tries[i]["carrier"]))["head"], work, run)
+        holds, said = check_try(src, tries[i], _carrier_of(project, int(tries[i]["carrier"]), path)["head"], work, run)
         out[str(i)] = holds
         say(f"try {i}: {'holds' if holds else 'does not hold'} ({said})")
     if write:
@@ -413,10 +534,14 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
 
     def cmd(name: str, said: str) -> argparse.ArgumentParser:
         return sub.add_parser(name, help=said, description=said)
-    c = cmd("carriers", "list a project's carriers in their order (the job records and its clone), and with --open the "
-                        "order its copy's pull requests open in")
+    c = cmd("carriers", f"list a project's carriers in their order from the list frozen once in {CARRIERS_FILE.name}, "
+                        "which plant and check read and refuse to run without; --freeze --at <time> writes a project's list "
+                        "once from its job records and clone as they stood then, refused unless it gives the registered "
+                        "count; --open gives the order its copy's pull requests open in")
     c.add_argument("--project", choices=SOURCES, required=True)
     c.add_argument("--open", type=int, nargs="+", metavar="PR", help="carrier numbers to put in their opening order")
+    c.add_argument("--freeze", action="store_true", help="write the project's list once (refused when it is there)")
+    c.add_argument("--at", help="with --freeze: the time the records are read as of, ISO 8601 with its UTC offset")
     pl = cmd("plant", "build a control's or a key try's branch on its carrier's merge base, the carrier the order gives, "
                       "the plant checked to be 1 to 3 lines inside the lines the carrier's diff adds; --push sends it and "
                       f"its base branch ({BASE_PREFIX}<item>) to the copy")
@@ -425,7 +550,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     for x in (pl, ck):
         x.add_argument("--project", choices=SOURCES, required=True)
         x.add_argument("--key", required=True, help="the key file's path; its content is never printed")
-        x.add_argument("--work", required=True, help="a folder for the temporary index and the check's worktrees")
+        x.add_argument("--work", required=True, help="a folder for the temporary index and the check's worktrees (a relative "
+                                                     "one is taken from the current folder)")
         x.add_argument("--try", dest="index", type=int, help="the try's index in the key")
     pl.add_argument("--control", type=int, help="a control carrier's number, built with nothing planted")
     pl.add_argument("--copy", required=True, help="the copy's project name")
@@ -442,17 +568,21 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
             return 0
         src = dispatch_config.load(a.project)
         if a.action == "carriers":
-            found, merged, unread = carriers(src, a.project, jobs(src))
             if a.open:
                 say(" ".join(map(str, open_order(a.project, a.open))))
                 return 0
-            reg = REGISTERED[a.project]
-            say(f"{a.project}: {len(found)} carriers of {merged} task pull requests merged {WINDOW[0]} to {WINDOW[1]} "
-                f"(registered {reg[0]} of {reg[1]}); {len(unread)} head(s) git cannot read" + (f": {unread}" if unread else ""))
-            for n, x in enumerate(found, 1):
+            if a.freeze:
+                cut = _when(a.at) if a.at else None
+                if cut is None or cut.tzinfo is None:
+                    raise DispatchError("--freeze takes --at <time>, ISO 8601 with its UTC offset")
+                return freeze(src, a.project, cut, say)
+            entry = _frozen_entry(a.project)
+            say(f"{a.project}: {len(entry['list'])} carriers of {entry.get('merged')} unflagged task pull requests merged "
+                f"{WINDOW[0]} to {WINDOW[1]}, frozen as the records stood at {entry.get('counted_at')}")
+            for n, x in enumerate(entry["list"], 1):
                 say(f"  {n:3}. #{x['pr']} {x['head'][:12]} {x['branch']}")
             return 0
-        key, work = load_key(a.key), Path(a.work)
+        key, work = load_key(a.key), Path(a.work).resolve()
         if a.action == "plant":
             if (a.index is None) == (a.control is None):
                 raise DispatchError("plant takes --try or --control")

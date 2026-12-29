@@ -63,10 +63,12 @@ def _git(run: Callable, where: Path, *args: str) -> Optional[str]:
     return dispatch_preread._git(run, where, *args)
 
 
-def fetch(cfg: Config, heads: List[dict], run: Callable) -> None:
-    refs = [cfg.trunk] + sorted({h["base"] for h in heads}) + [f"refs/pull/{h['pr']}/head" for h in heads]
+def fetch(cfg: Config, heads: List[dict], run: Callable, trunk: bool = True) -> None:
+    """The heads' base branches and pull request heads fetched, and the trunk with them unless `trunk` is off (a new copy
+    has none until `trunk --push` makes it)."""
+    refs = ([cfg.trunk] if trunk else []) + sorted({h["base"] for h in heads}) + [f"refs/pull/{h['pr']}/head" for h in heads]
     if _git(run, cfg.repo, "fetch", "--quiet", "origin", *refs) is None:
-        raise DispatchError(f"git fetch of {cfg.project}'s trunk, base branches and pull request heads failed")
+        raise DispatchError(f"git fetch of {cfg.project}'s {'trunk, ' if trunk else ''}base branches and pull request heads failed")
 
 
 def newest_base(cfg: Config, heads: List[dict], run: Callable) -> str:
@@ -83,11 +85,16 @@ def newest_base(cfg: Config, heads: List[dict], run: Callable) -> str:
     raise DispatchError(f"{cfg.project}: no base branch holds every other, so no trunk is the newest merge base")
 
 
-def set_trunk(cfg: Config, heads: List[dict], say: Say, push: bool, run: Callable = subprocess.run) -> str:
-    """The copy's trunk set to the newest merge base of its carriers (pushed only with `push`)."""
-    fetch(cfg, heads, run)
+def set_trunk(cfg: Config, src: Config, heads: List[dict], say: Say, push: bool, run: Callable = subprocess.run) -> str:
+    """The copy's trunk set to the newest merge base of its carriers (pushed only with `push`), read from and pushed to
+    the origin the planting script's guard returns (dispatch_plant._push_url); a copy with no trunk yet reads as nothing."""
+    url = pt._push_url(cfg, src, run)
+    fetch(cfg, heads, run, trunk=False)
     want = newest_base(cfg, heads, run)
-    now = (_git(run, cfg.repo, "rev-parse", f"origin/{cfg.trunk}") or "").strip()
+    listed = _git(run, cfg.repo, "ls-remote", "--heads", url, f"refs/heads/{cfg.trunk}")
+    if listed is None:
+        raise DispatchError(f"{cfg.project}: git ls-remote of its {cfg.trunk} failed")
+    now = listed.split()[0] if listed.strip() else ""
     if now == want:
         say(f"{cfg.project}: {cfg.trunk} is at {want[:12]}, the newest merge base")
         return want
@@ -98,7 +105,7 @@ def set_trunk(cfg: Config, heads: List[dict], say: Say, push: bool, run: Callabl
         stop_writes.check("m88 trunk push", project=cfg.project)
     except stop_writes.WritesStopped as exc:
         raise DispatchError(str(exc)) from None
-    if _git(run, cfg.repo, "push", "--quiet", "--force", "origin", f"{want}:refs/heads/{cfg.trunk}") is None:
+    if _git(run, cfg.repo, "push", "--quiet", "--force", url, f"{want}:refs/heads/{cfg.trunk}") is None:
         raise DispatchError(f"git push of {want[:7]} to {cfg.project}'s {cfg.trunk} failed")
     fetch(cfg, heads, run)
     say(f"{cfg.project}: {cfg.trunk} set to {want[:12]}, the newest merge base")
@@ -124,12 +131,19 @@ def final(rec: dict) -> bool:
     return bool(tries) and (tries[-1].get("state") == DONE or sum(1 for a in tries if a.get("state") == FAILED) >= 2)
 
 
+def _cap(rec: dict) -> float:
+    return CAPS.get(str(rec.get("stage")), max(CAPS.values()))
+
+
 def _settle(rec: dict) -> dict:
-    """A running attempt left by a run that ended: failed, its stage's cap counted."""
+    """A running attempt left by a run that ended: failed at its stage's cap when it carries the mark the client's call
+    leaves (`called`), dropped when the run ended before the client was called, so it cost nothing."""
     tries = list(rec.get("attempts") or [])
     pid = int((tries[-1].get("pid") or 0) if tries else 0)
     if tries and tries[-1].get("state") == hr.RUNNING and not (pid and dispatch_state.alive_pid(pid)):
-        cap = CAPS.get(str(rec.get("stage")), max(CAPS.values()))
+        if not tries[-1].get("called"):
+            return {**rec, "attempts": tries[:-1]}
+        cap = _cap(rec)
         tries[-1] = {**tries[-1], "state": FAILED, "cost": cap,
                      "note": f"failed: the run ended during the read (cost not read: the cap ${cap:.2f} is counted)"}
     return {**rec, "attempts": tries}
@@ -140,12 +154,17 @@ def records(out: Path) -> List[dict]:
 
 
 def spent(out: Path) -> float:
-    return sum(float(a.get("cost") or 0.0) for r in records(out) for a in r.get("attempts") or [])
+    """What the runner's reads under `out` cost; an attempt still running in a live process, another runner's included,
+    counts its stage's cap, so two runners on one folder cannot pass the total cap between them."""
+    return sum(_cap(r) if a.get("state") == hr.RUNNING else float(a.get("cost") or 0.0)
+               for r in records(out) for a in r.get("attempts") or [])
 
 
-def _counting(client: Optional[hr.Client], called: List[Optional[dict]]) -> hr.Client:
-    """The client, each call marked in `called` and its answer kept there."""
+def _counting(client: Optional[hr.Client], called: List[Optional[dict]], mark: Callable[[], None] = lambda: None) -> hr.Client:
+    """The client, `mark` run before its first call, each call marked in `called` and its answer kept there."""
     def call(*args):
+        if not called:
+            mark()
         called.append(None)
         called[-1] = got = (client or dispatch_preread.run_client)(*args)
         return got
@@ -183,14 +202,22 @@ def attempt(cfg: Config, stage: str, h: dict, rec: dict, start: dict, run: Calla
 
 
 def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Callable[[], float], run: Callable = subprocess.run,
-             client: Optional[hr.Client] = None) -> dict:
-    """The stage's read of the head, made or resumed: a try starts only while the spend plus the stage's cap stays within
-    the total cap; a failed try is tried once more, both costs counted. A try that stops before the client is called, or
-    meets the client's outage, stops the run and leaves the read open."""
+             client: Optional[hr.Client] = None, late: Callable[[], str] = lambda: "") -> dict:
+    """The stage's read of the head, made or resumed: a try starts only while `late` gives no reason to stop and the
+    spend plus the stage's cap stays within the total cap; a failed try is tried once more, both costs counted. The try is
+    marked on disk when the client is called. A try that stops before the client is called, or meets the client's
+    outage, stops the run and leaves the read open."""
     path = path_of(out, cfg.project, h, stage)
     kept = _settle(hr._load(path) or {"pr": h["pr"], "head": h["head"], "stage": stage, "attempts": []})
     reading = cfg._replace(state_dir=out / cfg.project, pre_read=PreRead(on=False), hand_read=HandRead(on=False))
+
+    def mark() -> None:
+        kept["attempts"][-1] = {**kept["attempts"][-1], "called": dispatch_state.stamp()}
+        hr._write(path, kept)
     while not final(kept):
+        why = late()
+        if why:
+            raise Stop(why)
         if room() < CAPS[stage]:
             raise Stop(f"the cap: ${TOTAL_CAP - room():.2f} is spent of ${TOTAL_CAP:.2f} and a {stage} read may cost "
                        f"${CAPS[stage]:.2f}")
@@ -199,7 +226,7 @@ def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Calla
         hr._write(path, kept)
         called: List[Optional[dict]] = []
         try:
-            got = attempt(reading, stage, h, rec, start, run, _counting(client, called))
+            got = attempt(reading, stage, h, rec, start, run, _counting(client, called, mark))
         except (DispatchError, OSError) as exc:
             got = {**start, "state": FAILED, "note": f"failed: {hr._words(exc)}"}
         got = _outage(reading, stage, got, called)
@@ -244,7 +271,7 @@ def run_copy(cfg: Config, src: Config, entry: dict, out: Path, other_usd: float,
              now: Callable[[], datetime] = lambda: datetime.now().astimezone()) -> int:
     """Each head of the copy read by the pre-read, then the headless hand read, in the pilot file's order; a head whose diff
     is not its diff against its base branch is refused; the run stops at the cap or 14 days from `began`, the pilot's first
-    plant over every copy (pilot_began)."""
+    plant over every copy (pilot_began), both checked before every attempt, a retry and the second stage included."""
     heads = entry["heads"]
     fetch(cfg, heads, run)
     want = newest_base(cfg, heads, run)
@@ -252,10 +279,11 @@ def run_copy(cfg: Config, src: Config, entry: dict, out: Path, other_usd: float,
         raise DispatchError(f"{cfg.project}: {cfg.trunk} is not the newest merge base {want[:7]}: set it with `trunk --push`")
     found = {pr: pt.carrier(rs) for pr, rs in pt.rounds(pt.jobs(src)).items()}
     refused = 0
+
+    def late() -> str:
+        return f"{DAYS} days have passed since the first plant" if now() - began > timedelta(days=DAYS) else ""
     try:
         for h in heads:
-            if now() - began > timedelta(days=DAYS):
-                raise Stop(f"{DAYS} days have passed since the first plant")
             why = diff_wrong(cfg, h, run)
             if why:
                 refused += 1
@@ -266,7 +294,7 @@ def run_copy(cfg: Config, src: Config, entry: dict, out: Path, other_usd: float,
                 raise DispatchError(f"#{h['carrier']} is not a dispatcher task pull request of {entry['project']}")
             rec = {"branch": c["branch"], "text": c["text"], "item": c["item"]}
             for stage in RUN_STAGES:
-                got = read_one(cfg, out, stage, h, rec, lambda: TOTAL_CAP - other_usd - spent(out), run, client)
+                got = read_one(cfg, out, stage, h, rec, lambda: TOTAL_CAP - other_usd - spent(out), run, client, late)
                 last = got["attempts"][-1]
                 say(f"#{h['pr']} {h['head'][:7]} {stage}: {last.get('state')}, "
                     f"${sum(float(a.get('cost') or 0) for a in got['attempts']):.2f}")
@@ -560,7 +588,9 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
 
     def cmd(name: str, said: str) -> argparse.ArgumentParser:
         return sub.add_parser(name, help=said, description=said)
-    tr = cmd("trunk", "show, and with --push set, a copy's trunk at the newest merge base of its carriers")
+    tr = cmd("trunk", "show, and with --push set, a copy's trunk at the newest merge base of its carriers, read from and "
+                      "pushed to the copy's origin only when its owner/name is the copy's own repository and not the "
+                      "source's; a copy with no trunk yet shows nothing")
     rn = cmd("run", "read each head of a copy by the pre-read (its own model, 2 USD, an empty web line) and the headless hand "
                     "read (its own model at effort high, 4 USD, the fixed packet line), posting nothing: a head whose diff against the trunk "
                     "is not its diff against its base branch is refused, a read starts only while the spend and its cap fit "
@@ -606,7 +636,7 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
             src = dispatch_config.load(entry["project"])
             cfg = copy_config(dispatch_config.load(a.copy), src)
             if a.action == "trunk":
-                set_trunk(cfg, entry["heads"], say, a.push)
+                set_trunk(cfg, src, entry["heads"], say, a.push)
                 return 0
             began = pilot_began(pilot, lambda name: cfg if name == a.copy else dispatch_config.load(name))
             return run_copy(cfg, src, entry, out, a.spent_usd, began, say)
