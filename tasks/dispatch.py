@@ -709,6 +709,15 @@ def stop_all_command(args: argparse.Namespace, say: Say = print) -> int:
     return dispatch_stop.stop_all(names, dispatch_config.load, args.why or "", say, args.dry_run)
 
 
+def fix_command(cfg: Config, args: argparse.Namespace, say: Say) -> int:
+    """`dispatch fix N [--extra-round [--only ...]] [--note ...]`: the pull request handled once by hand."""
+    if args.only and not args.extra_round:
+        raise DispatchError("--only goes with --extra-round")
+    note = note_of(args.note, getattr(args, "note_file", None))
+    extra = {"only": args.only, "note": note} if args.extra_round or note else None
+    return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         if getattr(args, "value", None) is not None and args.action != "set":
@@ -728,11 +737,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "status":
             status(cfg, say, every=args.all, hub=Hub(cfg.github, acts=cfg.state_dir), as_json=args.json)
         elif args.action == "fix":
-            if args.only and not args.extra_round:
-                raise DispatchError("--only goes with --extra-round")
-            note = note_of(args.note, getattr(args, "note_file", None))
-            extra = {"only": args.only, "note": note} if args.extra_round or note else None
-            return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
+            return fix_command(cfg, args, say)
         elif args.action == "safety-read":
             return dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
                                                 notify=None if args.dry_run else notifier(cfg))
