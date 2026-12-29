@@ -15,8 +15,9 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_end, job_guard, post_text, pr_check_pass, pr_notify, pr_watch  # noqa: E402
-from tasks.board import Board  # noqa: E402
+from tasks import dispatch, dispatch_end, dispatch_state, job_guard, post_text, pr_check_pass, pr_notify, pr_watch  # noqa: E402
+from tasks.board import Board, TaskError  # noqa: E402
+from tasks.projects import load_project  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
 HEAD = "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0"
@@ -77,6 +78,10 @@ class GrantTest(unittest.TestCase):
         self.hold_text()
         post_text.path(self.records).write_text("{not json", encoding="utf-8")
 
+    def unreadable_holds(self, text="{not json"):
+        self.hold_text()
+        pr_watch.holds_path(self.board).write_text(text, encoding="utf-8")
+
     def test_each_check_passes_or_is_refused_and_only_a_pass_is_logged_sent_and_shown(self):
         cases = [
             ("ready-check", None, None),
@@ -85,6 +90,10 @@ class GrantTest(unittest.TestCase):
             ("text-check", None, "no text the text check held"),
             ("text-check", lambda: self.hold_text(NEW), "no text the text check held"),
             ("text-check", self.unreadable_texts, "the held text cannot be released, so nothing passed"),
+            ("text-check", self.unreadable_holds, "the held text cannot be released, so nothing passed"),
+            ("text-check", lambda: self.unreadable_holds("[]"), "the held text cannot be released, so nothing passed"),
+            ("text-check", lambda: self.unreadable_holds('{"demo": []}'),
+             "the held text cannot be released, so nothing passed"),
             ("review-blocker", None, "never passed: a review blocker is a hand check's"),
             ("ci", None, "never passed: a red required CI check"),
             ("push-guard", None, "never passed: the push guards"),
@@ -127,6 +136,37 @@ class GrantTest(unittest.TestCase):
             with self.subTest(head=head), self.assertRaisesRegex(pr_check_pass.PassError, why):
                 self.grant("overlap", {**PLAIN, "head": HEAD}, head=head)
         self.assertIsNone(pr_check_pass.standing(self.records, "demo", 5, "overlap", HEAD))
+
+    def test_status_says_which_head_a_pass_is_read_at_when_it_is_the_job_records(self):
+        self.grant("overlap")
+        plain = f"; passed by hand at {HEAD[:7]}: overlap ({REASON})"
+        record = f"; passed by hand at {HEAD[:7]}{pr_check_pass.RECORD_HEAD}: overlap ({REASON})"
+        self.assertEqual(pr_check_pass.shown(self.records, "demo", 5, HEAD), plain)
+        self.assertEqual(pr_check_pass.shown(self.records, "demo", 5, HEAD, pr_check_pass.RECORD_HEAD), record)
+        cfg = make_config(self.tmp)
+        job = dispatch_state.new_record("one", "task", "t", "sonnet", "low", False, None)
+        job.update(state="blocked", note="n", pr=5, head=HEAD)
+        dispatch_state.write(cfg.state_dir, job)
+        said = []
+        with mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)}):
+            dispatch.status(cfg, said.append, alive=lambda pid: True, every=True)
+        self.assertIn(record, said[0])
+
+    def test_a_pass_is_taken_only_while_the_pull_request_is_no_safety_one(self):
+        self.grant("ready-check")
+        proj = load_project("demo", self.projects)
+        cases = [("plain", [], ["docs/a.md"], True), ("label", ["safety"], ["docs/a.md"], False),
+                 ("path", [], ["docs/a.md", "app/main.cpp"], False), ("too many files", [], None, False),
+                 ("unreadable", [], TaskError("HTTP 502"), False)]
+        for name, labels, files, taken in cases:
+            with self.subTest(name):
+                gh = mock.Mock(pull_files=mock.Mock(**({"side_effect": files} if isinstance(files, Exception)
+                                                      else {"return_value": files})))
+                got = pr_check_pass.taken(self.records, proj, gh, {**PLAIN, "labels": labels}, "ready-check")
+                self.assertEqual(bool(got), taken)
+        gh = mock.Mock()
+        self.assertIsNone(pr_check_pass.taken(self.records, proj, gh, {**PLAIN, "head": NEW}, "ready-check"))
+        gh.pull_files.assert_not_called()
 
     def test_a_text_pass_whose_release_fails_stands_and_says_the_text_is_still_held(self):
         self.hold_text()
