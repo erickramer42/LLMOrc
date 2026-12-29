@@ -213,6 +213,23 @@ class Scripts(unittest.TestCase):
         quiet = self.repo.check(FakeRun(changed=["tasks/x.py"], scripts={"adr_check.py": (1, "never run")}))
         self.assertFalse(any(r.name.startswith("adr_check") for r in quiet))
 
+    def test_the_adr_check_reads_the_given_trunk_whatever_base_the_range_was_typed_with(self):
+        self.repo.write("scripts/adr_check.py", "")
+        self.repo.write(".github/workflows/ci.yml", fixture("ci_excerpt.yml") + ADR_JOB)
+        for spec, trunk, want in [("origin/main..HEAD", "origin/dev", ["--trunk", "origin/dev"]), ("dev..HEAD", "origin/dev", ["--trunk", "origin/dev"]),
+                                  ("origin/main..HEAD", "", [])]:
+            with self.subTest(spec, trunk=trunk):
+                fake = FakeRun(changed=["docs/x.md"])
+                precheck.check(str(self.repo.path), spec, fake, {"CLANG_TIDY": str(self.repo.tidy)}, trunk=trunk)
+                adr = [c for c in fake.calls if any(a.endswith("adr_check.py") for a in c)]
+                self.assertEqual([c[c.index("scripts/adr_check.py") + 1:] for c in adr], [want])
+
+    def test_the_trunk_ref_is_origins_copy_of_a_dispatch_trunk_that_is_not_main(self):
+        for name, trunk, code, want in [("dev with a copy", "dev", 0, "origin/dev"), ("dev with none", "dev", 1, ""),
+                                        ("main", "main", 0, ""), ("not named", "", 0, "")]:
+            with self.subTest(name):
+                self.assertEqual(precheck.trunk_ref(lambda argv, cwd, env, code=code: (code, ""), ".", trunk), want)
+
     def test_a_failing_script_shows_its_first_lines_and_fails_the_run(self):
         noisy = "\n".join(f"line {i}" for i in range(9))
         fake = FakeRun(scripts={"docs_size.py check": (1, noisy)})
@@ -576,7 +593,7 @@ class CommandLine(unittest.TestCase):
             os.chdir(old)
 
     def run_default(self, root):
-        def check(repo, spec, compile_db="", test_paths=(), generated=None, checks=None, ui_sources=None, ui_flows=None, screens=None, caps=None):
+        def check(repo, spec, compile_db="", test_paths=(), generated=None, checks=None, ui_sources=None, ui_flows=None, screens=None, caps=None, trunk=""):
             over = (Path(repo) / SURROGATE).is_file()
             return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
         proj = SimpleNamespace(root=root, github="o/r", name="havne", profile=None)

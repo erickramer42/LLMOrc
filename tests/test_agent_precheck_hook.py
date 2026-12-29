@@ -400,6 +400,23 @@ class Hook(unittest.TestCase):
         self.run_hook(repo, FakeRun(), check=lambda *a, **kw: seen.append(kw["generated"]) or [], generated=section)
         self.assertEqual(seen, [section])
 
+    def test_the_dispatch_trunk_reaches_the_check_of_each_range_whatever_its_base_when_origin_has_it(self):
+        repo = Repo()
+        self.addCleanup(repo.close)
+        cases = [("dev on origin", "dev", 0, {"trunk": "origin/dev"}), ("dev not on origin", "dev", 1, {}),
+                 ("a main trunk", "main", 0, {}), ("no trunk named", "", 0, {})]
+        for name, trunk, code, want in cases:
+            with self.subTest(name):
+                seen = []
+
+                def run(argv, cwd, env, code=code):
+                    if "refs/remotes/origin/dev" in argv:
+                        return code, ""
+                    return FakeRun()(argv, cwd, env)
+
+                self.run_hook(repo, run, trunk=trunk, check=lambda *a, seen=seen, **kw: seen.append(kw.get("trunk")) or [])
+                self.assertEqual(seen, [want.get("trunk")])
+
     def test_a_failed_cheap_check_blocks_the_push(self):
         repo = Repo()
         self.addCleanup(repo.close)

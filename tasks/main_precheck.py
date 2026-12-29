@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import lane_config, precheck, precheck_caps
-from tasks import pr_ci, pr_review
+from tasks import dispatch_config, pr_ci, pr_review
 from tasks.board import Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
@@ -92,13 +92,25 @@ def judge(main: str, head: str, check: Checker, proj: Project) -> Optional[List[
         return check(str(where), main)
 
 
+def trunk_sha(proj: Optional[Project]) -> str:
+    """The commit of origin's copy of the project's dispatch trunk in its clone (the scratch repo reads the clone's
+    objects, not its refs); empty when the trunk is main or unnamed, or the clone has no such ref."""
+    if proj is None:
+        return ""
+    try:
+        name = dispatch_config.load(proj.name).trunk
+        return proj.git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}^{{commit}}", ok=(0, 1)).strip() if name != "main" else ""
+    except (dispatch_config.DispatchError, ProjectError, OSError, KeyError, AttributeError):
+        return ""
+
+
 def cheap(repo: str, main: str, proj: Optional[Project] = None) -> List[precheck.Result]:
     section = lane_config.precheck(proj) if proj else {}
     generated = None if section.get("parity") else section.get("generated")
     return precheck.check(repo, f"{main}..HEAD", tidy=False, test_paths=tuple(section.get("test_paths", ())),
                           generated=generated, checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj) if proj else [],
                           ui_flows=lane_config.ui_flows(proj) if proj else [],
-                          screens=section.get("screens"), caps=precheck_caps.options(section))
+                          screens=section.get("screens"), caps=precheck_caps.options(section), trunk=trunk_sha(proj))
 
 
 def checker_for(proj: Project) -> Checker:

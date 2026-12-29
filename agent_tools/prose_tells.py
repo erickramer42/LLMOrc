@@ -382,30 +382,33 @@ def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
     return out
 
 
-def split_spans(lines: List[str]) -> Set[int]:
-    """The 0-based indexes of the lines a code span opens on, with no closer on its line, and the later line of the
-    paragraph that closes it, and of the lines between."""
-    out: Set[int] = set()
+def split_spans(lines: List[str]) -> Dict[int, str]:
+    """For each line of a paragraph where a backtick run has no closer on its own line, the 0-based index to the line
+    with the paragraph's code spans cut as GitHub reads them (a closer of the same run length, on a later line too): the
+    text of a span that crosses lines goes, the text before its opener and after its closer stays; a run no later line
+    closes stays as text."""
+    out: Dict[int, str] = {}
     i = 0
     while i < len(lines):
-        if lines[i].strip() and "`" in lines[i] and spans_cut(lines[i]) is None:
-            j = i + 1
-            while j < len(lines) and lines[j].strip() and "`" not in lines[j]:
-                j += 1
-            if j < len(lines) and lines[j].strip():
-                out.update(range(i, j + 1))
-                i = j
-        i += 1
+        j = i
+        while j < len(lines) and lines[j].strip():
+            j += 1
+        if any("`" in line and spans_cut(line) is None for line in lines[i:j]):
+            cut = (spans_cut("\n".join(lines[i:j]), lenient=True) or "").split("\n")
+            out.update(zip(range(i, j), cut) if len(cut) == j - i else ())
+        i = j + 1
     return out
 
 
 def check_message(text: str, subject: bool = True, git_comments: bool = True, extra: Extra = NO_EXTRA, wip: bool = True) -> List[Finding]:
     """The message rules over a commit message or a pull request's text; with `git_comments`, git's comment lines and
     everything below a scissors line are skipped; the first line must be a Conventional Commits subject when `subject`
-    is set; a `wip` type is a commit subject only, so `wip=False` refuses it. A code span that runs over a line break
-    is code on the lines it opens and closes: those lines skip the model-name, owner, assistant-voice and narration rules."""
+    is set; a `wip` type is a commit subject only, so `wip=False` refuses it. A code span that runs over a line break is
+    cut from the lines it opens and closes before the model-name, owner, assistant-voice and narration rules read them,
+    so the text before its opener and after its closer is still read."""
     chosen = compiled(MESSAGE_RULES) + list(extra.rules)
     in_span = [pair for pair in chosen if pair[1] not in SPAN_EXEMPT]
+    cut_rules = [pair for pair in chosen if pair[1] in SPAN_EXEMPT]
     lines = text.splitlines()
     spanned = split_spans(lines)
     out: List[Finding] = []
@@ -419,7 +422,11 @@ def check_message(text: str, subject: bool = True, git_comments: bool = True, ex
         if first and raw.strip():
             first = False
             found += subject_checks(raw, wip) if subject else []
-        found += line_checks(raw, raw, in_span if number - 1 in spanned else chosen, allow=extra.allow)
+        if number - 1 in spanned:
+            found += line_checks(raw, raw, in_span, allow=extra.allow)
+            found += line_checks(spanned[number - 1], raw, cut_rules, allow=extra.allow)
+        else:
+            found += line_checks(raw, raw, chosen, allow=extra.allow)
         out += [_finding(extra, number, rule, shown) for rule, shown in _unique(found)]
     return out
 

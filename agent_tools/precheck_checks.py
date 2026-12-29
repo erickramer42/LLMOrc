@@ -81,25 +81,50 @@ def ui_copy_check(repo: str, base: str, head: str, sources: Optional[List[dict]]
     return found + budgets
 
 
-def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable) -> Optional[object]:
+def _own(run: Callable, repo: str, base: str, head: str, trunk: str) -> Optional[tuple]:
+    """(the 12-character shas of the range's commits the trunk ref `trunk` does not hold, where the branch left it);
+    None when there is no trunk or git cannot say, which leaves every finding the branch's own."""
+    if not trunk:
+        return None
+    git = ["git", "--no-optional-locks", "-C", repo]
+    code, out = run([*git, "rev-list", "--no-merges", f"{base}..{head}", "--not", trunk], repo, None)
+    fork_code, fork = run([*git, "merge-base", trunk, head], repo, None)
+    if code != 0 or fork_code != 0 or not fork.strip():
+        return None
+    return {sha[:12] for sha in out.split()}, fork.strip()
+
+
+def _doc_hits(repo: str, base: str, head: str, extra: prose_tells.Extra, own: Optional[tuple]) -> tuple:
+    """(refused, warned) findings on the Markdown lines the range adds: with `own`, the lines added since the branch left
+    the trunk are refused and the rest of the range's (what the trunk already holds) are warned."""
+    try:
+        every = unslop.refused_doc_hits(repo, base, head, extra)
+        mine = unslop.refused_doc_hits(repo, own[1], head, extra) if own else every
+    except unslop.UnslopError:
+        return [], []
+    return mine, [h for h in every if h not in mine]
+
+
+def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable, trunk: str = "") -> Optional[object]:
     """The prose-rule findings in the range's commit messages, in the current branch's pull request title and body and,
     for the rules its `refuse_docs` names, on the Markdown lines the range adds: a failure when a rule the project's
-    prose_refuse.json names has a finding (those first, each with its fix), else a warning; None when there are none
-    or an input cannot be read."""
+    prose_refuse.json names has a finding the branch itself brings (those first, each with its fix), else a warning; with
+    `trunk` (a ref), a finding in a commit or on a line the trunk already holds is a warning too, since the lane cannot
+    reword it; None when there are none or an input cannot be read."""
     try:
         extra = prose_tells.load_extra(repo)
     except prose_tells.ProseError as exc:
         return make("prose", "note", [f"not read: {exc}"])
     code, out = run(["git", "--no-optional-locks", "-C", repo, *prose_check.log_args(base, head)], repo, None)
+    own = _own(run, repo, base, head, trunk)
     hits = prose_check.commit_hits(out, extra) if code == 0 else []
-    pull = prose_check.pull_text(run, repo)
-    hits += prose_check.pull_hits(pull[0], pull[1], extra) if pull else []
-    refused = [h for h in hits if h.rule in extra.refuse]
-    soft = [h for h in hits if h.rule not in extra.refuse]
-    try:
-        refused += unslop.refused_doc_hits(repo, base, head, extra)
-    except unslop.UnslopError:
-        pass
+    landed = [h for h in hits if own and h.path.split()[-1] not in own[0]]
+    hits += prose_check.pull_hits(*pull, extra) if (pull := prose_check.pull_text(run, repo)) else []
+    refused = [h for h in hits if h.rule in extra.refuse and h not in landed]
+    soft = [h for h in hits if h not in refused]
+    mine, landed_docs = _doc_hits(repo, base, head, extra, own)
+    refused += mine
+    soft += landed_docs
     if not refused and not soft:
         return None
     what = f"{base[:12]}..{head[:12]}"

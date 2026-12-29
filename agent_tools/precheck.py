@@ -33,7 +33,6 @@ SELECT = (("scope", "docs_size.py"), ("scope", "filelength_check.py"), ("cited-t
           ("cited-tests", "docs_only.py"), ("cited-tests", "docs_map.py"), ("workflow-check", "comment_check.py"))
 DOC_SELECT = (("comments", "adr_check.py"),)
 TRUNK_WORD = '${TRUNK:+--trunk "$TRUNK"}'
-TRUNK_REF = "origin/dev"
 SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
 HEADER_EXT = (".h", ".hh", ".hpp", ".hxx")
 MAX_PER_HEADER = 12
@@ -557,14 +556,17 @@ def _generated_result(repo: str, spec: dict, strict: bool, run: Runner) -> Resul
 def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] = None, tidy: bool = True,
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
           generated: Optional[dict] = None, checks: Optional[List[dict]] = None,
-          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: Optional[dict] = None) -> List[Result]:
+          ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: Optional[dict] = None,
+          trunk: str = "") -> List[Result]:
+    """Each cheap check of the range; `trunk` is the ref of the project's dispatch trunk (see trunk_ref), which the ADR
+    check reads as `--trunk` and the prose result reads to tell the branch's own commits and lines from landed ones."""
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
     results = [Result("range", "note", [n]) for n in notes]
     if workflow:
         commands, lost = ci_commands(workflow, base, head, lambda script: (Path(repo) / "scripts" / script).is_file(),
-                                     changed_files(run, repo, base, head), TRUNK_REF if spec.startswith(f"{TRUNK_REF}..") else "")
+                                     changed_files(run, repo, base, head), trunk)
         results += lost
         for name, argv in commands:
             code, out = run(argv, repo, None)
@@ -580,7 +582,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     sized = caps_check(repo, base, head, run, caps)
     if sized:
         results.append(sized)
-    prose = precheck_checks.prose_check_result(repo, base, head, run, Result)
+    prose = precheck_checks.prose_check_result(repo, base, head, run, Result, trunk)
     if prose:
         results.append(prose)
     results += precheck_checks.ui_copy_check(repo, base, head, ui_sources, Result, ui_flows)
@@ -595,6 +597,16 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
         if syntax:
             results.append(syntax)
     return results
+
+
+def trunk_ref(run: Runner, repo: str, trunk: str) -> str:
+    """origin/<trunk> for the project's dispatch trunk branch when it is not main (CI reads the ADR trunk only for a dev
+    base) and origin has it; empty otherwise."""
+    if not trunk or trunk == "main":
+        return ""
+    ref = f"origin/{trunk}"
+    code, _ = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/{ref}"], repo, None)
+    return ref if code == 0 else ""
 
 
 def _databases(repo: str, compile_db: str) -> List[Path]:

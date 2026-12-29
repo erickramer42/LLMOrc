@@ -195,6 +195,35 @@ class RefuseTest(unittest.TestCase):
         self.assertIsNone(self.check(message=text))
         self.assertEqual(self.check(message=text + "Then Fable reads it.\n").status, "fail")
 
+    def test_a_span_across_lines_hides_only_its_own_text(self):
+        cases = [("a name before the opener", 'Fable wrote `{"a":\n1}` ok.', [1]),
+                 ("a name after the closer", 'Run `{"a":\n1}` by Fable.', [2]),
+                 ("a name only inside the span", 'Run `{"model": "fable",\n1}` ok.', []),
+                 ("a run of two closes only a run of two", 'Fable wrote ``a ` b\nc`` and Opus read it.', [1, 2]),
+                 ("a stray backtick no later line closes", "Fable wrote a ` here\nand Opus read it.", [1, 2])]
+        for name, body, lines in cases:
+            with self.subTest(name):
+                found = prose_tells.check_message(body, subject=False, git_comments=False)
+                self.assertEqual([f.line for f in found if f.rule == prose_tells.MODEL_NAME], lines)
+
+    def test_a_finding_the_trunk_already_holds_is_a_warning_the_branchs_own_is_a_failure(self):
+        landed = commit(self.root, {"docs/landed.md": "The colour of the cell.\n"},
+                        "fix(x): hold a rule\n\nThe owner (12-26, #4) set the rule.\n")
+        git(self.root, "branch", "dev")
+        own_doc = {"docs/own.md": "The colour of the cell.\n"}
+        cases = [("no trunk: all of it is refused", "", "feat(x): add a step", {"docs/b.md": "b\n"}, "fail", "2 refused, 0 warned"),
+                 ("a trunk: what it holds is warned", "dev", "feat(x): add a step", {"docs/b.md": "b\n"}, "warn", "2 findings (report only)"),
+                 ("a trunk and an own commit slip", "dev", "feat(x): add a step\n\nThe owner (12-27) set it.\n", {"docs/b.md": "b\n"},
+                  "fail", "1 refused, 2 warned"),
+                 ("a trunk and an own doc slip", "dev", "feat(x): add a step", own_doc, "fail", "1 refused, 2 warned")]
+        for name, trunk, message, files, status, said in cases:
+            with self.subTest(name):
+                head = commit(self.root, files, message)
+                found = precheck_checks.prose_check_result(str(self.root), self.base, head, lambda argv, cwd, env: (
+                    precheck.run_process(argv, cwd, env) if argv[0] == "git" else (1, "")), precheck.Result, trunk)
+                self.assertEqual((found.status, said in found.detail[0]), (status, True), found.detail)
+                git(self.root, "reset", "-q", "--hard", landed)
+
     def test_an_added_doc_line_is_refused_only_for_the_kinds_refuse_docs_names(self):
         cases = [("British spelling", "The colour of the cell.\n", "fail"),
                  ("a person credited in a record", "Amended 2026-12-28 (owner decision): a change.\n", None),
