@@ -38,6 +38,7 @@ ID = re.compile(r"[0-9A-Za-z_-]{1,64}\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 INCOMING = "refs/incoming/head"
 OUT_MAX = 4000
+INSIDE_SPARE_S = 20
 PYTHON = "python3"
 
 
@@ -131,10 +132,12 @@ class Relay:
         return dispatch_iso._call(argv, self.job.env, self.run, timeout, data)
 
     def inside(self, script: str, *args: str, timeout: float = READ_S) -> Tuple[int, str]:
-        """The shell script run in the job's clone (`llmorc-job inside`): its exit code and the end of its output, never more;
-        a run that cannot start or ends at the timeout is a Refused naming that."""
+        """The shell script run in the job's clone (`llmorc-job inside`) with no stdin, and ended there with all it started
+        INSIDE_SPARE_S before the host's timeout, which ends only the wsl or docker process: its exit code and the end of its
+        output, never more; a run that cannot start or ends at the host's timeout is a Refused naming that."""
+        limit = max(1, int(timeout - INSIDE_SPARE_S))
         try:
-            out = self._step("inside", *args, data=script.encode("utf-8"), timeout=timeout)
+            out = self._step("inside", str(limit), *args, data=script.encode("utf-8"), timeout=timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Refused(f"the check in the clone did not finish: {' '.join(str(exc).split())[:300]}") from None
         return out.returncode, dispatch_iso.said(out, OUT_MAX)
@@ -293,7 +296,7 @@ class Relay:
                 stop_writes.check("dispatch relay push", project=self.cfg.project, repo=self.cfg.github)
             except stop_writes.WritesStopped as exc:
                 raise Refused(f"writes are stopped ({exc}): nothing is pushed while the switch is on") from None
-            limit =dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
+            limit = dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
             with _hooks_or_none(self.hooks) as hooks:
                 argv = host_git(tree, hooks, "push", "--no-recurse-submodules", "origin", f"HEAD:refs/heads/{branch}")
                 _, failed = dispatch_push.push(tree, argv, branch, head, limit, self.run, tries=1)
@@ -305,8 +308,8 @@ class Relay:
 
     def _table_body(self) -> None:
         """In the state table's body mode, the clone's body file written into the host tree before a push, since the
-        state-table gate in the guard folder reads it at the tree's root (ADR-0187); a clone with none leaves the tree as it
-        is, for the gate to refuse."""
+        state-table gate in the guard folder reads it at the tree's root (ADR-0187), never through a link there
+        (dispatch_iso.write_body); a clone with none leaves the tree as it is, for the gate to refuse."""
         if not (self.hooks and (self.hooks / dispatch_push_guard.TABLE_GATE).is_file()
                 and dispatch_state_table.body_mode(self.cfg)):
             return
@@ -316,7 +319,10 @@ class Relay:
             return
         if len(data.encode("utf-8")) > BODY_MAX:
             raise Refused(f"{BODY_FILE} is over {BODY_MAX} bytes")
-        (self.tree / BODY_FILE).write_text(data, encoding="utf-8")
+        try:
+            dispatch_iso.write_body(self.tree, data)
+        except dispatch_iso.IsoError as exc:
+            raise Refused(str(exc)) from None
 
     def _take(self) -> bool:
         """The clone's commits after the host tree's head read out as a bundle, checked and fast-forwarded into the host tree;
@@ -377,6 +383,9 @@ class Relay:
                 raise Refused("the bundle's branch does not read back as the commit it says")
             if git("merge-base", "--is-ancestor", base, tip).returncode != 0:
                 raise Refused(f"the branch is not a fast-forward of {base[:7]}, the head the runner already holds: commits taken out earlier stay as they are")
+            if (git("ls-tree", "--name-only", tip, "--", BODY_FILE).stdout or "").strip():
+                raise Refused(f"the branch's tip tracks {BODY_FILE}, the runner's pull request body file, which stays untracked: "
+                              f"git rm --cached {BODY_FILE}, commit, and ask again")
             trunk = dispatch_iso.trunk_head(tree, self.cfg.trunk, run)
             log = git("log", f"--max-count={COMMITS_MAX + 1}", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", f"{base}..{tip}",
                       *([f"^{trunk}"] if trunk else []))

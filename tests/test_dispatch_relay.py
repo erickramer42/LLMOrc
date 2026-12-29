@@ -37,8 +37,10 @@ FAKE_WSL = """
 import os, subprocess, sys
 args = sys.argv[1:]
 rest = args[args.index("llmorc-job") + 1:]
-sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_INSIDE": "1"}}).returncode)
+path = os.environ.get("PATH", "") + os.pathsep + {shims!r}
+sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "PATH": path, "MSYS_NO_PATHCONV": "1", "LLMORC_INSIDE": "1"}}).returncode)
 """
+NO_TIMEOUT = '#!/bin/sh\n# last on the path, for a host with no timeout of its own (macOS): the limit is dropped\nshift 3\nexec "$@"\n'
 OWNER = ("Owner", "owner@example.com")
 GITHUB = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "other@example.com", "GIT_COMMITTER_NAME": "GitHub",
           "GIT_COMMITTER_EMAIL": "noreply@github.com"}
@@ -80,8 +82,11 @@ class Taken(unittest.TestCase):
         self.git(self.host, "checkout", "-q", "-b", "dispatch/x")
         self.start = self.git(self.host, "rev-parse", "HEAD")
         fake = self.root / "fake" / "wsl.py"
-        fake.parent.mkdir()
-        fake.write_text(FAKE_WSL.format(script=str(SCRIPT)), encoding="utf-8")
+        shims = fake.parent / "shims"
+        shims.mkdir(parents=True)
+        (shims / "timeout").write_text(NO_TIMEOUT, encoding="utf-8", newline="\n")
+        (shims / "timeout").chmod(0o755)
+        fake.write_text(FAKE_WSL.format(script=str(SCRIPT), shims=str(shims)), encoding="utf-8")
         patches = (mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))),
                    mock.patch.object(dispatch_relay.stop_writes, "reason", return_value=None))
         for patch in patches:
@@ -291,15 +296,46 @@ class Taken(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in marks.iterdir()), ["inside-docs_map", "inside-test"])
         self.assertIsNone(prepared)
 
-    def test_a_failing_rerun_gate_in_the_clone_refuses_the_push(self):
+    def test_a_failing_rerun_gate_in_the_clone_refuses_the_push_after_a_command_that_reads_stdin_too(self):
         folder = self.root / "guard"
         folder.mkdir()
-        (folder / dispatch_push_guard.GATE).write_text("#!/bin/sh\necho 'test_b failed' >&2\nexit 1\n", encoding="utf-8", newline="\n")
         self.relay.hooks = folder
         self.commit()
-        why = self.relay.sync()
-        self.assertIn("the rerun gate refused the push in the clone (exit 1): test_b failed", why)
-        self.assertEqual(self.origin_head(), "")
+        past_the_shells_buffer = "# a gate longer than a shell reads of its script at once\n" * 400
+        for label, first in (("fails", ""), ("reads stdin, then fails", "cat > /dev/null\n" + past_the_shells_buffer)):
+            with self.subTest(label):
+                (folder / dispatch_push_guard.GATE).write_text(f"#!/bin/sh\n{first}echo 'test_b failed' >&2\nexit 1\n",
+                                                               encoding="utf-8", newline="\n")
+                why = self.relay.sync()
+                self.assertIn("the rerun gate refused the push in the clone (exit 1): test_b failed", why)
+                self.assertEqual(self.origin_head(), "")
+
+    def test_a_check_in_the_clone_is_ended_there_with_what_it_started_before_the_hosts_wait_runs_out(self):
+        if subprocess.run(["sh", "-c", "command -v timeout"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("this host's sh has no timeout")
+        marker = self.root / "ran-on"
+        started = time.monotonic()
+        with mock.patch.object(dispatch_relay, "INSIDE_SPARE_S", 59):
+            code, said = self.relay.inside(f"(sleep 3; touch '{marker.as_posix()}') &\nsleep 50\n", timeout=60)
+        self.assertEqual(code, 124)
+        self.assertIn("the check ran past its limit of 1 s and was ended", said)
+        self.assertLess(time.monotonic() - started, 30)
+        time.sleep(4)
+        self.assertFalse(marker.exists())
+
+    def test_a_tip_that_tracks_the_body_file_is_refused_and_no_body_is_written_through_a_link(self):
+        self.commit("feat(x): add the body file", BODY_FILE, b"The body.\n")
+        self.assertIn(f"the branch's tip tracks {BODY_FILE}", self.relay.sync())
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+        owners = self.root / "owners.txt"
+        owners.write_text("the owner's\n", encoding="utf-8")
+        try:
+            os.symlink(owners, self.host / BODY_FILE)
+        except OSError:
+            self.skipTest("no symbolic link can be made here")
+        with self.assertRaisesRegex(dispatch_iso.IsoError, "is a link or not a file"):
+            dispatch_iso.write_body(self.host, "the job's text\n")
+        self.assertEqual(owners.read_text(encoding="utf-8"), "the owner's\n")
 
     def test_a_safety_jobs_first_push_brings_the_clones_body_file_for_the_body_mode_state_table_gate(self):
         self.rec.update(safety=True)

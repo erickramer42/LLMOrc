@@ -118,6 +118,16 @@ class ReadyCheck(unittest.TestCase):
         self.assertEqual((self.ran, self.fixes), ([], []))
         self.assertFalse(pr_ready_merge.state_path(self.board, "demo").exists())
 
+    def test_a_project_whose_jobs_run_in_a_sandbox_runs_no_step_of_the_merged_tree_on_the_host(self):
+        projects = self.tmp / "projects.json"
+        self.board.projects_file = projects
+        for block, steps in (({"run_in": {"distro": {"wsl": "jobs", "user": "job"}}}, []), ({}, ["check-reg", "abi-check"])):
+            with self.subTest(run_in="run_in" in block):
+                projects.write_text(json.dumps({"projects": {"demo": {"dispatch": block}}}), encoding="utf-8")
+                self.ran = []
+                self.assertIsNone(self.check())
+                self.assertEqual([argv[0] for argv, _, _ in self.ran], steps)
+
     def test_a_pass_runs_each_step_on_the_head_merged_with_the_trunk_and_the_build_step_holds_the_slot(self):
         self.assertIsNone(self.check())
         self.assertEqual([argv[0] for argv, _, _ in self.ran], ["check-reg", "abi-check"])

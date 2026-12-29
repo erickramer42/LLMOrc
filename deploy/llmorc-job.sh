@@ -10,6 +10,7 @@ if [ "${1:-}" = check ]; then
     have() { if command -v "$1" >/dev/null 2>&1; then echo ok; else echo no; fi; }
     need "$(have python3)" "python3 on the path"
     need "$(have git)" "git on the path"
+    need "$(have timeout)" "timeout on the path"
     if [ -n "$client" ]; then need "$(have "$client")" "the client $client on the path"; fi
     need "$([ "$(id -u)" != 0 ] && echo ok || echo no)" "a job user that is not root (this one is $(id -un))"
     need "$(if id -nG | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin|root'; then echo no; else echo ok; fi)" "the job user in no sudo, wheel, admin or root group"
@@ -139,15 +140,32 @@ body)
     fi
     ;;
 inside)
+    limit=${1:-}
+    if [ "$#" -gt 0 ]; then shift; fi
+    case "$limit" in
+    "" | *[!0-9]* | 0)
+        echo "llmorc-job: inside takes its time limit in whole seconds first" >&2
+        exit 2
+        ;;
+    esac
+    if ! command -v timeout >/dev/null 2>&1; then
+        echo "llmorc-job: no timeout on the path (coreutils): a check does not run without its time limit" >&2
+        exit 127
+    fi
     cd "$dir"
     mkdir -p .git/llmorc
+    script=.git/llmorc/inside.sh
     out=.git/llmorc/inside.out
+    trap 'rm -f "$script" "$out"' EXIT
+    cat > "$script"
     set +e
-    LLMORC_CLONE="$dir" sh -s -- "$@" > "$out" 2>&1
+    LLMORC_CLONE="$dir" timeout -k 5 "$limit" sh "$script" "$@" < /dev/null > "$out" 2>&1
     rc=$?
     set -e
     tail -c 4000 "$out"
-    rm -f "$out"
+    if [ "$rc" -eq 124 ]; then
+        echo "llmorc-job: the check ran past its limit of $limit s and was ended"
+    fi
     exit "$rc"
     ;;
 stop)
@@ -169,7 +187,8 @@ stop)
     echo "  bundle <clone> <base> <branch>                            the branch's commits after <base> as a bundle on stdout" >&2
     echo "  state <clone>                                             the clone's HEAD, then its changed and untracked paths" >&2
     echo "  body <clone> <file>                                       the file at the clone's top, nothing when it is absent" >&2
-    echo "  inside <clone> [<argument>...]                            the shell script on stdin run in the clone, the last 4000 bytes of its output and its exit code" >&2
+    echo "  inside <clone> <seconds> [<argument>...]                  the shell script on stdin saved and run in the clone with no stdin, ended" >&2
+    echo "                                                            with all it started past <seconds>; the last 4000 bytes of its output and its exit code" >&2
     echo "  stop <clone>                                              the clone's running client ended" >&2
     exit 2
     ;;
