@@ -4,6 +4,7 @@ import statistics
 from collections import Counter, defaultdict
 from typing import Callable, Dict, List, Optional, Tuple
 
+from agent_tools import outcome_wait
 from agent_tools.outcome_read import Unread, stamp
 
 NOT_RECORDED = "not recorded"
@@ -58,13 +59,23 @@ def _starts(row: dict) -> Optional[float]:
     return min(first).timestamp() if first else None
 
 
-def time_part(rows: List[dict], times_of: Callable[[dict], Dict[str, float]]) -> dict:
+def cause_spread(values: List[float]) -> dict:
+    """`spread` of one cause's hours per pull request, with their total."""
+    return {**spread(values), "total": sum(values)} if values else {"n": 0}
+
+
+def time_part(rows: List[dict], times_of: Callable[[dict], Dict[str, float]],
+              split: Optional[Callable[[dict, float, float, float], Tuple[Dict[str, float], List[str]]]] = None) -> dict:
     """Start to merge per merged pull request in hours, split into model (the client's API time), build (verify, test, check,
     commit and push calls, less the queue waits inside them), queue (the recorded waits for a slot, a test line or memory)
     and wait (the rest: CI, between rounds, hand check, the merge). A pull request whose stream log cannot be read has no
     model, build or wait, and one with a record with no recorded wait has no queue, build or wait; each counts under its
-    reason in `unread`."""
+    reason in `unread`. `split(row, start, wait_h, ci_h)` gives each wait's hours by cause (outcome_wait) and the notes on
+    what it could not read: `causes` holds each cause's median, p90 and total over the pull requests that have a wait, and
+    `cause_notes` counts the notes."""
     totals, parts, why = [], {"model": [], "build": [], "queue": [], "wait": [], "ci": []}, Counter()
+    by_cause: Dict[str, List[float]] = defaultdict(list)
+    notes: Counter = Counter()
     for row in rows:
         began = _starts(row)
         if began is None:
@@ -90,10 +101,19 @@ def time_part(rows: List[dict], times_of: Callable[[dict], Dict[str, float]]) ->
         parts["ci"].append(sum(s["ci"] for s in seen) / 3600)
         if queue is not None:
             parts["build"].append(max(build - queue, 0.0))
-            parts["wait"].append(max(total - model - max(build - queue, 0.0) - queue, 0.0))
+            wait = max(total - model - max(build - queue, 0.0) - queue, 0.0)
+            parts["wait"].append(wait)
+            if split is not None:
+                got, said = split(row, began, wait, parts["ci"][-1])
+                for name, hours in got.items():
+                    by_cause[name].append(hours)
+                notes.update(said)
     out = {"ok": True, "prs": len(rows), "items": sum(len(r["items"]) for r in rows), "total": spread(totals),
            "unread": dict(why)}
     out.update({name: spread(values) for name, values in parts.items()})
+    if split is not None:
+        out["causes"] = {name: cause_spread(by_cause.get(name, [])) for name in outcome_wait.SLUGS}
+        out["cause_notes"] = dict(notes)
     return out
 
 
@@ -252,6 +272,10 @@ def metrics(parts: Dict[str, dict]) -> Dict[str, Optional[float]]:
     for name in ("total", "model", "build", "queue", "wait"):
         for key in ("median", "p90"):
             out[f"time.{name}.{key}_h"] = time.get(name, {}).get(key) if time.get("ok") else None
+    for name, slug in outcome_wait.SLUGS.items():
+        stat = time.get("causes", {}).get(name, {}) if time.get("ok") else {}
+        for key in ("median", "p90", "total"):
+            out[f"time.wait.{slug}.{key}_h"] = stat.get(key)
     out["merged.prs"] = time["prs"] if time.get("ok") else None
     cost = parts["cost"]
     out["cost.job_item.median_usd"] = cost["cost"].get("median") if cost.get("ok") else None

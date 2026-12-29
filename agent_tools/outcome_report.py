@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import outcome_calc as calc
-from agent_tools import outcome_install, outcome_read, review, schedule_os, usage_log
+from agent_tools import outcome_install, outcome_read, outcome_wait, review, schedule_os, usage_log
 from agent_tools.outcome_read import Unread
 from tasks.board import records_dir
 
@@ -37,7 +37,8 @@ def gather(proj, since: datetime, until: datetime, args, run=outcome_read.defaul
            "sessions": _source(lambda: outcome_read.session_usage(
                Path(args.transcripts) if args.transcripts else outcome_read.sessions_folder(proj.root), since, until)),
            "usage": _source(lambda: outcome_read.usage_calls(usage_log.log_path(), since, until)),
-           "repo": repo, "own": Path(proj.root).resolve().name}
+           "watch": _source(lambda: outcome_wait.parse_watch(outcome_read.watch_lines(proj.name))),
+           "github": proj.github, "repo": repo, "own": Path(proj.root).resolve().name}
 
 
 def culprit_reader(repo: str, run=outcome_read.default_run) -> Callable[[dict], List[Tuple[str, bool]]]:
@@ -89,7 +90,13 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
                                      calc.session_part(got["sessions"], merged_total))
     else:
         rows = calc.merged_rows(jobs, prs)
-        parts["time"] = calc.time_part(rows, times_of)
+
+        def pushes(number: int) -> List[float]:
+            return outcome_read.pr_pushes(got.get("github") or "", number, run)
+
+        def split(row, start, wait_h, ci_h):
+            return outcome_wait.split_wait(row, start, wait_h, ci_h, got.get("watch"), pushes)
+        parts["time"] = calc.time_part(rows, times_of, split)
         parts["fix"] = calc.fix_part(rows)
         parts["cost"] = calc.cost_part(rows, got["sessions"], merged_total)
     parts["scope"] = calc.scope_part(got["commits"])
@@ -121,6 +128,27 @@ def _time_lines(part: dict) -> List[str]:
     for why, count in part["unread"].items():
         lacking = "queue, build or wait" if why == calc.NO_QUEUE else "model, build or wait"
         out.append(f"  {count} pull requests have no {lacking}: {why}")
+    return out + _cause_lines(part)
+
+
+def _cause_lines(part: dict) -> List[str]:
+    """The wait by cause: each minute under the first cause in order, the causes adding up to the wait of each pull request."""
+    causes = part.get("causes")
+    if not causes or not part["wait"].get("n"):
+        return []
+    minutes = [name + (" (its time before the pull request was opened)" if name == outcome_wait.NOT_OPENED else "")
+               for name in outcome_wait.ORDER if name != outcome_wait.ROUND]
+    out = [f"Wait by cause, hours per pull request (each minute outside the job rounds under the first of: "
+           f"{', '.join(minutes)}; {outcome_wait.ROUND}: the rounds' time less model, build, queue and the CI wait; "
+           f"{part['wait']['n']} pull requests, wait total {part['wait']['mean'] * part['wait']['n']:.2f} h):"]
+    width = max(len(name) for name in outcome_wait.NAMES)
+    for name in outcome_wait.NAMES:
+        stat = causes[name]
+        if not stat.get("n"):
+            out.append(f"  {name:<{width}} n/a (not read)")
+        else:
+            out.append(f"  {name:<{width}} median {fmt(stat['median'])}, p90 {fmt(stat['p90'])}, total {fmt(stat['total'])}")
+    out +=[f"  {count} pull requests: {why}" for why, count in part.get("cause_notes", {}).items()]
     return out
 
 
