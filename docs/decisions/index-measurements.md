@@ -92,6 +92,7 @@ The review pipeline's measurements M-55 to M-60: each prediction as registered, 
 - An Executable Verifier on This Repository's Own Bugs, Pilot (M-58)
 - Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)
 - Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers (M-60)
+- Lumo's Development Reads of Corpus v2 Through the Board, Three per Fixture (M-90)
 
 ## [Measurements 61 to 64, and 75](measurements-61-64.md)
 
