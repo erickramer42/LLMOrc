@@ -222,9 +222,10 @@ class Runner(Base):
                 self.assertEqual(rd.pilot_began({**pilot, "first_plant": given}, load, run), datetime.fromisoformat(want),
                                  "the pilot file's first try counts when it is earlier than every head")
         for bad in ("the 19th", "2026-12-19T12:00:00", 20261219):
-            with self.subTest(first_plant=bad), self.assertRaises(DispatchError) as unread:
-                rd.pilot_began({**pilot, "first_plant": bad}, load, run)
-            self.assertIn("first_plant", str(unread.exception))
+            with self.subTest(first_plant=bad):
+                with self.assertRaises(DispatchError) as unread:
+                    rd.pilot_began({**pilot, "first_plant": bad}, load, run)
+                self.assertIn("first_plant", str(unread.exception))
         client = Seq(answer([]))
         late = lambda: began + timedelta(days=14, seconds=1)  # noqa: E731
         self.assertEqual(self.run_copy(client, now=late, began=times["3" * 40]), 1)
@@ -283,9 +284,10 @@ class Runner(Base):
     def test_the_runner_refuses_a_copy_that_is_a_source_or_is_not_on_hold(self):
         for kw, why in (({"project": "havne"}, "is not a copy"), ({"github": "o/havne"}, "is not a copy"),
                         ({"github": "O/LLMOrch"}, "is not a copy"), ({"arm": "auto"}, "not hold")):
-            with self.subTest(why=why), self.assertRaises(DispatchError) as got:
-                rd.copy_config(self.cfg._replace(**kw), self.src)
-            self.assertIn(why, str(got.exception))
+            with self.subTest(kw=kw):
+                with self.assertRaises(DispatchError) as got:
+                    rd.copy_config(self.cfg._replace(**kw), self.src)
+                self.assertIn(why, str(got.exception))
 
 
 class Pool(unittest.TestCase):
