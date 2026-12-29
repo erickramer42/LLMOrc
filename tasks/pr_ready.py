@@ -3,7 +3,7 @@
 import json
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import dispatch_acts, pr_check_pass, pr_open_items, pr_ready_merge, pr_review, stop_writes
+from tasks import dispatch_acts, pr_check_pass, pr_open_items, pr_ready_merge, pr_review, pr_sweep_hold, stop_writes
 from tasks.board import Board, TaskError, _now
 from tasks.dispatch_config import DispatchError
 from tasks.pr_github import Checks, GitHub
@@ -144,6 +144,9 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return f"; ready: made ready at {head[:12]} once already, left alone"
     try:
         stop_writes.check("pr ready", proj.name, proj.github)
+        why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull)
+        if why:
+            return f"; not ready: {why}"
         why = light_why(gh.checks(head, proj.unrun_cancels), proj.light_checks)
         if why:
             return f"; not ready: {why}"
@@ -161,6 +164,9 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         fresh = gh.pull(number)
         if fresh["state"] != "open" or not fresh["draft"] or fresh["head"] != head:
             return "; not ready: the pull request moved while it was checked"
+        why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, fresh)
+        if why:
+            return f"; not ready: {why}"
         where = dispatch_acts.state_dir(proj.name, board.projects_file)
         if where:
             dispatch_acts.record(where, number, head, dispatch_acts.READY)

@@ -199,7 +199,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
         entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
-        ready = [e for e in entries if e.blocker is None]
+        ready = _ready(cfg, entries, admission, None if dry else notify or notifier(cfg))
         if not ready:
             return 0
         try:
@@ -241,6 +241,17 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _ready(cfg: Config, entries: List[dispatch_queue.Entry], admission: dispatch_admit.Admission, notify: Optional[Callable]) -> List[dispatch_queue.Entry]:
+    """The planned entries that can start. A real fill (notify given) also puts each item the plan holds on its premise
+    among the fill holds `status` lists, and ends such a hold whose item the plan asked and found clear or that left the
+    queue; an item the plan stopped before asking (full slots, memory, an area, a wait) keeps its hold."""
+    if notify:
+        held = {e.item.id: e.blocker for e in entries if e.blocker and admission.held.get(e.item.id) == e.blocker}
+        unasked = frozenset(e.item.id for e in entries if e.item.id not in admission.asked)
+        dispatch_fill_holds.premise(cfg, held, notify, unasked)
+    return [e for e in entries if e.blocker is None]
 
 
 def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Callable, machine: Callable,
@@ -546,7 +557,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(f"#{number}: dry run: " + (f"would start a fix job: {problem}" if problem else "nothing to fix, nothing started or written"))
         return 0
     if problem:
-        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked))
+        say(dispatch_run.start_fix(cfg, hub, rec, records, str(problem), notify, popen, extra, asked, changes.get("red_jobs")))
         return 0
     if extra:
         say(f"#{number}: nothing to fix, no extra round started")
@@ -587,7 +598,7 @@ def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Sa
     changes = dispatch_end.handle(cfg, hub, rec, others, asked)
     hand = rec.get("stop") == "fix_rounds" and not asked and changes.get("trouble")
     if hand and dispatch_hc.due(cfg, hub, rec, records or []):
-        say(dispatch_run.start_fix(cfg, hub, rec, records or [], str(changes["trouble"]), notify, popen))
+        say(dispatch_run.start_fix(cfg, hub, rec, records or [], str(changes["trouble"]), notify, popen, failed=changes.get("red_jobs")))
         return 0
     if changes.get("state") not in dispatch_end.LIFTED:
         say(f"#{number}: {was}: a person decides, no fix job")

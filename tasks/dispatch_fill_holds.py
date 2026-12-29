@@ -1,10 +1,10 @@
-"""What stops a fill without a word: a batch pull request the text check refuses and a prepare canary that blocks fills, kept in one file of the state folder, listed by `dispatch status` and told once, when it is new, to the project's coordinator."""
+"""What stops a fill without a word: a batch pull request the text check refuses, a prepare canary that blocks fills and a queued item the premise check holds, kept in one file of the state folder, listed by `dispatch status` and told once, when it is new, to the project's coordinator."""
 
 import contextlib
 import json
 import os
 from pathlib import Path
-from typing import Callable, Iterator, List, Optional
+from typing import Callable, Iterator, List, Mapping, Optional
 
 from tasks import dispatch_state
 from tasks.dispatch_config import Config
@@ -12,6 +12,7 @@ from tasks.dispatch_config import Config
 FILE = "fill-holds.json"
 CANARY = "canary"
 BATCH = "batch:"
+PREMISE = "premise:"
 BLOCKING = ("lost", "failed")
 Notify = Callable[[str, str], str]
 
@@ -93,7 +94,22 @@ def canary(cfg: Config, held: Optional[str], state: dict, notify: Optional[Notif
         clear(cfg, CANARY)
 
 
+def premise(cfg: Config, held: Mapping[str, str], notify: Optional[Notify] = None, unasked: frozenset = frozenset()) -> None:
+    """The items the plan holds on their premise (item id to the reason): each is a hold, told once when new. A premise hold
+    ends when its item is not held on it now, unless the item is still queued and the plan did not ask its premise this
+    fill (`unasked`: stopped first by slots, memory, an area or a wait), which leaves its hold as it was."""
+    for item, why in held.items():
+        put(cfg, f"{PREMISE}{item}", why, notify)
+
+    def ended(k: str) -> bool:
+        return k.startswith(PREMISE) and k[len(PREMISE):] not in held and k[len(PREMISE):] not in unasked
+    if any(ended(k) for k in read(cfg)):
+        _drop(cfg, ended)
+
+
 def _what(key: str) -> str:
+    if key.startswith(PREMISE):
+        return f"fills start no job for {key[len(PREMISE):]}: its premise check holds it"
     if key.startswith(BATCH):
         return f"fills never close batch {key[len(BATCH):]}: its pull request is held by the text check"
     return "fills are blocked by the prepare canary"

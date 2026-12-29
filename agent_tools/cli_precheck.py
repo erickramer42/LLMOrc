@@ -110,9 +110,15 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
     if repo and precheck_quick.on(section):
         def by_steps(r, spec, prior, steps):
             return parity.for_range(proj, r, spec, {**parity_section, "steps": steps}, prior, mode, why)
-        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push)
-        found, _ = precheck_quick.read(repo)
-        quick = [found.push, found.since] if found and precheck_quick.quick_for(section, found.push) else None
+        trunk, safety, label = (_trunk_and_safety(proj) if precheck_quick.quick_for(section, precheck_quick.DEFAULT)
+                                else ("", (), ""))
+
+        def labels(branch):
+            return precheck_quick.pr_labels(gh or _gh, proj.github or "", branch)
+        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push, trunk=trunk,
+                                     safety=safety, label=label, labels=labels)
+        found, _ = precheck_quick.decide(section, repo, trunk=trunk, safety=safety, label=label, labels=labels)
+        quick = [found.push, found.since] if found else None
     skip = precheck_skip.read_repo(repo) if repo else None
     if skip is not None:
         def extra(r, spec, prior):
@@ -144,6 +150,18 @@ def trunk_branch(proj, default: str = "main") -> str:
         return dispatch_config.load(proj.name).trunk
     except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
         return default
+
+
+def _trunk_and_safety(proj):
+    """(the project's trunk, its safety globs, its safety label) from its dispatch config, the default push's safety
+    rule; empty when the config cannot be read, which keeps the push full."""
+    if proj is None:
+        return "", (), ""
+    try:
+        cfg = dispatch_config.load(proj.name)
+    except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
+        return "", (), ""
+    return cfg.trunk, tuple(cfg.safety_globs), cfg.safety_label or ""
 
 
 def with_adr(extra, trunk: str = ""):

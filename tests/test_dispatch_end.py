@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import review  # noqa: E402
 from tasks import (  # noqa: E402
+    ci_read,
     dispatch,
     dispatch_acts,
     dispatch_cold,
@@ -24,7 +25,11 @@ from tasks import (  # noqa: E402
     dispatch_job,
     dispatch_run,
     dispatch_state,
+    post_text,
+    pr_hand_check,
+    pr_sweep_hold,
 )
+from tasks.board import Board  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
@@ -57,6 +62,28 @@ class Settle(unittest.TestCase):
         hub = FakeHub(raw_pull())
         self.assertEqual(self.run_settle(hub)["state"], "armed")
         self.assertEqual(hub.calls[-2:], ["arm 7", "view 7"])
+
+    def test_a_held_pull_request_is_not_armed_and_a_sweeps_waits_for_its_hand_check(self):
+        sweep = "Nightly sweep branch `chore/llmorch-prune-tests-2026-12-29`.\n\n- test: fold"
+        records = Path(self.tmp.name) / "records"
+        records.mkdir()
+        holds = records / post_text.HOLDS
+        holds.write_text('{"demo": {"7": "owner reads it first"}}', encoding="utf-8")
+        cases = [
+            ("a person's hold", "", lambda: None, "held", "held: owner reads it first"),
+            ("a sweep's pull request", sweep, lambda: holds.write_text("{}", encoding="utf-8"),
+             "held", f"held: {pr_sweep_hold.SWEEP}"),
+            ("a sweep's pull request hand-checked at its head", sweep,
+             lambda: pr_hand_check.record(Board(records / "tasks"), "o/demo", 7, HEAD, "read it", []),
+             "armed", "auto-merge armed"),
+        ]
+        for name, body, setup, state, note in cases:
+            with self.subTest(name), mock.patch.object(dispatch_end, "records_dir", return_value=records):
+                setup()
+                hub = FakeHub(raw_pull(body=body))
+                out = self.run_settle(hub)
+                self.assertEqual((out["state"], out["note"]), (state, note))
+                self.assertEqual("arm 7" in hub.calls, state == "armed")
 
     def test_the_project_merge_method_reaches_the_arm_call(self):
         self.cfg = make_config(Path(self.tmp.name), merge_method="squash")
@@ -287,6 +314,37 @@ class EndCheck(unittest.TestCase):
                     self.assertIn(note, out["note"])
                     self.assertIn("fuzz", out["note"])
                     self.assertIn("b" * 12, out["note"])
+
+    def test_a_red_read_carries_its_failing_jobs_and_the_first_failed_step_of_the_ci_jobs_read_kept_for_the_head(self):
+        def check(name, conclusion="FAILURE"):
+            return {"status": "COMPLETED", "conclusion": conclusion, "name": name}
+        ci_read._reads.clear()
+        ci_read.keep(HEAD, [{"name": "unit", "conclusion": "failure", "steps": [{"name": "Set up", "conclusion": "success"},
+                                                                              {"name": "Run tests", "conclusion": "failure"}]}])
+        cases = ((HEAD, [{"job": "unit", "step": "Run tests"}, {"job": "lint", "step": None}]),
+                 ("c" * 40, [{"job": "unit", "step": None}, {"job": "lint", "step": None}]))
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = make_config(Path(tmp))
+            for head, want in cases:
+                pull = dispatch_hub._pull(raw_pull(head=head, rollup=[check("unit"), check("lint"), check("docs", "SUCCESS")]))
+                with mock.patch("tasks.main_ci.red_on_main", return_value=None), \
+                        mock.patch("tasks.dispatch_end._hand_blockers", return_value=[]), \
+                        mock.patch("tasks.dispatch_end._review_items", return_value=[]), \
+                        mock.patch("tasks.dispatch_end._text_hold", return_value=[]):
+                    out = dispatch_end._trouble(cfg, FakeHub(), pull)
+                self.assertEqual((out["trouble"], out["red_jobs"]), ("red", want), head)
+                rec = job()
+                dispatch_end.update(cfg.state_dir, rec, out)
+                self.assertNotIn("red_jobs", rec)
+
+    def test_the_jobs_read_of_two_workflow_runs_at_one_head_are_all_kept(self):
+        def run(name, step):
+            return [{"name": name, "conclusion": "failure", "steps": [{"name": step, "conclusion": "failure"}]}]
+        ci_read._reads.clear()
+        ci_read.keep(HEAD, run("unit", "Run tests"))
+        ci_read.keep(HEAD, run("lint", "Ruff"))
+        ci_read.keep(HEAD, [{"name": "docs", "conclusion": "success"}])
+        self.assertEqual(ci_read.steps(HEAD), {"unit": "Run tests", "lint": "Ruff"})
 
     def test_the_report_is_at_most_report_lines_and_names_the_fields(self):
         with tempfile.TemporaryDirectory() as tmp:

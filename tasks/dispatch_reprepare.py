@@ -6,6 +6,7 @@ from typing import Callable, List, Optional
 from tasks import (
     dispatch_canary,
     dispatch_cap,
+    dispatch_cause,
     dispatch_end,
     dispatch_gate,
     dispatch_job,
@@ -124,6 +125,7 @@ def _again(cfg: Config, hub: Hub, rec: dict, records: List[dict], passed: str, p
         new["retry_spent"] = True
     if dispatch_state.record_path(cfg.state_dir, new).exists():
         return f"{rec['item']}: no prepare restart: round {new['round']} has started already"
+    dispatch_cause.mark(new, dispatch_cause.RESEND)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: no prepare restart: {new['note']}"
