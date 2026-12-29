@@ -10,10 +10,10 @@ import subprocess
 from pathlib import Path
 from typing import Callable, ContextManager, Optional
 
-from agent_tools import build_lock, turn
+from agent_tools import build_lock, test_lock, turn
 from tasks import dispatch_docs, dispatch_state
 from tasks.dispatch_config import Config
-from tasks.dispatch_env import main_root, process_env
+from tasks.dispatch_env import main_root, process_env, release_of
 from tasks.dispatch_job import JobError
 
 TAIL_CHARS = 600
@@ -40,8 +40,13 @@ def argv(cfg: Config, tree: Path, run: Callable = subprocess.run) -> list:
     return out
 
 
-def _slot(proj, tree: Path, rec: dict) -> ContextManager:
-    lock = turn.project_build_lock(proj, str(tree), branch=rec["branch"]) if proj else None
+def _slot(cfg: Config, proj, tree: Path, rec: dict) -> ContextManager:
+    """The build slot the prepare runs in; a job of the current release (`release_of`) takes it as a release run, ahead of later work,
+    as its client's verify turns do."""
+    environ = {k: v for k, v in os.environ.items() if k != test_lock.RELEASE_ENV}
+    if release := release_of(cfg, rec):
+        environ[test_lock.RELEASE_ENV] = release
+    lock = turn.project_build_lock(proj, str(tree), branch=rec["branch"], environ=environ) if proj else None
     return contextlib.nullcontext() if lock is None else lock.held(False, f"dispatch prepare {rec['item']}", build_lock.say_stderr)
 
 
@@ -127,7 +132,7 @@ def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess
 
 def execute(cfg: Config, proj, rec: dict, tree: Path, run: Callable) -> str:
     words = argv(cfg, tree, run)
-    with _slot(proj, tree, rec) as slot:
+    with _slot(cfg, proj, tree, rec) as slot:
         try:
             done = run(words, cwd=str(tree), capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=cfg.prepare.timeout_min * 60, env={**process_env(cfg), **getattr(slot, "env_extra", {})})

@@ -222,6 +222,8 @@ def carry(new: dict, rec: dict) -> dict:
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
     if rec.get("urgent"):
         new["urgent"] = True
+    if rec.get("release"):
+        new["release"] = rec["release"]
     if rec.get("docs_turned"):
         new["docs_turned"] = True
     if rec.get("late_notes"):

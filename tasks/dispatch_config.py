@@ -181,6 +181,7 @@ class Config(NamedTuple):
     usage_holds: Tuple[Tuple[str, float], ...] = ()
     hand_read: Optional[HandRead] = None
     headless_check: Optional[HeadlessCheck] = None
+    release: str = ""
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -667,6 +668,21 @@ def _state_table(value, name: str) -> Tuple[str, bool]:
     return folder.strip("/"), False
 
 
+RELEASE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _release(value, name: str) -> str:
+    """dispatch.release: the project's current release, whose jobs (a roadmap item tagged `release:<name>`) take the
+    machine's next free build slot and test place first; empty when unset."""
+    if value is None:
+        return ""
+    if not isinstance(value, str) or not RELEASE_NAME.fullmatch(value):
+        raise DispatchError(f"project {name!r}: dispatch.release takes the current release's name, letters, digits, dots, "
+                            f"hyphens and underscores, such as \"1.4\": a job of a roadmap item tagged release:<name> takes "
+                            f"the next free build slot and test place first")
+    return value
+
+
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
     if value is None:
@@ -697,7 +713,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
             "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "premise_check", "cost_pause",
-            "fresh_context")
+            "fresh_context", "release")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -732,6 +748,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
+        release=_release(entry.get("release"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
         usage_holds=_usage_windows(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),

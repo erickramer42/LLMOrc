@@ -189,7 +189,7 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
             f"({mutate_changed._tail(out)})")
         return None
     alt_q = test_lock.Queue(q.root, other.queue, q.me, is_alive=q.is_alive, clock=q.clock, sleep=q.sleep,
-                            windows=q.windows, table=q.table)
+                            windows=q.windows, table=q.table, for_release=q.for_release)
     alt = build_lock.BuildLock.of(alt_q, plan.min_free_gb, alt_env, other.rule, other.rules.get(other.rule.counts_in),
                                   max_wait_s=plan.min_free_wait_s, per_build_gb=plan.per_build_gb,
                                   ramp_s=plan.ramp_min * 60.0)

@@ -166,6 +166,12 @@ def bases_value(cfg: Config, rec: dict) -> str:
     return " ".join(job_guard.job_bases(cfg.trunk, rec.get("base"), batch))
 
 
+def release_of(cfg: Config, rec: dict) -> str:
+    """The current release a job works for: dispatch.release when the job's roadmap item carries its tag
+    `release:<name>`, else empty (no release named, another release's item, or an untagged one)."""
+    return cfg.release if cfg.release and rec.get("release") == cfg.release else ""
+
+
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
     (a report job's pushes nothing; every job's refuses a push while the project's stop-writes switch is on), written; the
