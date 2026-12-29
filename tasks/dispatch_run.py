@@ -15,6 +15,7 @@ from tasks import (
     dispatch_batch_run,
     dispatch_budget,
     dispatch_cap,
+    dispatch_cause,
     dispatch_denials,
     dispatch_deny,
     dispatch_detach,
@@ -736,8 +737,9 @@ def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list,
     if changes.get("trouble"):
         rec["state"] = "held"
         dispatch_state.write(cfg.state_dir, rec)
-        return start_fix(cfg, hub, rec, records, str(changes["trouble"]), notify, popen)
+        return start_fix(cfg, hub, rec, records, str(changes["trouble"]), notify, popen, failed=changes.get("red_jobs"))
     changes.pop("trouble", None)
+    changes.pop("red_jobs", None)
     before = rec["state"]
     dispatch_end.update(cfg.state_dir, rec, changes or {"note": rec.get("note")})
     if rec["state"] != before:
@@ -778,13 +780,15 @@ def _by(extra: dict) -> dict:
 
 
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
-              popen: Callable = subprocess.Popen, extra: Optional[dict] = None, asked: bool = False) -> str:
+              popen: Callable = subprocess.Popen, extra: Optional[dict] = None, asked: bool = False,
+              failed: Optional[List[dict]] = None) -> str:
     """One fix job for a job pull request that is red, held or in conflict: what happened, said in a line. A safety pull
     request gets its rounds too, under the cap, and is never armed by the dispatcher.
     extra (only, note) is a person's one round past fix_rounds, scoped to the held items it names; asked is a person's
-    `dispatch fix`, whose round is marked `fix_asked` for m68."""
+    `dispatch fix`, whose round is marked `fix_asked` for m68. failed is the red read's failing jobs and steps
+    (dispatch_end.red_jobs), which a red round records beside its cause (dispatch_cause)."""
     with dispatch_state.start_lock(cfg.state_dir):
-        return _fix_locked(cfg, hub, rec, records, problem, notify, popen, extra, asked)
+        return _fix_locked(cfg, hub, rec, records, problem, notify, popen, extra, asked, failed=failed)
 
 
 def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
@@ -812,7 +816,7 @@ def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Not
             state = None
         if state in ("MERGED", "CLOSED"):
             return dispatch_late.drop(cfg, rec, f"its pull request #{rec['pr']} is {state.lower()}", notify)
-    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")))
+    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")), resent=True)
 
 
 def _refused(cfg: Config, rec: dict, prior: Optional[dict], line: str, notify: Notify) -> str:
@@ -853,7 +857,7 @@ def _rekept(cfg: Config, rec: dict, problem: str, extra: dict, asked: bool, line
 
 
 def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
-                popen: Callable, extra: Optional[dict], asked: bool = False) -> str:
+                popen: Callable, extra: Optional[dict], asked: bool = False, failed: Optional[List[dict]] = None, resent: bool = False) -> str:
     disk = dispatch_state.read_all(cfg.state_dir)
     if any(r["kind"] == "fix" and r.get("pr") == rec["pr"] and dispatch_state.live(r) for r in disk):
         return f"#{rec['pr']}: a fix job is already running"
@@ -924,7 +928,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         new["fold"] = who["fold"]
     dispatch_docs.turn_to_code(rec, new)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
-               **scope, **hand, **({"fix_asked": True} if asked and not scope else {}))
+               **scope, **hand, **({"fix_asked": True} if asked and not scope else {}), **dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed))
     records.append(new)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"

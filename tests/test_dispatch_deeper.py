@@ -268,6 +268,43 @@ class FixModel(Base):
         self.assertEqual((new["round"], new["model"], said), (1, "opus", "fix job 1 for #7 started on opus: red"))
 
 
+class FixCause(Base):
+    """Each fix round's record names why it started (dispatch_cause), and a red one the failing jobs and steps of the read."""
+
+    JOBS = [{"job": "unit", "step": "Run tests"}, {"job": "lint", "step": None}]
+
+    def start(self, problem, extra=None, asked=False, failed=None):
+        task = self.keep(job(state="held", pr=7, head=HEAD))[0]
+        dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), task, [task], problem, self.notify, self.popen, extra, asked, failed)
+        return self.disk()[-1]
+
+    def test_a_round_records_one_cause_from_what_started_it(self):
+        cases = [("red", None, False, "red CI"), ("conflict", None, False, "conflict"), ("held: 2 review items hold", None, False, "held"),
+                 ("red", None, True, "person"), (NOTE_DUE, {"only": [], "note": "n"}, True, "person"),
+                 (NOTE_DUE, {"only": [], "note": ""}, False, "note"),
+                 (NOTE_DUE, {"only": [], "note": "n", "by": "pre-read"}, True, "pre-read"),
+                 (NOTE_DUE, {"only": [], "note": "n", "by": "ready-check"}, True, "note")]
+        for n, (problem, extra, asked, want) in enumerate(cases):
+            with self.subTest(problem=problem, extra=extra, asked=asked), \
+                    mock.patch("tasks.dispatch_end.held_items", return_value=["src/a.py:3: x is set and never read"]):
+                self.cfg = make_config(self.root, state_dir=self.root / f"case{n}")
+                self.assertEqual(self.start(problem, extra, asked)["start_cause"], want)
+
+    def test_a_red_round_names_its_jobs_and_steps_and_no_other_round_does(self):
+        self.assertEqual(self.start("red", failed=self.JOBS)["start_failed"], self.JOBS)
+        self.cfg = make_config(self.root, state_dir=self.root / "held")
+        with mock.patch("tasks.dispatch_end.held_items", return_value=["src/a.py:3: x is set and never read"]):
+            self.assertNotIn("start_failed", self.start("held: 1 review item holds", failed=self.JOBS))
+
+    def test_a_kept_round_the_gate_opens_for_is_a_resend_whatever_started_it(self):
+        task = self.keep(job(state="held", pr=7, head=HEAD))[0]
+        with mock.patch.object(dispatch_run, "start_gate", return_value=GATE):
+            dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), task, [task], "red", self.notify, self.popen, None, False, self.JOBS)
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            dispatch_run.start_due(self.cfg, FakeHub(raw_pull()), dispatch_state.latest(self.disk(), "x"), self.disk(), self.notify, self.popen)
+        self.assertEqual({k: v for k, v in self.disk()[-1].items() if k.startswith("start_")}, {"start_cause": "resend"})
+
+
 FINDING = {"file": "src/a.py", "line": 3, "problem": "x is set and never read.", "fix": "Read x in f or drop it."}
 GATE = "all 4 job slots are in use"
 NOTE_DUE = "held: an extra round on the note, no item holds"

@@ -15,6 +15,7 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import (  # noqa: E402
     ci_line,
+    ci_read,
     gh_webhook,
     gh_webhook_service,
     land_event,
@@ -339,6 +340,7 @@ class DispatchTests(LineCase):
                                         {"name": "Unit tests", "conclusion": "failure"}]
         self.deliver(payload())
         self.assertEqual(self.sent, [f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Unit tests"])
+        self.assertEqual(ci_read.steps(A), {"tests": "Unit tests"})
 
 
 class LaneRouteTests(LineCase):
