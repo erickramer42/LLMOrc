@@ -4,7 +4,9 @@ import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -33,6 +35,19 @@ class GateReason(unittest.TestCase):
         for name, more, want in cases:
             with self.subTest(name):
                 self.assertEqual(roadmap.gate_reason(item("g", 9, **more), rows, "2026-06-09"), want)
+
+
+class LocalDay(unittest.TestCase):
+    def test_the_day_is_the_one_on_the_local_clock_not_the_utc_day(self):
+        west, east = timezone(timedelta(hours=-6)), timezone(timedelta(hours=9))
+        cases = [("west, UTC day ahead", datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc), west, "2026-12-30"),
+                 ("west, same day", datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc), west, "2026-12-31"),
+                 ("east, UTC day behind", datetime(2026, 12, 30, 20, 0, tzinfo=timezone.utc), east, "2026-12-31"),
+                 ("UTC", datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc), timezone.utc, "2026-12-31")]
+        for name, now, tz, want in cases:
+            with self.subTest(name):
+                self.assertEqual(roadmap.local_day(now, tz), want)
+        self.assertRegex(roadmap.local_day(), r"^\d{4}-\d\d-\d\d$")
 
 
 class GateShape(RoadmapCase):
@@ -116,6 +131,31 @@ class GateCommands(RoadmapCase):
         roadmap.done(self.cfg, "dep", self.landed)
         self.assertEqual(self.run_cmd("take", "held", "--lane", "L1")[0], 0)
 
+    def test_take_and_list_read_a_date_gate_against_the_local_day(self):
+        self.save([item("held", 1, gate="date:2000-01-02")])
+        self.assertEqual(self.run_cmd("snapshot", "--coordinator")[0], 0)
+        west = timezone(timedelta(hours=-6))
+        before = roadmap.local_day(datetime(2000, 1, 2, 3, 0, tzinfo=timezone.utc), west)
+        self.assertEqual(before, "2000-01-01")
+        with mock.patch.object(roadmap, "local_day", return_value=before):
+            status, out, _ = self.run_cmd("list")
+            self.assertEqual((status, "[waits for 2000-01-02]" in out), (0, True))
+            status, _, err = self.run_cmd("take", "held", "--lane", "L1")
+            self.assertEqual(status, 1)
+            self.assertIn("held is gated, it waits for 2000-01-02", err)
+        with self.assertRaises(roadmap.RoadmapError):
+            roadmap.take(self.cfg, "held", "L1", day=lambda: before)
+        opened = roadmap.local_day(datetime(2000, 1, 2, 7, 0, tzinfo=timezone.utc), west)
+        self.assertEqual(roadmap.take(self.cfg, "held", "L1", day=lambda: opened)["state"], "doing")
+
+    def test_gate_with_clear_and_a_gate_is_refused(self):
+        self.assertEqual(self.run_cmd("gate", "one", "--gate", "person:Ana", "--coordinator")[0], 0)
+        before = self.file.read_text(encoding="utf-8")
+        status, _, err = self.run_cmd("gate", "one", "--gate", "date:2999-01-01", "--clear", "--coordinator")
+        self.assertEqual(status, 1)
+        self.assertIn("not both", err)
+        self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
     def test_the_coordinator_sets_and_clears_a_gate(self):
         status, _, err = self.run_cmd("gate", "one", "--gate", "person:Ana")
         self.assertEqual((status, self.by_id()["one"].get("gate")), (1, None))
@@ -159,6 +199,15 @@ class GateQueue(SourceCase):
         by["a"]["gate"], by["e"]["gate"] = f"date:{PAST}", "item:d"
         self.save(rows)
         self.assertEqual([i.key for i in dispatch_source.read("demo").items], ["e", "a"])
+
+    def test_the_queue_reads_a_date_gate_against_the_local_day(self):
+        rows = roadmap.read(self.rcfg.file)
+        next(r for r in rows if r["id"] == "a")["gate"] = "date:2000-01-02"
+        self.save(rows)
+        with mock.patch.object(roadmap, "local_day", return_value="2000-01-01"):
+            self.assertNotIn("a", [i.key for i in dispatch_source.read("demo").items])
+        with mock.patch.object(roadmap, "local_day", return_value="2000-01-02"):
+            self.assertIn("a", [i.key for i in dispatch_source.read("demo").items])
 
 
 if __name__ == "__main__":

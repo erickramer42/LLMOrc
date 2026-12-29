@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
@@ -61,6 +61,12 @@ def config(proj) -> Config:
 
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def local_day(now: datetime | None = None, tz: tzinfo | None = None) -> str:
+    """The calendar day a date gate is read against: the day on the clock where the roadmap is used, not the UTC day, so a date
+    gate opens at local midnight. `now` and `tz` stand in for the clock and the zone in a test."""
+    return (now or datetime.now(timezone.utc)).astimezone(tz).strftime("%Y-%m-%d")
 
 
 def parse(text: str, name: str) -> list[dict]:
@@ -339,13 +345,13 @@ def current(cfg: Config, key: str) -> dict:
     return dict(_item(read(cfg.file), key))
 
 
-def take(cfg: Config, key: str, lane: str, clock=now_utc, run=None) -> dict:
+def take(cfg: Config, key: str, lane: str, clock=now_utc, run=None, day=None) -> dict:
     def change(items):
         item = _item(items, key)
         if item["state"] != "open":
             who = f" by {item['lane']}" if item.get("lane") else ""
             raise RoadmapError(f"{key} is {item['state']}{who}: take an open item, or {ASK}")
-        why = gate_reason(item, items, clock()[:10])
+        why = gate_reason(item, items, (day or local_day)())
         if why:
             raise RoadmapError(f"{key} is gated, it {why}: take it once the gate opens, or {ASK}")
         item.update(state="doing", lane=lane, taken_utc=clock())
@@ -648,7 +654,7 @@ def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) ->
     action = args.action
     if action == "list":
         everything = read(cfg.file)
-        work, held = gated_split(listing(everything, args.state), everything, now_utc()[:10])
+        work, held = gated_split(listing(everything, args.state), everything, local_day())
         if not held:
             return [dict(i) for i in work], [line(i) for i in work]
         return ([dict(i) for i in work] + [dict(i, gated=why) for i, why in held],
@@ -683,6 +689,8 @@ def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) ->
         queued = f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued ({item['cleared_why']})"
         return item, [queued, *notes]
     if action == "gate":
+        if args.clear and (args.gate or "").strip():
+            raise RoadmapError("roadmap gate takes --gate or --clear, not both")
         if not args.clear and not (args.gate or "").strip():
             raise RoadmapError(f"roadmap gate needs --gate <{GATE_FORM}>, or --clear")
         item = gate(cfg, args.id, None if args.clear else args.gate)

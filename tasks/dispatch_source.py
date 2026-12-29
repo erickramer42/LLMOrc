@@ -40,7 +40,7 @@ def read(project: str) -> Queue:
     the done ones' ids for after= and needs."""
     rows = followups.roadmap_rows(project)
     items, problems, seen = [], [], set()
-    today = roadmap.now_utc()[:10]
+    today = roadmap.local_day()
     for row in sorted(rows, key=lambda r: r["rank"]):
         if row["state"] != "open" or "ready" not in row or roadmap.gate_reason(row, rows, today):
             continue
