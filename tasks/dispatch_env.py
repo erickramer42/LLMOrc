@@ -31,6 +31,7 @@ WINDOWS_NAMES = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonPro
 
 
 WEB_MATCHER = "|WebSearch|WebFetch"
+RUN_IN_OS = "linux"
 
 
 class EnvError(RuntimeError):
@@ -159,7 +160,8 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
     (a report job's pushes nothing; every job's refuses a push while the project's stop-writes switch is on), written; the
-    files to pass; under dispatch.run_in the guard chains none of the repository's hooks and runs no rerun gate (ADR-0184).
+    files to pass; under dispatch.run_in the guard chains none of the repository's hooks and runs no rerun gate, and the
+    gate file the relay runs in the clone is written for the clone's OS, Linux (RUN_IN_OS), not the host's (ADR-0184).
     Every job's shell timeout is the client ceiling, the one
     its brief names, so a long call is not moved to the background (ADR-0191). Under dispatch.web_guard the deny hook runs
     on WebSearch and WebFetch too, to write the job's web-use mark (ADR-0196)."""
@@ -179,7 +181,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
         raise EnvError(str(exc)) from None
     dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks,
                               (records_dir().resolve(), cfg.project), sandboxed=bool(cfg.run_in))
-    gate = dispatch_rerun.write(cfg, rec, files.hooks)
+    gate = dispatch_rerun.write(cfg, rec, files.hooks, local=RUN_IN_OS if cfg.run_in else None)
     if gate:
         print(f"dispatch: {gate}", file=sys.stderr)
     table = dispatch_state_table.write(cfg, rec, files.hooks)

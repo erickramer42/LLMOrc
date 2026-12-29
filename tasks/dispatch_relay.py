@@ -12,7 +12,15 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import pr_create, prose_tells
-from tasks import dispatch_env, dispatch_iso, dispatch_push, dispatch_push_guard, dispatch_readback, stop_writes
+from tasks import (
+    dispatch_env,
+    dispatch_iso,
+    dispatch_push,
+    dispatch_push_guard,
+    dispatch_readback,
+    dispatch_state_table,
+    stop_writes,
+)
 from tasks.dispatch_unpushed import BODY_FILE
 
 POLL_S = 3.0
@@ -280,6 +288,7 @@ class Relay:
             if not took and dispatch_readback.holds(tree, branch, head, self.run):
                 return f"nothing to push: origin's {branch} holds {head[:7]}"
             self.gate(quick)
+            self._table_body()
             try:
                 stop_writes.check("dispatch relay push", project=self.cfg.project, repo=self.cfg.github)
             except stop_writes.WritesStopped as exc:
@@ -293,6 +302,21 @@ class Relay:
             return f"pushed {head[:7]} to {branch}"
         finally:
             self._lock.release()
+
+    def _table_body(self) -> None:
+        """In the state table's body mode, the clone's body file written into the host tree before a push, since the
+        state-table gate in the guard folder reads it at the tree's root (ADR-0187); a clone with none leaves the tree as it
+        is, for the gate to refuse."""
+        if not (self.hooks and (self.hooks / dispatch_push_guard.TABLE_GATE).is_file()
+                and dispatch_state_table.body_mode(self.cfg)):
+            return
+        out = self._step("body", BODY_FILE)
+        data = out.stdout if out.returncode == 0 else ""
+        if not (data or "").strip():
+            return
+        if len(data.encode("utf-8")) > BODY_MAX:
+            raise Refused(f"{BODY_FILE} is over {BODY_MAX} bytes")
+        (self.tree / BODY_FILE).write_text(data, encoding="utf-8")
 
     def _take(self) -> bool:
         """The clone's commits after the host tree's head read out as a bundle, checked and fast-forwarded into the host tree;

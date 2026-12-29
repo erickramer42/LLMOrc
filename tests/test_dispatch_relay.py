@@ -16,7 +16,15 @@ if str(REPO_ROOT) not in sys.path:
 
 from types import SimpleNamespace  # noqa: E402
 
-from tasks import dispatch_iso, dispatch_job, dispatch_prepare, dispatch_push_guard, dispatch_relay, dispatch_rerun  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_iso,
+    dispatch_job,
+    dispatch_prepare,
+    dispatch_push_guard,
+    dispatch_relay,
+    dispatch_rerun,
+    dispatch_state_table,
+)
 from tasks.dispatch_config import Prepare  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_hub import HubError  # noqa: E402
@@ -292,6 +300,25 @@ class Taken(unittest.TestCase):
         why = self.relay.sync()
         self.assertIn("the rerun gate refused the push in the clone (exit 1): test_b failed", why)
         self.assertEqual(self.origin_head(), "")
+
+    def test_a_safety_jobs_first_push_brings_the_clones_body_file_for_the_body_mode_state_table_gate(self):
+        self.rec.update(safety=True)
+        self.cfg = self.cfg._replace(state_table_body=True)
+        folder = self.root / "guard"
+        dispatch_push_guard.write(folder, "dispatch/x", dispatch_push_guard.own_hooks(self.host), sandboxed=True)
+        dispatch_push_guard.install(self.host, self.host, folder, sandboxed=True)
+        self.assertTrue(dispatch_state_table.write(self.cfg, self.rec, folder))
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.host, self.relay.job, self.hub, subprocess.run, folder)
+        (self.clone / "tests").mkdir()
+        self.commit("test(x): add the table's test", "tests/test_x.py", b"pass\n")
+        why = self.relay.sync()
+        self.assertIn(f"{BODY_FILE}, the pull request body file, is not in the worktree", why)
+        self.assertEqual(self.origin_head(), "")
+        table = "## State table\n\n| State | Action | Front end | Expected |\n|---|---|---|---|\n| a | b | c | d |\n\nTests: tests/test_x.py\n"
+        (self.clone / BODY_FILE).write_text(table, encoding="utf-8", newline="\n")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), self.git(self.clone, "rev-parse", "HEAD"))
+        self.assertEqual((self.host / BODY_FILE).read_text(encoding="utf-8"), table)
 
     def test_a_clone_with_no_new_commit_has_nothing_to_push(self):
         self.assertEqual(self.relay.sync(), "")
