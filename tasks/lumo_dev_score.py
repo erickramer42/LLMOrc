@@ -431,6 +431,28 @@ def _keeper(path: Optional[str]) -> List[dict]:
     return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _write_listing(state: dict, tasks: Path, key: Path, m76_records: List[str], write: Optional[str], say: Say) -> int:
+    if not m76_records:
+        raise rd.ReadError("listing takes --m76-records, the globs of M-76's records whose stored blockers are "
+                           "mixed in: with none, every item of the listing is Lumo's")
+    fixtures = [f["id"] for f in rd.load_manifest()["fixtures"]]
+    pool = m76_items(m76_records, _load(M76_LABELS), fixtures)
+    if not pool:
+        raise rd.ReadError(f"--m76-records {' '.join(m76_records)} hold no stored blocker of M-76's on the "
+                           "fixtures: with none mixed in, every item of the listing is Lumo's")
+    rows = listing(reads(state, tasks), pool)
+    ours, drawn = (sum(1 for r in rows if r["source"] == s) for s in (LUMO, M76))
+    d = write_key(key, rows)
+    text = json.dumps(shown(rows), indent=2, ensure_ascii=False)
+    if write:
+        Path(write).write_text(text + "\n", encoding="utf-8")
+    else:
+        say(text)
+    say(f"listing {d}: {len(rows)} item(s), {ours} of them Lumo's; {drawn} of M-76's drawn against Lumo's {ours}"
+        + (f" (M-76's records hold only {len(pool)})" if drawn < ours else "") + f"; key in {key}")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p = argparse.ArgumentParser(prog="python -m tasks.lumo_dev_score", description=__doc__.splitlines()[0])
     p.add_argument("action", choices=("void", "listing", "score", "union"),
@@ -463,25 +485,7 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
         if not state.get("slots"):
             raise rd.ReadError("the slots file holds no slots: run tasks.lumo_dev_read build and post first")
         if a.action == "listing":
-            if not a.m76_records:
-                raise rd.ReadError("listing takes --m76-records, the globs of M-76's records whose stored blockers are "
-                                   "mixed in: with none, every item of the listing is Lumo's")
-            fixtures = [f["id"] for f in rd.load_manifest()["fixtures"]]
-            pool = m76_items(a.m76_records, _load(M76_LABELS), fixtures)
-            if not pool:
-                raise rd.ReadError(f"--m76-records {' '.join(a.m76_records)} hold no stored blocker of M-76's on the "
-                                   "fixtures: with none mixed in, every item of the listing is Lumo's")
-            rows = listing(reads(state, tasks), pool)
-            ours, drawn = (sum(1 for r in rows if r["source"] == s) for s in (LUMO, M76))
-            d = write_key(key, rows)
-            text = json.dumps(shown(rows), indent=2, ensure_ascii=False)
-            if a.write:
-                Path(a.write).write_text(text + "\n", encoding="utf-8")
-            else:
-                say(text)
-            say(f"listing {d}: {len(rows)} item(s), {ours} of them Lumo's; {drawn} of M-76's drawn against Lumo's {ours}"
-                + (f" (M-76's records hold only {len(pool)})" if drawn < ours else "") + f"; key in {key}")
-            return 0
+            return _write_listing(state, tasks, key, a.m76_records, a.write, say)
         if not a.log:
             raise rd.ReadError(f"{a.action} takes --log, Lumo's log: with none, no read's window is checked and every "
                                "read would count as clean")
