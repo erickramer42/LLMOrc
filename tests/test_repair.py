@@ -31,7 +31,7 @@ REPAIR_DIFF = ("--- a/app/x.cpp\n+++ b/app/x.cpp\n"
 
 class ShippedPromptTests(unittest.TestCase):
     def test_debates_keep_the_v11_3_prompt_and_fingerprint(self):
-        self.assertEqual(debate.PROMPT_VERSION, "v11.4-marked-intent")
+        self.assertEqual(debate.PROMPT_VERSION, "v11.4-marked-intent+diff-facts2")
         # v14 (0e64900137072695), v15 (d0a576d5de90cb90, pack f4) and v16
         # (dbb1ed45156230be, per-file layer notes) were measured and not
         # shipped (ADR-0002, nineteenth to twenty-first measurements).
@@ -39,8 +39,39 @@ class ShippedPromptTests(unittest.TestCase):
             encoding="utf-8")
         with contextlib.redirect_stderr(io.StringIO()):
             setup = debate._prepare(diff, "", False)
+            off = debate._prepare(diff, "", False, facts=False)
         self.assertEqual(debate._run_settings(setup, "debate", 3, {})["prompt_fingerprint"],
+                         "42df9935cc8074a3")
+        self.assertEqual(debate._run_settings(off, "debate", 3, {})["prompt_fingerprint"],
                          "f37872e446c5a8f8")
+
+
+class RepairFactsTests(unittest.TestCase):
+    """The repair runner rebuilds a source review's setup with the facts as
+    it was sent, not with the local reader's default since M-81."""
+
+    def test_the_offer_rebuilds_each_source_review_with_its_own_facts(self):
+        bridge = str(REPO_ROOT / repair.BRIDGE_DIFF)
+        for pack, fingerprint in (({"format_version": "f3-diff-authoritative"}, "f37872e446c5a8f8"),
+                                  ({}, "f37872e446c5a8f8"),
+                                  ({"format_version": "f6-diff-facts"}, "42df9935cc8074a3")):
+            sample = {"record": {"metadata": {"repo_context_pack": pack}}, "labels": {},
+                      "diff_path": bridge, "index_path": None}
+            with mock.patch.object(repair, "judged_items", return_value=[]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                setup = repair._offer(sample)[0]
+            with self.subTest(pack=pack):
+                self.assertEqual(setup.facts, bool(pack) and pack["format_version"] != "f3-diff-authoritative")
+                self.assertEqual(debate._run_settings(setup, "debate", 3, {})["prompt_fingerprint"],
+                                 fingerprint)
+
+    def test_a_keep_removed_base_pack_reads_as_facts_off(self):
+        from llmorch import retrieval
+        self.assertFalse(retrieval.record_facts(
+            {"metadata": {"repo_context_pack": {"format_version": "f3-diff-authoritative+keep-removed1"}}}))
+        self.assertFalse(retrieval.record_facts({"metadata": {}}))
+        self.assertTrue(retrieval.record_facts(
+            {"metadata": {"repo_context_pack": {"format_version": "f11-diff-facts-lean-flow-unread-base"}}}))
 
 
 class RepairV13Tests(NoSleep):

@@ -271,6 +271,10 @@ READ_AS_RUN = [
     ("Bash", "bash -c \"echo '$(git push origin main)'\"", "job-no-trunk-or-tag-push"),
     ("Bash", "sh -c \"cat <<'EOF'\n`git commit -n -m x`\nEOF\"", "job-no-no-verify"),
     ("PowerShell", "gh pr create --title t --body 'a\" --body-file x \"b'", "pr-body-inline"),
+    ("Bash", "sudo -k pkill x", "kill-by-name"),
+    ("Bash", "env - pkill x", "kill-by-name"),
+    ("Bash", "chrt -r 5 pkill x", "kill-by-name"),
+    ("Bash", "taskset 0x1 pkill x", "kill-by-name"),
 ]
 
 

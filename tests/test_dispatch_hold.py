@@ -215,7 +215,9 @@ class FillHold(Base):
         self.assertEqual(len(named), 2)
         self.assertRegex(named[0], r"^arming held by the project since \S+: release; a clear job pull request stays ready and unarmed; "
                                    r"`dispatch hold-arm off --project demo` lifts it$")
-        self.assertRegex(named[1], r"^automatic fills held by the project since \S+: a hand fill runs; .*`dispatch hold-fill off --project demo` lifts it$")
+        self.assertRegex(named[1], r"^automatic fills held by the project since \S+: a hand fill runs; the webhook, a job's exit and the "
+                                   r"scheduled task start no fill and an event's job recovery starts no retry round, `dispatch fill` "
+                                   r"and `dispatch fix` by hand still do; `dispatch hold-fill off --project demo` lifts it$")
         report = []
         dispatch_nightly.report(self.cfg, report.append, self.notify, now=datetime.fromisoformat("2026-12-23T06:00:00+00:00"))
         self.assertEqual((report[1:3], self.sent[-1].splitlines()[1:3]), (named, named))

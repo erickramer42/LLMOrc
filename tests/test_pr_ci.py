@@ -171,7 +171,8 @@ class ResultTests(CiTestCase):
             ("green", [older_red, run(11, 1), run(12, 2, conclusion="skipped")], {},
              f"CI 11,12 dev@{SHA[:12]}: green"),
             ("red", [run(11, 1, conclusion="failure"), run(12, 2)],
-             {11: [{"name": "build (linux)", "status": "completed", "conclusion": "failure"},
+             {11: [{"name": "build (linux)", "status": "completed", "conclusion": "failure",
+                    "steps": [{"name": "Build", "conclusion": "failure"}]},
                    {"name": "lint", "status": "completed", "conclusion": "success"}]},
              f"CI 11,12 dev@{SHA[:12]}: red: build (linux)"),
             ("red with no failed job", [run(11, 1, conclusion="startup_failure")], {11: []},
@@ -324,6 +325,43 @@ class ResultTests(CiTestCase):
                 self.gh.runs = [dict(run(11, 1, conclusion="failure"), run_attempt=2)]
                 self.assertEqual(self.poll(2), [f"sent: CI 11 dev@{SHA[:12]}: red, jobs canceled twice: macos"])
 
+    def test_a_canceled_run_whose_job_no_runner_took_is_never_red(self):
+        stuck = {"id": 501, "name": "core-macos", "status": "completed", "conclusion": "cancelled", "steps": []}
+        said = f"sent: CI 11 dev@{SHA[:12]}: jobs canceled, not judged: core-macos"
+        self.gh.runs, self.gh.jobs = [run(11, 1, conclusion="cancelled")], {11: [stuck]}
+        self.wait()
+        self.assertEqual((self.poll(1), self.gh.reruns, len(self.waiting())), ([said], [], 1))
+        self.gh.runs = [dict(run(11, 1, conclusion="cancelled"), run_attempt=3)]
+        self.assertEqual((self.poll(2), len(self.waiting())), ([], 1))
+        self.gh.runs = [dict(run(11, 1), run_attempt=4)]
+        self.assertEqual(self.poll(3), [f"sent: CI 11 dev@{SHA[:12]}: green"])
+
+    def test_a_failed_run_whose_failed_jobs_ran_no_step_is_never_red_on_any_attempt(self):
+        stuck = {"id": 501, "name": "core-macos", "status": "completed", "conclusion": "failure", "steps": []}
+        gate = {"id": 502, "name": "ci-ok", "status": "completed", "conclusion": "failure",
+                "steps": [{"name": "Check", "conclusion": "failure"}]}
+        real = {"id": 503, "name": "tests", "status": "completed", "conclusion": "failure",
+                "steps": [{"name": "Build", "conclusion": "failure"}]}
+        said = f"sent: CI 11 dev@{SHA[:12]}: no runner took the jobs, not judged: "
+        cases = [("alone", [stuck], 1, said + "core-macos"),
+                 ("alone, second attempt", [stuck], 2, said + "core-macos"),
+                 ("beside ci-ok", [stuck, gate], 1, said + "core-macos, ci-ok"),
+                 ("beside ci-ok, second attempt", [stuck, gate], 2, said + "core-macos, ci-ok"),
+                 ("a real failure beside", [stuck, real], 1, None),
+                 ("a real failure beside, second attempt", [stuck, real], 2, None)]
+        for name, jobs, attempt, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.gh.runs = [dict(run(11, 1, conclusion="failure"), run_attempt=attempt)]
+                self.gh.jobs = {11: jobs}
+                self.wait()
+                with mock.patch.object(pr_ci.infra_rerun, "try_rerun", return_value=False):
+                    got = self.poll(1)
+                if want is None:
+                    self.assertEqual((len(got), "red" in got[0], len(self.waiting())), (1, True, 0), got)
+                else:
+                    self.assertEqual((got, len(self.waiting())), ([want], 1))
+
     def test_an_unfinished_commit_waits_and_asks_again_with_its_etag(self):
         self.gh.runs = [run(11, 1, status="in_progress"), run(12, 2)]
         self.wait()
@@ -379,14 +417,16 @@ class ResultTests(CiTestCase):
         self.assertEqual(self.poll(2), [])
         self.gh.runs[2] = run(12, 1, conclusion="failure", event="workflow_dispatch",
                               created="2026-12-04T11:59:00Z")
-        self.gh.jobs[12] = [{"name": "mutants", "conclusion": "failure", "status": "completed"}]
+        self.gh.jobs[12] = [{"name": "mutants", "conclusion": "failure", "status": "completed",
+                             "steps": [{"name": "Run", "conclusion": "failure"}]}]
         self.assertEqual(self.poll(3), [f"sent: CI 11,12 dev@{SHA[:12]}: red: mutants"])
         self.assertEqual([w["sha"] for w in self.waiting()], [NEXT])
 
     def test_a_dispatch_waiter_is_red_when_the_commits_pull_request_run_failed(self):
         dispatched = dict(event="workflow_dispatch", created="2026-12-04T11:59:00Z")
         gating = run(11, 1, conclusion="failure", event="pull_request")
-        self.gh.jobs[11] = [{"name": "diff-coverage", "conclusion": "failure", "status": "completed"}]
+        self.gh.jobs[11] = [{"name": "diff-coverage", "conclusion": "failure", "status": "completed",
+                             "steps": [{"name": "Run", "conclusion": "failure"}]}]
         self.gh.runs = [gating, run(13, 2, status="in_progress", event="pull_request"), run(12, 1, **dispatched)]
         self.wait(dispatch=True)
         self.assertEqual(self.poll(1), [])

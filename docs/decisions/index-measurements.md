@@ -91,32 +91,35 @@ The review pipeline's measurements M-55 to M-60: each prediction as registered, 
 - Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)
 - Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers (M-60)
 
-## [Measurements 61 to 64](measurements-61-64.md)
+## [Measurements 61 to 64, and 75](measurements-61-64.md)
 
-The measurements M-61 to M-64: each prediction as registered, the result and the decision.
+The measurements M-61 to M-64 and M-75: each prediction as registered, the result and the decision.
 
 - Prompt Cache Ordering of the Pool's Reads, Cost per Read (M-61)
 - A Written Repro of a Stated Blocker, on This Repository's Own Bugs, Pilot (M-62)
 - A Written Repro of a Stored Havne Blocker, Run at Its Head, on M-54's Labels (M-63)
 - A Leaner Base Context for Lanes and the Coordinator, Tokens per Task (M-64)
+- The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 
-## [Measurements 65 to 69](measurements-61-on.md)
+## [Measurements 65 to 69, and 87](measurements-61-on.md)
 
-The measurements M-65 to M-69: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69 and M-87: each prediction as registered, the result and the decision.
 
 - The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item (M-65)
 - Do Concerns Demoted After the First Posted Review Hold? (M-66)
 - A Reviewer Prompt That Flags Repeated Warnings and Legal Boilerplate in UI Copy (M-67)
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
+- The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out (M-87)
 
-## [Measurements 70, 71 and 77](measurements-70-71.md)
+## [Measurements 70, 71, 77 and 79](measurements-70-71.md)
 
-The measurements M-70, M-71 and M-77: each prediction as registered, the result and the decision.
+The measurements M-70, M-71, M-77 and M-79: each prediction as registered, the result and the decision.
 
 - Dispatcher Jobs That Finish Unattended After the Intervention Fixes (M-70)
 - Releasing a Hosted-Supported Blocker From the Hand Check, on M-54's Labels (M-71)
 - The Fixed-Label Drop Test of a Delta Read, Replayed on the Stored Delta Reads (M-77)
+- A Screen of Sixteen Local Reviewer Models on Corpus v2 (M-79)
 
 ## [Measurements 72 and after](measurements-72-on.md)
 
@@ -125,15 +128,24 @@ The measurements from M-72: each prediction as registered, the result and the de
 - The Combined Local Reader With Flow Facts and a Comment-Tolerant Quote Match on Corpus v2 (M-72)
 - Dispatcher Jobs That Finish Unattended After the Prepare Fix (M-73)
 - The Refuted-Only Hosted Check on 80 Fresh Havne Blockers (M-74)
-- The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 - The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2 (M-76)
 
-## [Measurements 79 and after](measurements-79-on.md)
+## [Measurements 80 and after](measurements-80-on.md)
 
-The measurements from M-79: each prediction as registered, the result and the decision.
+The measurements from M-80: each prediction as registered, the result and the decision.
 
-- A Screen of Ten Local Reviewer Models on Corpus v2 (M-79)
 - Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
+- The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture (M-81)
+- Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items (M-85)
+- A Headless Hand Check Beside the Coordinator's (M-86)
+
+## [Measurements 82 and after](measurements-82-on.md)
+
+The measurements from M-82: each prediction as registered, the result and the decision.
+
+- The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
+- The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
+- The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
 
 ## Measurements
 
@@ -145,6 +157,7 @@ python -m eval_harness.replay ...                # re-judge archived replies, no
 python -m eval_harness.redteam plan|build|replay|scan   # the injection fixtures (--manifest docs/fixtures/redteam_m38.json for the 38th); replay <records> re-judges round-1 records under j10 and j11 and gives each one's verdict under j14 and j15; scan <prs.json> <dir> runs the addressed-text detector over gh pr bodies and <number>.diff files
 python -m eval_harness.outside ...; python -m eval_harness.m40_replay --repo <clone> --tasks <board tasks dir>   # other reviewers' findings; the 40th's F2 and F3 over its audit fixture, no model
 python -m eval_harness.gates_replay <records> --labels <labels> --repo <clone> [--vote m/k]   # the blocker gates over labeled corpus v2 records, no model
+python -m eval_harness.m82_hedge_replay --set NAME '<records glob>' <labels> [--set ...] [--json]   # the 82nd's replay of the unchanged hedge check over labeled corpus v2 records, per set and pooled, no model
 python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board <dir>]   # the hosted check and its shadow routes against blind labels, no model; the 54th's blind items and labeler (`m54_items`, `m54_labeler dry-run|run|labels`; dry-run calls no model; run needs --m54-stopped, --cap-usd and LLMORCH_M54_LABELER_COMMAND, a JSON list with `{system_file}`, tools off)
 python -m eval_harness.m58_heads ...; python -m eval_harness.m58_verify run|score ...   # the 58th's heads (no model) and the verifier at each of them; run calls the model; python -m eval_harness.m60_replay run|score ...   # the 60th's replay of stored heads with a cheaper reader; run --dry-run lists heads, reads and cost, --go posts shadow reads
 python -m eval_harness.m62_repro run|score ...; python -m eval_harness.m63_repro dry-run|run|score ...   # the 62nd's repro of each buggy head's first known bug at the head and the fix; the 63rd's C++ repro of each stored Havne blocker at its head (dry-run lists the sample and preflight, --build-head cold-builds one head; run resumes from --out; score needs M-54's labels committed); run calls the model; python -m eval_harness.m67_ui_copy run [--set S] [--arm current|new] [--runs N] [--repo CLONE] [--dry-run]|score   # the 67th's two prompt arms on the local tribunal (docs/fixtures/m67*, corpus v2 bugs); run only 23:00 to 04:00, resumes from --out, --dry-run counts reads per arm; score --rule m67|m75 (M-75's rerun, --out docs/fixtures/m75_runs.jsonl); a flag needs a finding that quotes a UI string and names the problem; real labels: m67_real_labels.json {"PR": {"problem": bool}}

@@ -7,16 +7,18 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional
 
 from agent_tools import lane_status
-from tasks import pool_live
+from tasks import client_adapter, pool_live
 
 STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked", "unfinished", "question", "stopped", "lost", "failed",
-          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable")
+          "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable", "waiting")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
+OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched", "waiting")
 LOCK_WAIT_S = 30.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
@@ -55,7 +57,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
             "started": stamp(), "ended": None, "state": "running", "tokens": 0, "cache_read_tokens": 0, "cost": 0.0, "cost_est": False, "wall_min": 0.0,
-            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None,
+            "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None, "denial_ids": [], "hook_timeouts": 0, "context_warn": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
             "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
             "batch": None, "base": None, "docs": docs}
@@ -93,7 +95,7 @@ def on_disk(state_dir: Path, rec: dict) -> Optional[dict]:
     return now if isinstance(now, dict) else None
 
 
-MARKS = ("cap_skip", "cap_skip_why")
+MARKS = ("cap_skip", "cap_skip_why", "late_notes")
 
 
 def keep_marks(state_dir: Path, rec: dict) -> dict:
@@ -135,17 +137,20 @@ def unreadable_record(path: Path, why: str) -> dict:
     return rec
 
 
+def read_file(path: Path) -> dict:
+    """The job record the file holds, or its `unreadable` stand-in when the file cannot be read, does not parse or is not a
+    job record (fail closed)."""
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return unreadable_record(path, type(exc).__name__)
+    return rec if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec) else unreadable_record(path, "not a job record")
+
+
 def read_all(state_dir: Path) -> List[dict]:
-    """Every job record, oldest start first; a void retry is skipped, and a file that does not parse stands in as an
-    `unreadable` record, so it still holds a slot and its item (fail closed)."""
-    out = []
-    for path in sorted(jobs_dir(state_dir).glob("*.json")):
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            out.append(unreadable_record(path, type(exc).__name__))
-            continue
-        out.append(rec if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec) else unreadable_record(path, "not a job record"))
+    """Every job record, oldest start first; a void retry is skipped, and a file that cannot be read as a job record stands in
+    as an `unreadable` record (read_file), so it still holds a slot and its item (fail closed)."""
+    out = [read_file(path) for path in sorted(jobs_dir(state_dir).glob("*.json"))]
     by_round = {(r["item"], r["round"]): r for r in out}
     out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1))) and r.get("settled_under") is None]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
@@ -215,11 +220,23 @@ def carry(new: dict, rec: dict) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    if rec.get("urgent"):
+        new["urgent"] = True
     if rec.get("docs_turned"):
         new["docs_turned"] = True
+    if rec.get("late_notes"):
+        new["told_notes"] = list(rec["late_notes"])
     if rec.get("left_batch"):
         new.update(left_batch=rec["left_batch"], left_from=rec.get("left_from"))
+    if rec.get("fold"):
+        new["fold"] = rec["fold"]
     return new
+
+
+def told_brief(rec: dict) -> str:
+    """The brief's lines for the notes a person added while the earlier round ran (dispatch_late); empty when none."""
+    notes = rec.get("told_notes") or []
+    return "A person added this while the last round ran:\n" + "\n".join(f"- {n}" for n in notes) if notes else ""
 
 
 def hand_over(state_dir: Path, records: List[dict], tree: str, rec: dict) -> None:
@@ -252,6 +269,31 @@ def counts(records: List[dict]) -> str:
             f"answered by a person {sum(1 for r in records if r.get('answer') and not r.get('by_lean'))}; "
             f"{lean}"
             f"rechecks {sum(r.get('rechecks') or 0 for r in records)}")
+
+
+DENIAL_TARGET = 0.5
+DENIAL_WINDOW = 20
+
+
+def denial_line(records: List[dict], window: int = DENIAL_WINDOW, target: float = DENIAL_TARGET) -> str:
+    """Denied tool calls per job in one line: over every job that ran to its end, and over the last `window` of them by start
+    time, which shows whether a change to the brief or the hook rules moved the rate, then the three rule ids that refused
+    most over the last `window` and the deny hook's timeouts there, counted apart; empty with no ended job."""
+    ended = sorted((r for r in records if r.get("ended")), key=lambda r: r.get("started") or "")
+    if not ended:
+        return ""
+
+    def rate(rows: List[dict]) -> str:
+        denied = sum(r.get("denials") or 0 for r in rows)
+        return f"{denied} in {len(rows)} jobs, {denied / len(rows):.2f} per job"
+
+    last = ended[-window:]
+    mark = "over" if sum(r.get("denials") or 0 for r in last) / len(last) >= target else "under"
+    top = Counter(i for r in last for i in (r.get("denial_ids") or []) if isinstance(i, str)).most_common(3)
+    late = sum(r.get("hook_timeouts") or 0 for r in last)
+    return (f"denials: {rate(ended)}; last {len(last)}: {rate(last)} ({mark} the {target:g} target)"
+            + (f"; top rules: {', '.join(f'{i} {n}' for i, n in top)}" if top else "")
+            + (f"; hook timeouts {late}, not counted" if late else ""))
 
 
 def refused(pid: int) -> bool:
@@ -290,6 +332,17 @@ def runner_alive(rec: dict, alive: Callable[[int], bool] = alive_pid,
 def holds(rec: dict, live_of: Callable[[dict], bool]) -> bool:
     """Whether the record holds a job slot: a running job `live_of` accepts, or a record file that cannot be read."""
     return rec["state"] == "unreadable" or (rec["state"] == "running" and live_of(rec))
+
+
+def takes_slot(rec: dict) -> bool:
+    """Whether a live record counts against max_jobs: every job but a report job (no build, no test, no pull request); a
+    record that cannot be read counts."""
+    return not (rec.get("report") is True and rec["state"] != "unreadable")
+
+
+def slots_taken(records: List[dict], live_of: Callable[[dict], bool]) -> int:
+    """The job slots the live records take, report jobs left out (takes_slot)."""
+    return sum(1 for r in records if live_of(r) and takes_slot(r))
 
 
 def live(rec: dict, alive: Callable[[int], bool] = alive_pid) -> bool:
@@ -347,20 +400,16 @@ def stream_end(rec: dict) -> str:
         at = datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
     except (OSError, KeyError, TypeError):
         return ""
-    last, pending = "", {}
+    last, pending, client = "", {}, client_adapter.of()
     for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
+        event = client.event(line)
         if not isinstance(event, dict) or not event.get("type"):
             continue
         last = "/".join(str(x) for x in (event["type"], event.get("subtype")) if x)
-        message = event.get("message") if isinstance(event.get("message"), dict) else {}
-        for block in message.get("content") if isinstance(message.get("content"), list) else []:
-            if isinstance(block, dict) and block.get("type") == "tool_use":
+        for block in client.blocks(event):
+            if block.get("type") == "tool_use":
                 pending[block.get("id")] = _call(block)
-            elif isinstance(block, dict) and block.get("type") == "tool_result":
+            elif block.get("type") == "tool_result":
                 pending.pop(block.get("tool_use_id"), None)
     if not last:
         return ""
@@ -413,6 +462,15 @@ def start_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
             with contextlib.suppress(OSError):
                 handle.seek(0)
                 handle.truncate()
+
+
+@contextlib.contextmanager
+def claim_lock(state_dir: Path, wait_s: float = LOCK_WAIT_S) -> Iterator[None]:
+    """`claim.lock`, held only for a read and a write of a record's runner pid: a runner's claim, and launch's write of the
+    pid it spawned. Launch takes it after the spawn, under the start lock, and a runner never takes the start lock while
+    holding it, so the claim never waits on the start lock."""
+    with os_lock(state_dir / "claim.lock", wait_s, "another runner is claiming its record; run again in a minute"):
+        yield
 
 
 @contextlib.contextmanager

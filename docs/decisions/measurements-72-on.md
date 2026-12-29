@@ -126,10 +126,15 @@ causes it tracks add the intervention fixes landed since registration; predictio
 with the first Havne dispatch item started after dev bf0a37cc44d8934abe1c74a2104fa31fcffd0090 (#277) is live in the main
 checkout, pulled 2026-12-26 07:04 local. The prepare canary (a failed `dispatch.prepare` holds new starts and restarts the jobs it
 blocked with no person's step) is live by then: its merge commit e6230eddd65c42e9ea230e56b06c30c650d8d6f9 (#228) is an ancestor
-of bf0a37c, as is the round cap's (c6ccc57, #224). The result records the first item's start time. No sample yet. The result is
-recorded once all 20 items have an outcome or a person's step.
+of bf0a37c, as is the round cap's (c6ccc57, #224). The result records the first item's start time. The result is
+recorded once all 20 items have an outcome or a person's step. Amended again 2026-12-27, after all 20 items had started and some had
+an outcome; prediction and ship rule are unchanged. (1) On 12-27 from 20:47 Havne's limits rose: `max_jobs` 4 to 10, `max_open` 12 to 16,
+`per_area` 1 to 2 (core 2 to 3), the caps of a job from 8 to 16 USD and from 150 to 240 minutes. The result gives the items whose rounds
+all started before that apart from the others, beside the whole. (2) A commit that a batch sibling's job or the dispatcher itself pushed
+to a shared pull request is not a person's push; the count had read it as one.
 Registered: 95b84168810c9b7a376ea82536d530eb61c915a1
 Amended: 7e5ba060c76bc61aa7ecbc539dad02031426c939
+Amended: c93a30f3880d7c24cc2e3b40be0a3643d5bf340a
 
 Question: with the prepare cause of [M-70](measurements-70-71.md#m-70-dispatcher-jobs-that-finish-unattended-after-the-intervention-fixes)'s
 first 20 items fixed in the dispatcher, do Havne's dispatch jobs reach a mergeable pull request with no person stepping in, often
@@ -205,62 +210,10 @@ Ship rule, with at least 20 valid blockers in the sample (fewer: undecided, and 
 is scored. Otherwise the check stays off, M-71 stays parked and unscored, and the result names each lost valid blocker by pull
 request and defect. M-71 is scored only if this entry ships.
 
-## M-75: The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem
-
-Status: Registered 2026-12-26, before any sample. The run waits on a GPU night window after this entry merges; the merge
-commit is cited on the Registered line below. No sample yet.
-Registered: 3da4df0a3bbc576fe5e7f67c46b48b6c4b53180e
-
-Question: [M-67](measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy)
-counted any finding that cites a line of the diff as a flag, so the current prompt flagged 16 of 20 clean controls and its false
-flags measured the reader's noise more than the UI-copy note. With a flag that needs the finding to name the problem, does the
-note (`LLMORCH_UI_COPY_PROMPT=1`, label `+ui-copy1`, unchanged) catch the seeded problems with few false flags and no recall
-loss?
-
-Flag: `eval_harness.m67_ui_copy` counts a flag on a line only when one finding quotes a whole UI string of that line (a string
-literal of two words or more and at least 8 characters, closing punctuation dropped, so a key such as `flash.warn_power` is not
-one) and, outside that quote, names a repeated warning (repeat, duplicate, redundant, restate, reiterate, twice, already shown,
-same warning) or legal boilerplate (boilerplate, legalese, legalistic, legal language, hereby, stacked). A term in a question, or
-after a negation in its clause ("does not repeat a warning"), names nothing. "Legal" or "disclaimer" alone describes the copy and
-is no flag. For a seeded diff only the problem line counts.
-
-Sample: M-67's fixtures, unchanged: the 20 seeded and 20 clean diffs of `docs/fixtures/m67.json`, the 29 real Havne candidates of
-`docs/fixtures/m67_real_candidates.txt` with M-67's blind labels (27 read usably in M-67; 60 and 141 were unusable), and the 7
-corpus v2 bug fixtures with their 11 known bugs. One read per arm of each, 76 per arm, written to `docs/fixtures/m75_runs.jsonl`
-by `python -m eval_harness.m67_ui_copy --out docs/fixtures/m75_runs.jsonl run --repo <Havne clone>`.
-
-Arms and reader: M-67's: the current reviewer prompt against it with the UI-copy note, on the local tribunal (Ollama), in the
-23:00 to 04:00 GPU window.
-
-Counts and measures: M-67's, under the flag above, scored by `python -m eval_harness.m67_ui_copy --out
-docs/fixtures/m75_runs.jsonl score --rule m75`: the share of seeded problems flagged, false flags on the clean controls and on the
-real pull requests that are labeled no problem, the labeled problems flagged, flags per read, and recall over the 11 known bugs
-(mean share of reads whose stored blockers name each), per arm.
-
-Rescore of M-67 (exploratory, no model): the flag rule was written after reading M-67's stored reads, so its numbers on them are
-tuned-on evidence and serve only as the prediction's basis; M-75's fresh reads decide. On `docs/fixtures/m67_runs.jsonl`: seeded
-flagged, current 2 of 20 (10%), new 16 of 20 (80%; misses `ui_boilerplate_16`, `ui_boilerplate_17`, `ui_repeat_04`,
-`ui_repeat_09`); clean false flags, current 0 of 20, new 1 (`ui_clean_15`, "reads as legal boilerplate" on "Clear the fault
-codes."); real false flags, current 0, new 1 (382, "avoid potential duplication" on a hard-coded string); of the 4 labeled
-problems read, neither arm flags one (the new arm's finding on 72 says the line repeats a warning, then calls it new information,
-and quotes part of a string that spans two lines); flags per read, seeded 0.15 against 1.40, clean 0 against 0.10, real 0
-against 0.04; recall does not use the flag and stays 1 of 11 against 4 of 11. Under M-67's own ship rule the rescore passes all three checks.
-
-Prediction (2026-12-26, before any sample): the new prompt flags 60 to 90% of the seeded problems against 0 to 20% for the
-current; 0 to 2 of 20 clean controls and 0 to 3 of the real pull requests labeled no problem are falsely flagged by the new
-prompt, 0 to 1 and 0 to 2 by the current; 0 to 2 of the labeled problems flagged by either arm; recall over the 11, current 0 to
-3 and new 2 to 6, the new no lower than the current. Basis: the rescore above, widened for one fresh read per diff on a sampling
-reader.
-
-Ship rule: the note ships (`LLMORCH_UI_COPY_PROMPT` on for reviews, with its own `PROMPT_VERSION` bump in a separate pull request)
-when the new prompt flags at least 60% of the seeded problems with every seeded diff read, flags at most 2 of the 20 clean
-controls with every control read, and its recall over the 11 known bugs is not below the current prompt's with every corpus
-fixture read in both arms. Otherwise it stays off, and the result lists each miss and each false flag with the finding that made
-it.
-
 ## M-76: The Combined Local Reader With a Plain Count Claim and Gates That Read the Base Files on Corpus v2
 
-Status: Registered 2026-12-26, before any sample. No sample yet.
+Status: Recorded 2026-12-28 on the registered 45 first attempts; all four ship-rule conditions are met (valid share 62.2%, mean recall
+0.364, false blockers per run 0.311, `count_under_error` and `start_before_gui_owns` in 2 runs each): a candidate for corpus v3.
 Registered: 34d9cc815bcda8d25f9a837de627b3ea56d93edb
 
 Question: do the fixes for two of [M-72](#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2)'s
@@ -296,3 +249,52 @@ Ship rule: M-72's, unchanged: valid share at least 50%, mean recall over eleven 
 at least two of the three checklist-only classes in 2 or more runs each. All met: a candidate for one measurement on corpus v3 (held
 out), nothing ships from this entry. Otherwise not a candidate, and the result says per fix (the plain claim, the gates' base files)
 what it changed against M-72.
+
+Result (2026-12-28): ran 2026-12-27 21:32 to 2026-12-28 01:47 local with `LLMORCH_LOCAL_READER_COMBINED=1`, `LLMORCH_PACK_FACTS_REPO`
+naming the Havne clone and the hosted check unset, at a dev commit holding both fixes (#292). The run journal names 45 records, hashes
+checked, each with prompt `v11.4-marked-intent+combined6`, judge `j37-comment-state-hosted-refuted`, `files_read` 1 to 10 and pack
+`f11-diff-facts-lean-flow-unread-base`; an earlier run's 36 records, not in the journal, are not scored. The round-1 retry b051f8
+(`connect_thread`) is replaced by one read (e789b6), taken 2026-12-28 after the first 44 were labeled and scored, at the same
+worktree commit, environment and manifest, a first attempt with no retry, so 45 first attempts are scored. Median first-attempt
+wall time 121 s; 1 of 47 attempts at the `NUM_PREDICT` cap; none failed closed. An Opus-family model labeled the 44 blind in one
+pass under M-69's rules, from `corpus score`'s listing (symbol tags removed), the manifest summaries and earlier label notes,
+without re-reading post_rev, before the labeled score ran, and e789b6 #1 in a second blind pass from its listing and the code at
+post_rev, before any labeled score with it (`eval_harness/corpus_v2_m76_labels.json`). G1's 8 demoted blockers are not listed, so
+they are unlabeled and outside "any item". `corpus score`, pooled:
+
+    pooled: 23/37 stored blockers valid (62%); evidence-demoted 0.13 per run; 4 valid items demoted
+    false blockers 0.311 per run; runs with a blocker 24/45, on clean fixtures 2/10
+    mean recall over 11 known bugs: stored 0.364, any item 0.418
+    false positives by class: other-fp 9, invariant-elsewhere 2, bounds-fixed-array 2, deletion 1
+
+Per predicted range: valid share 23 of 37 (62.2%), inside 55 to 75%; mean recall 0.364, inside 0.28 to 0.38; false blockers per run
+0.311 (14 in 45 runs), inside 0.10 to 0.35; checklist-only classes in 2 or more runs 2 of 3, over 0 or 1: `count_under_error` 2 of 5
+(f0178d #1, 4aef00 #1), inside 1 to 4, `start_before_gui_owns` 2 of 5 (cffc18 #1, 55d6fd #2, a session leak), at the top of 0 to 2,
+`cumulative_gate_freeze` 0 of 5, inside 0 or 1; stored blockers per run on the clean fixtures 0.30 (3 in 10 runs, all on
+`ecu_support`), at the top of 0.0 to 0.3; hedge-demoted valid `count_under_error` items 2 (9efbfe #h1, 6a8ab8 #h1, each saying
+"potentially"), over 0 or 1. `start_before_gui_owns` 0 of 5 to 2 of 5 is outside both fixes (M-69 1 of 5) and reads as sampling
+spread; it decides the class line. Both of its credits follow M-41's rule (83c359 #e1, 3b4e20 #1).
+
+Recall per bug, stored over any item, M-72 in brackets: `backoff_overshoot` 4/5 [4/5], `count_under_error` 2/5 and 5/5 [1/5 and 3/5],
+`start_before_gui_owns` 2/5 [0/5], `decode_length_8` 3/5 [2/5 and 3/5], `frame_count_race` 4/5 [4/5], `payload_length_unclamped` 5/5
+[5/5], `staging_clear_per_frame` 0 [1/5], and 0 for `poll_ignored`, `poll_needs_filter_at_parse`, `drops_unreported_when_saturated` and
+`cumulative_gate_freeze`: the `m_currentFrameCount` race items (4d8624 #2, dd90e8 #2, d1aee9 #2, 2006b3 #3) never state the freeze.
+
+Ship rule, on the 45 alone: valid share 62.2% meets 50%; mean recall 0.364 meets 0.35; false blockers per run 0.311 meet 0.6; two
+of the three checklist-only classes reach 2 runs. All four are met, so the ship rule is met. Recall is 0.014 over its line, under one
+stored find of one bug (0.018). 437c1b #1 (the doubling unchecked against the cap, no value named) is credited `backoff_overshoot`, a
+judgment call next to M-72's fact-restated 5e9317 #1; relabeled, recall is 0.345, under the line, and valid share 59.5%.
+
+Per fix, against M-72:
+
+1. The plain claim. `count_under_error` stored 1 of 5 to 2 of 5 and any item 3 of 5 to 5 of 5; valid hedge-demoted items 3 to 2, both
+   still saying "potentially", so the clause cut "may", "might" and "could" from these claims but not "potentially"; one valid item
+   (540602 #e1) is evidence-demoted, its quote mixing removed and added diff lines. `loader_count` stored no false blocker, as in M-72.
+2. The gates' base files. G1's thread check demoted 8 blockers in the 45 (`connect_thread` 4, `coalescing` 3, `ecu_support` 1).
+   Thread-confusion false blockers 9 to 0; false blockers per fixture `ecu_support` 6 to 3 (2 `request[0]` and `pid_bitmap` bounds
+   claims, 1 const-reference claim), `scheduler` 4 to 0, `coalescing` 6 to 4, `profile_channels` 3 to 3; stored blockers per run on the
+   clean fixtures 0.60 to 0.30. `staging_clear_per_frame` 1/5 to 0, as the tuning replay's gates demoted d17d03 #1; the 8 are not
+   labeled, so whether the gates demoted a valid item here, a `staging_clear_per_frame` find or another, is not known.
+
+Decision: a candidate for one measurement on corpus v3 (held out), registered before v3 is opened; nothing ships and
+`LLMORCH_LOCAL_READER_COMBINED` stays off by default. Both fixes are fitted on v2, so this is tuned-on evidence.

@@ -4,7 +4,7 @@ import json
 import os
 import re
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
 from tasks import dispatch_iso, dispatch_quiet, profile_pin
@@ -12,6 +12,10 @@ from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
 SIZES = ("S", "S-M", "M", "M-L", "L")
+CORE_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
+HELPER_TOOLS = ("TaskStop", "ToolSearch")
+RERUN_NOTE = ("the push hook runs the failed tests CI named again with {command} and refuses the push while one still fails; "
+              "a red job of another OS than this machine's is skipped with a line, so fix that one from its log")
 
 
 class DispatchError(ValueError):
@@ -36,11 +40,49 @@ class Docs(NamedTuple):
     timeout_min: int = 5
 
 
+class SafetyRead(NamedTuple):
+    """dispatch.safety_read: the delta cold read of a safety pull request at each push (tasks/dispatch_safety_read.py)."""
+    on: bool = False
+    model: str = "opus"
+    max_cost_usd: float = 5.0
+    timeout_min: int = 30
+
+
 class Pool(NamedTuple):
     size: int
     build_dirs: Tuple[str, ...]
     key_files: Tuple[str, ...] = ()
     key_command: Tuple[str, ...] = ()
+
+
+class PreRead(NamedTuple):
+    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread)."""
+    on: bool = True
+    model: str = "fable"
+    max_cost_usd: float = 2.0
+    timeout_min: int = 15
+
+
+class HandRead(NamedTuple):
+    """The dispatch block's hand_read: a headless read beside the coordinator's hand check, sealed until the coordinator's
+    findings are recorded (tasks/dispatch_hand_read.py, M-86). The stop numbers are the entry's: 20 pull requests, 21 days,
+    60 USD in all."""
+    on: bool = False
+    model: str = "opus"
+    effort: str = "high"
+    max_cost_usd: float = 4.0
+    total_cap_usd: float = 60.0
+    max_pulls: int = 20
+    days: int = 21
+    timeout_min: int = 20
+
+
+class FoldAreas(NamedTuple):
+    """dispatch.fold_areas: batches of different areas close as one pull request, at most `parts` batches and `files`
+    changed files, each ready to close within `window_min` minutes of the first (ADR-0189)."""
+    parts: int = 3
+    files: int = 20
+    window_min: int = 60
 
 
 class Config(NamedTuple):
@@ -63,10 +105,12 @@ class Config(NamedTuple):
     branch_keep_days: int = 7
     max_open: int = 4
     batch_max: int = 1
+    batch_age_h: int = 4
     per_area: int = 1
     area_limits: Tuple[Tuple[str, int], ...] = ()
     fold_parts: int = 3
     fold_files: int = 20
+    fold_areas: Optional[FoldAreas] = None
     deny_file: Optional[Path] = None
     report_to: Optional[str] = None
     role_env: Optional[str] = None
@@ -91,17 +135,47 @@ class Config(NamedTuple):
     done_when: bool = False
     max_size: Optional[str] = None
     fix_models: Tuple[str, ...] = ()
+    fix_step_from: int = 2
+    rerun: Tuple[str, ...] = ()
+    rerun_cwd: str = ""
     docs: Optional[Docs] = None
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
     run_in: Optional[dispatch_iso.RunIn] = None
+    safety_read: Optional[SafetyRead] = None
+    state_table: str = ""
+    state_table_body: bool = False
+    pre_read: Optional[PreRead] = None
+    web_guard: bool = False
+    fix_stale: bool = False
+    tools: Tuple[str, ...] = ()
+    usage_hold: float = 0.90
+    usage_holds: Tuple[Tuple[str, float], ...] = ()
+    hand_read: Optional[HandRead] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
 
+    def usage_share(self, kind: str) -> float:
+        """The share of a usage window kind (as the client adapter names it) at or over which no new job starts: its own
+        entry in `usage_holds`, else `usage_hold`; 0 is that window's hold off."""
+        return dict(self.usage_holds).get(kind, self.usage_hold)
+
+    def job_tools(self) -> Tuple[str, ...]:
+        """The built-in tools a job loads (ADR-0198): `tools` when set, else CORE_TOOLS and each tool `allowed_tools`
+        names (the permissions still refuse what it does not allow), with the helpers TaskStop and ToolSearch, which need
+        no permission, after either."""
+        named = tuple(_tool_name(t) for t in self.allowed_tools if not t.startswith("mcp__"))
+        return tuple(dict.fromkeys((*(self.tools or (*CORE_TOOLS, *named)), *HELPER_TOOLS)))
+
     def areas(self) -> dict:
         """The jobs one area may hold at once: `{"default": n, "<area>": m, ...}`, as the queue plan takes it."""
         return {"default": self.per_area, **dict(self.area_limits)}
+
+    def rerun_lead(self) -> list:
+        """The fix brief's line that names the push gate (tasks/dispatch_rerun.py), when the project has a rerun command."""
+        where = f" (from {self.rerun_cwd}/)" if self.rerun_cwd else ""
+        return [RERUN_NOTE.format(command=" ".join(self.rerun) + where)] if self.rerun else []
 
     def stepped(self, model: str) -> str:
         """The model one step up `fix_models` from this one, an entry being a lower-case part of its name; the model itself
@@ -122,6 +196,19 @@ def _flag(entry: dict, key: str, name: str, needed: bool = True) -> str:
     if not isinstance(value, str) or (needed and not value.strip()) or re.search(r"\s", value) or (value and not value.startswith("-")):
         raise DispatchError(f"project {name!r}: dispatch.{key} takes the client's command-line flag, such as --name")
     return value
+
+
+def _fold_areas(value: object, name: str) -> Optional[FoldAreas]:
+    """dispatch.fold_areas: None when the key is absent (off), else the caps of an object whose keys are parts, files and
+    window_min, each a whole number of 1 or more and each optional."""
+    if value is None:
+        return None
+    defaults = FoldAreas()._asdict()
+    if not isinstance(value, dict) or set(value) - set(defaults) \
+            or any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in value.values()):
+        raise DispatchError(f"project {name!r}: dispatch.fold_areas takes an object with optional parts, files and window_min, each a "
+                            f"whole number, 1 or more (defaults {defaults['parts']}, {defaults['files']} and {defaults['window_min']})")
+    return FoldAreas(**{**defaults, **value})
 
 
 def _count(entry: dict, key: str, default: int, name: str) -> int:
@@ -182,6 +269,24 @@ def _tools(value, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
+def _tool_name(pattern: str) -> str:
+    """The tool a permission pattern names: Bash for `Bash(git:*)`."""
+    return pattern.split("(", 1)[0].strip()
+
+
+def _job_tools(value, allowed: Tuple[str, ...], name: str) -> Tuple[str, ...]:
+    """dispatch.tools: the built-in tool names a job loads, each tool `allowed_tools` names among them."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not value or not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z]\w*", t) for t in value):
+        raise DispatchError(f"project {name!r}: dispatch.tools takes a list of built-in tool names, such as Bash and Read")
+    missing = [t for t in dict.fromkeys(_tool_name(a) for a in allowed if not a.startswith("mcp__")) if t not in value]
+    if missing:
+        raise DispatchError(f"project {name!r}: dispatch.tools leaves out {', '.join(missing)}, which allowed_tools names: "
+                            "add it to tools or drop it from allowed_tools")
+    return tuple(dict.fromkeys(value))
+
+
 def _path(entry: dict, key: str, base: Path, name: str, default: Optional[Path] = None) -> Path:
     value = entry.get(key)
     if value is None and default is not None:
@@ -229,11 +334,62 @@ def _pause(entry: dict, name: str) -> bool:
     return value
 
 
+def _share(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+
+def _usage_fix(name: str) -> str:
+    return (f"project {name!r}: dispatch.usage_hold takes a share of the client's usage window from 0 to 1 (default 0.9) for every "
+            "window, or an object with a share for each window kind the client reports and `default` for the rest "
+            '(`{"seven_day": 0.97, "default": 0.9}`): over it fill starts no new job until the window resets, except an item '
+            "tagged urgent; 0 turns that window's hold off")
+
+
+def _usage(entry: dict, name: str) -> float:
+    """The share every usage window without one of its own holds at: dispatch.usage_hold as a number, or its `default`."""
+    value = entry.get("usage_hold", 0.90)
+    if isinstance(value, dict):
+        _usage_windows(entry, name)
+        value = value.get("default", 0.90)
+    if not _share(value):
+        raise DispatchError(_usage_fix(name))
+    return float(value)
+
+
+def _usage_windows(entry: dict, name: str) -> Tuple[Tuple[str, float], ...]:
+    """The shares of the window kinds dispatch.usage_hold names in an object (every key but `default`); none for a number."""
+    value = entry.get("usage_hold", 0.90)
+    if not isinstance(value, dict):
+        return ()
+    bad = [k for k, v in value.items() if not isinstance(k, str) or not k or not _share(v)]
+    if bad:
+        raise DispatchError(f"{_usage_fix(name)}; {', '.join(repr(k) for k in bad)} is not a window kind with a share from 0 to 1")
+    return tuple((k, float(v)) for k, v in sorted(value.items()) if k != "default")
+
+
+def _stale(entry: dict, name: str) -> bool:
+    value = entry.get("fix_stale", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.fix_stale takes true (pr-watch starts one fix round for a non-safety pull request "
+                            "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
+                            "the rest) or false (the default)")
+    return value
+
+
 def _areas(entry: dict, name: str) -> bool:
     value = entry.get("area_trees", False)
     if not isinstance(value, bool):
         raise DispatchError(f"project {name!r}: dispatch.area_trees takes true (a task job of an area starts in the area's kept "
                             "worktree, its build files kept) or false (the default: a fresh worktree per job)")
+    return value
+
+
+def _web(entry: dict, name: str) -> bool:
+    value = entry.get("web_guard", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.web_guard takes true (once a job's session used WebSearch or WebFetch, "
+                            "no shell command sends data out, and its pull request's hand-check packet and pre-read say it "
+                            "used the web, with flags from the diff; ADR-0196) or false (the default)")
     return value
 
 
@@ -340,6 +496,76 @@ def _models(value, name: str) -> Tuple[str, ...]:
     return tuple(value)
 
 
+def _pre_read(value, name: str) -> Optional[PreRead]:
+    problem = (f"project {name!r}: dispatch.pre_read takes {{\"on\": true or false, \"model\": <the client's model name, default "
+               "fable>, \"max_cost_usd\": <a number over 0 a read may spend, default 2>, \"timeout_min\": <whole minutes, default 15>}}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - set(PreRead._fields):
+        raise DispatchError(problem)
+    got = PreRead(**value)
+    cost, minutes = got.max_cost_usd, got.timeout_min
+    if (not isinstance(got.on, bool) or not isinstance(got.model, str) or not re.fullmatch(r"[a-z][a-z0-9.-]*", got.model)
+            or isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost <= 0
+            or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1):
+        raise DispatchError(problem)
+    return got._replace(max_cost_usd=float(cost))
+
+
+def _hand_read(value, name: str) -> Optional[HandRead]:
+    """The hand_read block, checked; None when it is absent (no read, and the commands refuse)."""
+    problem = (f"project {name!r}: dispatch.hand_read takes {{\"on\": true or false (default false), \"model\": <the client's model "
+               "name, default opus>, \"effort\": <default high>, \"max_cost_usd\": <a number over 0 one read may spend, default 4>, "
+               "\"total_cap_usd\": <a number over 0 all reads may spend, default 60>, \"max_pulls\": <whole number over 0, default 20>, "
+               "\"days\": <whole number over 0, default 21>, \"timeout_min\": <whole minutes, default 20>}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - set(HandRead._fields):
+        raise DispatchError(problem)
+    got = HandRead(**value)
+    number = (lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0)
+    whole = (lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0)
+    word = (lambda v: isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9.-]*", v))
+    if (not isinstance(got.on, bool) or not word(got.model) or not word(got.effort) or not number(got.max_cost_usd)
+            or not number(got.total_cap_usd) or not whole(got.max_pulls) or not whole(got.days) or not whole(got.timeout_min)):
+        raise DispatchError(problem)
+    return got._replace(max_cost_usd=float(got.max_cost_usd), total_cap_usd=float(got.total_cap_usd))
+
+
+def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
+    """(command, cwd) of the rerun gate: a fix round's push gate runs the command with the failed tests CI named appended,
+    each as one argument, from the folder cwd names under the worktree's root (the root itself when empty). The value is
+    the command as a list of words, or `{"command": [...], "cwd": "<folder>"}`."""
+    if value is None:
+        return (), ""
+    command, cwd = (value.get("command"), value.get("cwd", "")) if isinstance(value, dict) else (value, "")
+    parts = PurePosixPath(cwd).parts if isinstance(cwd, str) else ()
+    if (isinstance(value, dict) and set(value) - {"command", "cwd"}) or not isinstance(cwd, str) \
+            or cwd.startswith(("/", "\\")) or ":" in cwd or ".." in parts or "\\" in cwd \
+            or not isinstance(command, list) or not command or not all(isinstance(x, str) and x.strip() for x in command):
+        raise DispatchError(f"project {name!r}: dispatch.rerun takes a command as a list of words, such as "
+                            "[\"python\", \"-m\", \"unittest\"], or {\"command\": [...], \"cwd\": \"tests\"} with cwd a folder "
+                            "under the worktree's root: a fix round's push hook runs it on the failed tests CI named")
+    return tuple(command), cwd.strip("/")
+
+
+def _state_table(value, name: str) -> Tuple[str, bool]:
+    """Where a safety task writes its state table (ADR-0187): (the folder in the repository, False) for `{"dir": "<folder>"}`,
+    ("", True) for `{"in": "body"}`, the pull request body file; ("", False), no step and no gate, when unset."""
+    if value is None:
+        return "", False
+    if value == {"in": "body"}:
+        return "", True
+    folder = value.get("dir") if isinstance(value, dict) else None
+    parts = PurePosixPath(folder).parts if isinstance(folder, str) else ()
+    if not isinstance(value, dict) or set(value) != {"dir"} or not isinstance(folder, str) or not folder.strip("/") \
+            or folder.startswith(("/", "\\")) or ":" in folder or ".." in parts or "\\" in folder or " " in folder:
+        raise DispatchError(f"project {name!r}: dispatch.state_table takes {{\"in\": \"body\"}}, the table in the pull "
+                            "request body, or {\"dir\": \"<folder in the repository>\"}, such as {\"dir\": "
+                            "\"docs/state-tables\"}: a safety task writes its state table there before it codes")
+    return folder.strip("/"), False
+
+
 def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     """(done_when, max_size) of the admission block: what a queued line must carry before a job starts on it."""
     if value is None:
@@ -351,10 +577,25 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     return value.get("done_when", False), value.get("max_size")
 
 
+def _safety_read(value, name: str) -> Optional[SafetyRead]:
+    """The safety_read block, checked; None when it is absent."""
+    if value is None:
+        return None
+    number = (lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0)
+    if (not isinstance(value, dict) or set(value) - set(SafetyRead._fields) or not isinstance(value.get("on", False), bool)
+            or not re.fullmatch(r"[\w.\[\]-]+", str(value.get("model", "opus"))) or not number(value.get("max_cost_usd", 5.0))
+            or not (isinstance(value.get("timeout_min", 30), int) and number(value.get("timeout_min", 30)))):
+        raise DispatchError(f"project {name!r}: dispatch.safety_read takes \"on\": true or false, \"model\": the client's model "
+                            "name, \"max_cost_usd\": a number above 0 and \"timeout_min\": a whole number above 0")
+    return SafetyRead(value.get("on", False), str(value.get("model", "opus")), float(value.get("max_cost_usd", 5.0)),
+                      value.get("timeout_min", 30))
+
+
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
-            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "per_area", "fold_parts", "fold_files", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "docs", "area_trees", "warm_pool", "run_in")
+            "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
+            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "fix_stale")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -378,9 +619,15 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
+    rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
+    state_table, state_table_body = _state_table(entry.get("state_table"), name)
     return Config(
-        run_in=run_in,
-        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name), docs=_docs(entry.get("docs"), name),
+        run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
+        hand_read=_hand_read(entry.get("hand_read"), name),
+        state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
+        usage_holds=_usage_windows(entry, name),
+        done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
+        fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
         lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
@@ -390,10 +637,12 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
-        allowed_tools=_tools(entry.get("allowed_tools"), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
-        fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), per_area=per_area, area_limits=area_limits,
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        allowed_tools=_tools(entry.get("allowed_tools"), name),
+        tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
+        fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,
         fold_parts=_count(entry, "fold_parts", coord.fold_parts if coord else 3, name), fold_files=_count(entry, "fold_files", 20, name),
+        fold_areas=_fold_areas(entry.get("fold_areas"), name),
         deny_file=_path(entry, "deny_file", base, name) if deny else None,
         report_to=report or (coord.coordinator if coord else None),
         role_env=coord.role_env if coord else None,
@@ -444,3 +693,13 @@ def load(name: str, path: Optional[Path] = None) -> Config:
         raise NoDispatch(f"project {name!r} has no dispatch block: add one with worktree_root to its projects.json "
                             "entry to turn the dispatcher on")
     return parse(entry, proj, path.parent, records_dir(), path.resolve())
+
+
+def runs_in(name: str, path: Optional[Path] = None) -> bool:
+    """Whether the project's dispatch block sets run_in (ADR-0184), read from the projects file with no other check of the
+    block; a file, project or block that is not there says no, as the dispatcher then starts no job."""
+    try:
+        entry = json.loads(profile_pin.read_path(Path(path or projects_path())).read_text(encoding="utf-8"))["projects"][name].get("dispatch")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return isinstance(entry, dict) and entry.get("run_in") is not None

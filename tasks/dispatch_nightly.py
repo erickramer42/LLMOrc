@@ -9,7 +9,7 @@ from agent_tools import capacity
 from tasks import dispatch_hold, dispatch_m68, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError
-from tasks.dispatch_m68 import Step
+from tasks.dispatch_step import Step
 
 HOURS = 24
 SHORT = 160
@@ -62,7 +62,7 @@ def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "
         number = next((r["pr"] for r in reversed(rounds) if r.get("pr")), None)
         if number and hub is not None and (recent or rounds[-1]["state"] not in SETTLED):
             try:
-                found = dispatch_m68.push_steps(item, rounds, recent_commits(hub, number, since), now)
+                found = dispatch_m68.push_steps(item, dispatch_m68.on_pr(groups, item, number), recent_commits(hub, number, since), now)
             except HubError as exc:
                 notes.append(f"github unread for {item} #{number}, its pushes unchecked: {exc}")
                 found = []
@@ -87,6 +87,8 @@ def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = 
     jobs, notes = lines_of(cfg, now - timedelta(hours=hours), now, hub, log or os.environ.get(dispatch_m68.LOG_ENV) or "")
     head = f"dispatch nightly {cfg.project}, {now.date().isoformat()}, last {hours} h: "
     numbers = [capacity.day_line(cfg.project, day)] if day is not None else []
+    if denied := dispatch_state.denial_line([r for r in dispatch_state.read_all(cfg.state_dir) if not r.get("report")]):
+        numbers.append(denied)
     left = [f"roadmap stale: {len(stale)} line(s) a merge left behind", *stale[:STALE_SHOWN],
             *([f"and {len(stale) - STALE_SHOWN} more: agent_tools roadmap stale --project {cfg.project}"] if len(stale) > STALE_SHOWN else [])] if stale else []
     text = "\n".join([head + (f"{len(jobs)} jobs a person touched" if jobs else "no job a person touched"), *numbers, *dispatch_hold.lines(cfg), *jobs, *notes, *left])

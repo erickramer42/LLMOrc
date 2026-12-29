@@ -128,6 +128,40 @@ class EditTests(unittest.TestCase):
                 call_it()
 
 
+class HeadingAndFormTests(unittest.TestCase):
+    def test_a_heading_matches_as_written_or_by_its_short_name(self):
+        for name, line, heading, want in (("as written", "## Open (havne1)", "## Open (havne1)", True),
+                                          ("short name", "## Open (havne1)", "## Open", True),
+                                          ("bare", "## Open", "## Open", True),
+                                          ("another suffix", "## Open (havne2)", "## Open (havne1)", False),
+                                          ("a longer name", "## Opened", "## Open", False)):
+            with self.subTest(name):
+                self.assertEqual(board_check.same_heading(line, heading), want)
+
+    def test_add_line_takes_the_heading_as_written_and_the_full_one_picks_its_own(self):
+        text = "# Coordination (local)\n## Open (a)\n- one\n## Open (b)\n- two\n"
+        for section in ("Open (b)", "## Open (b)"):
+            with self.subTest(section):
+                self.assertEqual(board_edit.add_line(text, section, "- new").split("\n")[5], "- new")
+        self.assertEqual(board_edit.add_line(text, "Open", "- new").split("\n")[3], "- new")
+        with self.assertRaises(board_edit.BoardEditError):
+            board_edit.add_line(text, "Open (c)", "- new")
+
+    def test_an_added_line_that_reads_as_a_bad_heading_is_refused_and_an_old_problem_does_not_block(self):
+        r = rules()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b.md"
+            path.write_text(BOARD, encoding="utf-8")
+            done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, "Owner", "#603 opened"), form=True)
+            self.assertEqual(done.status, 1)
+            self.assertIn("heading '#603 opened' is not one of the fixed sections", done.lines[0])
+            self.assertEqual(path.read_text(encoding="utf-8"), BOARD)
+            path.write_text(BOARD + "## Notes\n", encoding="utf-8")
+            done = board_edit.apply(path, r, lambda t: board_edit.add_line(t, "Owner", "- #603 opened"), form=True)
+            self.assertEqual((done.status, done.written), (0, True))
+            self.assertIn("- #603 opened", path.read_text(encoding="utf-8"))
+
+
 class ConcurrentEditTests(unittest.TestCase):
     def test_two_lanes_editing_at_once_both_keep_their_row(self):
         r = rules()
@@ -228,6 +262,19 @@ class CommandTests(ProjectCase):
         self.assertEqual(status, 1)
         self.assertIn("name an existing one", err)
 
+    def test_add_line_and_board_pr_refuse_a_new_branch_board_check_would_refuse_and_keep_an_old_one(self):
+        before = self.board.read_bytes()
+        for args in (("add-line", "--section", "Owner", "- see `fix/gone`"),
+                     ("pr", "603", "opened `fix/gone`", "--section", "Owner")):
+            with self.subTest(args):
+                status, _, err = call("board", *args)
+                self.assertEqual(status, 1)
+                self.assertIn("fix/gone: no such branch here or on origin: drop its line", err)
+                self.assertEqual(self.board.read_bytes(), before)
+        self.write_board(self.lines + ["- old `fix/gone`"])
+        self.assertEqual(call("board", "add-line", "--section", "Owner", "- unrelated")[0], 0)
+        self.assertIn("- unrelated", self.board.read_text(encoding="utf-8"))
+
     def test_an_edit_that_breaks_a_limit_is_refused_and_the_file_is_unchanged(self):
         before = self.board.read_bytes()
         status, _, err = call("board", "session", "s2", "x" * 450)
@@ -249,7 +296,7 @@ class LiveConfigTest(unittest.TestCase):
     def test_havnes_lanes_json_rules_load(self):
         config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))
         r = board_check.rules(config)
-        self.assertEqual((r.max_lines, r.max_bytes, r.columns), (60, 6000, ("Session", "Model", "Task")))
+        self.assertEqual((r.max_lines, r.max_bytes, r.columns), (40, 6000, ("Session", "Model", "Task")))
 
 
 if __name__ == "__main__":

@@ -3,13 +3,15 @@
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from agent_tools import schedule_os, test_lock
 from plugin import settings_hooks
-from tasks import dispatch_deny, dispatch_push_guard, job_guard, profile_pin
+from tasks import dispatch_deny, dispatch_push_guard, dispatch_rerun, dispatch_state_table, job_guard, profile_pin
+from tasks.board import records_dir
 from tasks.dispatch_config import Config
 from tasks.pr_github import TOKEN_VAR, USER_DROPS
 
@@ -26,6 +28,10 @@ WINDOWS = os.name == "nt"
 WINDOWS_NAMES = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)",
                  "CommonProgramW6432", "ProgramData", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PSModulePath",
                  "OneDrive", "DriverData")
+
+
+WEB_MATCHER = "|WebSearch|WebFetch"
+RUN_IN_OS = "linux"
 
 
 class EnvError(RuntimeError):
@@ -153,16 +159,20 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
-    (a report job's pushes nothing), written; the files to pass."""
+    (a report job's pushes nothing; every job's refuses a push while the project's stop-writes switch is on), written; the
+    files to pass; under dispatch.run_in the guard chains none of the repository's hooks and runs no rerun gate, and the
+    gate file the relay runs in the clone is written for the clone's OS, Linux (RUN_IN_OS), not the host's, with a leading
+    `python` of the rerun command as the clone's `python3` (dispatch_rerun.for_clone, ADR-0184).
+    Every job's shell timeout is the client ceiling, the one
+    its brief names, so a long call is not moved to the background (ADR-0191). Under dispatch.web_guard the deny hook runs
+    on WebSearch and WebFetch too, to write the job's web-use mark (ADR-0196)."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
-    data, _ = settings_hooks.merge({}, settings_hooks.wanted(root.as_posix(), args, True, False))
-    data["env"] = {job_guard.ENV: str(files.deny)}
-    minutes = cfg.budget("max_tool_min")
-    if minutes:
-        ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
-        data["env"] = {**data.get("env", {}), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
+    matcher = settings_hooks.EDITS + (WEB_MATCHER if getattr(cfg, "web_guard", False) else "")
+    data, _ = settings_hooks.merge({}, settings_hooks.job_wanted(root.as_posix(), args, matcher=matcher))
+    ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
+    data["env"] = {job_guard.ENV: str(files.deny), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
     dispatch_deny.write(cfg, files.deny, rec["safety"], bool(rec.get("report")), bool(rec.get("batch")), rec.get("branch") or "")
@@ -170,8 +180,32 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
         hooks = dispatch_push_guard.own_hooks(cfg.repo, run)
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(str(exc)) from None
-    dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks)
+    dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks,
+                              (records_dir().resolve(), cfg.project), sandboxed=bool(cfg.run_in))
+    gate = dispatch_rerun.write(cfg, rec, files.hooks, local=RUN_IN_OS if cfg.run_in else None, clone=bool(cfg.run_in))
+    if gate:
+        print(f"dispatch: {gate}", file=sys.stderr)
+    table = dispatch_state_table.write(cfg, rec, files.hooks)
+    if table:
+        print(f"dispatch: {table}", file=sys.stderr)
     return files
+
+
+READ_TOOLS_MATCHER = "Read|Glob|Grep"
+
+
+def read_settings(cfg: Config, folder: Path, run: Callable = subprocess.run) -> Path:
+    """A read-only reader's settings file, written into its run folder: a PreToolUse hook runs deny_commands on Read, Glob
+    and Grep with one rule that refuses a path outside the working folder (a missing path is the folder itself)."""
+    root = resolve(cfg, run)
+    args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
+    hooks = [h for h in settings_hooks.wanted(root.as_posix(), args, True, False, matcher=READ_TOOLS_MATCHER)
+             if h.script == "deny_commands"]
+    data, _ = settings_hooks.merge({}, hooks)
+    data["env"] = {job_guard.ENV: str(dispatch_deny.write_read_only(folder / "read_deny.json"))}
+    path = folder / "read_settings.json"
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return path
 
 
 def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run) -> None:
@@ -179,6 +213,6 @@ def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run)
     if not isinstance(files.hooks, Path):
         raise EnvError("the push guard: the job has no guard folder, so it does not start")
     try:
-        dispatch_push_guard.install(cfg.repo, tree, files.hooks, run)
+        dispatch_push_guard.install(cfg.repo, tree, files.hooks, run, sandboxed=bool(cfg.run_in))
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(f"the push guard: {exc}") from None

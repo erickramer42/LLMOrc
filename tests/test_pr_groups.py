@@ -257,6 +257,49 @@ class GroupBoardTests(BoardCase):
         out = pr_review.review(self.board, "demo", 5, self.gh)
         self.assertNotEqual((out.get("review") or {}).get("event"), "APPROVE")
 
+    def test_an_oversize_head_with_earlier_findings_gets_group_reads_that_carry_them(self):
+        held = {"severity": "blocker", "file": "src/m4.cpp", "quote": "x", "claim": "held"}
+        loose = {"severity": "blocker", "file": "docs/elsewhere.md", "quote": "y", "claim": "loose"}
+        plan = {"read": "full", "round": 2, "earlier_findings": [held, loose]}
+        with mock.patch.object(pr_review.pr_rules, "plan", return_value=plan):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertEqual(self.fake.posted, [])
+        self.assertNotIn("over_cap", rec)
+        ids = [rec["task_id"], *rec.get("group_tasks", [])]
+        self.assertEqual([[f["claim"] for f in self.record(t)["payload"]["earlier"]] for t in ids],
+                         [["loose"], ["loose"], ["held", "loose"], ["loose"]])
+        self.assertEqual(rec["group_earlier"], [[1], [1], [0, 1], [1]])
+
+
+class EarlierTests(unittest.TestCase):
+
+    @staticmethod
+    def result(*said):
+        out = {v: [] for v in kinds.EARLIER_VERDICTS}
+        for j, verdict in said:
+            out[verdict].append({"earlier": j, "finding": kinds.MAX_FINDINGS + j, "verdict": verdict,
+                                 "file": "f", "quote": "q", "reason": f"{verdict} {j}"})
+        return {"earlier": out}
+
+    def test_a_carried_finding_passes_only_when_every_group_that_carried_it_passed_it(self):
+        found = [{"severity": "blocker", "file": "f", "quote": "q", "claim": "c"}] * 4
+        record = {"earlier_findings": found, "group_earlier": [[1, 2, 3], [0, 1, 2, 3]]}
+        out = pr_groups.earlier(record, [
+            self.result((0, "fixed"), (1, "fixed"), (2, "fixed")),
+            self.result((0, "fixed"), (1, "stands"), (2, "refuted"))])
+        self.assertEqual([(i["earlier"], i["finding"]) for i in out["fixed"]],
+                         [(0, kinds.MAX_FINDINGS)])
+        self.assertEqual([i["earlier"] for i in out["stands"]], [1])
+        self.assertEqual([(i["earlier"], i["reason"]) for i in out["refuted"]], [(2, "refuted 2")])
+        self.assertNotIn(3, [i["earlier"] for v in out.values() for i in v])
+
+    def test_without_a_share_map_every_earlier_finding_stands(self):
+        found = [{"severity": "blocker", "file": "f", "quote": "q", "claim": "c"}]
+        done = [self.result((0, "fixed"))]
+        self.assertEqual(pr_groups.earlier({"earlier_findings": found}, done),
+                         {v: [] for v in kinds.EARLIER_VERDICTS})
+        self.assertIsNone(pr_groups.earlier({}, done))
+
 
 class UnionTests(unittest.TestCase):
 

@@ -12,6 +12,8 @@ from tasks import (
     dispatch_acts,
     dispatch_cold,
     dispatch_hold,
+    dispatch_job,
+    dispatch_preread,
     dispatch_state,
     post_text,
     pr_hand_check,
@@ -20,7 +22,7 @@ from tasks import (
 )
 from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import FAILING, Hub, HubError, Pull
+from tasks.dispatch_hub import FAILING, Hub, HubError, Pull, latest_checks
 from tasks.dispatch_job import BODY_FILE
 from tasks.projects import _glob
 from tasks.stop_writes import WritesStopped
@@ -165,6 +167,22 @@ def _review_items(cfg: Config, pull: Pull) -> List[str]:
     return [f"{i.severity} {i.file}:{i.line}: {' '.join(i.claim.split())[:CLAIM_CHARS]}" for i in holding]
 
 
+def clean_approved(cfg: Config, pull: Pull) -> bool:
+    """Whether the pull request is approved, green and mergeable: GitHub's merge state is CLEAN (no conflict, every status
+    passing) and the reviewer account's APPROVE stands at the head on pr-watch's record of it, as arm on approval reads it;
+    ReviewUnread when that record cannot be read."""
+    if pull["state"] != "OPEN" or pull["draft"] or pull.get("merge_state") != "CLEAN":
+        return False
+    try:
+        path = pr_review.record_path(Board(records_dir() / "tasks"), cfg.github, pull["number"], pull["head"])
+        record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        record = record if isinstance(record, dict) else {}
+        return ((record.get("review") or {}).get("event") == pr_review.APPROVE and not record.get("attribution_hold")
+                and not text_stand_in.held(record))
+    except UNREAD as exc:
+        raise ReviewUnread(f"the review record at the head: {exc}") from None
+
+
 def held_problem(cfg: Config, pull: Pull) -> Optional[str]:
     """held, with the first items quoted, when a review item holds at the head; None otherwise."""
     items = held_items(cfg, pull)
@@ -191,7 +209,7 @@ def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
 
 def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
     """The number of a lower-numbered open job pull request that changes one of the same files, or that could not be read.
-    Merge order is kept as pr_ready.overlap_why keeps it: only the lower number holds, so of two overlapping pull
+    Merge order is kept in pr_ready.overlap_why's order: only the lower number holds, so of two overlapping pull
     requests the lower one arms and the higher one waits, and the two never hold each other."""
     mine = set(pull["files"])
     return next((o["number"] for o in sorted(others, key=lambda o: o["number"])
@@ -264,6 +282,38 @@ def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run
         return {"state": "blocked", "pr": number, "note": f"#{number} did not read back as a labeled draft with the Design intent first"}
     path.unlink(missing_ok=True)
     return None
+
+
+def _ahead(cfg: Config, tree: Path, ref: str, run: Callable) -> Optional[int]:
+    """How many commits ref is ahead of the trunk, None when git cannot say."""
+    try:
+        out = run(["git", "-C", str(tree), "rev-list", "--count", f"origin/{cfg.trunk}..{ref}"], capture_output=True, text=True,
+                  check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (out.stdout or "").strip()
+    return int(text) if out.returncode == 0 and text.isdigit() else None
+
+
+def empty_answer(cfg: Config, hub: Hub, rec: dict, denials: Optional[int], pushed: Optional[str], tree: Path, log: Path,
+                 run: Callable = subprocess.run) -> Optional[str]:
+    """The note of an answered round that ended with nothing to change: a person's answer (or the lean) came back as a final
+    message with no error, no denied tool, a clean tree, no commit ahead of the trunk in the tree or on the pushed branch,
+    and no pull request for the branch; it ends done, so nothing is opened or armed. None for every other end, and when git
+    or GitHub cannot say, since a round with work in it must still block on its missing body or pull request."""
+    if rec["kind"] != "task" or not rec.get("answer") or rec.get("batch") or rec.get("report") or denials != 0:
+        return None
+    message = dispatch_job.final(log)
+    if not message or dispatch_job.dirty(tree, run):
+        return None
+    if _ahead(cfg, tree, "HEAD", run) != 0 or (pushed and _ahead(cfg, tree, pushed, run) != 0):
+        return None
+    try:
+        if hub.for_branch(rec["branch"]):
+            return None
+    except HubError:
+        return None
+    return f"no change after the answer: {message[0].strip()[:CLAIM_CHARS * 2]}"
 
 
 def readied_by_people(hub: Hub, pull: Pull) -> List[str]:
@@ -397,6 +447,12 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     """The state of a ready or armed job pull request: armed only after the head, safety, overlap and body checks."""
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
+    # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
+    from tasks import dispatch_safety_read
+    unread = dispatch_preread.unavailable(rec) or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
+    if unread:
+        held = {"state": "held", "note": unread}
+        return held if rec["safety"] or rec.get("owner_armed") else _disarmed(hub, pull, held)
     safety = is_safety(cfg, pull)
     if safety or rec["safety"]:
         return _safety(cfg, hub, rec, pull, safety)
@@ -562,7 +618,7 @@ def _main_failed(cfg: Config, pull: Pull) -> Tuple[Optional[dict], List[str]]:
         main = main_ci.red_on_main(Board(), cfg.project)
     except (OSError, ValueError):
         return None, []
-    failed = [_job_name(c) for c in pull["rollup"] if (c.get("conclusion") or c.get("state")) in FAILING]
+    failed = [_job_name(c) for c in latest_checks(pull["rollup"]) if (c.get("conclusion") or c.get("state")) in FAILING]
     return main, [name for name in failed if main and name in main["jobs"]]
 
 
@@ -594,7 +650,8 @@ def report(rec: dict, cfg: Config) -> str:
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
     denied = f", {rec['denials']} denied: {rec.get('first_denial')}" if rec.get("denials") else ""
     lines = [rec["item"], f"{rec['branch']}@{str(rec.get('head') or '-')[:7]}", f"pull request {pr}", said,
-             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min{denied}", f"next: {nxt}"]
+             f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min{denied}"
+             + dispatch_preread.line(rec), f"next: {nxt}"]
     return "\n".join(lines[:cfg.report_lines])
 
 

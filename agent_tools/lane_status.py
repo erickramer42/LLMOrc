@@ -21,6 +21,7 @@ SHA_REF = re.compile(r"@([0-9a-f]{7,40})(?![0-9a-zA-Z])")
 PR_REF = re.compile(r"(?<![\w#/.-])#(\d+)(?!\d)")
 MSYS = re.compile(r"^/([a-zA-Z])(?=/|$)")
 LABEL = re.compile(r"\s+\([^()]*\)\s*$")
+TEST_PLACE = re.compile(r"^(.+)\.(\d+)\.lock$")
 MAX_LOOKUPS = 3
 STILL_ACTIVE = 259
 ACCESS_DENIED = 5
@@ -303,8 +304,20 @@ def lock_line(verify_dir: Path | None, now: float) -> str:
     """The test lock's holder once, for a view of every worktree."""
     if verify_dir is None:
         return "test lock not configured"
-    lock = _holder(verify_dir / "verify.lock" / "tree")
-    return f"test lock: {Path(lock[0]).name} {age(now - lock[1])}" if lock and lock[0] else "test lock free"
+    locks = test_holders(verify_dir)
+    shown = ", ".join(f"{Path(tree).name} {age(now - since)}" for tree, since in locks)
+    return f"test lock: {shown}" if locks else "test lock free"
+
+
+def test_holders(verify_dir: Path, line: str = "verify") -> list[tuple[str, float]]:
+    """Each holder of the test line's places as (tree, since): `<line>.lock` first, then `<line>.2.lock` and on."""
+    found = [(1, verify_dir / f"{line}.lock")]
+    try:
+        found += [(int(m.group(2)), p) for p in verify_dir.iterdir() if (m := TEST_PLACE.match(p.name)) and m.group(1) == line]
+    except OSError:
+        pass
+    held = [_holder(folder / "tree") for _, folder in sorted(found)]
+    return [h for h in held if h and h[0]]
 
 
 def build_holder(verify_dir: Path | None, now: float, folder: str = "build.lock") -> str:
@@ -318,10 +331,8 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: 
     if verify_dir is None:
         return "verify: not configured (lanes.json status.verify_dir)"
     mine = native(tree_path)
-    lock = _holder(verify_dir / "verify.lock" / "tree")
-    held = []
-    if lock and native(lock[0]) == mine:
-        held.append(f"test lock {age(now - lock[1])}")
+    locks = test_holders(verify_dir)
+    held = [f"test lock {age(now - since)}" for tree, since in locks if native(tree) == mine]
     for slot, _, folder in build_slots.lock_folders(verify_dir):
         build = _holder(folder / "tree")
         if build and native(build[0]) == mine:
@@ -331,8 +342,8 @@ def verify_line(verify_dir: Path | None, tree_path: str, now: float, name_lock: 
         held.append(f"queued {queued} of {len(waiting(verify_dir))}")
     if held:
         return "verify: " + ", ".join(held)
-    if lock and lock[0] and name_lock:
-        return f"verify: none (test lock: {Path(lock[0]).name})"
+    if locks and name_lock:
+        return f"verify: none (test lock: {', '.join(Path(tree).name for tree, _ in locks)})"
     return "verify: none"
 
 

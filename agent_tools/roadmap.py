@@ -12,11 +12,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
-from tasks import dispatch_queue, profile_pin
+from tasks import dispatch_queue, dispatch_suggest, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
-FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready")
+FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves")
 LANE_FIELDS = ("state", "lane", "sha", "taken_utc", "done_utc")
 SIZES = ("S", "S-M", "M", "M-L", "L")
 LOCK_WAIT_S = 15.0
@@ -153,6 +153,7 @@ def item_problems(item, at: int) -> list[str]:
         out.append(f"{name}: tags is a list of non-empty strings")
     if item.get("size") not in SIZES:
         out.append(f"{name}: size is one of {', '.join(SIZES)}")
+    out += [f"{name}: {field} is a non-empty string when present" for field in ("source", "moves") if field in item and not _text(item[field])]
     if "ready" in item:
         out += [f"{name}: the ready tag queues nothing ({why}): {ASK}" for why in ready_problems(item)]
     if item.get("state") not in STATES:
@@ -308,35 +309,125 @@ def release(cfg: Config, key: str, lanes: set, run=None) -> dict:
     return _mutate(cfg, change, run=run)
 
 
-def ready(cfg: Config, key: str, tag: str | None) -> dict:
+def history(project: str) -> list[dict]:
+    """The project's dispatch job records, or none when it has no dispatcher or its records cannot be read."""
+    from tasks import dispatch_config, dispatch_state
+    try:
+        return dispatch_state.read_all(dispatch_config.load(project).state_dir)
+    except (dispatch_config.DispatchError, OSError, ValueError):
+        return []
+
+
+def _names_no_model(tag: str) -> bool:
+    first = tag.split()[0] if tag.split() else ""
+    return not first or "=" in first or first in ("safety", "report", "docs", "trunk")
+
+
+def _tag_area(tag: str) -> str | None:
+    found = re.search(r"(?:^|\s)area=([a-z0-9][a-z0-9_-]*)(?:\s|$)", tag)
+    return found.group(1) if found else None
+
+
+def _area_of(item: dict, tag: str, records: list[dict]) -> str | None:
+    """The item's area: the tag's area= word (the only place the queue reads an area from), else the item's own roadmap tag that
+    names an area the project's dispatch jobs carry. The queue does not read the fallback, so ready writes it into the stored tag
+    as area= when it applies a suggestion read from it."""
+    named = _tag_area(tag)
+    if named:
+        return named
+    known = {r.get("area") for r in records if r.get("area")}
+    return next((t for t in item.get("tags") or [] if t in known), None)
+
+
+def guarded(item: dict, guard, notes: list[str] | None) -> None:
+    """The intake rules on an item (roadmap_intake): a refusal stops the change, a warning goes to notes."""
+    if guard is None:
+        return
+    warnings, refusals = guard(item)
+    if refusals:
+        raise RoadmapError(refusal("the item is refused, so nothing was changed", refusals + warnings))
+    if notes is not None:
+        notes.extend(warnings)
+
+
+def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = None, notes: list[str] | None = None,
+          guard=None, extra: dict | None = None, why: str = "", warn: list[str] | None = None) -> dict:
     """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
-    tag clears it."""
+    tag clears it, which needs a reason (`why`). A tag with no model takes the model and effort the item's area and size most
+    often merged with, from at least three jobs without a fault; a hand tag that costs more than that gets the suggestion
+    named beside it, in notes. `extra` sets the item's source and moves fields; `guard` is the intake rules, run on the item
+    with the tag applied before the lock is taken, so its git and GitHub reads never hold the roadmap file."""
+    def apply(item, notes):
+        if item["state"] != "open":
+            raise RoadmapError(f"{key} is {item['state']}: only an open item is queued")
+        words = " ".join(tag.split())
+        area = _area_of(item, words, records or [])
+        if _names_no_model(words):
+            found = dispatch_suggest.basis(area, text(item), records or [])
+            if not found:
+                raise RoadmapError(f"the tag names no model, and {'area ' + area if area else 'no area'} has no suggestion to apply "
+                                   f"(it needs an area, area=<word> or a roadmap tag naming one, and {dispatch_suggest.APPLY_MIN} merged jobs of the same "
+                                   f"text size with no fault and at most one fix round): "
+                                   f"write {TAG_FORM}")
+            words = f"{found[0]} {found[1]} {words}".strip()
+            if area and not _tag_area(words):
+                words = f"{words} area={area}"
+            if notes is not None:
+                notes.append(f"suggestion applied (no model in the tag): {found[0]} {found[1]}: {found[2]}")
+        elif len(words.split()) < 2:
+            raise RoadmapError(f"the tag {words!r} names a model and no effort: write {TAG_FORM}")
+        elif notes is not None:
+            model, effort = words.split()[:2]
+            beside = dispatch_suggest.beside(model, effort, area, text(item), records or [])
+            if beside:
+                notes.append(beside)
+        item["ready"] = words
+        item.update({k: v for k, v in (extra or {}).items() if v})
+
     def change(items):
         item = _item(items, key)
         if tag is None:
+            if not why.strip():
+                raise RoadmapError(f'clearing the tag drops {key} from the queue and needs a reason: pass --why "<text>"')
             item.pop("ready", None)
-            return dict(item)
-        if item["state"] != "open":
-            raise RoadmapError(f"{key} is {item['state']}: only an open item is queued")
-        item["ready"] = " ".join(tag.split())
+            return dict(item, cleared_why=" ".join(why.split()))
+        apply(item, notes)
         return dict(item)
+
+    if guard is not None and tag is not None:
+        candidate = current(cfg, key)
+        apply(candidate, None)
+        guarded(candidate, guard, warn)
     return _mutate(cfg, change, coordinator=True)
 
 
-def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
+def _guard_candidate(guard, warn: list[str] | None, key: str, title: str, rank: int, tags: list, size: str, detail: str,
+                     extra: dict | None) -> None:
+    """The intake rules on the item a new add or intake would write, run before the lock is taken: they read git and GitHub,
+    and other writers wait only LOCK_WAIT_S for the file. An id that cannot be made is left to the change to refuse."""
+    if guard is not None and key:
+        guarded(_insert([], key, title, rank, tags, size, detail, extra), guard, warn)
+
+
+def _insert(items: list, key: str, title: str, rank: int, tags: list, size: str, detail: str = "", extra: dict | None = None) -> dict:
     if any(i["id"] == key for i in items):
         raise RoadmapError(f"{key} exists: pick a new id")
     fresh = {"id": key, "rank": rank, "title": title, "tags": tags, "size": size, "state": "open",
              "lane": None, "sha": None, "taken_utc": None, "done_utc": None}
     if detail:
         fresh["detail"] = detail
+    fresh.update({k: v for k, v in (extra or {}).items() if v})
     _place(items, fresh, rank)
     items.append(fresh)
     return dict(fresh)
 
 
-def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, detail: str = "") -> dict:
-    return _mutate(cfg, lambda items: _insert(items, key, title, rank, tags, size, detail), coordinator=True)
+def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, detail: str = "", extra: dict | None = None,
+        guard=None, warn: list[str] | None = None) -> dict:
+    def change(items):
+        return _insert(items, key, title, rank, tags, size, detail, extra)
+    _guard_candidate(guard, warn, key, title, rank, tags, size, detail, extra)
+    return _mutate(cfg, change, coordinator=True)
 
 
 def slug(title: str) -> str:
@@ -354,7 +445,8 @@ def same_title(title: str) -> str:
     return " ".join(words)
 
 
-def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key: str = "", rank: int = 0) -> dict:
+def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key: str = "", rank: int = 0, extra: dict | None = None,
+           guard=None, warn: list[str] | None = None) -> dict:
     """An owner's ask as a new open item: an id from the title, the last rank unless given; a duplicate id or title is refused."""
     def change(items):
         name = key or slug(title)
@@ -366,7 +458,8 @@ def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key
                                    f"differently")
         if any(i["id"] == name for i in items):
             raise RoadmapError(f"{name} exists: pass a new id as the first argument, or extend that item")
-        return _insert(items, name, title, rank or 1 + max((i["rank"] for i in items), default=0), tags, size, detail)
+        return _insert(items, name, title, rank or 1 + max((i["rank"] for i in items), default=0), tags, size, detail, extra)
+    _guard_candidate(guard, warn, key or slug(title), title, rank, tags, size, detail, extra)
     return _mutate(cfg, change, coordinator=True)
 
 
@@ -415,7 +508,40 @@ def _need_coordinator(args) -> None:
         raise RoadmapError(f"roadmap {args.action} is the coordinator's: {ASK}, who passes --coordinator")
 
 
-def _run(args, cfg: Config) -> tuple[object, list[str]]:
+def _unknown_on_error(state_of):
+    """A pull request lookup that answers None (state unknown) when GitHub cannot be asked (gh missing, offline, timed out, or
+    the number is no pull request), with one line on stderr per failure: the rule about a stale reference only warns."""
+    def look(number):
+        try:
+            return state_of(number)
+        except OSError as exc:
+            print(f"pull request {number}: state unknown ({exc})", file=sys.stderr)
+            return None
+    return look
+
+
+def intake_guard(cfg: Config, project: str):
+    """The intake rules for the project (roadmap_intake), as the function add, intake and ready call on an item: (warnings,
+    refusals). None when the project is unnamed. Pull request states come from the dispatch records, the trunk's log and GitHub."""
+    if not project:
+        return None
+    from agent_tools import roadmap_intake, roadmap_stale
+    state_of = None
+    with contextlib.suppress(ProjectError):
+        github = load_project(project).github
+        if github:
+            from tasks.dispatch_hub import Hub
+            state_of = _unknown_on_error(Hub(github).state)
+    facts = roadmap_intake.Facts(cfg.root, cfg.trunk or lane_status.trunk(cfg.root), history(project), state_of)
+    return roadmap_intake.Intake(project, facts, roadmap_stale.other_projects(project),
+                                 foreign=frozenset(roadmap_stale.foreign_names(project))).split
+
+
+def _extra(args) -> dict:
+    return {"source": (args.source or "").strip(), "moves": (args.moves or "").strip()}
+
+
+def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) -> tuple[object, list[str]]:
     action = args.action
     if action == "list":
         found = listing(read(cfg.file), args.state)
@@ -432,11 +558,11 @@ def _run(args, cfg: Config) -> tuple[object, list[str]]:
     _need_coordinator(args)
     if action == "add":
         item = add(cfg, args.id, args.title, args.rank, [t for t in args.tags.split(",") if t], args.size,
-                   args.detail or "")
+                   args.detail or "", _extra(args), intake_guard(cfg, project), warn)
         return item, [f"added {line(item)}"]
     if action == "intake":
         item = intake(cfg, args.title, args.size, [t.strip() for t in args.tags.split(",") if t.strip()],
-                      args.detail or "", args.id or "", args.rank or 0)
+                      args.detail or "", args.id or "", args.rank or 0, _extra(args), intake_guard(cfg, project), warn)
         return item, [f"added {line(item)}"]
     if action == "rank":
         item = move(cfg, args.id, args.rank)
@@ -444,8 +570,11 @@ def _run(args, cfg: Config) -> tuple[object, list[str]]:
     if action == "ready":
         if not args.clear and not (args.tag or "").strip():
             raise RoadmapError(f'roadmap ready needs a tag, "{TAG_FORM}", or --clear')
-        item = ready(cfg, args.id, None if args.clear else args.tag)
-        return item, [f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued"]
+        notes: list[str] = []
+        item = ready(cfg, args.id, None if args.clear else args.tag, history(project) if not args.clear else None, notes,
+                     None if args.clear else intake_guard(cfg, project), _extra(args), args.why or "", warn)
+        queued = f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued ({item['cleared_why']})"
+        return item, [queued, *notes]
     count = snapshot(cfg)
     return count, [f"snapshot saved: {count} items"]
 
@@ -469,10 +598,13 @@ def main(args) -> int:
                    if getattr(args, n, None) in (None, "")]
         if missing:
             raise RoadmapError(f"roadmap {args.action} needs {', '.join(missing)}")
-        payload, lines = _run(args, cfg)
+        warned: list[str] = []
+        payload, lines = _run(args, cfg, proj.name, warned)
     except (RoadmapError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
         return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready") else 2
+    for warning in warned:
+        print(warning, file=sys.stderr)
     if args.json:
         print(json.dumps({"version": VERSION, "project": proj.name, "action": args.action, "result": payload},
                          indent=1))

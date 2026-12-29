@@ -323,6 +323,8 @@ class Queue:
     room: object = None
     start_of: object = lane_status.start_time
     gone: list = field(default_factory=list)
+    gate: object = None
+    seed: object = None
 
     @property
     def lock(self) -> Path:
@@ -433,8 +435,21 @@ class Queue:
         return self.free_places() > 0
 
     def free_places(self) -> int:
-        """The places no live holder holds now."""
-        return self.places() - sum(1 for folder in self.locks() if self.alive(folder))
+        """The places no live holder holds now; none past the first while the line's gate (`test_places.Gate`) refuses
+        a place beside the live holders."""
+        live = [folder for folder in self.locks() if self.alive(folder)]
+        free = self.places() - len(live)
+        return free if self._admitted(live, free) else min(free, 0)
+
+    def _admitted(self, live: list, free: int) -> bool:
+        """Whether one of `free` places may be taken beside the live holders: always the first place, and always on a
+        line with no gate."""
+        if self.gate is not None:
+            self.gate.why = ""
+        return free > 0 and (not live or self.gate is None or self.gate.admit(live))
+
+    def _open_places(self, places: int) -> list[Path]:
+        return [self.lock_at(index) for index in range(1, places + 1)]
 
     def give_back(self) -> None:
         """The place held handed to the next in line, and this run's ticket back where it stood."""
@@ -465,6 +480,8 @@ class Queue:
             found["winstart"] = f"{self.me.winpid} {began}"
         found["turnpid"] = f"{self.me.winpid}{'' if began is None else f' {began}'}"
         found["tree"] = f"{self.me.tree}{label}"
+        if self.gate is not None and self.gate.tmp is not None:
+            found["tmp"] = str(self.gate.tmp)
         if self.ticket is not None:
             found["place"] = self.ticket.name
         return found
@@ -486,16 +503,16 @@ class Queue:
 
     def _take_free(self, label: str) -> Path | None:
         """A free place among those the line has now, taken; None while as many live holders as places hold the
-        line's folders, one past the places it has now counted."""
-        places, live = self.places(), 0
+        line's folders, one past the places it has now counted, or while the line's gate refuses a place beside them."""
+        places, live = self.places(), []
         for folder in self.locks():
             if self.alive(folder):
-                live += 1
+                live.append(folder)
             else:
                 shutil.rmtree(folder, ignore_errors=True)
-        if live >= places:
+        if not self._admitted(live, places - len(live)):
             return None
-        return next((f for f in map(self.lock_at, range(1, places + 1)) if self._take(f, label)), None)
+        return next((f for f in self._open_places(places) if self._take(f, label)), None)
 
     def enter(self, priority: bool) -> None:
         """This run's ticket, written at the end of the line (a priority one ahead of the plain ones)."""
@@ -526,7 +543,8 @@ class Queue:
 
     def waiting_text(self, detail: bool) -> str:
         line = len(set(self.listed(self.queue)) | set(self.listed(self.yields)))
-        return f"{line} in line, held by {self.holder_text(detail)}"
+        why = self.gate.status() if self.gate is not None else ""
+        return f"{line} in line, held by {self.holder_text(detail)}{'; ' + why if why else ''}"
 
     @property
     def marker(self) -> str:
@@ -658,6 +676,15 @@ class Lent(Queue):
     def place(self) -> Path:
         return self.queue / self.saved.get("place", "")
 
+    def _open_places(self, places: int) -> list[Path]:
+        """The holder's own folder alone: its command's marker names that folder, so the lock comes back there."""
+        return [self.folder] if self.folder is not None else super()._open_places(places)
+
+    def free_places(self) -> int:
+        if self.folder is not None and self.folder.is_dir() and self.alive(self.folder):
+            return 0
+        return super().free_places()
+
     def give(self) -> None:
         """The place handed to the line; the holder's ticket stands aside at the place it had, so it takes the lock
         again ahead of the runs that came after it. The nested build is named in `<name>.lent` first, so the holder
@@ -710,7 +737,10 @@ def lent(environ: dict, like: Queue) -> Lent | None:
     began = like.start_of(like.me.winpid)
     q = Lent(folder.parent, named.group(1), me, is_alive=like.is_alive, clock=like.clock, sleep=like.sleep,
              windows=like.windows, table=like.table, start_of=like.start_of, nonce=nonce, saved=saved, folder=folder,
-             lender=f"{like.me.winpid}{'' if began is None else f' {began}'}")
+             lender=f"{like.me.winpid}{'' if began is None else f' {began}'}", seed=like.seed)
+    if like.seed is not None:
+        q.gate = like.seed.for_line(q.name, Path(saved["tmp"]) if saved.get("tmp") else None)
+        q.room = q.gate.room
     return q if q.alive(folder) else None
 
 

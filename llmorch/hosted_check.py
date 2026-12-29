@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from llmorch import config, step_journal
+from llmorch import config, job_guard, step_journal
 from llmorch.adjudication import HEDGE_PATTERNS, MIN_QUOTE_CHARS, after_lines, claim_identifiers, code_part
 from llmorch.agent_client import note_request
 from llmorch.decisions import SUFFIX as DECISIONS_SUFFIX
@@ -239,6 +239,7 @@ def run_cli(system: str, user: str) -> dict:
         t.write(system)
     try:
         argv = [a.replace("{system_file}", t.name) for a in config.HOSTED_CHECK_COMMAND]
+        job_guard.check_command(argv, subprocess.run)
         done = subprocess.run(argv, input=user.encode("utf-8"), capture_output=True,
                               timeout=config.HOSTED_CHECK_TIMEOUT_S)
         return json.loads(done.stdout.decode("utf-8"))

@@ -609,8 +609,8 @@ class DenyFileTests(CoordCase):
             ("a bad regex", {"rules": [{**good, "match": "("}]}, "is not a regular expression"),
             ("a bad unless", {"rules": [{**good, "unless": "["}]}, "unless is not a regular expression"),
             ("a bad unless_whole", {"rules": [{**good, "unless_whole": "("}]}, "unless_whole is not a regular expression"),
-            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "people_only and live_branch take true or false"),
-            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "people_only and live_branch take true or false"),
+            ("ask as text", {"rules": [{**good, "ask": "yes"}]}, "people_only, live_branch and after_web take true or false"),
+            ("people_only as text", {"rules": [{**good, "people_only": "yes"}]}, "people_only, live_branch and after_web take true or false"),
         ]
         for label, body, fragment in cases:
             with self.subTest(label):
@@ -662,7 +662,7 @@ class DenyFileTests(CoordCase):
                        encoding="utf-8")
         self.configure()
         with mock.patch.dict(os.environ, {"LLMORCH_JOB_DENY_FILE": str(job)}):
-            self.assertEqual(self.call("Bash", command="run j2534://dev")[2], "denied: no real hardware" + chr(10))
+            self.assertEqual(self.call("Bash", command="run j2534://dev")[2], "denied: no real hardware (rule hw)" + chr(10))
             self.assertEqual(self.call("Bash", command="run mock://dev")[0], 0)
             job.write_text("{", encoding="utf-8")
             self.assertEqual(self.call("Bash", command="make")[0], 2)
@@ -682,7 +682,8 @@ class DenyFileTests(CoordCase):
         self.assertEqual(self.call("Edit", file_path=str(self.projects))[0], 0)
         self.assertEqual(self.call("Edit", file_path=str(self.tmp / "other.py"))[0], 2)
         self.assertEqual(self.call("Bash", command=f"echo x > {self.tmp / 'deny.json'}")[0], 2)
-        self.assertEqual(self.call("Read", file_path="x")[0], 0)
+        self.assertEqual(self.call("Read", file_path="x")[0], 2)
+        self.assertEqual(self.call("WebSearch", query="x")[0], 0)
 
 
 class LastGoodTests(CoordCase):

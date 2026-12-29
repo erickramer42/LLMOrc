@@ -3,6 +3,8 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -18,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_tools import build_home, lane_config, tidy, tidy_builds, tree_links, turn  # noqa: E402
 from test_agent_build_lock import BuildCase, _Proj  # noqa: E402
 from test_agent_lanes import LANES, ProjectCase, call  # noqa: E402
+from test_agent_prune import git  # noqa: E402
 from test_agent_tidy import LATER, TidyCase, age  # noqa: E402
 from test_dispatch_prepare import Prepare_, Slot  # noqa: E402
 
@@ -167,7 +170,8 @@ class EnsureTests(unittest.TestCase):
     def test_a_real_build_folder_is_swapped_only_while_the_slot_is_held_and_nothing_uses_it(self):
         for what, held, busy, swapped, want in (("slot not held", False, False, False, "the build slot is not held"),
                                                 ("held and idle", True, False, True, "moved"),
-                                                ("held and in use", True, True, False, "a process uses it")):
+                                                ("held and in use", True, True, False, "a process uses it"),
+                                                ("held and cannot tell", True, None, False, "cannot tell whether a process uses it")):
             with self.subTest(what):
                 tree = self.dir / f"wt-{held}-{busy}"
                 tree.mkdir()
@@ -386,6 +390,34 @@ class TidyOldRootTests(TidyCase):
         self.lanes(self.dir)
         with self.assertRaisesRegex(tidy.TidyError, "is or holds the root"):
             self.plan()
+
+    def test_an_old_root_that_is_or_holds_the_repository_or_a_listed_worktree_is_refused(self):
+        live, _ = self.branch("feat/live")
+        write(live / "build" / "obj.o")
+        age(live / "build", 30)
+        for name, old, want in (("the repository", self.root, "is or holds the repository"),
+                                ("a worktree", live, "is or holds the worktree")):
+            with self.subTest(name):
+                self.lanes(old)
+                with self.assertRaisesRegex(tidy.TidyError, want):
+                    self.plan()
+        self.lanes(live)
+        said = tidy_builds.remove_old(str(live / "build"), build_home.of(self.proj), self.root, LATER, self.gh)
+        self.assertIn("is or holds the worktree", said)
+        self.assertTrue((live / "build" / "obj.o").is_file())
+
+    def test_a_listed_worktree_missing_and_not_prunable_keeps_every_old_folder_and_a_prunable_one_does_not(self):
+        live, _ = self.branch("feat/live")
+        stale = self.folder("stale", 30)
+        git(self.root, "worktree", "lock", str(live))
+        shutil.rmtree(live)
+        answer = self.plan()
+        self.assertEqual(self.acts(answer), {})
+        self.assertRegex(self.kept(answer)["stale"], f"worktree \\S*{re.escape(live.name)} is missing and git does not mark it prunable")
+        self.assertIn("skipped", tidy_builds.remove_old(str(stale), build_home.of(self.proj), self.root, LATER, self.gh))
+        self.assertTrue(stale.is_dir())
+        git(self.root, "worktree", "unlock", str(live))
+        self.assertEqual(list(self.acts(self.plan())), ["stale"])
 
     def test_a_folder_a_live_worktrees_link_points_into_is_kept_and_a_link_in_the_old_root_is_never_followed(self):
         live, _ = self.branch("feat/live")

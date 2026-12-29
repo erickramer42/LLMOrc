@@ -9,10 +9,21 @@ from llmorch import local_reader, pack_arith, pack_flow, pack_guards
 from llmorch.diff_reader import base_blobs, hunks
 
 LEAN = local_reader.ENABLED
-ENABLED = LEAN or os.environ.get("LLMORCH_PACK_FACTS", "") == "1"
+ENV = "LLMORCH_PACK_FACTS"
+SETTING = os.environ.get(ENV, "").strip()
+ENABLED = LEAN or SETTING != "0"
+REQUESTED = LEAN or SETTING == "1"
+ON_REQUEST = "on-request"
 REPO_ENV = "LLMORCH_PACK_FACTS_REPO"
 PACK_FORMAT = local_reader.PACK_FORMAT if LEAN else "f6-diff-facts"
-PROMPT_SUFFIX = local_reader.suffix() if LEAN else ("+diff-facts2" if ENABLED else "")
+
+
+def prompt_suffix(facts: bool) -> str:
+    """The prompt label's suffix for a read with the facts on or off; the combined setting's own suffix under it."""
+    return local_reader.suffix() if LEAN else ("+diff-facts2" if facts else "")
+
+
+PROMPT_SUFFIX = prompt_suffix(ENABLED)
 SECTION_TITLE = "DIFF FACTS (computed from the diff and its base file, not model-written)"
 MAX_FACTS = 10
 FACT_LIMIT = 400
@@ -33,9 +44,11 @@ def git_reader(repo_dir: str) -> BaseReader:
     return read
 
 
-def env_reader() -> Optional[BaseReader]:
-    """The reader for the repository named by LLMORCH_PACK_FACTS_REPO, if set."""
-    repo = os.environ.get(REPO_ENV, "")
+def env_reader(clone=None) -> Optional[BaseReader]:
+    """The reader for the repository named by LLMORCH_PACK_FACTS_REPO, else
+    for clone (the reviewed project's, as the gates take it), else None.
+    The combined setting never reads clone, so its pack stays as measured."""
+    repo = os.environ.get(REPO_ENV, "") or (str(clone) if clone and not LEAN else "")
     return git_reader(repo) if repo else None
 
 

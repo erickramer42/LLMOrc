@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from eval_harness import m54_items
-from llmorch import config, hosted_check
+from llmorch import config, hosted_check, job_guard
 from tasks.board import records_dir
 
 LABELER_VERSION = "ml1"
@@ -102,6 +102,7 @@ def run_cli(system: str, user: str, command: Optional[List[str]] = None) -> dict
         t.write(system)
     try:
         argv = [a.replace("{system_file}", t.name) for a in command]
+        job_guard.check_command(argv, subprocess.run)
         done = subprocess.run(argv, input=user.encode("utf-8"), capture_output=True, timeout=TIMEOUT_S)
         return json.loads(done.stdout.decode("utf-8"))
     finally:

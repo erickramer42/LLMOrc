@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_event, flake_rerun, infra_rerun, lane_route, pr_ci, pr_notify
+from tasks import dispatch_event, flake_rerun, infra_rerun, lane_route, no_runner, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
@@ -40,26 +40,42 @@ def key(run: Run) -> str:
     return f"ci-line run {run[0]} attempt {run[4]}"
 
 
-def culprit(github: Callable[[], GitHub], run_id: int) -> str:
-    """The first job that failed and its first failed step, or why they are unknown."""
+def _jobs(github: Callable[[], GitHub], run_id: int) -> Optional[List[dict]]:
     try:
-        jobs = github().red_jobs(run_id)
+        return github().red_jobs(run_id)
     except (TaskError, OSError):
+        return None
+
+
+def culprit(jobs: Optional[List[dict]]) -> str:
+    """The first job that failed and its first failed step, or why they are unknown (None: the jobs were unread)."""
+    if jobs is None:
         return "jobs unread"
     if not jobs:
         return "no failed job listed"
-    job = next((j for j in jobs if j.get("conclusion") == "failure"), jobs[0])
+    ran = [j for j in jobs if no_runner.ran_a_step(j)]
+    ran = [j for j in ran if j.get("name") not in no_runner.GATES] or ran or jobs
+    job = next((j for j in ran if j.get("conclusion") == "failure"), ran[0])
     step = next((s.get("name") for s in job.get("steps") or [] if s.get("conclusion") == "failure"), None)
     return f"{job.get('name')}" + (f", step {step}" if step else "")
 
 
-def text(github: Callable[[], GitHub], run: Run, again: bool = False) -> str:
+def line(github: Callable[[], GitHub], run: Run, again: bool = False) -> Tuple[str, bool]:
+    """The run's line and whether it says the run is not judged (no runner took its failed jobs)."""
     number, branch, sha, conclusion = run[:4]
     head = f"CI {number} {branch}@{sha[:12]}: "
     if conclusion in PASSED_CHECKS:
-        return head + "green"
+        return head + "green", False
+    jobs = _jobs(github, number)
+    stuck = no_runner.not_judged(jobs or [])
+    if stuck:
+        return f"{head}not judged, no runner took {', '.join(stuck)}: gh run rerun {number} --failed", True
     note = f", {infra_rerun.NOTE}" if again else ""
-    return f"{head}red ({conclusion}{note}): {culprit(github, number)}"
+    return f"{head}red ({conclusion}{note}): {culprit(jobs)}", False
+
+
+def text(github: Callable[[], GitHub], run: Run, again: bool = False) -> str:
+    return line(github, run, again)[0]
 
 
 def _reran(board: Board, project: str) -> infra_rerun.Reran:
@@ -118,7 +134,7 @@ def to_lane(board: Board, project: str, run: Run, said: str, where: str = "") ->
     if lane is None:
         return pr_notify.note(board, project, where, said)
     got = pr_notify.note(board, project, where, said, to=lambda _b, _p: lane)
-    if got == "" or got.startswith("noted:"):
+    if got == "" or got.startswith(("noted:", pr_notify.KEPT)):
         return got
     return pr_notify.note(board, project, where, f"for {lane.stem} (its inbox is gone): {said}")
 
@@ -156,8 +172,12 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
         return []
     if green and not settled_green(github, run):
         return []
-    said = text(github, run, attempt_after_rerun(board, project, run))
-    got = dispatch_event.report_line(board, project, run[1], where, said)
+    said, unjudged = line(github, run, attempt_after_rerun(board, project, run))
+    if unjudged:
+        where = key(run)
+        if pr_notify.told(board, project, where):
+            return []
+    got =dispatch_event.report_line(board, project, run[1], where, said)
     if got is None:
         got = to_lane(board, project, run, said, where)
     return [got] if got else []

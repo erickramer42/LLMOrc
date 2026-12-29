@@ -9,17 +9,19 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from plugin.hooks import common, dispatch_live, last_good, shell_commands, shell_text
+from plugin.hooks import common, dispatch_live, last_good, pr_text_ok, shell_commands, shell_text, web_mark
 from plugin.hooks.deny_hook import plain_read
 from tasks import profile_pin
 from tasks.projects import ProjectError
 
 SHELL_TOOLS = ("Bash", "PowerShell")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
-GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS}
+READ_TOOLS = ("Read", "Glob", "Grep")
+GROUPS = {"shell": SHELL_TOOLS, "edit": EDIT_TOOLS, "read": READ_TOOLS}
 JOB_ENV = "LLMORCH_JOB_DENY_FILE"
-FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch"}
-FLAGS = ("ask", "unless_clean", "people_only", "live_branch")
+FIELDS = {"id", "tools", "match", "unless", "unless_whole", "cwd", "message", "ask", "unless_clean", "people_only", "live_branch",
+          "outside_cwd", "unless_pr_text", "after_web"}
+FLAGS = ("ask", "unless_clean", "people_only", "live_branch", "outside_cwd", "unless_pr_text", "after_web")
 
 
 class DenyFileError(ValueError):
@@ -46,6 +48,9 @@ class Rule(NamedTuple):
     people_only: bool = False
     unless_whole: Optional["re.Pattern[str]"] = None
     live_branch: bool = False
+    outside_cwd: bool = False
+    unless_pr_text: bool = False
+    after_web: bool = False
 
 
 def _regex(value, where: str, key: str) -> "re.Pattern[str]":
@@ -61,7 +66,7 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {index + 1}"
     if not isinstance(raw, dict) or set(raw) - FIELDS or not {"id", "tools", "match", "message"} <= set(raw):
         raise DenyFileError(f"{where}: takes id, tools, match and message, and optional unless, unless_whole, cwd, "
-                            "unless_clean, people_only and live_branch")
+                            "unless_clean, people_only, live_branch, outside_cwd, unless_pr_text and after_web")
     name = raw["id"]
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise DenyFileError(f"{where}: id takes a name no other rule has")
@@ -69,16 +74,19 @@ def _rule(raw, index: int, seen: set) -> Rule:
     where = f"rule {name!r}"
     tools = raw["tools"]
     if not isinstance(tools, list) or not tools or any(not isinstance(t, str) or t not in GROUPS for t in tools):
-        raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell) and \"edit\" "
-                            "(Edit, Write, NotebookEdit, MultiEdit)")
+        raise DenyFileError(f"{where}: tools takes a list of \"shell\" (Bash, PowerShell), \"edit\" "
+                            "(Edit, Write, NotebookEdit, MultiEdit) and \"read\" (Read, Glob, Grep)")
     if not isinstance(raw["message"], str) or not raw["message"].strip():
         raise DenyFileError(f"{where}: message takes the fix, in one sentence, shown with the refusal")
     if any(not isinstance(raw.get(k, False), bool) for k in FLAGS):
-        raise DenyFileError(f"{where}: ask, unless_clean, people_only and live_branch take true or false")
+        raise DenyFileError(f"{where}: ask, unless_clean, outside_cwd, unless_pr_text, people_only, live_branch and after_web "
+                            "take true or false")
     optional = {k: _regex(raw[k], where, k) for k in ("unless", "unless_whole", "cwd") if k in raw}
     return Rule(name, tuple(dict.fromkeys(t for g in tools for t in GROUPS[g])), _regex(raw["match"], where, "match"),
                 raw["message"].strip(), unless_clean=raw.get("unless_clean", False),
-                people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False), **optional)
+                people_only=raw.get("people_only", False), live_branch=raw.get("live_branch", False),
+                outside_cwd=raw.get("outside_cwd", False), unless_pr_text=raw.get("unless_pr_text", False),
+                after_web=raw.get("after_web", False), **optional)
 
 
 def load_rules(path: Path) -> List[Rule]:
@@ -185,6 +193,8 @@ def job_rules(ns=None) -> List[Rule]:
 def subject(tool: str, tool_input: dict) -> str:
     if tool in SHELL_TOOLS:
         return common.text(tool_input.get("command"))
+    if tool in ("Glob", "Grep"):
+        return common.text(tool_input.get("path") or ".").replace("\\", "/")
     return common.text(tool_input.get("file_path") or tool_input.get("notebook_path")).replace("\\", "/")
 
 
@@ -272,27 +282,105 @@ def _added(words: List[str], base: str, fresh: Set[str]) -> Optional[str]:
     return None
 
 
-def _restored(words: List[str], base: str, fresh: Set[str]) -> Optional[Tuple[str, List[str]]]:
-    at = _git_at(words, base, fresh)
-    if at is None:
-        return None
-    where, i = at
-    if i >= len(words) or words[i] not in ("checkout", "restore"):
-        return None
-    rest = words[i + 1:]
-    if "--" in rest:
-        return where, rest[rest.index("--") + 1:]
-    if words[i] == "checkout":
-        return where, []
+def _forced(rest: List[str]) -> bool:
+    return any(w == "--force" or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) for w in rest)
+
+
+class Discard(NamedTuple):
+    """A git subcommand that can discard uncommitted work: when tells from the words after it whether this call does,
+    and reads what the dirty-tree check reads: paths (the paths it names, its whole tree when it names none it can tell),
+    tree (its whole tree), untracked (the paths it names, untracked files counting, ignored ones too with -x or -X) or
+    never (no tree to check: it discards stashed work, so it is never clean)."""
+    when: Callable[[List[str]], bool]
+    reads: str
+
+
+DISCARDS = {
+    "checkout": Discard(lambda rest: True, "paths"),
+    "restore": Discard(lambda rest: True, "paths"),
+    "reset": Discard(lambda rest: "--hard" in rest, "tree"),
+    "switch": Discard(lambda rest: _forced(rest) or "--discard-changes" in rest, "tree"),
+    "clean": Discard(_forced, "untracked"),
+    "stash": Discard(lambda rest: rest[:1] in (["drop"], ["clear"]), "never"),
+}
+CHECKOUT_VALUES = {"-b", "-B", "--orphan", "--conflict"}
+CLEAN_VALUES = {"-e", "--exclude"}
+
+
+class Check(NamedTuple):
+    """One dirty-tree check: where, the paths (the whole tree when empty) and whether untracked or ignored files count."""
+    where: str
+    paths: List[str]
+    untracked: bool = False
+    ignored: bool = False
+    scratch: bool = False
+
+
+def _operands(rest: List[str], values: Set[str]) -> List[str]:
     paths, skip = [], False
     for w in rest:
         if skip:
             skip = False
-        elif w in VALUE_OPTIONS:
+        elif w in values:
             skip = True
         elif not w.startswith("-"):
             paths.append(w)
-    return where, paths
+    return paths
+
+
+def _toplevel(path: str) -> str:
+    """The top of the working tree git finds at path, real and case-folded; empty when git finds none or is slow."""
+    try:
+        done = subprocess.run(["git", "--no-optional-locks", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return os.path.normcase(os.path.realpath(done.stdout.strip())) if done.returncode == 0 and done.stdout.strip() else ""
+
+
+def _scratch(where: str, job: str) -> bool:
+    """Whether a git command runs in the top of a worktree under this job's own scratch folder (<parent of the job's tree>/
+    .scratch/<the job's tree name>/<tree>), a copy the job made to check a test against the parent and removes again: a
+    restore there loses nothing of the job's own work. A tree outside the folder, a path that climbs out of it, a plain
+    folder, another job's folder and the job's own tree are not one."""
+    if not job or ".." in os.path.normpath(where).replace("\\", "/").split("/"):
+        return False
+    tree = _toplevel(job)
+    if not tree:
+        return False
+    folder = os.path.join(os.path.dirname(tree), os.path.normcase(".scratch"), os.path.basename(tree))
+    found = _toplevel(where)
+    return bool(found) and found != tree and os.path.dirname(found) == os.path.normcase(os.path.normpath(folder)) \
+        and os.path.normcase(os.path.realpath(where)) == found
+
+
+def _discarded(words: List[str], base: str, fresh: Set[str], job: str = "") -> Optional[Check]:
+    """The check a git command that discards uncommitted work needs, by DISCARDS; a check of no paths in no tree for a
+    git command that discards nothing, and None when the command cannot be followed or is never clean."""
+    at = _git_at(words, base, fresh)
+    if at is None:
+        return None
+    where, i = at
+    form = DISCARDS.get(words[i]) if i < len(words) else None
+    rest = words[i + 1:]
+    if form is None or not form.when(rest):
+        return Check("", [])
+    if form.reads == "never":
+        return None
+    if _scratch(where, job):
+        return Check(where, [], scratch=True)
+    if form.reads == "tree":
+        return Check(where, [])
+    if form.reads == "untracked":
+        paths = rest[rest.index("--") + 1:] if "--" in rest else _operands(rest, CLEAN_VALUES)
+        return Check(where, paths, True, any(re.fullmatch(r"-[a-zA-Z]*[xX][a-zA-Z]*", w) for w in rest))
+    if "--" in rest:
+        return Check(where, rest[rest.index("--") + 1:])
+    if words[i] == "checkout":
+        operands = _operands(rest, CHECKOUT_VALUES)
+        named = not _forced(rest) and (len(operands) > 1 or operands == ["."])
+        return Check(where, operands if named else [])
+    return Check(where, _operands(rest, VALUE_OPTIONS))
 
 
 def _unfollowed(words: List[str]) -> bool:
@@ -467,6 +555,7 @@ class _Walk:
     def __init__(self, cwd: str, powershell: bool = False, cdpath: bool = False):
         self.powershell, self.cdpath = powershell, cdpath
         self.here: Optional[str] = cwd if cwd and os.path.isdir(cwd) else None
+        self.job = self.here or ""
         self.checks: List[Tuple[str, List[str]]] = []
         self.fresh: Set[str] = set()
         self.kept: Dict[str, str] = {}
@@ -543,34 +632,39 @@ class _Walk:
             return True
         if not _keeps_fresh(git, self.here, self.fresh, segment):
             self.fresh.clear()
-        if not {"checkout", "restore"} & set(git):
+        if not set(DISCARDS) & set(git):
             return True
-        found = _restored(git, self.here, self.fresh)
-        if found is None or any(_expands(p) for p in found[1]):
+        found = _discarded(git, self.here, self.fresh, self.job)
+        if found is None or any(_expands(p) for p in found.paths):
             return False
+        if not found.where:
+            return True
         self.restores += 1
-        if not _fresh(found[0], self.fresh):
+        if not found.scratch and not _fresh(found.where, self.fresh):
             self.checks.append(found)
         return True
 
 
 def paths_clean(command: str, cwd: str, powershell: bool = False) -> bool:
-    """Whether no git checkout or restore in the command can lose uncommitted work: each lands in a tree a git worktree
-    add made earlier in the command, at a path that is empty now, joined to it by && alone and with only checkouts,
-    restores, reads and cds between; or every path it names, or its whole tree when it names none it can tell, has no
-    uncommitted change to a tracked file, read where it runs. A tree may be named by a variable a bash line set to a plain
-    value, but not by one the shell owns (SHELL_OWNED), and a line that sets IFS is never clean. An untracked file does
-    not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
+    """Whether no git command in the command can lose uncommitted work, read by DISCARDS (checkout, restore, reset --hard,
+    switch -f, clean -f; a stash drop or clear is never clean, and clean counts untracked files): each lands in a tree a
+    git worktree add made earlier in the command, at a path that is empty now, joined to it by && alone and with only
+    checkouts, restores, reads and cds between; or every path it names, or its whole tree when it names none it can
+    tell, has no uncommitted change to a tracked file, read where it runs. A tree may be named by a variable a bash line
+    set to a plain value, but not by one the shell owns (SHELL_OWNED), and a line that sets IFS is never clean. An
+    untracked file does not count, nor does a path a merge, rebase or cherry-pick left unmerged."""
     steps = None if not powershell and IFS_SET.search(command) else _steps(command)
     if steps is None:
         return False
     walk = _Walk(cwd, powershell, bool(os.environ.get("CDPATH")) or bool(CDPATH_SET.search(command)))
     if not all(walk.step(step) for step in steps) or not walk.restores:
         return False
-    for where, paths in walk.checks:
+    for check in walk.checks:
+        where = check.where
         STATUS_READING[:] = [where]
+        shown = ["--untracked-files=all"] + (["--ignored"] if check.ignored else []) if check.untracked else ["--untracked-files=no"]
         try:
-            done = subprocess.run(["git", "-C", where, "status", "--porcelain", "--untracked-files=no", "--", *paths],
+            done = subprocess.run(["git", "-C", where, "status", "--porcelain", *shown, "--", *check.paths],
                                   capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             STATUS_READING.clear()
@@ -593,7 +687,17 @@ LONG = Rule("shell-text-long", SHELL_TOOLS, NEVER, f"this command is over {MAX_C
 LONG_ONE = Rule("shell-text-long-command", SHELL_TOOLS, NEVER,
                 f"one command in this call is over {MAX_SIMPLE:,} characters (a run of spaces counted once), {SPLIT}")
 MANY = Rule("shell-text-many", SHELL_TOOLS, NEVER, f"this call holds over {MAX_COMMANDS} commands, {SPLIT}")
+BUILT = Rule("git-word-expansion", SHELL_TOOLS, NEVER,
+             "a git or gh subcommand or option built from an expansion ($, a backtick or a brace list) is known only when "
+             "the shell runs it, so no rule can read it: write the word out; a quoted expansion in an argument "
+             "(\"$B\", -m \"$(cat msg.txt)\") passes")
 COMMAND_END = re.compile(r"[;&|\n]+")
+
+
+def _built(texts: Tuple[str, ...], powershell: bool) -> bool:
+    """Whether a git or gh command in the texts has a subcommand or option the shell builds at run time."""
+    return any(shell_commands.expanded_slot(line, powershell)
+               for line in shell_commands.lines(texts, powershell, ticks=True))
 SPACES = re.compile(r"\s+")
 
 
@@ -607,12 +711,31 @@ def _over(texts: Tuple[str, ...]) -> Optional[Rule]:
     return None
 
 
-def _hit(rule: Rule, texts: Tuple[str, ...], given: str) -> bool:
-    """Whether a text matches the rule and its unless does not clear it, and its unless_whole does not match the whole
-    command as written, read by no shell reading."""
+def _hit(rule: Rule, texts: Tuple[str, ...], given: str, lines: Tuple[str, ...] = ()) -> bool:
+    """Whether a text or a canonical line matches the rule and its unless does not clear it, and its unless_whole does
+    not match the whole command as written, read by no shell reading. A line's hit is cleared by an unless that matches
+    the line or any text, since the line has lost the prefix (an assignment such as `GH_TOKEN=...`) the unless may read."""
     if rule.unless_whole is not None and rule.unless_whole.fullmatch(given):
         return False
-    return any(rule.match.search(t) and not (rule.unless and rule.unless.search(t)) for t in texts)
+    if any(rule.match.search(t) and not (rule.unless and rule.unless.search(t)) for t in texts):
+        return True
+    hit = [t for t in lines if rule.match.search(t)]
+    if not hit or rule.unless is None:
+        return bool(hit)
+    return not any(rule.unless.search(t) for t in texts) and any(not rule.unless.search(t) for t in hit)
+
+
+def _outside(path: str, base: str) -> bool:
+    """Whether a path (relative ones taken from the call's working folder, links resolved) is not inside that folder; true when
+    either is empty or they cannot be compared, so an unreadable call is refused."""
+    if not path or not base:
+        return True
+    try:
+        root = os.path.normcase(os.path.realpath(base))
+        target = os.path.normcase(os.path.realpath(os.path.join(base, path)))
+        return os.path.commonpath([root, target]) != root
+    except (ValueError, OSError):
+        return True
 
 
 LiveOn = Callable[[List[str]], Optional[str]]
@@ -637,14 +760,17 @@ def _live(rule: Rule, texts: Tuple[str, ...], live_on: Optional[LiveOn]) -> Opti
 
 def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> List[Rule]:
     """The rules a call hits; a shell command is matched as written and as the shell reads its escapes, a hit in either
-    counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. A rule anchored
-    where a command starts is matched on the canonical line of each simple command too (shell_commands), so a keyword,
-    assignment or wrapper before the command does not hide it. A shell command over a size limit hits that limit's rule
-    alone, matched against no other."""
+    counting, and one left open hits UNREAD (DEEP when nested too deep) when any rule reads its tool. Every rule is
+    matched on the canonical line of each simple command too (shell_commands), so a keyword, assignment or wrapper before
+    the command, or a command word in another case, path or alias (`GH`, `spps`), does not hide it; a git or gh command
+    word the shell builds at run time hits BUILT. A shell command over a size limit hits that limit's rule alone, matched
+    against no other. An after_web rule applies only once the job's web-use mark is there or cannot be read (web_mark)."""
     tool = data.get("tool_name", "")
     given = subject(tool, common.tool_input(data))
     job = bool(os.environ.get(JOB_ENV, "").strip())
     live = [r for r in rules if tool in r.tools and not (job and r.people_only)]
+    if any(r.after_web for r in live) and not web_mark.used():
+        live = [r for r in live if not r.after_web]
     shell = tool in SHELL_TOOLS and bool(live)
     if shell and len(given) > MAX_COMMAND:
         return [LONG]
@@ -653,21 +779,35 @@ def hits(rules: List[Rule], data: dict, live_on: Optional[LiveOn] = None) -> Lis
     if over is not None:
         return [DEEP if reading.deep else over]
     here = common.text(data.get("cwd")).replace("\\", "/")
-    lines = shell_commands.lines(reading.texts, tool == "PowerShell") if shell else ()
-    seen = lambda r: reading.texts + lines if lines and shell_commands.anchored(r.match) else reading.texts  # noqa: E731
-    found = [r for r in live if _hit(r, seen(r), given) and (r.cwd is None or r.cwd.search(here))]
-    found = [r for r in (_live(f, seen(f), live_on) for f in found) if r is not None]
+    powershell = tool == "PowerShell"
+    lines = shell_commands.lines(reading.texts, powershell) if shell else ()
+    texts = reading.texts + lines
+    found = [r for r in live if _hit(r, reading.texts, given, lines) and (r.cwd is None or r.cwd.search(here))
+             and (not r.outside_cwd or _outside(given, here))]
+    found = [r for r in (_live(f, texts, live_on) for f in found) if r is not None]
+    if shell and _built(reading.texts, powershell):
+        found.append(BUILT)
     if live and not reading.closed:
         found.append(DEEP if reading.deep else UNREAD)
-    return [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
+    found = [r for r in found if not (r.unless_pr_text and pr_text_ok.passes(given, common.text(data.get("cwd"))))]
+    found = [r for r in found if not (r.unless_clean and paths_clean(given, common.text(data.get("cwd")), tool == "PowerShell"))]
+    if not (shell and found):
+        return found
+    from plugin.hooks import deny_narrow
+    return [r for r in found if not deny_narrow.clears(r.id, given, lines, powershell, common.text(data.get("cwd")))]
 
 
-def answer(found: List[Rule], note: str = "") -> int:
+def answer(found: List[Rule], note: str = "", data: Optional[dict] = None) -> int:
     """Refuses at once with every hit rule's message (a rule marked ask in an older deny file refuses the same way); a
-    note (the rules come from the last config that loaded) is said with every answer."""
+    note (the rules come from the last config that loaded) is said with every answer. Under a dispatcher job the refusal
+    ends with the hit rules' ids, `(rule <id>, <id>)`, which the job's record keeps (tasks/dispatch_job.py), and a rule with
+    a working form (plugin/hooks/job_hints.py) adds it, the call rewritten with the job's own scratch folder filled in."""
     tail = f" [{note}]" if note else ""
     if found:
-        print("denied: " + "; ".join(r.message for r in found) + tail, file=sys.stderr)
+        from plugin.hooks import job_hints
+        ids = f" (rule {', '.join(dict.fromkeys(r.id for r in found))})" if os.environ.get(JOB_ENV, "").strip() else ""
+        told = [h for h in dict.fromkeys(job_hints.hint(r.id, data or {}) for r in found) if h]
+        print("denied: " + "; ".join([r.message for r in found] + told) + ids + tail, file=sys.stderr)
         return 2
     if note:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}))
@@ -787,7 +927,7 @@ def _decide(ns, data: dict) -> int:
             rules, note = _usable(found.paths, found.recorded, note)
         else:
             rules = [r for path in found.paths for r in load_rules(path)]
-        return answer(hits(rules + job_rules(ns), data, lambda named: dispatch_live.live_on(ns, named)), note)
+        return answer(hits(rules + job_rules(ns), data, lambda named: dispatch_live.live_on(ns, named)), note, data)
     except (ProjectError, DenyFileError) as exc:
         fixes = [files[0], exc.path] if isinstance(exc, BrokenRecord) else files
         if _fixing(data, fixes) or _reading(data):
@@ -805,7 +945,9 @@ def main(argv=None) -> int:
         print(f"denied: the deny hook cannot read the call on stdin ({type(exc).__name__}: {exc}), so it refuses it",
               file=sys.stderr)
         return 2
-    if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS:
+    if data.get("tool_name") in web_mark.WEB_TOOLS:
+        return web_mark.mark(data)
+    if data.get("tool_name") not in SHELL_TOOLS + EDIT_TOOLS + READ_TOOLS:
         return 0
     try:
         return _decide(ns, data)

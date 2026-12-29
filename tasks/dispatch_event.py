@@ -12,6 +12,7 @@ from tasks import (
     dispatch_notify,
     dispatch_own,
     dispatch_run,
+    dispatch_safety_read,
     dispatch_state,
     stop_writes,
 )
@@ -46,7 +47,11 @@ def settle(board: Board, cfg: Config, number: int) -> str:
             return ""
     except (DispatchError, dispatch_job.JobError, HubError, OSError, stop_writes.WritesStopped) as exc:
         said.append(f"error: {exc}")
-    return "dispatch " + "; ".join(said)
+    try:
+        started = dispatch_safety_read.on_push(cfg, number, lambda args, log: dispatch_run.detach(cfg, args, log))
+    except (DispatchError, OSError) as exc:
+        started = f"safety read: {exc}"
+    return "dispatch " + "; ".join(said + ([started] if started else []))
 
 
 def step(board: Board, project: str, number: int) -> str:

@@ -1,26 +1,16 @@
-# The image a dispatcher job runs in under dispatch.run_in (ADR-0184): Python, git, gh and the client CLI, run as a
-# non-root user with no Docker socket and no host folder but the job's clone at /work. Build it inside the WSL distro,
-# from a checkout of this repository (docs/usage.md):
-#   docker build -f deploy/Dockerfile.job -t llmorc-job:1 --build-arg CLIENT_PACKAGE=<the client's npm package> \
-#     --build-arg GIT_NAME=<job account> --build-arg GIT_EMAIL=<its email> .
 FROM python:3.13.18-slim
 
 ARG JOB_UID=1000
 ARG CLIENT_PACKAGE
-ARG GIT_NAME=llmorc-job
-ARG GIT_EMAIL=llmorc-job@users.noreply.github.com
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 RUN test -n "${CLIENT_PACKAGE}" || { echo "build with --build-arg CLIENT_PACKAGE=<the client's npm package>" >&2; exit 1; } \
     && apt-get update \
-    && apt-get install -y --no-install-recommends git gh nodejs npm procps ca-certificates \
+    && apt-get install -y --no-install-recommends git nodejs npm procps ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g "${CLIENT_PACKAGE}" && npm cache clean --force \
-    && useradd --create-home --uid "${JOB_UID}" job \
-    && git config --system credential.https://github.com.helper '!gh auth git-credential' \
-    && git config --system user.name "${GIT_NAME}" \
-    && git config --system user.email "${GIT_EMAIL}"
+    && useradd --create-home --uid "${JOB_UID}" job
 COPY --chmod=755 deploy/llmorc-job.sh /usr/local/bin/llmorc-job
 
 USER job

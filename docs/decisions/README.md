@@ -20,8 +20,11 @@ How this repository records decisions, checks its comments and Markdown (size, c
 - A Recorded Hand Check Lands Its Branch When CI Is Green, With No Model (0144)
 - A Session's Fixed Context Is Counted From Its Sources, With No Model (0145)
 - A Lane Is Told What Became of a Push Whose Client Died During the Precheck, and the Parity Build Is Capped (0149)
+- A Dispatcher Fix Round on an Open Non-Safety Pull Request Pushes After the Quick Checks (0192)
 - A Changed Command-Line File Must Touch Its Doc, Known Gaps Are a Baseline, and the Command Reference Prints on Demand (0153)
 - A Standing Pull Request From Dev to Main Is Kept and Armed by a Nightly Workflow (0173)
+- The macOS Job Runs in Its Own Workflow, Gates Only the Way to Main, and a Job No Runner Took Is Rerun (0190)
+- A Job's Refusal Names the Working Form, a Rule Reads What a Command Does, and a Job Starts One Hook Process per Event (0200)
 
 ## [Dispatch](dispatch.md)
 
@@ -37,13 +40,21 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Branch Rulesets on Main and Dev That a Job's Credential Cannot Bypass (0182)
 - A Dispatcher Job Runs in a Container or a Dedicated Distro Under WSL With Only the Job's Credentials (0184)
 - Dispatch per_area Also Takes a Number for Each Area (0185)
+- Every Rule Reads the Canonical Names, a Built Git Word Is Refused, and One Table Holds the Discarding Git Forms (0186)
+- A Safety Task Writes Its State Table and Its Tests Before It Codes, and Its First Push Is Refused Without Them (0187)
+- A Queue May Run More Than One Test Turn at Once, Each Place Past the First Behind a CPU Idle Floor and in a Temp Folder of Its Own (0188)
+- Batches of Different Areas That Are Ready Together Close as One Pull Request (0189)
+- A Project's Notify Level Can Send Its Coordinator Only Decisions, Failures and Finished Pushes (0191)
+- Before a Draft Is Made Ready, Its Head Merged With the Current Trunk Passes the Project's Merge Checks (0193)
+- The State Outside Git Is Copied to the Backup Host Every Night and Restores to a New Folder (0194)
+- A Job That Searched the Web Sends Nothing Out by Shell Afterwards, and Its Pull Request Says So (0196)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
 How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, the local tribunal as a board worker reading shadow copies, and the bounds on a pr-watch pass.
 
 - A Scorecard Computed from the Stored Records (0068)
-- Computed Facts in the Reviewer's Pack, Off by Default (0069)
+- Computed Facts in the Reviewer's Pack, On by Default for the Local Reader (0069)
 - One Setting Combines Lean Computed Facts, a Class Checklist and a Comment-Tolerant Quote Match for the Local Reader, Off by Default (0166)
 - The Escape Loop Runs From Two Scheduled Commands, With a Labeler Off by Default (0161)
 - Pull Request Reads First (0021)
@@ -117,7 +128,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 
 ## [Task Board](task-board.md)
 
-The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, the rules that keep a claim's inputs honest, and the route record of a pull request's class, reader and model.
+The board between agents: its store, projects, task kinds and checks, holds, pairs and reload rule, the rules that keep a claim's inputs honest, the route record of a pull request's class, reader and model, and the weekly outcome report read from the records.
 
 - A Task Board for Work Between Agents (0006)
 - Rule Files Pinned at Post (0020)
@@ -125,6 +136,8 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 - A Wrong-Worker Refusal That Names the Fix (0052)
 - Every Pull Request Record Carries Its Diff Class, Reader and Model (0112)
 - A Model of the Claim, Lease and Finish Protocol, Checked in CI (0131)
+- A Weekly Outcome Report Reads Only Records, and a Part It Cannot Read Is Not Shown as Zero (0195)
+- Jobs Wait When the Client's Usage Runs Low or the Client Is Down, and Two Such Ends in a Row Open a Breaker for Every Job (0201)
 
 ## [Task Board Claims](task-board-claims.md)
 
@@ -138,6 +151,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
 - A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
 - The Reader Queue Moves With No Session Online (0096)
+- Each Job Reserves Its Own ADR Number Before It Writes One (0203)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
@@ -153,7 +167,7 @@ How a large pull request read is split into parts for a worker that reads in par
 
 ## [Task Board Workers](task-board-workers.md)
 
-The headless worker pool's budget, ledger and and reply parsing.
+The headless worker pool's budget, ledger and reply parsing, and the adapter through which the dispatcher runs its headless client.
 
 - The Pool Reserves Its Reads' Estimates; the Budget Line Names the Cap (0023)
 - A Failed Pool Call Is Counted (0032)
@@ -162,6 +176,9 @@ The headless worker pool's budget, ledger and and reply parsing.
 - The Pool Can Read Through an OpenAI-Compatible Endpoint, Priced From Tokens (0074)
 - The Pool Can Read Heads With No Shadow Copy Through a Side Route (0077)
 - Each Commit Merged to the Main Line Gets One Cold Read Through the Side Route (0080)
+- One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields (0197)
+- A Headless Job Loads Only the Tools, Skills and Servers It Uses (0198)
+- A Headless Hand-Check Read Is Kept Sealed Until the Coordinator's Own Findings Are Recorded (0202)
 
 ## [Agent Tools](agent-tools.md)
 

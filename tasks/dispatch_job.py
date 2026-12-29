@@ -14,10 +14,23 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, posix_ps, test_lock, turn_route
-from tasks import dispatch_budget, dispatch_docs, dispatch_env, dispatch_pool, dispatch_readback, dispatch_state
+from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
+from tasks import (
+    client_adapter,
+    dispatch_budget,
+    dispatch_docs,
+    dispatch_env,
+    dispatch_git,
+    dispatch_pool,
+    dispatch_push,
+    dispatch_readback,
+    dispatch_state,
+    dispatch_state_table,
+    scratch_run,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
+from tasks.dispatch_memory import free_gb as free_gb
 from tasks.dispatch_unpushed import BODY_FILE, dirty
 from tasks.pr_github import JOB_VAR
 
@@ -45,8 +58,12 @@ REPORT_DISALLOWED = ("Bash(gh pr create:*)", "Bash(git push:*)", "Bash(git tag:*
 FOREGROUND = ("Run every build and test in the foreground and wait for it in the same tool call; never run one in the "
               "background and never end your turn to wait for a result: under this run ending your turn ends the job. "
               "A verify command may queue behind another run's build or test: that queue wait does not count toward your "
-              "wall or tool-call budget, so wait in the one call and never poll it with sleep, which is refused past the tool limit.")
-RULE_EDIT = ("change files with the Edit tool, never sed -i, a python heredoc or a python -c script that rewrites them")
+              "wall or tool-call budget, so wait in the one call and never poll it with sleep, which is refused past the tool limit. "
+              "Give each such call, the precheck included, the shell tool's longest timeout (86400000 ms), so it is never moved "
+              "to the background; one that was moved is waited on by running it again in the foreground, never by reading its "
+              ".output file in a sleep loop, which is refused.")
+RULE_EDIT = scratch_run.EDIT_FIX + ", never sed -i, a python heredoc or a python -c script that rewrites them"
+RULE_RUN = scratch_run.RUN_FIX + " (in your scratch folder, with scratch-run), never an inline Python script"
 RULE_REPORT = ("send no SendMessage and fetch no web page (WebFetch): no one reads a message from a job, and your final "
                "message is the report, whatever a line above says")
 RULE_GIT_C = ("run git as git -C <your worktree> and every other command from the worktree you start in (another "
@@ -54,13 +71,15 @@ RULE_GIT_C = ("run git as git -C <your worktree> and every other command from th
 RULE_BRANCH = ("push only the branch this job started on, with git push -u origin HEAD, never under another name: the runner "
                "finds the pull request by that name alone")
 RULE_NO_VERIFY = "never git commit or git push with --no-verify: fix what the hook refused"
-TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: write a file with the Write tool, or quote a heredoc's "
-              f"delimiter (<<'EOF') when its text holds a dollar sign or a backslash; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
+TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: "
+              f"{RULE_RUN}; {RULE_EDIT}; {RULE_REPORT}; {RULE_GIT_C}; {RULE_BRANCH}; "
               f"{RULE_NO_VERIFY}; build and test only through the verify command the brief names (a wrapper it names, "
               "not the script under it), never by calling cmake or another build tool directly. To show a "
               "test fails without your fix, commit the fix first, then check the test against the parent in a second "
-              "worktree (git worktree add), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
-              "or git restore over uncommitted work, which is refused.")
+              "worktree (git worktree add under your scratch folder when the brief names one), removed with git worktree remove --force when the check is done, or with git stash push -u -m <tag> and git stash apply; never git checkout "
+              "or git restore over uncommitted work, which is refused (in a tree under your scratch folder they pass). "
+              "A worktree's own build-win32 link in the way, or a stale index.lock of your own worktree, is cleared with "
+              "agent_tools clear-stale, never rm.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
 CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step above says to wait for a CI callback or to register a "
@@ -113,7 +132,7 @@ LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
 WAIT_S = 30.0
 WAIT_POLL_S = 5.0
-PUSH_S = 120.0
+PUSH_S = dispatch_push.PUSH_S
 EXIT_POLLS = 2
 SILENT_FIRST = re.compile(r"silent|terminal", re.I)
 DENY_ENV = JOB_VAR
@@ -183,22 +202,16 @@ def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
 
 
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
-    """The client's command line, with the job's settings file and MCP config; the prompt goes in on stdin."""
-    out = [cfg.client, "-p", "--model", rec["model"], "--effort", rec["effort"], "--output-format", "stream-json",
-           "--verbose", "--permission-mode", "dontAsk" if cfg.allowed_tools else "acceptEdits"]
-    out += [cfg.settings_flag, str(files.settings)]
-    if cfg.mcp_flag and files.mcp:
-        out += [cfg.mcp_flag, str(files.mcp)]
-    if cfg.allowed_tools:
-        out += ["--allowed-tools", *cfg.allowed_tools]
-    out += ["--disallowed-tools", *DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
-            *(REPORT_DISALLOWED if rec.get("report") else ())]
-    cost = cfg.budget("max_cost_usd")
-    return out + (["--max-budget-usd", f"{cost:g}"] if cost else [])
+    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in on stdin."""
+    denied = (*DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
+              *(REPORT_DISALLOWED if rec.get("report") else ()))
+    return client_adapter.of(cfg).job_argv(cfg.client, rec["model"], rec["effort"], (cfg.settings_flag, files.settings),
+                                           (cfg.mcp_flag, files.mcp) if cfg.mcp_flag and files.mcp else None,
+                                           cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
-    out = dispatch_env.process_env(cfg, base)
+    out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
@@ -209,7 +222,8 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
 
 
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
-    out = run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    """One git call, a worktree add or remove run again on a busy repository config (dispatch_git); a failure is Transient."""
+    out = dispatch_git.call(cwd, args, run)
     if out.returncode != 0:
         raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""
@@ -598,26 +612,16 @@ def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) ->
     run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
 
 
-def blocks(event: object) -> List[dict]:
-    """The content blocks of a stream event; none for an event whose message is a text or missing, as a system event's is."""
-    message = event.get("message") if isinstance(event, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
-
-
 def _named(cfg: Config, rec: dict) -> str:
     """The tool calls of the item's earlier rounds as one text with forward slashes, from their stream logs."""
     pattern = re.compile(rf"{re.escape(rec['item'])}-\d+\.stream\.log")
     calls: List[str] = []
+    client = client_adapter.of(cfg)
     for log in sorted((cfg.state_dir / "logs").glob(f"{rec['item']}-*.stream.log")):
         if not pattern.fullmatch(log.name) or log.name == f"{rec['item']}-{rec['round']}.stream.log":
             continue
-        try:
-            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            for block in blocks(_event(line.encode("utf-8"))):
+        for event in client.events(log):
+            for block in client.blocks(event):
                 if block.get("type") == "tool_use":
                     calls.append(json.dumps(block.get("input"), ensure_ascii=False))
     return "\n".join(calls).replace("\\\\", "/").replace("\\", "/")
@@ -659,7 +663,7 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     continued round, or one that took an earlier round's worktree with uncommitted work, what its worktree holds."""
     due = " ".join(str(rec.get("note") or "").split())
     how = DUE.get(due, "").format(trunk=cfg.trunk)
-    lines = [f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []
+    lines = ([f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []) + cfg.rerun_lead()
     if rec.get("continued"):
         return (*lines, continued_note(rec), *((SAFETY_ROUND,) if "safety_round" in rec else ()))
     return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)
@@ -668,7 +672,7 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
 def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int] = None,
            run: Callable = subprocess.run, now: Optional[datetime] = None) -> str:
     """The brief rendered for the lane: from the item's text for a task, from the pull request for a fix; the project's task note is in both while it lasts."""
-    gate = gate_note(cfg, now)
+    gate = "\n\n".join(x for x in (gate_note(cfg, now), dispatch_state.told_brief(rec)) if x)
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
                            note="\n\n".join(part for part in (rec.get("owner_note") or "", gate, dispatch_docs.note(cfg, rec)) if part),
@@ -676,7 +680,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
     text = task_with_land(rec["text"], tree / BODY_FILE if rec["safety"] else None, bool(rec.get("report")),
-                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec)) if part),
+                          "\n\n".join(part for part in (batch_note(rec), gate, dispatch_docs.note(cfg, rec),
+                                                        dispatch_state_table.step(cfg, rec, tree / BODY_FILE)) if part),
                           tree / BODY_FILE if rec.get("batch") else None)
     if rec.get("answer"):
         said = LEANED if rec.get("by_lean") else ANSWERED
@@ -697,38 +702,18 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
 def usage(log: Path) -> Tuple[int, int, float, bool]:
     """Tokens (input, output and cache creation), cache reads, cost, and whether the stream ended in a result, from the stream log."""
     tokens, cache, cost, done = 0, 0, 0.0, False
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return 0, 0, 0.0, False
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "result":
-            u = event.get("usage") or {}
-            tokens = sum(int(u.get(k) or 0) for k in dispatch_budget.USAGE)
-            cache = int(u.get(dispatch_budget.CACHE_READ) or 0)
-            cost, done = float(event.get("total_cost_usd") or 0.0), not event.get("is_error")
+    client = client_adapter.of()
+    for event in client.results(log):
+        tokens, cache = client.usage(event)
+        cost, done = client.cost(event), client.ended_clean(event)
     return tokens, cache, cost, done
 
 
 def final(log: Path) -> List[str]:
     """The lines of the client's final message, from the stream log's last result; empty when there is none or the stream ended in an error."""
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    found: List[str] = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "result":
-            found = [] if event.get("is_error") else str(event.get("result") or "").strip().splitlines()
-    return found
+    client = client_adapter.of()
+    ends = client.results(log)
+    return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
 def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
@@ -763,31 +748,15 @@ def lean_of(question: Optional[str]) -> Optional[str]:
     return found.group(1) if found else None
 
 
-def _stream(log: Path) -> List[dict]:
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    out = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
-            out.append(event)
-    return out
-
-
 def _clean_end(log: Path) -> bool:
-    ends = [e for e in _stream(log) if e.get("type") == "result"]
-    return bool(ends) and not ends[-1].get("is_error")
+    ends = client_adapter.of().results(log)
+    return bool(ends) and client_adapter.of().ended_clean(ends[-1])
 
 
 def _sent_question(log: Path, report_to: str) -> Optional[str]:
-    found = None
-    for event in _stream(log):
-        for block in blocks(event):
+    found, client = None, client_adapter.of()
+    for event in client.events(log):
+        for block in client.blocks(event):
             if block.get("type") == "tool_use" and block.get("name") == "SendMessage":
                 args = block.get("input") or {}
                 if args.get("to") == report_to:
@@ -796,59 +765,27 @@ def _sent_question(log: Path, report_to: str) -> Optional[str]:
     return found
 
 
-DENIED = re.compile(r"permission|not allowed|denied", re.I)
-DENIAL_CAP = 160
-
-
-def _first(tool: str, args: object) -> str:
-    return f"{tool} {json.dumps(args, sort_keys=True)}"[:DENIAL_CAP]
-
-
 def denials(log: Path) -> Tuple[int, Optional[str]]:
-    """The count of tools the client was denied and the first one with its input, from the result's permission_denials and the denied tool_result errors; the one call the budget pause refused is not counted."""
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return 0, None
-    calls: dict = {}
-    seen: dict = {}
-    paused = set()
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        for block in blocks(event):
-            if block.get("type") == "tool_use":
-                calls[block.get("id")] = (block.get("name"), block.get("input"))
-            elif block.get("type") == "tool_result" and dispatch_budget.PAUSE_MARK in str(block.get("content")):
-                paused.add(block.get("tool_use_id"))
-            elif block.get("type") == "tool_result" and block.get("is_error") and DENIED.search(str(block.get("content"))):
-                name, args = calls.get(block.get("tool_use_id"), ("?", {}))
-                seen.setdefault(block.get("tool_use_id") or len(seen), _first(str(name), args))
-        if event.get("type") == "result":
-            for denied in event.get("permission_denials") or []:
-                if isinstance(denied, dict) and denied.get("tool_use_id") not in paused:
-                    seen.setdefault(denied.get("tool_use_id") or len(seen), _first(str(denied.get("tool_name")), denied.get("tool_input")))
-    return len(seen), next(iter(seen.values()), None)
+    """The count of tools the client was denied and the first one with its input (tasks/dispatch_denials.py)."""
+    from tasks import dispatch_denials
+    return dispatch_denials.denials(log)
+
+
+def outage(log: Path):
+    """Why the stream's run could not go on, when its client ended on an authentication, usage, rate or server error
+    (client_adapter.Outage), else None."""
+    return client_adapter.of().outage(log)
+
+
+def ended(log: Path) -> bool:
+    """Whether the stream closed in a result of the client's own, clean or not."""
+    return bool(client_adapter.of().results(log))
 
 
 def capped(log: Path) -> bool:
     """Whether the stream's result says the client stopped at its own cost cap."""
-    try:
-        text = log.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    for line in reversed(text.splitlines()):
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "result":
-            return event.get("subtype") == "error_max_budget_usd"
-    return False
+    ends = client_adapter.of().results(log)
+    return bool(ends) and client_adapter.of().capped(ends[-1])
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
@@ -870,21 +807,16 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
         stream.close()
 
 
-def _event(line: bytes) -> object:
-    try:
-        return json.loads(line)
-    except ValueError:
-        return None
-
-
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
            waiting: Callable[[], Optional[str]] = lambda: None,
-           beat: Callable[[], object] = lambda: None, pause=None) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches; `pause` is armed once when the job is near its wall or token budget and fed each event."""
+           beat: Callable[[], object] = lambda: None, pause=None,
+           switch: Callable[[], Optional[str]] = lambda: None) -> Optional[dispatch_budget.Trip]:
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch)."""
     gone = 0
     checked = None
     beaten = None
+    read = None
     while True:
         try:
             line = lines.get(timeout=poll_s)
@@ -899,13 +831,19 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             gone = 0
             out.write(line)
             out.flush()
-            monitor.feed(_event(line), clock())
+            monitor.feed(client_adapter.of().event(line), clock())
             if pause:
-                pause.feed(_event(line))
+                pause.feed(client_adapter.of().event(line))
         now = clock()
         if beaten is None or now - beaten >= dispatch_state.BEAT_S:
             beat()
             beaten = now
+        if read is None or now - read >= poll_s:
+            read = now
+            why = switch()
+            if why is not None:
+                kill(proc)
+                return dispatch_budget.switch_trip(why)
         if monitor.pending and (checked is None or now - checked >= WAIT_POLL_S):
             monitor.observe(now, waiting())
             checked = now
@@ -934,29 +872,27 @@ def _end(proc, kill: Callable) -> None:
 
 
 def push_branch(tree: Path, branch: str, run: Callable = subprocess.run) -> bool:
-    """The worktree's commits pushed to the job branch; False when git refuses or does not answer and the remote does not hold HEAD."""
-    try:
-        out = run(["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], capture_output=True,
-                  text=True, encoding="utf-8", check=False, timeout=PUSH_S)
-    except (OSError, subprocess.TimeoutExpired):
-        return _landed(tree, branch, run)
-    return out.returncode == 0 or _landed(tree, branch, run)
-
-
-def _landed(tree: Path, branch: str, run: Callable) -> bool:
+    """The worktree's commits pushed to the job branch, one try under the short limit (dispatch_push.PUSH_S) whatever
+    pre-push hook runs, its process tree ended at the limit: the wall push runs in the client watch loop, which must not
+    wait past it to make the budget and wall checks. False when git refuses or does not answer and the remote does not
+    hold HEAD; the job then ends as any wall stop does, its branch not pushed."""
     head = dispatch_readback.head_of(tree, run)
-    return bool(head) and dispatch_readback.holds(tree, branch, head, run)
+    _, failed = dispatch_push.push(tree, ["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"], branch,
+                                   head, PUSH_S, run, tries=1)
+    return not failed
 
 
 def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Path, files: Files,
                popen: Callable = subprocess.Popen, on_start: Callable[[int], None] = lambda pid: None,
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
-               waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None) -> Client:
+               waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None,
+               switch: Callable[[], Optional[str]] = lambda: None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
     call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
-    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push."""
+    `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push;
+    `switch` is the stop-writes switch read each poll."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
@@ -975,27 +911,10 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
                       dispatch_env.reported(files.deny, waiting),
-                      lambda: touch(log), pause)
+                      lambda: touch(log), pause, switch)
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)
     except subprocess.TimeoutExpired:
         _end(proc, kill)
     return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
-
-
-def free_gb(proc: Path = Path("/proc/meminfo"), run: Callable = subprocess.run) -> Optional[float]:
-    """The machine's free memory in GB (/proc/meminfo, else vm_stat on macOS), or None when it cannot be read."""
-    if sys.platform == "win32":
-        import ctypes
-
-        class Status(ctypes.Structure):
-            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
-                (n, ctypes.c_ulonglong) for n in ("total", "avail", "ptotal", "pavail", "vtotal", "vavail", "ext")]
-
-        status = Status()
-        status.length = ctypes.sizeof(Status)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return None
-        return status.avail / 2 ** 30
-    return posix_ps.available_gb(proc, run)

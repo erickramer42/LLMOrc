@@ -421,6 +421,40 @@ class Recover(Base):
         self.assertEqual(recs[1]["kind"], "fix")
         self.popen.assert_called_once()
 
+    def test_an_event_under_the_fill_hold_starts_no_retry_round_and_runs_as_before_with_no_hold(self):
+        dispatch_state.write(self.cfg.state_dir, job(kind="fix", round=1, state="running", runner_pid=99))
+        with mock.patch("agent_tools.lane_status.alive", return_value=False), \
+                mock.patch.object(dispatch_retry, "_ahead", return_value=True):
+            with mock.patch("tasks.dispatch_hold.fill_paused", return_value="held by the project: release"):
+                dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull()), self.notify, self.popen)
+            self.popen.assert_not_called()
+            self.assertEqual([r["state"] for r in self.disk()], ["lost"])
+            self.assertIn("#7: no retry: held by the project: release", self.said)
+            with mock.patch("tasks.dispatch_hold.fill_paused", return_value=None):
+                dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull()), self.notify, self.popen)
+        self.assertEqual([(r["state"], r["retry"]) for r in self.disk()], [("lost", None), ("running", "resume")])
+        self.popen.assert_called_once()
+
+    def test_a_merged_or_closed_pull_request_settles_its_lost_job_at_an_event_under_the_fill_hold_and_starts_nothing(self):
+        for pull_state, want in (("MERGED", "merged"), ("CLOSED", "closed")):
+            with self.subTest(pull_state):
+                dispatch_state.write(self.cfg.state_dir, job(state="lost", worktree=None))
+                with mock.patch("tasks.dispatch_hold.fill_paused", return_value="held by the project: release"), \
+                        mock.patch("tasks.dispatch_retry.dispatch_source.settle", return_value=""):
+                    dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull(state=pull_state)), self.notify, self.popen)
+                self.assertEqual([r["state"] for r in self.disk()], [want])
+                self.popen.assert_not_called()
+                self.assertNotIn("#7: no retry: held by the project: release", self.said)
+
+    def test_dispatch_fix_by_hand_recovers_a_lost_job_under_the_fill_hold(self):
+        dispatch_state.write(self.cfg.state_dir, job(kind="fix", round=1, state="running", runner_pid=99))
+        with mock.patch("agent_tools.lane_status.alive", return_value=False), \
+                mock.patch.object(dispatch_retry, "_ahead", return_value=True), \
+                mock.patch("tasks.dispatch_hold.fill_paused", return_value="held by the project: release"):
+            dispatch.handle_pull(self.cfg, 7, self.said.append, FakeHub(raw_pull()), self.notify, self.popen, asked=True)
+        self.assertEqual([(r["state"], r["retry"]) for r in self.disk()], [("lost", None), ("running", "resume")])
+        self.popen.assert_called_once()
+
     def test_a_job_blocked_on_a_transient_cause_retries_once_and_then_stays_blocked(self):
         first = self.retry([job(state="blocked", transient=True, pr=None, head=None)])
         self.assertEqual([(r["state"], r["retry"]) for r in first], [("blocked", None), ("running", "fresh")])

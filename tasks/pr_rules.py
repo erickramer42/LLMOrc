@@ -12,7 +12,7 @@ from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
 
-REVIEW_RULES = "r22"
+REVIEW_RULES = "r24"
 SETTLED_RULES = 19
 GATED = {"items_gate": "g1"}
 NO_HOLD = "a concern does not hold a review"
@@ -485,8 +485,9 @@ def apply(board: Board, proj: Project, record: dict, view: dict, labeled: bool,
             if key == "blockers" and not why and split_claim and (note := split_claim(item)):
                 split_notes.append({**{k: item.get(k) for k in ("finding", "file", "quote")},
                                     "why": note})
+            said = _said(why, refuted) if why else {}
             why = why or (NO_HOLD if key == "concerns" else None)
-            (followups.append({**item, "why": why}) if why else held[key].append(item))
+            (followups.append({**item, "why": why, **said}) if why else held[key].append(item))
     unread = []
     for u in result.get("unverified") or []:
         item = sent(board, view, u)
@@ -577,20 +578,52 @@ def body_lines(rows: dict, line_of) -> List[str]:
     new = [f for f in rows["followups"] if (f["file"], f["quote"]) not in seen]
     if new:
         out += ["", "Follow-ups (these do not hold this review):", ""]
-        out += [post_fence.item(_where(f, line_of), f["claim"], f" ({f['why']})") for f in new]
+        out += [post_fence.item(_where(f, line_of), f["claim"], *_why(f)) for f in new]
     if len(new) < len(rows["followups"]):
         out += ["", f"Follow-ups found again from the last review: "
                     f"{len(rows['followups']) - len(new)}, listed at {link}"]
     if rows.get("unread_quotes"):
         out += ["", "Blockers whose quote the board could not read at this head (each holds this "
                     "review):", ""]
-        out += [post_fence.item(f["file"], f["claim"], f" ({f['why']})") for f in rows["unread_quotes"]]
+        out += [post_fence.item(f["file"], f["claim"], *_why(f)) for f in rows["unread_quotes"]]
     if rows["dropped"]:
         out += ["", "Earlier findings this push fixed or refuted:", ""]
-        out += [post_fence.item(_where(f, line_of), f["claim"],
-                                f" {f['by']['verdict'].capitalize()}: {f['by']['reason']}")
+        out += [post_fence.item(_where(f, line_of), f["claim"], f" {f['by']['verdict'].capitalize()}: ",
+                                f["by"]["reason"])
                 for f in rows["dropped"]]
     return out
+
+
+def _why(row: dict) -> Tuple[str, str, str]:
+    """A follow-up or unread-quote row's why in parentheses as post_fence.item's tail, said and end: the
+    row's `said`, an earlier refutation's how a model wrote (_said), is said when the why ends with it; the
+    rest is the board's words, posted as they read with a file name the model gave (_named) in a code span."""
+    why, said = str(row["why"]), str(row.get("said") or "")
+    if not said or not why.endswith(said):
+        return f" ({_named(why)}", "", ")"
+    return f" ({_named(why[:len(why) - len(said)])}", said, ")"
+
+
+NAMED = re.compile(r"""('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")( is not one of the task's )""")
+
+
+def _named(words: str) -> str:
+    """The board's words with the one part a model can fill, the file name the board's check quotes in
+    `'<file>' is not one of the task's files` (board_files), in a code span, so it posts inert (r24)."""
+    return NAMED.sub(lambda m: post_fence.span(m.group(1)) + m.group(2), words, count=1)
+
+
+DECIDED = "re-read pr-decide: "
+
+
+def _said(why: str, refuted: Sequence[Tuple[dict, Set[int]]]) -> dict:
+    """The row's `said` for a follow-up _refuted_before names: the how that ends its why of an earlier
+    refutation a model made, so a model wrote it; nothing for a how made by hand, a person's decision
+    kept by pr-decide (its how opens DECIDED) included, or any other why."""
+    hows = [ref["how"] for ref, _ in refuted
+            if not ref.get("by_hand") and not str(ref["how"]).startswith(DECIDED)
+            and why.endswith(f", unchanged: {ref['how']}")]
+    return {"said": hows[0]} if hows else {}
 
 
 def _where(item: dict, line_of) -> str:

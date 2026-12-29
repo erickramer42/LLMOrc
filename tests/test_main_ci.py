@@ -444,6 +444,30 @@ class CanceledJobsTests(MainCiTestCase):
         self.gh.runs[1] = dict(run(12, B, 2), run_attempt=3)
         self.assertEqual(self.poll(), [f"sent: main green again at {B[:12]} (red from {B[:12]})"])
 
+    def test_a_failed_run_whose_jobs_no_runner_took_is_no_red_on_any_attempt(self):
+        stuck = {"id": 501, "name": "core-macos", "status": "completed", "conclusion": "failure", "runner_id": 0,
+                 "steps": []}
+        gate = job(502, "ci-ok")
+        green = f"sent: main green at {A[:12]}"
+        cases = [
+            ("one attempt", [stuck], 1, None),
+            ("two attempts", [stuck], 2, None),
+            ("three attempts", [{**stuck, "conclusion": "cancelled"}], 3, None),
+            ("beside the gate", [stuck, gate], 2, None),
+            ("a mixed run", [stuck, job(503, "fuzz")], 2, "fuzz"),
+            ("a real failure alone", [job(503, "fuzz")], 2, "fuzz"),
+        ]
+        for name, jobs, attempt, red in cases:
+            with self.subTest(name):
+                self.again()
+                self.red(jobs, attempt)
+                got = self.poll()
+                if red is None:
+                    self.assertEqual((got, main_ci.red_on_main(self.board, "demo")), ([green], None))
+                else:
+                    self.assertTrue(got and got[0].startswith(f"sent: main red from {B[:12]}") and red in got[0], got)
+                    self.assertEqual(main_ci.red_on_main(self.board, "demo")["sha"], B)
+
     def test_a_failed_job_or_a_timeout_beside_canceled_jobs_is_red(self):
         sibling = dict(run(14, B, 3, "failure", flow=2), run_attempt=1)
         cases = [

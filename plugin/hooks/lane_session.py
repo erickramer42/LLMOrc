@@ -21,13 +21,22 @@ def family(text: str) -> Optional[str]:
     return next((f for f in FAMILIES if f in low), None)
 
 
-def transcript_files(folders: List[str]) -> List[Path]:
+def _mtime(path: Path) -> Optional[float]:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def transcript_files(folders: List[str], limit: Optional[int] = FILES_READ) -> List[Path]:
+    """The transcripts in the folders, newest first, the newest limit of them (None for all); one gone or locked since the glob is left out."""
     found = []
     for raw in folders:
         pattern = os.path.expandvars(os.path.expanduser(raw))
         pattern = os.path.join(pattern, "*.jsonl") if os.path.isdir(pattern) else pattern
         found += [Path(p) for p in glob.glob(pattern)]
-    return sorted(set(found), key=lambda p: p.stat().st_mtime, reverse=True)[:FILES_READ]
+    dated = [(t, p) for p, t in ((p, _mtime(p)) for p in set(found)) if t is not None]
+    return [p for _, p in sorted(dated, key=lambda d: d[0], reverse=True)][:limit]
 
 
 def rows(path: Path):

@@ -112,8 +112,9 @@ A REQUEST_CHANGES or COMMENT does not wait. The approval says how many checks pa
   must have passed.
 
 **Attribution.** A project lists text it refuses in pull requests as `refuse_pr_text` (substrings matched in any
-case: a tool footer, a co-author trailer; an entry starting with `^` matches only at a line's start, after optional
-heading marks and spaces) and `refuse_pr_headings` (matched only against the body's Markdown heading lines).
+case, from a word's start for an entry starting with a letter or digit: `Generated with` skips `regenerated with`
+but refuses `generated with scripts/x.py`, which `Generated with [` spares; `^` anchors to a line's start) and
+`refuse_pr_headings` (substrings matched anywhere, inside a word too, only against the body's heading lines).
 
 - Before an APPROVE and before `pr-reapprove`, the title, body and commit messages are read through gh. A match stops
   the approval and records nothing for that head; a blocker or COMMENT still posts. GitHub listing fewer commits than
@@ -126,7 +127,7 @@ heading marks and spaces) and `refuse_pr_headings` (matched only against the bod
   line (blocking the merge under the code-owner rule). Once clean and green it approves again from the same read; the
   record keeps later approvals in `attribution_reviews`.
 
-**Classifying a read's findings** (`pr_rules`, `review_rules` `r22`). The verdict still comes from checked items and these rules.
+**Classifying a read's findings** (`pr_rules`, `review_rules` `r24`). The verdict still comes from checked items and these rules.
 
 - *Full and delta reads.* A first read is full; a later one is full or delta by ADR-0024. A delta read is the diff from
   the last done read's head plus the findings that stood, each answered `fixed`, `refuted` or `stands`; a `fixed` or
@@ -213,8 +214,7 @@ open reads at older heads withdrawn (held or draft included, ADR-0062), then `pr
 check passed, else `pr-submit` (once settled, ADR-0024); a finished read gets `pr-review --require-checks` once each
 blocker has its hand check; an open read, pending checks, an unfetched head or an already-reviewed head gets a line and
 nothing else. It never posts an APPROVE on a failed, pending or missing check, a failed or unanswered read, and never
-fetches. Each pass then lists the project's open tasks oldest first as `waiting:` lines; a failed listing is a pass
-error.
+fetches. Each pass then lists the project's open tasks oldest first as `waiting:` lines; a failed listing is an error.
 
 **The service.** `pr-watch-service --project <name>` runs one pass and exits, for the operating system's scheduler every
 five minutes. A pass fetches the open pull requests' heads and bases the clone lacks by commit id over https with no
@@ -272,9 +272,9 @@ sent once as `#<n> <head8> | merge-ready: approved and green | <pass line>`. A p
   waiter stays. A `gh` failure keeps the waiter and exits 1. Each result its own session took is also copied to the
   project's inbox, and a copy no pipe takes is retried (ADR-0082).
 
-**Versions.** `review_rules` `r22` (`r19` to `r21` reviews stay current: `stale_rules` keeps its line at `r19`); blocker
-checks `bc1`; `second_read` `sr4`; `large_diff_read` `ld15` (ADR-0117, ADR-0137; the board keeps earlier instructions for
-reads in flight); the pool's prompt `wp9`. No rule here changes `JUDGE_VERSION`.
+**Versions.** `review_rules` `r24` (a model's reason after a claim posts inert, ADR-0167; `r23` read a read over the
+file cap with earlier findings in groups; `r19` to `r23` reviews stay current: `stale_rules` keeps its line at `r19`); blocker checks `bc1`; `second_read` `sr4`; `large_diff_read`
+`ld15` (ADR-0117, ADR-0137; a read in flight keeps its instructions); the pool's prompt `wp9`. No rule changes `JUDGE_VERSION`.
 
 ## ADR-0165: A Coordinator Clears a Review Hold It Refuted by Hand, at One Head
 

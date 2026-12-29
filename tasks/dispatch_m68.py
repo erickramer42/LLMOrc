@@ -4,14 +4,14 @@ import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import dispatch_hc, dispatch_state
+from tasks import dispatch_hc, dispatch_orphan, dispatch_preread, dispatch_state, pr_ready_merge
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import HubError
+from tasks.dispatch_step import Step
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = 20
@@ -26,17 +26,6 @@ KINDS = ("fix", "resume", "drop", "answer", "slug re-tag", "push", "recheck")
 NAMES = (("slug re-tag", r"\bslug|re ?tag|\btag"), ("fix", r"\bfix"), ("resume", r"\bresum"), ("drop", r"\bdrop"),
          ("answer", r"\banswer"), ("recheck", r"\brecheck"), ("push", r"\bpush"), ("arm", r"\barm"))
 Say = Callable[[str], None]
-
-
-@dataclass
-class Step:
-    item: str
-    kind: str
-    sources: List[str] = field(default_factory=list)
-    why: str = ""
-
-    def text(self) -> str:
-        return f"{self.kind} ({'+'.join(self.sources)}{': ' + self.why if self.why else ''})"
 
 
 class Sample(NamedTuple):
@@ -106,10 +95,12 @@ def state_of(rec: dict, alive: Callable[[int], bool]) -> str:
 def record_steps(item: str, rounds: List[dict]) -> List[Step]:
     """The hand steps the records show; a `retry` of fresh or resume, a continued round, a resumed round of a lost job and a
     round on a lean no one answered are the dispatcher's, any other `reuse` a person's, as is a fix round a person's
-    `dispatch fix` started."""
+    `dispatch fix` started; a round on a pre-read's, the ready check's or pr-watch's stale-fix note (started_by pre-read, ready-check or stale-fix) is the
+    dispatcher's."""
     out = []
     for rec in rounds:
-        if rec["kind"] == "fix" and "owner_note" in rec and not rec.get("resumes"):
+        if (rec["kind"] == "fix" and "owner_note" in rec and not rec.get("resumes")
+                and rec.get("started_by") not in (dispatch_preread.BY, pr_ready_merge.BY, dispatch_orphan.STALE_BY)):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, {'extra round' if rec.get('extra_round') else 'a round on a note'}"))
         elif rec["kind"] == "fix" and rec.get("fix_asked"):
             out.append(Step(item, "fix", ["records"], f"round {rec['round']}, started by a person's dispatch fix"))
@@ -140,10 +131,22 @@ def retag_steps(groups: Dict[str, List[dict]]) -> Dict[str, List[Step]]:
     return out
 
 
+OWN_SHAS = ("head", "merged_main", "rescued", "wip", "replayed_from")
+
+
+def on_pr(groups: Dict[str, List[dict]], item: str, number: int) -> List[dict]:
+    """The item's rounds and, of every other item with a round on the same pull request (a batch sibling), its rounds on
+    that pull request or on none yet; a sibling's round under another pull request is left out."""
+    return groups[item] + [r for other, rs in groups.items() if other != item and any(x.get("pr") == number for x in rs)
+                           for r in rs if r.get("pr") in (number, None)]
+
+
 def push_steps(item: str, rounds: List[dict], commits: List[Tuple[str, str]], now: datetime) -> List[Step]:
-    """Runs of pull request commits that are not job-pushed: not a recorded head, and made outside every round's start to end."""
+    """Runs of pull request commits that are not job-pushed: not a sha a round records as the dispatcher's (a head, a merge
+    of main, a rescue, a wip save, the job's own head before a replay), and made outside every round's start to end.
+    `rounds` holds the item's rounds and its batch siblings' rounds on the pull request or on none (`on_pr`); a commit no record names stays a person's push."""
     slack = timedelta(seconds=SLACK_S)
-    heads = {r.get("head") for r in rounds} - {sha for r in rounds for sha in r.get("adopted") or []}
+    heads = {r.get(k) for r in rounds for k in OWN_SHAS} - {None} - {sha for r in rounds for sha in r.get("adopted") or []}
     spans = [(t - slack, (when(r.get("ended")) or now) + slack) for r in rounds if (t := when(r.get("started")))]
     runs: List[List[str]] = []
     current: List[str] = []
@@ -258,7 +261,7 @@ def gather(groups: Dict[str, List[dict]], sample: Sample, hub, entries: Entries,
             except HubError as exc:
                 notes.append(f"github unread for {item} #{number}, its pushes unchecked: {exc}")
                 continue
-            for step in push_steps(item, rounds, commits, now):
+            for step in push_steps(item, on_pr(groups, item, number), commits, now):
                 add(steps[item], step)
     for step in entries.steps:
         if step.item in steps:

@@ -49,6 +49,7 @@ JOBS: Dict[str, Job] = {
     "escape-loop weekly": _job("escape-loop weekly", "escape-loop", "weekly", "--project", P, at="04:00",
                                weekday="SUN"),
     "dispatch resume-lost": _job("dispatch-resume", "dispatch", "resume-lost", "--project", P, logon=2),
+    "state-backup": _job("state-backup", "state-backup", "--project", P, "--apply", at="01:15", module="agent_tools"),
     "weekly-cleanup": _job("drift-prs", "weekly-cleanup", P, "--days", "1", "--pr", at="02:00",
                            module="agent_tools"),
 }

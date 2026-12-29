@@ -1,0 +1,299 @@
+"""The pre-read of a job pull request by the project's pre_read model while its CI runs, its findings sent as one fix note, or on a safety job to report_to alone (ADR-0143)."""
+
+import json
+import os
+import re
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from tasks import client_adapter, dispatch_env, dispatch_state, dispatch_usage
+from tasks.dispatch_config import Config, DispatchError, PreRead
+from tasks.dispatch_hub import HubError
+
+BY = "pre-read"
+FOLDER = "pre_reads"
+MAX_FINDINGS = 10
+DIFF_CHARS = 120000
+READ_TOOLS = ("Read", "Glob", "Grep")
+NO_TOOLS = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
+OPEN = ("draft", "ready", "held", "armed", "merge-ready")
+CLEAN, FINDINGS, FAILED, SKIPPED, UNAVAILABLE = "clean", "findings", "failed", "skipped", "unavailable"
+BRIEF = """\
+You read pull request #{pr} (branch {branch} at {head}) while its CI runs, before a person's hand check.
+Hand-check the diff against the task: read the changed code and every changed doc claim against the code.
+You are in the pull request's worktree with read-only tools (Read, Glob, Grep).
+Report the defects this change brings in and each changed doc claim the code does not bear out, the most serious first,
+at most {most}. Leave out style, taste and lines the change did not touch.
+Each finding names the file (its path from the worktree root), the line as the file stands at this head, the problem in a
+sentence, and the fix.
+Answer with one JSON object and nothing else: {{"findings": [{{"file": "path/to/file.py", "line": 12, "problem": "...",
+"fix": "..."}}]}}, an empty list when you find nothing.
+{web}
+Task:
+{task}
+
+Diff against {trunk}:
+{diff}"""
+Client = Callable[[List[str], str, Path, float], dict]
+
+
+def run_dir(cfg: Config, pr: int, head: str) -> Path:
+    """The read's run folder, which holds its settings and deny files: one per pull request and head."""
+    return cfg.state_dir / FOLDER / f"pr-{pr}" / f"{head[:12]}.run"
+
+
+def argv(cfg: Config, pre: PreRead, settings: Path) -> List[str]:
+    """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
+    denied, pre_read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
+    folder, the worktree."""
+    return client_adapter.of(cfg).read_argv(cfg.client, pre.model, READ_TOOLS, NO_TOOLS, pre.max_cost_usd,
+                                            (cfg.settings_flag, settings))
+
+
+def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
+    """The read's settings file, written into its run folder (dispatch_env.read_settings); DispatchError when there is no
+    settings flag to pass it with, so no read runs unconfined."""
+    if not cfg.settings_flag:
+        raise DispatchError("dispatch.settings_flag is not set: the pre-read passes its Read confinement hook with it")
+    try:
+        return dispatch_env.read_settings(cfg, run_dir(cfg, pr, head), run)
+    except dispatch_env.EnvError as exc:
+        raise DispatchError(str(exc)) from None
+
+
+def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
+    """The client's JSON object for one read in the worktree, the prompt on stdin; raises on a timeout or output that is not JSON."""
+    return client_adapter.of().run_read(cmd, prompt, tree, timeout_s)
+
+
+def parse(text: str) -> list:
+    """The findings list of the answer, a fenced block or JSON with words around it taken too; ValueError when there is none."""
+    st = text.strip()
+    if st.startswith("```") and st.endswith("```") and "\n" in st:
+        st = st[st.index("\n") + 1:-3].strip()
+    try:
+        obj = json.loads(st)
+    except ValueError:
+        m = re.search(r"\{.*\}", st, re.S)
+        obj = json.loads(m.group(0)) if m else None
+    if not isinstance(obj, dict) or not isinstance(obj.get("findings"), list):
+        raise ValueError(f"no findings object: {text[:200]!r}")
+    return obj["findings"]
+
+
+def _lines(tree: Path, name: str) -> Optional[Tuple[str, int]]:
+    """The finding's file as a path from the worktree root and its line count, or None when it is not a file in the tree."""
+    try:
+        root = tree.resolve()
+        path = (root / name.replace("\\", "/").lstrip("/")).resolve()
+        rel = path.relative_to(root).as_posix()
+        return rel, len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+    except (OSError, ValueError):
+        return None
+
+
+def checked(found: list, tree: Path) -> Tuple[List[dict], int]:
+    """The findings that name a file in the worktree, a line inside it, a problem and a fix, the first MAX_FINDINGS of them;
+    and how many were dropped."""
+    keep: List[dict] = []
+    for f in found:
+        f = f if isinstance(f, dict) else {}
+        name, line, problem, fix = f.get("file"), f.get("line"), f.get("problem"), f.get("fix")
+        if not (isinstance(name, str) and isinstance(line, int) and not isinstance(line, bool) and line >= 1
+                and isinstance(problem, str) and problem.strip() and isinstance(fix, str) and fix.strip()):
+            continue
+        at = _lines(tree, name)
+        if at is None or line > at[1]:
+            continue
+        keep.append({"file": at[0], "line": line, "problem": " ".join(problem.split()), "fix": " ".join(fix.split())})
+    return keep[:MAX_FINDINGS], len(found) - len(keep[:MAX_FINDINGS])
+
+
+def note(found: List[dict], model: str, head: str) -> str:
+    """The fix note: a head line, then a line per finding while the note stays within `dispatch fix --note`'s limit.
+    brief_pr is imported here, not at the top: through tasks.board it brings llmorch.anchor into the MCP server's imports,
+    which main_pull.RESTART_FILES does not list."""
+    from agent_tools import brief_pr
+    out = [f"A {model} read of this pull request at {head[:7]}, made while its CI ran, names {len(found)} finding(s). Check each "
+            "against the code, fix the ones that hold, and say in the pull request body which you left and why."]
+    for i, f in enumerate(found, 1):
+        line = f"{i}. {f['file']}:{f['line']}: {f['problem']} Fix: {f['fix']}"
+        room = brief_pr.NOTE_LIMIT - len("\n".join(out)) - 1
+        if len(line) > room:
+            if i == 1:
+                out.append(line[:room])
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def _git(run: Callable, tree: Path, *args: str) -> Optional[str]:
+    out = run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+    return (out.stdout or "") if out.returncode == 0 else None
+
+
+def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
+         client: Optional[Client] = None, web: str = "") -> dict:
+    """One read of the pull request at `head` in the job's worktree: the record kept under the job record's `pre_read`;
+    `web` is the round's web-use line (dispatch_web.line), said in the brief before the task when the job used the web."""
+    pre = cfg.pre_read or PreRead()
+    out = {"model": pre.model, "pr": pr, "head": head, "at": dispatch_state.stamp(), "findings": [], "dropped": 0,
+           "cost": 0.0, "secs": 0.0}
+    if (_git(run, tree, "rev-parse", "HEAD") or "").strip() != head:
+        return {**out, "state": SKIPPED, "note": f"skipped: the worktree is not at the pushed head {head[:7]}"}
+    diff = _git(run, tree, "diff", "--no-color", f"origin/{cfg.trunk}...HEAD")
+    if not (diff or "").strip():
+        return {**out, "state": SKIPPED, "note": f"skipped: no diff against origin/{cfg.trunk} could be read"}
+    if len(diff) > DIFF_CHARS:
+        diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
+    prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
+                          trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "")
+    try:
+        settings = settings_of(cfg, pr, head, run)
+    except (DispatchError, OSError) as exc:
+        return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
+    started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
+    try:
+        obj = (client or run_client)(argv(cfg, pre, settings), prompt, tree, pre.timeout_min * 60.0)
+        cost = adapter.cost(obj)
+        if not adapter.succeeded(obj):
+            gone = adapter.result_outage(obj)
+            if gone:
+                first = dispatch_usage.backoff(0) + datetime.now().astimezone()
+                return {**out, "state": UNAVAILABLE, "outage": gone.kind, "cost": round(cost, 4),
+                        "secs": round(time.monotonic() - started, 1), "tries": 0, "next": dispatch_usage._iso(first),
+                        "note": f"unavailable: the client's {gone.kind} error ({gone.text}); the read has not run, so the pull "
+                                "request is held and never counts as clean"}
+            raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
+        found, dropped = checked(parse(adapter.text(obj)), tree)
+    except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
+        return {**out, "state": FAILED, "cost": round(cost, 4), "secs": round(time.monotonic() - started, 1),
+                "note": f"failed: {' '.join(str(exc).split())[:200]}"}
+    left = f" ({dropped} dropped: no such file or line, or past {MAX_FINDINGS})" if dropped else ""
+    said = f"{len(found)} finding(s) at {head[:7]}, for a fix note" if found else f"clean: no finding at {head[:7]}"
+    return {**out, "state": FINDINGS if found else CLEAN, "findings": found, "dropped": dropped, "cost": round(cost, 4),
+            "secs": round(time.monotonic() - started, 1), "note": said + left}
+
+
+def due(cfg: Config, rec: dict, changes: dict, records: List[dict]) -> bool:
+    """Whether the round's end reads its pull request: pre_read on, a job pull request left open, and no read of it yet."""
+    pr = changes.get("pr") or rec.get("pr")
+    return bool(cfg.pre_read and cfg.pre_read.on and pr and not rec.get("report") and changes.get("state") in OPEN
+                and not any(r.get("pre_read") and r["pre_read"].get("state") != UNAVAILABLE and r.get("pr") == pr
+                            and r["item"] == rec["item"] for r in records))
+
+
+def unavailable(rec: dict) -> Optional[str]:
+    """Why the record's pull request is held when its pre-read, at the head the record holds, could not run for the client's
+    outage: it never counts as clean and nothing arms until a later read has run; None otherwise."""
+    got = rec.get("pre_read") or {}
+    if got.get("state") != UNAVAILABLE or not rec.get("head") or got.get("head") != rec["head"]:
+        return None
+    return (f"held: the pre-read at {str(got['head'])[:7]} could not run (the client's {got.get('outage')} error), so the pull "
+            "request is not clean and is never armed until a later read has run")
+
+
+def fields(cfg: Config, rec: dict, changes: dict, tree: Optional[Path], run: Callable = subprocess.run,
+           client: Optional[Client] = None) -> dict:
+    """The round's `pre_read` change when one is due, the read made before the record leaves running, its brief saying the
+    round used the web when its `web` change says so (dispatch_web); else nothing."""
+    head = changes.get("head") or rec.get("head")
+    if (tree is None or not head or not (cfg.pre_read and cfg.pre_read.on)
+            or not due(cfg, rec, changes, dispatch_state.read_all(cfg.state_dir))):
+        return {}
+    from tasks import dispatch_web
+    web = dispatch_web.line(changes.get("web") or rec.get("web"))
+    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client, web)}
+
+
+def line(rec: dict) -> str:
+    """The report's words on the round's read, with its cost; empty when there was none."""
+    got = rec.get("pre_read")
+    if not got:
+        return ""
+    count = f" {len(got['findings'])}" if got["state"] == FINDINGS else ""
+    return f", pre-read {got['state']}{count} ${got['cost']:.2f}"
+
+
+def _live(got: dict) -> dict:
+    """The read's `sending` claim when the process that holds it still runs, else an empty dict."""
+    sending = got.get("sending") or {}
+    return sending if sending.get("pid") and dispatch_state.alive_pid(int(sending["pid"])) else {}
+
+
+def keep(cfg: Config, rec: dict, got: dict) -> Optional[dict]:
+    """The read put on the record as it is on disk now, under the start lock, with only `pre_read` changed, so a close or a
+    settle written since the caller read the record (a merge, a mark) stays; the record written. A live process's send
+    claim on the read it replaces stays on, so no second send starts while that one runs. None, and nothing written, when
+    the record's file is gone or unreadable (a requeue renamed it during the read)."""
+    with dispatch_state.start_lock(cfg.state_dir):
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        if fresh is None:
+            return None
+        claim = _live(fresh.get("pre_read") or {})
+        fresh["pre_read"] = {**got, "sending": claim} if claim else got
+        dispatch_state.write(cfg.state_dir, fresh)
+    rec["pre_read"] = fresh["pre_read"]
+    return fresh
+
+
+def _claim(cfg: Config, rec: dict) -> Optional[dict]:
+    """The record on disk with its read claimed for one send, under the start lock: None when the record's file is gone,
+    the read on it has no findings to send, was sent already, is being sent by a live process, or its pull request is no
+    longer open."""
+    with dispatch_state.start_lock(cfg.state_dir):
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        got = (fresh or {}).get("pre_read") or {}
+        if (fresh is None or got.get("state") != FINDINGS or "posted" in got or fresh["state"] not in OPEN
+                or not fresh.get("pr") or _live(got)):
+            return None
+        fresh["pre_read"] = {**got, "sending": {"pid": os.getpid(), "at": dispatch_state.stamp()}}
+        dispatch_state.write(cfg.state_dir, fresh)
+    return fresh
+
+
+def _settle(cfg: Config, rec: dict, claimed: dict, said: str, sent: bool) -> None:
+    """The send's outcome on the record as it is on disk now, only `pre_read` changed: `posted` after a send that worked;
+    after one that failed, no `posted`, so a later post sends again. Written only on the read this process claimed (its
+    pid on the claim, the same head and time); on a newer read that replaced it meanwhile only the claim is taken off, so
+    that read is sent later. Nothing is written when the record's file is gone."""
+    with dispatch_state.start_lock(cfg.state_dir):
+        fresh = dispatch_state.on_disk(cfg.state_dir, rec)
+        now = (fresh or {}).get("pre_read") or {}
+        if fresh is None or (now.get("sending") or {}).get("pid") != os.getpid():
+            return
+        got = {k: v for k, v in now.items() if k != "sending"}
+        if (got.get("head"), got.get("at")) == (claimed.get("head"), claimed.get("at")):
+            got["post"] = " ".join(str(said).split())[:300]
+            if sent:
+                got["posted"] = dispatch_state.stamp()
+        fresh["pre_read"] = got
+        dispatch_state.write(cfg.state_dir, fresh)
+    rec["pre_read"] = got
+
+
+def post(cfg: Config, rec: dict, fix: Callable[[str], str], tell: Callable[[str, str], str]) -> Optional[str]:
+    """The read's findings sent once while the pull request is open, what was said kept in the record: to the job as one fix
+    note through `fix` (dispatch fix --note), or for a safety job, whose fix rounds are the owner's to start, to report_to
+    alone through `tell` (the notifier), with no fix round. The record and the open check are taken from disk under the
+    start lock, the send claimed there so two posts do not both send, and `posted` set only after a send that worked.
+    None when there is nothing to send."""
+    fresh = _claim(cfg, rec)
+    if fresh is None:
+        return None
+    got = fresh["pre_read"]
+    text = note(got["findings"], got["model"], got["head"])
+    said, sent = "not posted: the send stopped", False
+    try:
+        said = (tell(f"dispatch:{fresh['item']}:{fresh['round']}:{BY}",
+                     f"{fresh['item']} #{fresh['pr']} is a safety pull request, so no fix round starts: for its hand check. {text}")
+                if fresh.get("safety") else fix(text))
+        sent = True
+    except (DispatchError, HubError, OSError, ValueError) as exc:
+        said = f"not posted: {exc}"
+    finally:
+        _settle(cfg, rec, got, said, sent)
+    return said

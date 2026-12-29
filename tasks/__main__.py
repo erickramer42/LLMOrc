@@ -38,6 +38,7 @@ from tasks import (
     pr_verify,
     pr_watch,
     profile_init,
+    scratch_run,
     services_install,
     stop_writes,
     worker_pool,
@@ -64,6 +65,7 @@ def _parser() -> argparse.ArgumentParser:
     _session_parsers(sub)
     dispatch.add_parser(sub)
     commit_freeze.add_parser(sub)
+    scratch_run.add_parser(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
     for name in job_install.COMMANDS:
@@ -212,7 +214,8 @@ def _watch_parsers(sub) -> None:
     ph.add_argument("--project", required=True)
     ph.add_argument("--pr", type=int, required=True)
     held = ph.add_mutually_exclusive_group(required=True)
-    held.add_argument("--reason", help="why it is held")
+    held.add_argument("--reason", help="why it is held; a reason that opens with `fix:` names work a dispatch fix round may do "
+                                       "(pr-watch's stale fix starts one after an hour), any other reason starts none")
     held.add_argument("--release", action="store_true")
     sv = sub.add_parser("pr-watch-service",
                         help="One fetched, locked, logged pr-watch pass for a scheduled task")
@@ -313,11 +316,17 @@ def _hand_off(board: Board, args) -> int:
 
 
 def _stop_writes(args) -> int:
+    from tasks import stop_reach
+    if (args.disarm or args.dry_run) and args.mode != "on":
+        print(json.dumps({"error": "--disarm and --dry-run go with stop-writes on"}))
+        return 2
     try:
         if args.mode == "status":
             print(chr(10).join(stop_writes.status()))
+        elif args.mode == "on":
+            return stop_reach.on(args.project, args.reason or "", args.disarm, print, args.dry_run)
         else:
-            print(stop_writes.set_switch(args.mode == "on", args.project, args.reason or ""))
+            return stop_reach.off(args.project, print)
     except OSError as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
@@ -329,6 +338,12 @@ def _session_parsers(sub) -> None:
     sw.add_argument("mode", choices=["on", "off", "status"])
     sw.add_argument("--project", help="stop or allow this project alone; without it, every project")
     sw.add_argument("--reason", help="text kept in the switch file and shown with each refused write")
+    sw.add_argument("--disarm", action="store_true",
+                    help="on: also turn auto-merge off on every open pull request of the project (every project without "
+                         "--project) and read it back, naming each one still armed")
+    sw.add_argument("--dry-run", action="store_true",
+                    help="on: print the running jobs the switch would end and the pull requests --disarm would disarm; "
+                         "change nothing")
     ni = sub.add_parser("pr-notify-inbox",
                         help="Save this agent session's messaging socket for pr-watch")
     ni.add_argument("--project", required=True)
@@ -673,7 +688,17 @@ def _board_command(board: Board, args) -> dict:
     return out
 
 
+def _tolerant_streams() -> None:
+    """A character the console's code page (cp1252 for a detached fill) cannot hold is written escaped, never raised."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None) -> int:
+    _tolerant_streams()
     args = _parser().parse_args(argv)
     if args.command == "profile-init":
         return _profile_init(args)
@@ -684,6 +709,8 @@ def main(argv=None) -> int:
         return dispatch.command(args)
     if args.command == "commit-freeze":
         return commit_freeze.command(args)
+    if args.command == "scratch-run":
+        return scratch_run.command(args.script, args.args)
     if args.command in job_install.COMMANDS and args.install:
         key = f"escape-loop {args.pass_name}" if args.command == "escape-loop" else args.command
         return job_install.command(key, args.project, args.apply, args.os)

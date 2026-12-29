@@ -19,6 +19,7 @@ CLAUSE = re.compile(r"[;|]")
 TAG = re.compile(r"\[ready:([^\]]*)\]")
 ORIGIN = re.compile(r"\b(?:since|from|caused by|introduced (?:by|in)|regress\w* (?:by|in|of)|follow-?ups? (?:of|to|from)|found (?:by|in)|"
                     r"reported (?:in|on)|review of|see)\s+(?:PRs?\s+)?#(\d{1,6})\b", re.I)
+NUMBER_RUN = r"(?:(?:PRs?|pull requests?)\s+)?#\d{1,6}\b(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s+)#\d{1,6}\b)*"
 INERT = re.compile(r"\(ready:[^)]*\)|\[done as #\d+[^\]]*\]")
 SLUG = re.compile(r"(?<![\w-])slug=([a-z0-9][a-z0-9_-]*)")
 PR = re.compile(r"#(\d{1,6})\b")
@@ -99,19 +100,36 @@ def slugs(text: str) -> List[str]:
     return [w for tag in TAG.findall(text) for w in SLUG.findall(tag)]
 
 
-def cites(text: str) -> List[int]:
+def other_projects(names: Iterable[str], prefixes: Iterable[str] = ()) -> Optional[re.Pattern]:
+    """A run of numbers named with another project: one of its names (a project's or its github repository's) or a lane
+    prefix and digits, then #N and the numbers after it, the run ending at a word that is not a number, a comma or "and";
+    None when there is no other project."""
+    alts = [re.escape(n) for n in sorted({n for n in names if n}, key=len, reverse=True)]
+    alts += [re.escape(p) + r"\d+" for p in sorted({p for p in prefixes if p})]
+    if not alts:
+        return None
+    return re.compile(r"(?<![\w-])(?:" + "|".join(alts) + r")(?:'s)?\s+" + NUMBER_RUN, re.I)
+
+
+def cites(text: str, other: Optional[re.Pattern] = None) -> List[int]:
     """The pull requests a line cites as its own work: not one beside a landing word, one the sentence waits on, or one the
-    line says is where the problem came from or was found (since #N, follow-up of #N)."""
+    line says is where the problem came from or was found (since #N, follow-up of #N), or one named with another project
+    (`other`, from other_projects), whose number is not this repo's."""
     origin = {int(n) for n in ORIGIN.findall(text)}
-    return [n for n in followups.cited_prs(text) if n not in origin]
+    return [n for n in followups.cited_prs(without_other_project(text, other)) if n not in origin]
 
 
-def how(text: str, merge: Merge) -> Optional[str]:
+def without_other_project(text: str, other: Optional[re.Pattern]) -> str:
+    """The text with each run of numbers named with another project blanked out, so only those occurrences are dropped."""
+    return other.sub(lambda m: " " * len(m.group(0)), text) if other is not None else text
+
+
+def how(text: str, merge: Merge, other: Optional[re.Pattern] = None) -> Optional[str]:
     """How a line names a merge: the slug of its ready tag is one of the merge's names, or it cites the pull request as work."""
     for slug in slugs(text):
         if slug in merge.names:
             return f"slug={slug}"
-    if merge.number in cites(text):
+    if merge.number in cites(text, other):
         return f"#{merge.number}"
     return None
 
@@ -136,9 +154,10 @@ def _marked(lines: List[str], span: Tuple[int, int], mark: str) -> None:
     lines[span[1] - 1] = f"{body.rstrip()} {mark}{last[len(body):]}"
 
 
-def settle(text: str, merges: Iterable[Merge], s: Settings) -> Result:
+def settle(text: str, merges: Iterable[Merge], s: Settings, other: Optional[re.Pattern] = None) -> Result:
     """The roadmap text with each open line a merge names marked done in place; the lines marked now, the ones an earlier pass
-    marked for a merge here, and the merges no line names. A line takes the first merge that names it."""
+    marked for a merge here, and the merges no line names. A line takes the first merge that names it; a number named with
+    another project (`other`) names none."""
     merges = list(merges)
     lines = text.splitlines(keepends=True)
     marked: List[Placed] = []
@@ -153,7 +172,7 @@ def settle(text: str, merges: Iterable[Merge], s: Settings) -> Result:
                     placed.add(m.number)
             continue
         for m in merges:
-            found = how(joined, m)
+            found = how(joined, m, other)
             if found:
                 _marked(lines, span, s.mark.format(n=m.number))
                 marked.append(Placed(span[0] + 1, m.number, found, short(joined)))
@@ -176,14 +195,14 @@ def write_text(path: Path, text: str) -> None:
     roadmap.replace(handle.name, path)
 
 
-def settle_file(path: Path, merges: Iterable[Merge], s: Settings) -> Result:
+def settle_file(path: Path, merges: Iterable[Merge], s: Settings, other: Optional[re.Pattern] = None) -> Result:
     """settle on a file read and written under the roadmap lock, atomically; the file is untouched when no line is marked."""
     with roadmap.locked(path):
         try:
             text = path.read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise roadmap.RoadmapError(f"cannot read the roadmap: {exc}") from None
-        result = settle(text, merges, s)
+        result = settle(text, merges, s, other)
         if result.marked:
             write_text(path, result.text)
     return result
@@ -213,30 +232,32 @@ def states_of(numbers: Iterable[int], state_of: State, notes: List[str]) -> Dict
     return out
 
 
-def stale_roadmap(text: str, s: Settings, state_of: State, merged_names: Iterable[str], notes: List[str]) -> List[Stale]:
-    """The open lines that cite a merged pull request, or whose ready slug has a merged job."""
+def stale_roadmap(text: str, s: Settings, state_of: State, merged_names: Iterable[str], notes: List[str],
+                  other: Optional[re.Pattern] = None) -> List[Stale]:
+    """The open lines that cite a merged pull request, or whose ready slug has a merged job; a number named with another
+    project (`other`) is not read."""
     lines = text.splitlines()
     open_items = [(span[0], t) for span in spans(lines, s) if not s.done.search(t := item_text(lines, span))]
-    states = states_of((n for _, t in open_items for n in cites(t)), state_of, notes)
+    states = states_of((n for _, t in open_items for n in cites(t, other)), state_of, notes)
     names = set(merged_names)
     out = []
     for at, joined in open_items:
         why = [f"slug={w} has a merged job" for w in slugs(joined) if w in names]
-        why += [f"cites merged #{n}" for n in cites(joined) if states.get(n) == MERGED]
+        why += [f"cites merged #{n}" for n in cites(joined, other) if states.get(n) == MERGED]
         if why:
             out.append(Stale(f"roadmap line {at + 1}", "; ".join(why), short(joined)))
     return out
 
 
-def stale_board(text: str, s: Settings, state_of: State, notes: List[str]) -> List[Stale]:
+def stale_board(text: str, s: Settings, state_of: State, notes: List[str], other: Optional[re.Pattern] = None) -> List[Stale]:
     """The board rows with a clause that names a merged or closed pull request and says it waits, with no landing word
-    beside it."""
+    beside it; a number named with another project (`other`) is not read."""
     rows = [(at, line) for at, line in enumerate(text.splitlines()) if BOARD_ROW.match(line)]
-    states = states_of((int(n) for _, line in rows for n in PR.findall(line)), state_of, notes)
+    states = states_of((int(n) for _, line in rows for n in PR.findall(without_other_project(line, other))), state_of, notes)
     out = []
     for at, line in rows:
         found = []
-        clauses = CLAUSE.split(line)
+        clauses = CLAUSE.split(without_other_project(line, other))
         said_ended = {int(n) for c in clauses if RESOLVED.search(c) for n in PR.findall(c)}
         for clause in clauses:
             if s.pending.search(clause) and not RESOLVED.search(clause):

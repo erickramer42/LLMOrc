@@ -24,7 +24,7 @@ INDEX = {"files": [{"path": "core/x.cpp", "layer": "core", "purpose": "Reads msg
 TEXTS = [p.reviewer_prompt(False), p.reviewer_prompt(True), p.engineer, hosted_check.INSTRUCTIONS,
          retrieval.build_context_pack(FLOW_DIFF, INDEX)[0]]
 print(json.dumps({"prompt": reviewer_prompt.PROMPT_VERSION, "pack": retrieval.PACK_FORMAT_VERSION,
-                  "record_suffix": debate.PROMPT_SUFFIX,
+                  "record_suffix": pack_facts.prompt_suffix(debate._prepare("", "x", False).facts),
                   "on_text": hashlib.sha256(p.reviewer_prompt(False).encode("utf-8")).hexdigest(),
                   "judge": adjudication.JUDGE_VERSION,
                   "pinned": hashlib.sha256("\\0".join(TEXTS).encode("utf-8")).hexdigest(),
@@ -73,8 +73,12 @@ KEEP_ON = {**COMBINED, "LLMORCH_LOCAL_READER_KEEP_REMOVED_PACK": "1"}
 
 
 def probe(**env):
+    """The probe's output with env set; the plain facts setting is 0 (the off bytes the setting was measured
+    against) unless env names it, and None leaves a variable unset."""
     base = {k: v for k, v in os.environ.items() if not k.startswith(("LLMORCH_", "LLMORC_"))}
-    done = subprocess.run([sys.executable, "-c", PROBE], cwd=ROOT, env={**base, **env}, capture_output=True,
+    full = {pack_facts.ENV: "0", **env}
+    full = {k: v for k, v in full.items() if v is not None}
+    done = subprocess.run([sys.executable, "-c", PROBE], cwd=ROOT, env={**base, **full}, capture_output=True,
                           text=True, encoding="utf-8", check=True)
     return json.loads(done.stdout)
 
@@ -99,6 +103,25 @@ class SwitchTests(unittest.TestCase):
     def test_on_wins_over_the_plain_facts_setting(self):
         got = probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS="1")
         self.assertEqual((got["prompt"], got["pack"]), ("v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base"))
+
+    def test_on_is_byte_identical_whatever_the_plain_facts_setting_says(self):
+        """M-79, M-80 and M-82 are registered on the combined setting: the facts default leaves it as it was."""
+        got = {flag: probe(LLMORCH_LOCAL_READER_COMBINED="1", LLMORCH_PACK_FACTS=flag) for flag in (None, "", "0", "1")}
+        for flag, out in got.items():
+            with self.subTest(flag):
+                self.assertEqual(out, got["0"])
+        self.assertEqual((got[None]["prompt"], got[None]["pack"], got[None]["judge"], got[None]["record_suffix"],
+                          got[None]["removed_pack_format"]),
+                         ("v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base",
+                          "j37-comment-state-hosted-refuted", "+combined6", "f11-diff-facts-lean-flow-unread-base"))
+
+    def test_unset_or_blank_the_plain_facts_are_on_with_the_labels_m81_measured(self):
+        for flag in (None, "", " "):
+            with self.subTest(flag):
+                got = probe(LLMORCH_PACK_FACTS=flag)
+                self.assertEqual(got["reviewer"], got["bare"])
+                self.assertEqual((got["prompt"], got["pack"], got["record_suffix"], got["lean"]),
+                                 ("v11.4-marked-intent+diff-facts2", "f6-diff-facts", "+diff-facts2", False))
 
     def test_the_plain_facts_setting_keeps_its_own_versions_and_prompt(self):
         got = probe(LLMORCH_PACK_FACTS="1")
@@ -240,6 +263,63 @@ class ArmTests(unittest.TestCase):
         for got in (self.off, self.combined, self.removed, self.keep):
             self.assertEqual((got["hedge_failed"], got["judge_failed"]), ([], []))
             self.assertGreater(got["judge_cases"], 0)
+
+
+BAN_OFF = {**COMBINED, "LLMORCH_LOCAL_READER_HEDGE_BAN_OFF": "1"}
+
+
+class HedgeBanOffTests(unittest.TestCase):
+    """M-82's arm: question 2 without its plain-claim clause, off by default."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.off, cls.combined, cls.ban_off = probe(), probe(**COMBINED), probe(**BAN_OFF)
+
+    def test_off_the_default_prompt_is_byte_identical(self):
+        self.assertEqual(self.combined["pinned"], COMBINED_PINNED)
+        self.assertEqual(self.combined["reviewer"], self.combined["bare"] + "\n\n" + local_reader.CHECKLIST)
+        self.assertIn(local_reader.PLAIN_CLAIM_CLAUSE, self.combined["reviewer"])
+        for env in ({**COMBINED, "LLMORCH_LOCAL_READER_HEDGE_BAN_OFF": value} for value in ("0", "true", "")):
+            self.assertEqual(probe(**env), self.combined)
+
+    def test_without_the_combined_setting_it_changes_nothing(self):
+        self.assertEqual(probe(LLMORCH_LOCAL_READER_HEDGE_BAN_OFF="1"), self.off)
+
+    def test_the_two_prompts_differ_by_the_plain_claim_clause_alone(self):
+        for key in ("reviewer", "header"):
+            on, ban = self.combined[key], self.ban_off[key]
+            self.assertNotEqual(on, ban)
+            self.assertEqual(on.count(local_reader.PLAIN_CLAIM_CLAUSE), 1)
+            self.assertEqual(on.replace(local_reader.PLAIN_CLAIM_CLAUSE, ""), ban)
+            self.assertNotIn("plainly", ban)
+        self.assertEqual((self.ban_off["bare"], self.ban_off["bare_header"]),
+                         (self.combined["bare"], self.combined["bare_header"]))
+
+    def test_question_two_keeps_its_question_and_the_other_four_are_unchanged(self):
+        ban = self.ban_off["reviewer"].splitlines()
+        base = self.combined["reviewer"].splitlines()
+        self.assertEqual(len(ban), len(base))
+        moved = [i for i, (a, b) in enumerate(zip(base, ban)) if a != b]
+        self.assertEqual([base[i][:2] for i in moved], ["2."])
+        self.assertIn("the fact line shows the order. Is the count acted on before the status is checked", ban[moved[0]])
+
+    def test_only_the_prompt_label_moves(self):
+        self.assertEqual(self.ban_off["prompt"], "v11.4-marked-intent+combined6+hedge-ban-off1")
+        self.assertEqual(self.ban_off["record_suffix"], "+combined6+hedge-ban-off1")
+        for key in ("pack", "judge", "removed_pack", "removed_outcomes", "hedge_failed", "judge_failed", "judge_cases"):
+            self.assertEqual(self.ban_off[key], self.combined[key], key)
+
+    def test_it_sits_beside_each_other_arm_and_names_every_suffix(self):
+        got = probe(**{**BAN_OFF, **REMOVED_ON, **KEEP_ON})
+        self.assertEqual(got["prompt"], "v11.4-marked-intent+combined6+hedge-ban-off1+removed-lines1+keep-removed1")
+        got = probe(**{**BAN_OFF, "LLMORCH_LOCAL_READER_REMOVAL_QUOTES": "1"})
+        self.assertEqual(got["prompt"], "v11.4-marked-intent+combined6+hedge-ban-off1+removal-quotes1")
+        self.assertNotIn("plainly", got["reviewer"])
+        self.assertIn("Never include a removed ('-') line", got["reviewer"])
+
+    def test_the_clause_is_in_the_shipped_checklist_once_and_the_hedge_words_stay_checked(self):
+        self.assertEqual(local_reader.CHECKLIST.count(local_reader.PLAIN_CLAIM_CLAUSE), 1)
+        self.assertEqual(self.ban_off["hedge_failed"], [])
 
 
 class RemovedSideTests(unittest.TestCase):

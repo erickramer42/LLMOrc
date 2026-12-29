@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -42,6 +43,10 @@ jobs:
             reason="PR #$n has the hold label"
           elif [ "$ci" != "success" ]; then
             reason="ci-ok on ${sha:0:12} is $ci"
+          elif ! mac=$(python scripts/release_macos.py "${{ github.repository }}" "$sha"); then
+            reason="$mac"
+          else
+            echo "$mac" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ -n "$reason" ]; then
             gh pr merge "$n" --disable-auto || true

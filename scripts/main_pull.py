@@ -1,4 +1,4 @@
-"""Fast-forwards the main checkout to the newest origin/dev commit whose push CI run passed; runs git, gh and `python -m tasks list`, holds the worker pools' locks, and tells a session through pr_notify."""
+"""Fast-forwards the main checkout to the newest origin/dev commit whose push CI run passed, or moves it back to an earlier commit of its pull log and holds later pulls; runs git, gh and `python -m tasks list`, holds the worker pools' locks, and tells a session through pr_notify."""
 
 import argparse
 import contextlib
@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, ContextManager, List, Optional, Tuple
 
@@ -14,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tasks import dispatch_config, dispatch_state, pool_budget, pr_notify, pr_service  # noqa: E402
-from tasks.board import Board  # noqa: E402
+from tasks.board import Board, records_dir  # noqa: E402
 from tasks.projects import projects_path  # noqa: E402
 
 BRANCH = "dev"
@@ -25,7 +26,7 @@ BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py"
               "tasks/board_files.py", "tasks/board_context.py", "tasks/board_moves.py",
               "tasks/kinds.py",
               "tasks/projects.py", "tasks/quotes.py", "llmorch/adjudication.py", "llmorch/diff_reader.py")
-RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/agent_client.py", "agent_tools/__init__.py",
+RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/anchor.py", "llmorch/agent_client.py", "agent_tools/__init__.py",
                  "agent_tools/where.py", "llmorch/blocker_gates.py", "llmorch/config.py", "llmorch/data_fence.py", "llmorch/debate.py", "llmorch/decisions.py", "llmorch/diff_reader.py",
                  "llmorch/gpu_guard.py", "llmorch/hosted_check.py", "llmorch/index_symbols.py",
                  "mcp_server/__init__.py", "mcp_server/__main__.py", "mcp_server/board_code.py",
@@ -38,7 +39,7 @@ RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/agen
                  "tasks/cost_view.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/pool_live.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py", "tasks/router.py",
                  "tasks/skills_config.py", "tasks/stop_writes.py", "tasks/sweeps_rule.py",
                  "llmorch/local_reader.py", "llmorch/thread_roles.py", "llmorch/transcript_text.py",
-                 "llmorch/ui_copy_prompt.py", "llmorch/diff_input.py", "tasks/profile_pin.py")
+                 "llmorch/ui_copy_prompt.py", "llmorch/diff_input.py", "tasks/profile_pin.py", "llmorch/job_guard.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 Hold = Callable[[], ContextManager[None]]
 Runners = Callable[[], List[str]]
@@ -48,10 +49,96 @@ class Refused(Exception):
     """A pull this script will not make; the message says why."""
 
 
-def _run(args: List[str], env: Optional[dict] = None) -> subprocess.CompletedProcess:
-    return subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True,
+def _run(args: List[str], env: Optional[dict] = None, cwd: Path = ROOT) -> subprocess.CompletedProcess:
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True,
                           encoding="utf-8", errors="replace",
                           timeout=None if args[:3] == WATCH else RUN_TIMEOUT_S)
+
+
+def at(root: Path) -> Run:
+    """The runner of _run in another checkout (a fixture repository in the tests)."""
+    return lambda args, env=None: _run(args, env, root)
+
+
+def log_path() -> Path:
+    """The pull log: one JSON line per move of the checkout, `pull` or `back`, naming the head it came from."""
+    return records_dir() / "main_pull" / "pulls.jsonl"
+
+
+def hold_path() -> Path:
+    """The hold a move back writes, naming the commits and the checkout (root): pulls refuse while it is there, the land
+    command's pull of that checkout too, until a person runs --clear-hold."""
+    return records_dir() / "main_pull" / "hold.json"
+
+
+def _stamp() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def log_move(kind: str, head: str, target: str, run_id: Optional[int] = None) -> str:
+    """Appends the move to the pull log; returns why it could not, or ""."""
+    path = log_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"at": _stamp(), "kind": kind, "from": head, "to": target, "run": run_id}) + "\n")
+    except OSError as exc:
+        return f"the pull log {path} could not be written ({exc})"
+    return ""
+
+
+def pull_log() -> List[dict]:
+    """The pull log's lines, oldest first; a line that does not parse is skipped."""
+    try:
+        text = log_path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise Refused(f"the pull log {log_path()} could not be read: {exc}") from None
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def held() -> Optional[dict]:
+    """The hold a move back left, or None. One that cannot be read holds too (fail closed)."""
+    path = hold_path()
+    try:
+        row = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        return {"why": f"{path} cannot be read ({type(exc).__name__})"}
+    return row if isinstance(row, dict) else {"why": f"{path} is not a hold"}
+
+
+def _went(row: dict) -> str:
+    if row.get("to"):
+        return f"the checkout went back to {str(row['to'])[:12]} from {str(row.get('from', ''))[:12]} at {row.get('at')}"
+    return str(row.get("why") or "a hold is set")
+
+
+def hold_line(row: dict) -> str:
+    return (f"pulls are held: {_went(row)}; once origin/{BRANCH} is fixed, a person runs "
+            "python scripts/main_pull.py --clear-hold")
+
+
+def clear_hold() -> str:
+    """Removes the hold; returns the line saying what it held."""
+    row = held()
+    if row is None:
+        return "no hold: pulls run"
+    try:
+        hold_path().unlink()
+    except OSError as exc:
+        raise Refused(f"the hold {hold_path()} could not be removed: {exc}") from None
+    return f"hold cleared ({_went(row)}): pulls run again"
 
 
 def _name(args: List[str]) -> str:
@@ -230,7 +317,12 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: 
     commit left red, canceled or untested (newest_green). A dispatch job
     runs from its own pinned snapshot, so a running one does not refuse it;
     one that runs from this checkout does, since the files under it change
-    on the merge. With idle, any claimed task refuses it too."""
+    on the merge. With idle, any claimed task refuses it too. A hold that a
+    move back left (back) refuses it until a person clears it. Each pull
+    is logged with the head it came from."""
+    hold_row = held()
+    if hold_row is not None:
+        raise Refused(hold_line(hold_row))
     branch = _out(run, ["git", "symbolic-ref", "--short", "HEAD"])
     if branch != BRANCH:
         raise Refused(f"the checkout is on {branch}, not {BRANCH}")
@@ -247,19 +339,105 @@ def pull(run: Run = _run, hold: Hold = hold_pools, idle: bool = False, runners: 
     origin = target
     target, run_id = newest_green(run, head, origin)
     changed = _out(run, ["git", "diff", "--no-renames", "--name-only", head, target]).splitlines()
-    restart = [p for p in changed if p in RESTART_FILES]
-    board = [p for p in changed if p in BOARD_CODE]
+    restart, board = _servers(changed)
     running = (runners or live_runners)()
     if running:
         raise Refused(f"dispatch job {', '.join(running)} runs from this checkout, not a pinned snapshot, and its "
                       "runner and client read this checkout's files: pull once it ends")
     with hold() if board else contextlib.nullcontext():
-        held = claimed(run) if idle or restart or board else []
-        if idle and held:
-            raise Refused(f"claims in flight: {', '.join(held)}")
+        claims = claimed(run) if idle or restart or board else []
+        if idle and claims:
+            raise Refused(f"claims in flight: {', '.join(claims)}")
         _out(run, ["git", "merge", "--ff-only", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
+    unlogged = log_move("pull", head, target, run_id)
     state = origin_state(run, origin) if origin != target else ""
-    return _summary(head, target, run_id, changed, restart, board, held, origin, state)
+    line = _summary(head, target, run_id, changed, restart, board, claims, origin, state)
+    return f"{line}; {unlogged}, so --to cannot go back from it" if unlogged else line
+
+
+def _servers(changed: List[str]) -> Tuple[List[str], List[str]]:
+    return [p for p in changed if p in RESTART_FILES], [p for p in changed if p in BOARD_CODE]
+
+
+def _undo_hold(path: Path, earlier: Optional[bytes]) -> str:
+    """Puts back the hold a failed move found (None: there was none); returns the line saying which hold is left."""
+    try:
+        if earlier is None:
+            path.unlink(missing_ok=True)
+            return "nothing moved and no hold is set"
+        path.write_bytes(earlier)
+    except OSError as exc:
+        return f"nothing moved, and the hold {path} could not be put back ({exc}): check it before a pull"
+    return "nothing moved and the earlier hold stays"
+
+
+def back(run: Run = _run, to: str = "", apply: bool = False, hold: Hold = hold_pools,
+         runners: Optional[Runners] = None) -> str:
+    """Moves the checkout back to an earlier commit it was at (a `from` or `to` of its pull log), or with apply False says
+    what that would do; raises Refused. The checks and locks of pull apply: the checkout on dev, no dispatch job running
+    from it, the pool locks on a board-code change, the claims named. It refuses when a tracked file with uncommitted
+    changes differs between the two commits (git reset --keep refuses that too, so nothing is lost), names the servers to
+    restart, logs the move and writes the hold that keeps later pulls back until a person runs --clear-hold."""
+    branch = _out(run, ["git", "symbolic-ref", "--short", "HEAD"])
+    if branch != BRANCH:
+        raise Refused(f"the checkout is on {branch}, not {BRANCH}")
+    head = _out(run, ["git", "rev-parse", "HEAD"])
+    done = _call(run, ["git", "rev-parse", "-q", "--verify", f"{to}^{{commit}}"])
+    target = done.stdout.strip()
+    if done.returncode != 0 or not target:
+        raise Refused(f"no commit {to} in this checkout")
+    if target == head:
+        raise Refused(f"the checkout is at {head[:12]} already")
+    log = pull_log()
+    if target not in {row.get(key) for row in log for key in ("from", "to")}:
+        seen = list(dict.fromkeys(str(row.get("from", ""))[:12] for row in reversed(log)))[:5]
+        raise Refused(f"{target[:12]} is not a commit this checkout was at by its pull log {log_path()}"
+                      + (f" (it came from {', '.join(seen)}, newest first)" if seen else ", which has no pull yet"))
+    if _call(run, ["git", "merge-base", "--is-ancestor", target, head]).returncode != 0:
+        raise Refused(f"{target[:12]} is not an earlier commit of {head[:12]}")
+    changed = _out(run, ["git", "diff", "--no-renames", "--name-only", target, head]).splitlines()
+    dirty = _out(run, ["git", "diff", "--no-renames", "--name-only", "HEAD"]).splitlines()
+    lost = [p for p in dirty if p in changed]
+    if lost:
+        raise Refused(f"uncommitted changes to {', '.join(lost)}, which differ between {target[:12]} and {head[:12]}, "
+                      "would be lost: commit or move them first")
+    restart, board = _servers(changed)
+    running = (runners or live_runners)()
+    if running:
+        raise Refused(f"dispatch job {', '.join(running)} runs from this checkout, not a pinned snapshot, and its "
+                      "runner and client read this checkout's files: go back once it ends")
+    then = [f"restart the MCP servers for {', '.join(restart)}" if restart else "no server restart"]
+    if board:
+        then.append(f"board code changed ({', '.join(board)}): servers reload it")
+    if not apply:
+        return (f"dry run: would move {head[:12]} back to {target[:12]} ({len(changed)} files); {'; '.join(then)}; "
+                f"later pulls held until python scripts/main_pull.py --clear-hold; run again with --apply")
+    top = _out(run, ["git", "rev-parse", "--show-toplevel"])
+    with hold() if board else contextlib.nullcontext():
+        claims = claimed(run) if restart or board else []
+        path = hold_path()
+        try:
+            earlier = path.read_bytes()
+        except FileNotFoundError:
+            earlier = None
+        except OSError as exc:
+            raise Refused(f"the hold {path} set before could not be read, so nothing moved: {exc}") from None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"at": _stamp(), "from": head, "to": target, "root": top}), encoding="utf-8")
+        except OSError as exc:
+            raise Refused(f"the hold {path} could not be written, so nothing moved: {exc}") from None
+        try:
+            _out(run, ["git", "reset", "--keep", target], dict(os.environ, LLMORC_MAIN_PULL="1"))
+        except Refused as exc:
+            raise Refused(f"{exc}; {_undo_hold(path, earlier)}") from None
+    unlogged = log_move("back", head, target)
+    if claims:
+        then.append(f"claimed now: {', '.join(claims)}: each answers under the code it claimed on")
+    then.append("later pulls held until python scripts/main_pull.py --clear-hold")
+    if unlogged:
+        then.append(unlogged)
+    return f"moved back {head[:12]}..{target[:12]} ({len(changed)} files); {'; '.join(then)}"
 
 
 def when_green(run: Run = _run, hold: Hold = hold_pools, runners: Optional[Runners] = None) -> str:
@@ -267,6 +445,9 @@ def when_green(run: Run = _run, hold: Hold = hold_pools, runners: Optional[Runne
     passed and no task is claimed or dispatch job runs from this checkout; returns a line led by pulled, red or deferred."""
     if os.environ.get("LLMORC_MAIN_PULL") != "1":
         return "deferred: LLMORC_MAIN_PULL=1 is not set, so this run may not move the checkout"
+    hold_row = held()
+    if hold_row is not None:
+        return f"deferred: {hold_line(hold_row)}"
     try:
         _out(run, ["git", "fetch", "origin", BRANCH])
         target = _out(run, ["git", "rev-parse", f"origin/{BRANCH}"])
@@ -306,15 +487,34 @@ def main(argv: Optional[List[str]] = None, run: Run = _run, hold: Hold = hold_po
                     "commit whose push CI run passed, with no earlier commit left red, canceled or untested; refuses while a dispatch job runs from this checkout "
                     "rather than its pinned snapshot, "
                     "refuses a change to the board's code while a worker-pool pass runs, and names "
-                    "the tasks claimed through the MCP servers. Prints one line.")
+                    "the tasks claimed through the MCP servers. Each move is logged with the head it came from; "
+                    "--to moves back to an earlier logged commit and holds later pulls. Prints one line.")
     parser.add_argument("--when-green", action="store_true",
                         help="wait once on the newest CI run, pull only when it passed and no "
                              "task is claimed, and send the line to --session (ADR-0043)")
     parser.add_argument("--session", type=Path, metavar="INBOX_FILE",
                         help="the session's inbox file, as pr-notify-inbox --to saved it")
+    parser.add_argument("--to", metavar="SHA",
+                        help="move the checkout back to this earlier commit of its pull log, a dry run unless --apply; "
+                             "refuses over uncommitted changes it would lose, names the servers to restart and holds "
+                             "later pulls until --clear-hold")
+    parser.add_argument("--apply", action="store_true", help="--to: make the move the dry run named")
+    parser.add_argument("--clear-hold", action="store_true",
+                        help="a person's step once origin/dev is fixed: remove the hold --to left, so pulls run again")
     args = parser.parse_args(argv)
     if args.when_green != (args.session is not None):
         parser.error("--when-green and --session go together")
+    if sum((args.when_green, args.to is not None, args.clear_hold)) > 1:
+        parser.error("--when-green, --to and --clear-hold go one at a time")
+    if args.apply and args.to is None:
+        parser.error("--apply goes with --to")
+    if args.to is not None or args.clear_hold:
+        try:
+            print(back(run, args.to, args.apply, hold, runners) if args.to is not None else clear_hold(), flush=True)
+        except Refused as exc:
+            print(f"refused: {exc}", flush=True)
+            return 1
+        return 0
     if args.when_green:
         line = when_green(run, hold, runners)
         print(line, flush=True)

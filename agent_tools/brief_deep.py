@@ -16,6 +16,7 @@ COMMENTS = 20
 JOBS = 6
 JOB_LINES = 14
 TESTS = 12
+TRACES = 4
 STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 ASKS = "CHANGES_REQUESTED"
 REPRODUCE = ("reproduce each red job in this worktree before the push and see it pass; a job this machine cannot run "
@@ -91,7 +92,16 @@ def job_lines(job: ci.Job, mark: str) -> list[str]:
         rows.append(f"    failed tests: {', '.join(job.tests[:TESTS])}{more}")
     rows += [f"    > {x}" for x in job.found if x not in head]
     rows += [f"    | {x}" for x in job.context if x not in job.found and x not in head]
-    return [head, *rows[:JOB_LINES]]
+    return [head, *rows[:JOB_LINES], *traces(job)]
+
+
+def traces(job: ci.Job) -> list[str]:
+    """Each failed test's first traceback, its last lines, for TRACES tests at most and the rest counted."""
+    out = []
+    for test, body in job.traces[:TRACES]:
+        out += [f"    traceback of {test}:", *(f"      {x}" for x in body)]
+    more = len(job.traces) - TRACES
+    return out + ([f"    ... {more} more tracebacks in the job's log"] if more > 0 else [])
 
 
 def red(proj, answer, run=None) -> list[str]:

@@ -186,17 +186,63 @@ class CaseHistoryTest(unittest.TestCase):
         self.assertIn("win-coverage (ctest-1, 1/3)", note)
         self.assertIsNone(fh.draft(history("core-and-tests"), TODAY))
 
-    def test_a_name_no_log_carries_is_refused_with_the_fix(self):
-        for target, kind, fix in [("NoSuchTest.case", "auto", "pass a job's name, or a case"),
-                                  ("NoSuchTest.case", "case", "pass a job's name, or a case"),
-                                  ("NoSuchTest.case", "job", "pass a job's name or its name without")]:
-            with self.subTest(kind=kind), self.assertRaises(fh.FlakeError) as caught:
-                history(target, kind)
-            self.assertIn(fix, str(caught.exception))
+    def test_a_case_no_failed_log_names_has_no_red_in_the_window(self):
+        for kind in ("auto", "case"):
+            with self.subTest(kind=kind):
+                hist = history("NoSuchTest.case", kind)
+                self.assertEqual((hist.kind, hist.workflow, fh.first_red(hist.points)), (fh.CASE, fh.ANY, None))
+                self.assertEqual(len(hist.points), 10)
+                self.assertNotIn(fh.FAIL, states(hist).values())
+                self.assertIn("no job is named NoSuchTest.case either", "\n".join(fh.describe(hist, TODAY)))
+        with self.assertRaises(fh.FlakeError) as caught:
+            history("NoSuchTest.case", "job")
+        self.assertIn("pass a job's name or its name without", str(caught.exception))
+
+    def test_a_misspelled_job_reads_as_a_clean_case_that_names_the_nearest_jobs(self):
+        hist = history("win-coverag")
+        self.assertEqual((hist.kind, hist.near[:1]), (fh.CASE, ["win-coverage"]))
+        self.assertIn("nearest job names: win-coverage", "\n".join(fh.describe(hist, TODAY)))
 
     def test_kind_case_reads_a_job_name_as_a_case(self):
-        with self.assertRaises(fh.FlakeError):
-            history("win-coverage", "case")
+        hist = history("win-coverage", "case")
+        self.assertEqual((hist.kind, fh.first_red(hist.points)), (fh.CASE, None))
+
+    def test_no_target_lists_every_case_a_failed_log_names_most_commits_first(self):
+        rows, read, unread = fh.failed_cases(ci.Gh("owner/name", run=FakeGh()), "main", 10)
+        named = {r.case: r for r in rows}
+        self.assertGreaterEqual(read, 10)
+        self.assertGreater(unread, 0)
+        self.assertEqual(named[CASE].commits, 3)
+        self.assertEqual(named[CASE].jobs, ["win-coverage"])
+        self.assertIn("CliConnectTest.AConnectPastItsDeadlineEnds", named)
+        self.assertEqual(rows, sorted(rows, key=lambda r: (-r.commits, r.case)))
+
+    def test_red_runs_whose_logs_are_gone_are_counted_not_read_as_a_clean_window(self):
+        jobs = {"jobs": [{"id": 5, "name": "win-coverage (ctest-1, 1/3)", "status": "completed",
+                          "conclusion": "failure", "steps": [{"name": "Run ctest", "conclusion": "failure"}]}]}
+        runs = {"workflow_runs": [{"id": n, "workflow_id": 1, "name": "CI", "status": "completed",
+                                   "conclusion": "failure", "head_sha": f"{n:040d}",
+                                   "created_at": f"2026-12-1{n}T00:00:00Z"} for n in (1, 2)]}
+
+        def gh_run(args, **_):
+            path = args[4]
+            if "actions/runs?branch=" in path:
+                return subprocess.CompletedProcess(args, 0, json.dumps(runs).encode(), b"")
+            if path.endswith("/jobs?per_page=100"):
+                return subprocess.CompletedProcess(args, 0, json.dumps(jobs).encode(), b"")
+            return subprocess.CompletedProcess(args, 1, b"", b"gh: Not Found (HTTP 404)")
+
+        rows, read, unread = fh.failed_cases(ci.Gh("owner/name", run=gh_run), "main", 10)
+        self.assertEqual((rows, read, unread), ([], 2, 2))
+        text = "\n".join(fh.describe_failed(rows, read, "main", unread))
+        self.assertIn("0 ctest cases failed in a job log of the last 2 commits, 2 red runs", text)
+        self.assertIn("not a clean window", text)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {usage_log.ENV: "off"}), \
+                mock.patch.object(cli.review, "project", lambda name: SimpleNamespace(name="h", github="o/n")), \
+                mock.patch.object(ci.subprocess, "run", gh_run), contextlib.redirect_stdout(out):
+            status = cli.run(["flake-history", "--json"])
+        self.assertEqual((status, json.loads(out.getvalue())["unread_runs"]), (1, 2))
 
 
 class CommandTest(unittest.TestCase):
@@ -236,9 +282,26 @@ class CommandTest(unittest.TestCase):
                                           "newest_run": None}])
         self.assertTrue(data["draft"].startswith(CASE))
 
+    def test_runs_past_the_cap_read_the_cap_and_say_so(self):
+        clean = history("core-and-tests")
+        with mock.patch.object(fh, "find", return_value=clean) as find:
+            status, out, err = self.call("core-and-tests", "--runs", "40")
+        self.assertEqual((status, find.call_args.args[3]), (0, fh.MAX_RUNS))
+        self.assertIn("--runs 40 is past 30: reading 30", err)
+        self.assertIn("first red: none", out)
+
+    def test_a_clean_case_exits_0_and_no_target_lists_the_failed_cases(self):
+        status, out, _ = self.call("NoSuchTest.case")
+        self.assertEqual(status, 0)
+        self.assertIn("first red: none", out)
+        status, out, _ = self.call("--kind", "case")
+        self.assertEqual(status, 1)
+        self.assertIn(f"  {CASE}: red on 3 of", out)
+        self.assertLess(len(out.encode("utf-8")), 1800)
+
     def test_misuse_exits_2_and_names_the_fix(self):
-        cases = [(("x", "--runs", "0"), "--runs is 1 to 30"), (("x", "--runs", "31"), "--runs is 1 to 30"),
-                 (("NoSuchTest.case",), "pass a job's name, or a case"),
+        cases = [(("x", "--runs", "0"), "--runs is 1 to 30"),
+                 (("--kind", "job"), "--kind job needs a job's name"),
                  (("x", "--branch", "nope"), "name the branch with --branch")]
         for argv, text in cases:
             with self.subTest(argv=argv):

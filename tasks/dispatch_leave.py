@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List
 
-from tasks import dispatch_job, stop_writes
+from tasks import dispatch_job, dispatch_push, dispatch_readback, stop_writes
 from tasks.dispatch_config import Config
 from tasks.dispatch_job import JobError
 
@@ -12,7 +12,7 @@ from tasks.dispatch_job import JobError
 def due(rec: dict, records: List[dict]) -> bool:
     """Whether the record left a batch after members that pushed to the batch branch, and the batch has merged."""
     left = rec.get("left_batch")
-    return bool(left and rec.get("left_from")) and any(r.get("batch") == left and r["state"] == "merged" for r in records)
+    return bool(left and rec.get("left_from")) and any(left in (r.get("batch"), (r.get("fold") or {}).get("from")) and r["state"] == "merged" for r in records)
 
 
 def _git(tree: Path, *args: str, run: Callable) -> subprocess.CompletedProcess:
@@ -45,7 +45,8 @@ def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callabl
     branch replaced under a lease on the head it had (a branch that already contains the trunk is left as it is, and one
     whose range holds merge commits merges the trunk and pushes plainly); returns a line saying so, or an empty string when none is due or the
     tree holds uncommitted work (the round goes on, the rebase waits for a clean one). JobError ends the job blocked, a
-    conflict after `git rebase --abort`, so the tree is as it was."""
+    conflict after `git rebase --abort`, so the tree is as it was. The job's own runner calls it (dispatch_run.run_job)
+    before its client starts, with no start lock held, so its push gets the runner's tries under the hook limit."""
     if not due(rec, records) or dispatch_job.dirty(tree, run):
         return ""
     branch, target = rec["branch"], f"origin/{cfg.trunk}"
@@ -75,8 +76,11 @@ def rebase(cfg: Config, rec: dict, tree: Path, records: List[dict], run: Callabl
         push = ("push", f"--force-with-lease=refs/heads/{branch}:{held[0] if held else ''}", "origin", f"HEAD:refs/heads/{branch}")
         verb = "rebased onto"
     if held:
-        pushed = _git(tree, *push, run=run)
-        if pushed.returncode != 0:
-            raise JobError(f"{branch} was updated in {tree} but the push to replace it failed: {_failed(pushed)}")
+        out, failed = dispatch_push.push(tree, ["git", "-C", str(tree), *push], branch, dispatch_readback.head_of(tree, run),
+                                         dispatch_push.limit_in(tree, run), run)
+        if failed.startswith(dispatch_push.NOT_DONE):
+            raise dispatch_job.Transient(f"{branch} was updated in {tree} but {failed}")
+        if failed:
+            raise JobError(f"{branch} was updated in {tree} but the push to replace it failed: {_failed(out)}")
     rec.update(left_from=None, base=None)
     return f"{branch} {verb} {target}: batch {rec['left_batch']} merged"

@@ -14,6 +14,7 @@ jobs:
       code: ${{ steps.flags.outputs.code }}
       image: ${{ steps.flags.outputs.image }}
       dashboard: ${{ steps.flags.outputs.dashboard }}
+      portability: ${{ steps.flags.outputs.portability }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,39 +25,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          all() {
-            printf 'code=true\nimage=true\ndashboard=true\n' >> "$GITHUB_OUTPUT"
-            echo "every job runs: $1"
-            exit 0
-          }
-          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then all "a push to main"; fi
-          case "$BASE" in ''|0000000000000000000000000000000000000000) all "no base commit" ;; esac
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || all "base $BASE is not in the clone"
-          git merge-base --is-ancestor "$BASE" HEAD || all "base $BASE is not an ancestor of HEAD"
-          files=$(git diff --name-only "$BASE" HEAD) || all "git diff $BASE HEAD failed"
-          [ -n "$files" ] || all "no changed paths"
-          echo "$files"
-          code=false image=false dashboard=false
-          while IFS= read -r f; do
-            case "$f" in
-              .github/*) all "$f changed" ;;
-              docs/fixtures/*) code=true ;;
-              docs/*.md) ;;
-              */*) code=true ;;
-              *.md) ;;
-              *) code=true ;;
-            esac
-            case "$f" in
-              deploy/*|mcp_server/*|tests_mcp/*|web/*|pyproject.toml|.dockerignore) image=true ;;
-            esac
-            case "$f" in
-              web/*) dashboard=true ;;
-            esac
-          done <<EOF
-          $files
-          EOF
-          printf 'code=%s\nimage=%s\ndashboard=%s\n' "$code" "$image" "$dashboard" | tee -a "$GITHUB_OUTPUT"
+        run: sh scripts/ci_changes.sh
 
   core:
     needs: changes
@@ -92,28 +61,9 @@ jobs:
           python scripts/scheduler_smoke.py systemd
           python scripts/scheduler_smoke.py cron
 
-  core-macos:
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install deps
-        run: pip install .
-      - name: Syntax check
-        run: python -m py_compile $(ls llmorch/*.py) orchestrator.py $(ls eval_harness/*.py) $(ls tests/*.py) $(ls tasks/*.py) $(ls plugin/*.py) $(ls plugin/hooks/*.py)
-      - name: A job registered, listed, disabled and removed with the real launchctl
-        run: python scripts/scheduler_smoke.py launchd
-      - name: Regression tests
-        run: python -m unittest discover -s tests -v
+  macos:
+    if: github.base_ref == 'main' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/macos.yml
 
   docs:
     needs: changes
@@ -283,7 +233,7 @@ jobs:
           npm run build
 
   ci-ok:
-    needs: [changes, core, core-macos, docs, comments, mcp-server, plugin, image, dashboard]
+    needs: [changes, core, macos, docs, comments, mcp-server, plugin, image, dashboard]
     if: always()
     runs-on: ubuntu-latest
     steps:

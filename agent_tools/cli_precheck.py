@@ -12,16 +12,19 @@ from agent_tools import (
     parity,
     parity_config,
     precheck,
+    precheck_adr,
     precheck_caps,
     precheck_hook,
     precheck_known,
     precheck_pass,
+    precheck_quick,
     precheck_skip,
     push_notice,
     review,
     trunk,
 )
 from agent_tools.cli_lanes import _json, _lane_project
+from tasks import dispatch_config
 
 
 def precheck_command(args) -> int:
@@ -42,6 +45,9 @@ def precheck_command(args) -> int:
         if args.parity_report:
             print("\n".join(parity.describe_rows(parity.rows(section.get("parity") or {}, proj.github or "", _gh))))
             return 0
+        if getattr(args, "fix_round_report", False):
+            print("\n".join(precheck_quick.report(section, proj.github or "", _gh, parity.ci_result)))
+            return 0
         if args.pre_push:
             client = push_notice.client_pid()
             _, checked = pre_push_check(proj, repo, args.compile_db)
@@ -57,6 +63,7 @@ def precheck_command(args) -> int:
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
                                       screens=section.get("screens"), caps=precheck_caps.options(section))
             results += extra(repo, spec, results) if extra else []
+            results += precheck_adr.results(repo, spec, trunk=trunk_branch(proj, ""))
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
             results += _blast_radius(repo, spec, proj)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
@@ -73,10 +80,10 @@ def _offline(argv):
     return 1, "no network in the pre-push hook"
 
 
-def _checks(proj, section: dict, repo: str = "", gh=None):
+def _checks(proj, section: dict, repo: str = "", gh=None, push: bool = False):
     """(generated, extra, ui sources, ui flows) of the project's precheck, the parity mode deciding the generated files;
     while the owner's skip holds for the repo, extra is its note in place of the parity build and test steps; `gh`
-    answers the parity log's CI reads."""
+    answers the parity log's CI reads; `push` is the pre-push run, the only one a fix round's log records."""
     generated, extra, ui = section.get("generated"), None, lane_config.ui_sources(proj) if proj else []
     flows = lane_config.ui_flows(proj) if proj else []
     parity_section = section.get("parity")
@@ -87,6 +94,10 @@ def _checks(proj, section: dict, repo: str = "", gh=None):
 
         def extra(r, spec, prior):
             return parity.for_range(proj, r, spec, parity_section, prior, mode, why)
+    if repo and precheck_quick.on(section):
+        def by_steps(r, spec, prior, steps):
+            return parity.for_range(proj, r, spec, {**parity_section, "steps": steps}, prior, mode, why)
+        extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push)
     skip = precheck_skip.read_repo(repo) if repo else None
     if skip is not None:
         def extra(r, spec, prior):
@@ -99,14 +110,33 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
     section = lane_config.precheck(proj) if proj else {}
     compile_db = compile_db or section.get("compile_db", "")
     scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root())
-    generated, extra, ui, flows = _checks(proj, section, repo, _offline)
+    generated, extra, ui, flows = _checks(proj, section, repo, _offline, push=True)
 
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
-                                      generated=generated, checks=section.get("checks"), extra=extra, ui_sources=ui,
+                                      generated=generated, checks=section.get("checks"), extra=with_adr(extra, trunk_branch(proj, "")), ui_sources=ui,
                                       ui_flows=flows, screens=section.get("screens"), caps=precheck_caps.options(section))
 
     return scope, checked
+
+
+def trunk_branch(proj, default: str = "main") -> str:
+    """The project's trunk from its dispatch config, else `default`: main for adr-next and adr-reserve, empty for the
+    precheck's ADR check, which then reads the range's left side."""
+    if proj is None:
+        return default
+    try:
+        return dispatch_config.load(proj.name).trunk
+    except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
+        return default
+
+
+def with_adr(extra, trunk: str = ""):
+    """`extra` (or nothing) followed by the new-ADR-number check against the dispatch `trunk` branch, so the pre-push
+    run, whose pushed ranges all start at origin/main, names adr-reserve too."""
+    def both(r, spec, prior):
+        return (extra(r, spec, prior) if extra else []) + precheck_adr.results(r, spec, trunk=trunk)
+    return both
 
 
 def _reuse(repo: str, scope: dict, remote: str = "", records: list | None = None) -> int:

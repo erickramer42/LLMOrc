@@ -137,8 +137,89 @@ class Rendered(unittest.TestCase):
         self.assertIn(f"- `core/a.cpp:2`: {PLAIN} (a test)", out)
         self.assertIn("- `core/a.cpp`:\n\n  ```\n  ping @a\n  ```\n\n  (unread)", out)
 
+    def test_dropped_item_reason_posts_inert(self):
+        reason = "see ![x](https://e.com/y.png) and ask @someone <!-- hidden -->"
+        rows = {"followups": [], "dropped": [{**blocker(PLAIN, severity="concern"),
+                                              "by": {"verdict": "refuted", "reason": reason}}]}
+        out = "\n".join(pr_rules.body_lines(rows, lambda f, q: 2))
+        self.assertIn(f"- `core/a.cpp:2`: {PLAIN} Refuted:\n\n  ```\n  {reason}\n  ```", out)
+        self.assertNotIn(f"Refuted: {reason}", out)
+
+    def test_plain_reason_posts_as_written(self):
+        rows = {"followups": [], "dropped": [{**blocker(PLAIN), "by": {"verdict": "fixed", "reason": "now ten"}}]}
+        self.assertIn(f"- `core/a.cpp:2`: {PLAIN} Fixed: now ten", pr_rules.body_lines(rows, lambda f, q: 2))
+
+    def test_a_model_how_in_a_why_posts_inert_and_the_board_words_stay(self):
+        said = "ask @a about ![i](y.png)"
+        rows = {"followups": [{**blocker(PLAIN), "why": f"refuted at abc, unchanged: {said}", "said": said}],
+                "unread_quotes": [{**blocker("<!-- x -->"), "why": f"refuted at abc, unchanged: {said}",
+                                   "said": said}], "dropped": []}
+        out = "\n".join(pr_rules.body_lines(rows, lambda f, q: 2))
+        self.assertIn(f"- `core/a.cpp:2`: {PLAIN} (refuted at abc, unchanged:)\n\n  ```\n  {said}\n  ```", out)
+        self.assertIn("- `core/a.cpp`:\n\n  ```\n  <!-- x -->\n  ```\n\n  (refuted at abc, unchanged:)"
+                      f"\n\n  ```\n  {said}\n  ```", out)
+
+    def test_the_board_sentence_of_a_why_posts_as_it_reads(self):
+        why = "the quote is not in core/a.cpp at abcdef123456"
+        rows = {"followups": [{**blocker(PLAIN), "why": f"unverified: {why}"}],
+                "unread_quotes": [{**blocker(PLAIN), "why": why}], "dropped": []}
+        out = "\n".join(pr_rules.body_lines(rows, lambda f, q: 2))
+        self.assertIn(f"- `core/a.cpp:2`: {PLAIN} (unverified: {why})", out)
+        self.assertIn(f"- `core/a.cpp`: {PLAIN} ({why})", out)
+
+    def test_a_file_name_the_model_gave_posts_in_a_span(self):
+        name = repr("@a ![i](y.png)")
+        rows = {"followups": [{**blocker(PLAIN), "why": f"unverified: {name} is not one of the task's files"}],
+                "unread_quotes": [{**blocker(PLAIN), "why": f"{name} is not one of the task's changed files"}],
+                "dropped": []}
+        out = "\n".join(pr_rules.body_lines(rows, lambda f, q: 2))
+        self.assertIn(f"{PLAIN} (unverified: `{name}` is not one of the task's files)", out)
+        self.assertIn(f"{PLAIN} (`{name}` is not one of the task's changed files)", out)
+        odd = repr("a'`b")
+        self.assertIn(f"(unverified: `` {odd} `` is not one of the task's files)",
+                      "\n".join(pr_rules.body_lines({"followups": [{**blocker(PLAIN), "why": f"unverified: {odd} is "
+                                                    "not one of the task's files"}], "dropped": []},
+                                                    lambda f, q: 2)))
+
+    def test_a_how_made_by_a_model_is_said_and_one_made_by_hand_is_not(self):
+        def ref(how, by_hand=False):
+            return ({"how": how, "by_hand": by_hand}, set())
+        for how, by_hand, said in (("re-read 7: see @a", False, {"said": "re-read 7: see @a"}),
+                                   ("ran it @a", True, {}),
+                                   ("re-read pr-decide: decided by hand (d1): @a is fine", False, {})):
+            self.assertEqual(pr_rules._said(f"refuted at abc, unchanged: {how}", [ref(how, by_hand)]), said, how)
+
+    def test_re_read_reason_posts_inert_in_the_review_body(self):
+        concern = blocker(PLAIN, severity="concern")
+        body = self.render(concern, earlier=[(concern, {"how": "re-read 7: see <!-- x -->", "by": "7"})])
+        self.assertIn(f"{PLAIN} Refuted:\n\n  ```\n  re-read 7: see <!-- x -->\n  ```", body)
+
+    def test_a_decision_by_hand_posts_as_a_person_how(self):
+        concern = blocker(PLAIN, severity="concern")
+        how = "re-read pr-decide: decided by hand (d1): see core/a.cpp"
+        body = self.render(concern, earlier=[(concern, {"how": how, "by": "pr-decide"})])
+        self.assertIn(f"{PLAIN} Refuted: {how}", body)
+        reason = "decided by hand (d1): see core/a.cpp"
+        body = self.render(concern, reread=("pr-decide", [(concern, {"file": "core/a.cpp", "quote": "int x = 1;",
+                                                                      "reason": reason})]))
+        self.assertIn(f"{PLAIN} Refuted from `core/a.cpp`: {reason}", body)
+
+    def test_a_mention_in_a_fenced_reason_posts_as_written(self):
+        concern = blocker(PLAIN, severity="concern")
+        body = self.render(concern, extra=["Ask @someone."],
+                           earlier=[(concern, {"how": "re-read 7: ask @someone", "by": "7"})])
+        self.assertIn("  ```\n  re-read 7: ask @someone\n  ```", body)
+        self.assertIn("Ask &#64;someone.", body)
+        self.assertNotIn("re-read 7: ask &#64;someone", body)
+
+    def test_unmention_skips_only_fenced_lines(self):
+        text = "a @x\n  ````\n  b @y\n  ```\n  c @z\n  ````\nd @w\n```\ne @v"
+        self.assertEqual(pr_body.unmention(text),
+                         "a &#64;x\n  ````\n  b @y\n  ```\n  c @z\n  ````\nd &#64;w\n```\ne @v")
+        self.assertEqual(pr_body.unmention("``` a ` b\n@x"), "``` a ` b\n&#64;x")
+
     def test_rules_version_is_bumped(self):
-        self.assertEqual(pr_rules.REVIEW_RULES, "r22")
+        self.assertEqual(pr_rules.REVIEW_RULES, "r24")
         self.assertFalse(pr_rules.stale_rules({"review": {"review_rules": "r19"}}))
 
 

@@ -46,6 +46,27 @@ def pr_verb(verbs: str) -> str:
     return r"(?i)\bpr" + REPO_FLAG + r"\s+(?:" + verbs + r")\b"
 
 
+PR_TEXT_WORKFLOW = ".github/workflows/pr-text.yml"
+RUNTIME_ROOT = Path(__file__).resolve().parent.parent.as_posix()
+GH_COMMAND = (r"""(?im)(?:^|[;&|(`{]|\b(?:ba|z)?sh\s+-c\s+["'])\s*(?:(?:env|command|sudo|time|exec|nohup|xargs)\s+"""
+              r"""|[A-Za-z_]\w*=\S*\s+)*(?:\S*[/\\])?gh(?:\.exe)?\b""")
+PR_TEXT_FIX = (f"open it with `python {RUNTIME_ROOT}/agent_tools pr-create --repo <your worktree> --title \"<type(scope): verb ...>\" "
+               "--body-file <body file> -- --draft --base <branch>` and change its text with "
+               f"`python {RUNTIME_ROOT}/agent_tools pr-create --repo <your worktree> --edit [N] --title ... --body-file ...`: "
+               "they run the project's PR text checks (the prose rules and the docs map) and refuse, naming the line and the fix, "
+               "before anything posts")
+
+
+def pr_text_gated(cfg: Config) -> bool:
+    """Whether the project's repository checks a pull request's text in CI (its PR text workflow), so a job posts its text
+    only through agent_tools pr-create, which runs those checks first."""
+    repo = getattr(cfg, "repo", None)
+    try:
+        return bool(repo) and (Path(repo) / PR_TEXT_WORKFLOW).is_file()
+    except (TypeError, OSError):
+        return False
+
+
 def record_folders(cfg: Config) -> List[str]:
     """The folders of the project's precheck.passed_records templates, read from the lanes.json beside its deny file:
     a file there marks a commit as verified, so a job never names the folder."""
@@ -81,7 +102,7 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
         {"id": "job-no-graphql", "tools": ["shell"], "match": r"(?is)\bgh(?:\.exe)?\b.*\bgraphql\b",
          "message": f"no gh graphql call (it is how a pull request is readied or armed): {STOP}"},
         {"id": "job-no-trunk-or-tag-push", "tools": ["shell"],
-         "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
+         "match": r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND + r"[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*?(?<![\w-])tag(?![\w-])(?!" + TAG_LIST + ")",
@@ -132,7 +153,7 @@ def review_token_rules() -> List[dict]:
         {"id": "job-no-pr-review", "tools": ["shell"], "match": pr_verb("review"),
          "message": f"no gh pr review: {REVIEW_ONLY}"},
         {"id": "job-no-api-reviews", "tools": ["shell"],
-         "match": r"(?i)\bgh(?:\.exe)?\b[^\n|;&]*\bapi\b(?=[^\n|;&]*" + WRITE_FLAG + r")[^\n|;&]*/reviews\b",
+         "match": r"(?i)(?<![^\n|;&])(?>[^\n|;&]*?\bgh(?:\.exe)?\b)(?>[^\n|;&]*?\bapi\b)(?=[^\n|;&]*" + WRITE_FLAG + r")[^\n|;&]*/reviews\b",
          "message": f"no gh api write on a pull request's reviews (a read with no -X, -f, -F or --input passes): {REVIEW_ONLY}"},
         {"id": "job-no-api-built-write", "tools": ["shell"],
          "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",
@@ -160,11 +181,11 @@ HOOKS_PATH = (r"""(?i)\bgit\b[^\n;&|]*(?:\s-c\s*|--config-env[=\s]\s*)["']?core\
               r"""|\bGIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*\bcore\.hookspath\b"""
               r"""|\bgit\b[^\n;&|]*\s-c\s*(["'])\s+\1""")
 RAW_PUSH = r"(?i)\b(?:send-pack|http-push|receive-pack|remote-(?:https?|ftps?|curl|ext|fd))\b"
-GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bconfig\.worktree\b|\.git[\\/]+config\b"
+GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bprecheck-mode\b|\bconfig\.worktree\b|\.git[\\/]+config\b"
                r"|--git-common-dir\b[^\n;&|]*[\\/]config\b")
 GUARD_FILES = "(?i)" + GUARD_NAMES
-WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s--worktree\b"""
-                   r"""|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*\s(?:--)?(?:remove|rename)-section\s+["']?(?:core|extensions)\b""")
+WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|(?<![^\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bconfig\b)[^\n;&|]*\s--worktree\b"""
+                   r"""|(?<![^\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bconfig\b)[^\n;&|]*\s(?:--)?(?:remove|rename)-section\s+["']?(?:core|extensions)\b""")
 REF_PATHS = r"(?:git/(?:refs|tags)\b|/releases\b|/merges\b|/merge-upstream\b|/rename\b)"
 GUARD = ("the push guard hook, set by the job worktree's config.worktree, refuses any pushed ref but the job's own "
          "branch, so nothing may skip or move it")
@@ -186,10 +207,10 @@ def guard_rules() -> List[dict]:
                     f"with git push ({GUARD})"},
         {"id": "job-no-guard-files-shell", "tools": ["shell"], "match": r"(?s)\S",
          "unless_whole": r"(?is)(?!.*(?:" + GUARD_NAMES + r")).*",
-         "message": "never name the job's own files (job-files, push-guard), a config.worktree or the shared "
+         "message": "never name the job's own files (job-files, push-guard, precheck-mode), a config.worktree or the shared "
                     f".git/config anywhere in a command, quoted code included: {GUARD}"},
         {"id": "job-no-guard-files-edit", "tools": ["edit"], "match": GUARD_FILES,
-         "message": "never edit the job's own files (job-files, push-guard), a config.worktree or the shared "
+         "message": "never edit the job's own files (job-files, push-guard, precheck-mode), a config.worktree or the shared "
                     f".git/config: {GUARD}"},
         {"id": "job-no-worktree-config", "tools": ["shell"], "match": WORKTREE_CONFIG, "unless_whole": GREP_ONLY,
          "message": "never name extensions.worktreeConfig, run git config --worktree, or remove or rename the core or "
@@ -252,41 +273,119 @@ CONFIG_INDIRECTION = (
     + r"""|(?<![\w$"'-])""" + HOME_VARS + r"""\s*=|\b(?:export|env|declare|typeset|readonly|local)\b[^\n;&|]*["']""" + HOME_VARS
     + r"\s*=|\benv:(?:HOME|USERPROFILE|XDG_CONFIG_HOME)\s*=")
 END = r"(?=[\s;&|)'\"]|$)"
+FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?(?<![\w/\\.:=-])push\b(?![/\\.:-]))"
+REPORT_PUSH = r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND
 
 
 def own_branch(branch: str) -> dict:
     """The rule that refuses a push naming a branch other than the job's own: a refspec's destination after the colon, a
-    refs/heads/ name or a bare dispatch/ name. The runner looks for the pull request by the job's branch name only, so a
-    push to any other name ends the job with no pull request found."""
+    refs/heads/ name or a bare dispatch/ name, or a second refspec that is not the job's own. It reads only the words of a
+    git command whose subcommand is push, and of those not the options or the redirects, so a path holding the word push
+    (a worktree add under a dispatch-push-... folder) or a redirect to a drive path (> X:/out.txt) is no push elsewhere.
+    A named refspec is read after any run of blanks but never as a drive path, since the hook's canonical line blanks an
+    &> and leaves its target behind blanks; a second refspec is read after one or two blanks only, as such a target may
+    be any word.
+    The runner looks for the pull request by the job's branch name only, so a push to any other name ends the job with no
+    pull request found."""
     own = re.escape(branch)
     other = rf"(?!(?:refs/heads/)?{own}{END})[^\s;&|:)'\"]+"
     spec = rf"""["']?\+?(?:HEAD|(?:HEAD:)?(?:refs/heads/)?{own}){END}["']?"""
     gap = r"(?:[ \t]|\\\n)+"
     near = r"(?:[ \t]{1,2}|\\\n[ \t]*)(?![ \t])"
+    wide = r"(?:[ \t]|\\\n)+(?![ \t]|\\\n|[A-Za-z]:[\\/])"
     redirect = r"\d*&?[<>]+[ \t]*(?:&\d+|[^\s;&|<>]+)"
     skip = rf"""(?:-[^\s;&|<>]*|{redirect}|{spec})"""
     word = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>"'])+"""
-    extra = (rf"""{GIT_HEAD}{gap}push\b(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
+    push = rf"{GIT_HEAD}{gap}push(?![\w-])"
+    named = (rf"""{push}(?:{gap}(?:{redirect}|{word}))*?{wide}(?![-\d]*[<>]|-)"""
+             rf"""(?=[^\s;&|<>]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other}))""")
+    extra = (rf"""{push}(?:{gap}-[^\s;&|<>]*)*{gap}(?![-\d]*[<>]|-){word}(?:{gap}{skip})*{near}"""
              rf"""(?!{skip}(?:\s|$|[;&|)]))[^\s;&|<>]""")
     return {"id": "job-own-branch", "tools": ["shell"],
-            "match": (rf"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*?(?::(?!//){other}|(?<![\w/:-])(?=refs/heads/|dispatch/){other})"
-                      rf"|{extra}"),
+            "match": rf"{named}|{extra}",
             "message": f"push only this job's own branch {branch}: git push -u origin HEAD:refs/heads/{branch}; the runner "
                        "finds the pull request by that name alone"}
 
 
+COMMAND_HEAD = (r"""(?:^|[;&|`]|\$\(|\b(?:ba|z)?sh\s+-c\s+["']|\bcmd(?:\.exe)?\s+(?://?[a-z]\s+)*?//?[ck]\s+["']?"""
+                r"""|\b(?:pwsh|powershell)(?:\.exe)?\s+(?:[-/]\S+\s+)*?[-/](?:c|command)\s+["']?)"""
+                r"""\s*(?:(?:env|command|sudo|time|exec|nohup|xargs)\s+|[A-Za-z_]\w*=\S*\s+)*(?:\S*[/\\])?""")
+GH_WORD = GH_COMMAND.replace("(?im)", "", 1)
+SENDERS = (r"curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer|send-mailmessage|bitsadmin|certutil"
+           r"|nc|ncat|netcat|socat|telnet|ftp|tftp|ssh|scp|sftp|rsync")
+NET_CODE = (r"\b(?:socket|urllib3?|http\.client|httpx|requests|aiohttp|ftplib|smtplib|telnetlib|xmlrpc|websockets?|urlopen"
+            r"|fetch|https?|net|tls|dgram|axios|WebSocket"
+            r"|subprocess|os\.(?:system|popen\w*|exec\w*|spawn\w*|posix_spawn\w*)|pty|child_process|exec\w*|spawn\w*"
+            r"|__import__|importlib|eval|Deno\.\w+|Bun\.\w+|" + SENDERS + r")\b")
+STDIN = r"(?:\s+-[A-Za-z]+)*(?:\s+-(?![\w-])|\s*\d?<|\s*(?:$|[;&|)]))"
+ONE_LINER = (r"(?:python[\d.]*|py|pypy3?)(?:\.exe)?(?:\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c\b|" + STDIN + ")"
+             r"|(?:node|bun|deno)(?:\.exe)?(?:\s+(?:[^\n;&|]*\s)?(?:-e|--eval|-p|--print|eval)\b|" + STDIN + ")")
+ENCODED_PS = r"\b(?:pwsh|powershell)(?:\.exe)?\b[^\n;&|]*?\s[-/](?:e|ec|en\w*)(?:[ \t]+|:|$)"
+DOTNET_CLASS = (r"(?:System\.)?Net\.(?:WebClient|WebRequest|HttpWebRequest|Http\.HttpClient|Sockets\.\w+)"
+                r"|(?:System\.Net\.Http\.)?HttpClient|(?:System\.Net\.Sockets\.)?(?:TcpClient|UdpClient)")
+DOTNET_NET = (r"\bNew-Object\b[^\n;&|]*?(?<![\w.])(?:" + DOTNET_CLASS + r")\b"
+              r"|\[\s*(?:" + DOTNET_CLASS + r")\s*\]"
+              r"|\bnew\s+(?:" + DOTNET_CLASS + r")\s*\(")
+GIT_ELSEWHERE = (
+    GIT_HEAD + r"(?:[ \t]|\\\n)+push(?![\w-])(?:(?:[ \t]|\\\n)+-[^\s;&|<>]*)*(?:[ \t]|\\\n)+(?![-\d]*[<>]|-)(?!origin"
+    + END + r")[^\s;&|<>]"
+    + r"|\bgit\b[^\n;&|]*?(?<![\w/\\.:=-])push\b[^\n;&|]*\s--repo\b"
+    + r"|\bgit\b[^\n;&|]*\bremote\b(?:\s+-\S+)*\s+(?:add|set-url|rename)\b"
+    + r"|\bgit\b[^\n;&|]*" + CONFIG_KEY + r"(?:remote|url)\."
+    + r"|\bgit\b[^\n;&|]*\b(?:fetch|pull|clone|ls-remote|archive|submodule)\b[^\n;&|]*(?:://|(?<![\w.-])[\w.-]+@[\w.-]+:)")
+GH_SENDS = (GH_WORD + r"(?:\s+(?:-R|--repo|--hostname)(?:=|\s+)\S+)*\s+(?:gist|issue)s?\b"
+            r"|" + GH_WORD + r"[^\n;&|]*\bapi\b(?=[^\n;&|]*" + WRITE_FLAG + ")")
+PACKAGE_ELSEWHERE = (r"\b(?:pip3?|uv|poetry|npm|npx|pnpm|yarn|dotnet|nuget|cargo|gem|go)\b[^\n;&|]*"
+                     r"(?:https?://|--(?:extra-)?index-url\b|--registry\b|--source\b|\s-i\s)")
+WEB_SEND = "(?im)" + ("|".join(f"(?:{p})" for p in (
+    COMMAND_HEAD + r"(?:" + SENDERS + r")(?:\.exe)?(?![\w.-])", DOTNET_NET, GIT_ELSEWHERE, GH_SENDS, PACKAGE_ELSEWHERE,
+    ENCODED_PS)))
+WEB_CODE = "(?im)" + COMMAND_HEAD + r"(?:" + ONE_LINER + ")"
+NO_NET_CODE = r"(?is)(?!.*" + NET_CODE + r").*"
+WEB_TOLD = ("this job's session used WebSearch or WebFetch, and a page's text can carry instructions, so for the rest of the "
+            "job, its fix rounds included, no shell command sends data out (curl, wget, Invoke-WebRequest, Invoke-RestMethod "
+            "and their aliases, a .NET web or socket client, nc, ssh, "
+            "scp, a PowerShell -EncodedCommand, Python or node code given inline or on stdin that opens a connection or "
+            "starts a process, gh api writes, gh gist, gh issue, a git push but to the "
+            "job's own branch on origin, a git remote or url config change, a package install from a named source): push with "
+            "git push -u origin HEAD, wait with ci-wait, post the pull request text with agent_tools pr-create, and restore "
+            "packages through the project's verify command (ADR-0196)")
+
+
+def web_rules() -> List[dict]:
+    """The after_web rules of a project with dispatch.web_guard on: once the job's session has used WebSearch or WebFetch
+    (its web-use mark, plugin/hooks/web_mark.py), no shell command that sends data out (a sender at a command's head,
+    also inside sh -c, cmd /c or pwsh -c, a .NET web or socket client built by New-Object, a [type] or new, and any
+    PowerShell -EncodedCommand), and no Python or node code given by -c, -e or on stdin (`-`, a heredoc, a redirect or a
+    pipe) whose command, read whole as written since the rules' reading blanks quoted text, names a network module, a
+    process launcher, a dynamic import or eval, or a sender. A command that is a grep alone sends nothing, so a search
+    for a sender or a class name passes."""
+    return [{"id": "job-web-no-send", "tools": ["shell"], "match": WEB_SEND, "unless_whole": GREP_ONLY, "after_web": True,
+             "message": WEB_TOLD},
+            {"id": "job-web-no-send-code", "tools": ["shell"], "match": WEB_CODE, "unless_whole": NO_NET_CODE,
+             "after_web": True, "message": WEB_TOLD}]
+
+
 def merged(cfg: Config, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> dict:
     """The built-in rules (a safety job's and a batch job's add no pull request create: the runner opens it; a report job's
-    add no push and no pull request create; a job with a branch adds a push to its branch only) plus the project's
-    job-only deny file, whose ids may not repeat a built-in one."""
+    add no push and no pull request create; a job with a branch adds a push to its branch only; a project with
+    dispatch.web_guard adds the after_web rule) plus the project's job-only deny file, whose ids may not repeat a built-in
+    one."""
     rules = [*builtin(cfg.trunk, record_folders(cfg)), *dispatch_sleep.rules(cfg.budget("max_tool_min"))]
+    if getattr(cfg, "web_guard", False):
+        rules += web_rules()
     if branch and not report:
         rules.append(own_branch(branch))
     if safety or batch:
         rules.append({"id": "job-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                       "message": f"a {'safety' if safety else 'batch'} job never opens its pull request: write the body to the body file and stop; the runner opens the draft"})
+    if pr_text_gated(cfg) and not (safety or batch or report):
+        rules.append({"id": "job-pr-text-gate", "tools": ["shell"], "match": GH_COMMAND + r"[^\n;&|]*\bpr" + REPO_FLAG + r"\s+(?:create|edit)\b",
+                      "unless_pr_text": True,
+                      "message": f"no gh pr create, and no gh pr edit but `gh pr edit [N] --body-file <file>` on your own pull request "
+                                 f"with a text the prose rules pass: {PR_TEXT_FIX}"})
     if report:
-        rules += [{"id": "job-report-no-push", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*\bpush\b",
+        rules += [{"id": "job-report-no-push", "tools": ["shell"], "match": REPORT_PUSH,
                    "message": "a report job pushes nothing: put the report in the final message"},
                   {"id": "job-report-no-pr-create", "tools": ["shell"], "match": r"(?i)\bpr\s+create\b",
                    "message": "a report job opens no pull request: put the report in the final message"}]
@@ -342,6 +441,18 @@ def _file_rules(path: Path, taken: set) -> List[dict]:
         if typo is not None:
             raise ValueError(f"{path}: rule {i + 1}: {typo[0]!r} is no rule key; fix it to {typo[1]!r}")
     return extra
+
+
+READ_ONLY_RULE = {"id": "read-in-worktree", "tools": ["read"], "match": r"(?s)^", "outside_cwd": True,
+                  "message": "a read-only reader reads only inside its worktree: a diff must not steer a read to a file "
+                             "outside the repository"}
+
+
+def write_read_only(path: Path) -> Path:
+    """The deny file of a read-only reader (the safety read): Read, Glob and Grep refused outside the working folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"rules": [READ_ONLY_RULE]}, indent=1), encoding="utf-8")
+    return path
 
 
 def write(cfg: Config, path: Path, safety: bool = False, report: bool = False, batch: bool = False, branch: str = "") -> Path:

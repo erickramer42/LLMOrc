@@ -2,11 +2,11 @@
 
 from typing import Callable, Optional
 
-from tasks import dispatch_end, dispatch_source, dispatch_state
+from tasks import dispatch_batch_rebuild, dispatch_end, dispatch_source, dispatch_state
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 
-DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost")
+DROPPABLE = ("blocked", "unfinished", "question", "stopped", "failed", "unverified", "lost", "batched", "waiting")
 OPEN_PULL_DROPPABLE = DROPPABLE + ("draft", "ready", "held", "armed", "merge-ready")
 
 
@@ -50,10 +50,16 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
     if rec["state"] not in allowed:
         raise DispatchError(f"{item_id} is {rec['state']}: only {', '.join(allowed)} can be dropped")
     was = rec["state"]
+    leaves = was == "batched" and bool(rec.get("batch")) and (not pr or open_pull)
+    if leaves and close:
+        raise DispatchError(f"{item_id} is a member of batch {rec['batch']}: --close would close the batch's pull request #{pr}, "
+                            "which holds the other members' work; drop it without --close")
     if dry_run:
         extra = ""
         if open_pull:
             extra = f", closing pull request #{pr}" if close else f", leaving pull request #{pr} open"
+        if leaves:
+            extra += f", leaving batch {rec['batch']} as landed: its branch is rebuilt without the member's commits at the next fill"
         say(f"{item_id} would be dropped (is {was}{extra}): {why.strip()}")
         return
     with dispatch_state.start_lock(cfg.state_dir):
@@ -68,10 +74,15 @@ def drop(cfg: Config, item_id: str, why: str, say: Callable[[str], None], hub: O
             say(f"pull request #{pr} closed with the reason as a comment")
         now = dispatch_state.stamp()
         rec.update(state="dropped", dropped_why=why.strip(), dropped=now, ended=rec.get("ended") or now)
-        said = dispatch_source.settle(cfg, rec, "dropped")
+        if leaves:
+            dispatch_batch_rebuild.mark(rec)
+        said = None if was == "batched" else dispatch_source.settle(cfg, rec, "dropped")
         dispatch_state.write(cfg.state_dir, rec)
     say(f"{item_id} dropped (was {was}): {why.strip()}")
+    if leaves:
+        say(f"{item_id} leaves batch {rec['batch']} as landed: the next fill rebuilds its branch without the member's commits; "
+            "its roadmap item is not touched")
     if said:
         say(f"{item_id}: {said}")
-    if was in ("unfinished", "question") and rec.get("worktree"):
+    if was in ("unfinished", "question", "waiting") and rec.get("worktree"):
         say(f"the worktree {rec['worktree']} stays locked: git worktree unlock it, then remove it or finish the work")

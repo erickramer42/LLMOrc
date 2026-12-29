@@ -216,6 +216,8 @@ class Project:
     merge_main: bool = False
     sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
+    generated: Tuple[str, ...] = ()
+    order_bound: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -331,13 +333,22 @@ class Project:
         never list left out: (the diff, the changed paths present at head,
         changed lines, files)."""
         spec = (["--"] + ([f":(literal){p}" for p in paths] if paths is not None else ["."])
-                + [f":(exclude){n.rstrip('/')}" for n in self.never])
+                + [f":(exclude){n.rstrip('/')}" for n in self.never]
+                + [f":(exclude,glob){g}" for g in self.generated])
         out = self.git("diff", "-M", "--no-color", "--no-ext-diff", "-z", "--raw", "--shortstat", "-p",
                        base, head, *spec)
         text, names, stat = _diff_parts(out)
         files, lines = (sum(int(n) for n in re.findall(rf"(\d+) {word}", stat))
                         for word in ("files? changed", "(?:insertion|deletion)"))
         return text, names, lines, files
+
+    def generated_changed(self, base: str, head: str) -> List[str]:
+        """The paths from base to head that the project's review.generated globs leave out of a read, sorted."""
+        if not self.generated:
+            return []
+        out = self.git("diff", "-z", "--name-only", base, head, "--",
+                       *[f":(glob){g}" for g in self.generated])
+        return sorted(n for n in out.split("\0") if n)
 
     def patch_id(self, base: str, head: str) -> Tuple[str, List[str]]:
         """git patch-id --stable of the change from base to head, and its
@@ -390,6 +401,11 @@ class Project:
             if hit:
                 out.append({"rule": rule, "read_from": str(self.root / rule), "paths": hit})
         return out
+
+    def order_bound_of(self, paths: List[str]) -> List[str]:
+        """The paths an order_bound glob matches ('**' any depth, '*' and '?' within one path part): files whose merge
+        can be clean and still wrong, so of two open pull requests that change one the later waits for the earlier."""
+        return [p for p in paths if any(_glob(g).fullmatch(p) for g in self.order_bound)]
 
     def read_working(self, path: str) -> Tuple[str, str]:
         """A working-tree file of the main clone, and its SHA-256."""
@@ -516,6 +532,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    pair=_pair_rule(entry.get("pair"), name),
                    split=_split_rule(entry.get("split"), name),
                    moves=_moves_rule(entry.get("moves", {}), name),
+                   generated=_generated(entry.get("review"), name),
+                   order_bound=_texts(entry.get("order_bound", []), "order_bound", name),
                    profile=profile_pin.copy_of(name, live) or live, live_profile=live,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
                    worker_claim_minutes=_worker_leases(entry.get("worker_claim_minutes", {}), name),
@@ -748,6 +766,15 @@ def _texts(value, key: str, name: str) -> Tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(t, str) and t.strip() for t in value):
         raise ProjectError(f"project {name!r}: {key} takes a list of non-empty strings")
     return tuple(value)
+
+
+def _generated(value, name: str) -> Tuple[str, ...]:
+    """review.generated: git globs of files a read leaves out and counts no lines of."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise ProjectError(f"project {name!r}: review takes an object")
+    return _texts(value.get("generated", []), "review.generated", name)
 
 
 def _claim_minutes(value, name: str, key: str = "claim_minutes") -> int:

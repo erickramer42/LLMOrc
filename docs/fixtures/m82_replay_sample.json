@@ -1,0 +1,220 @@
+{
+ "about": "Four of M-72's corpus v2 round-1 records, cut to the fields the M-82 hedge replay reads, with their labels from M-72's labels file; the replay's test reads them.",
+ "valid": [
+  "real-defect"
+ ],
+ "records": [
+  {
+   "metadata": {
+    "debate_id": "round1_20261226_161915_b12388",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json",
+    "prompt_version": "v11.4-marked-intent+combined5",
+    "judge_version": "j35-comment-state-thread-starts"
+   },
+   "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff"
+   },
+   "outputs": {
+    "round_history": [
+     {
+      "round": 1,
+      "reviewer": {
+       "verdict": "reject",
+       "blockers": [
+        "claim: Count before status violation: the code checks num == 0 before checking rc, allowing hard failures to be ignored when num > 0; file: core/src/j2534_loader.cpp; quote: if (num == 0) {\n        *got_frame = false;\n        if (rc == kPtStatusNoError) {\n            return QT_OK;   /* idle */\n        }\n        if (rc == QTTUNE_PT_STATUS_TIMEOUT) {\n            return QT_ERR_VEHICLE_TIMEOUT;\n        }\n        if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\n            return QT_OK;   /* queue drained \u2014 quiet, not failed.\n                             * Finding 1: this return previously hit\n                             * the hard-failure arm and permanently\n                             * silenced the poll loop, because only a\n                             * good frame healed it \u2014 and in scheduler\n                             * mode frames only follow writes. */\n        }\n        return QT_ERR_TRANSPORT_HARD_FAILURE;\n    }"
+       ],
+       "questions": [
+        "Is QTTUNE_PT_MSG_DATA_SIZE defined and is it >= 64 bytes, or could msg.Data access be out of bounds when msg.DataSize > QTTUNE_PT_MSG_DATA_SIZE?",
+        "Does the qttune_j2534_read_frame function have extern \"C\" linkage for C ABI integrity?",
+        "claim: When num > 0, the code processes the frame without checking rc for hard failures, potentially returning garbage data; file: core/src/j2534_loader.cpp; quote: /* num > 0: DELIVER even under a nonzero status \u2014 some vendors\n     * return data and a status together; the review's PEAK source\n     * documents RxStatus-bearing reads with success codes. */\n    *out_frame = qttune_frame_t{};\n    if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION |\n                        QTTUNE_PT_TX_MSG_TYPE)) {\n        /* Indications are dropped in BOTH backends \u2014 same rule as\n         * the surrogate child's filter, one semantics. */\n        *got_frame = false;\n        return QT_OK;\n    }\n    out_frame->arbitration_id = 0;\n    out_frame->channel_id = 0;\n    out_frame->flags = (msg.RxStatus & QTTUNE_PT_CAN_29BIT_ID)\n                        ? QTTUNE_FRAME_FLAG_EXTENDED : 0u;\n    out_frame->timestamp_us = msg.Timestamp;\n    unsigned long n = msg.DataSize;\n    if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);\n    out_frame->data_length = static_cast<uint16_t>(n);\n    memcpy(out_frame->data, msg.Data, n);\n    *got_frame = true;\n    return QT_OK;"
+       ]
+      },
+      "evidence_demotions": {
+       "reviewer_demoted": 0
+      },
+      "hedge_demotions": {
+       "reviewer_demoted": 1
+      },
+      "telemetry": {
+       "reviewer": [
+        {
+         "attempt": 0
+        }
+       ]
+      },
+      "gate_demotions": {
+       "reviewer_demoted": 0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "debate_id": "round1_20261226_162143_5cf1d0",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json",
+    "prompt_version": "v11.4-marked-intent+combined5",
+    "judge_version": "j35-comment-state-thread-starts"
+   },
+   "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff"
+   },
+   "outputs": {
+    "round_history": [
+     {
+      "round": 1,
+      "reviewer": {
+       "verdict": "conditional",
+       "blockers": [],
+       "questions": [
+        "The DIFF FACTS notes 'count before status' - after the change, when num > 0, rc is never checked. What is the expected behavior when num > 0 but rc indicates an error? Is the vendor expected to return consistent values, or should there be explicit handling for mismatched num/rc?"
+       ]
+      },
+      "evidence_demotions": {
+       "reviewer_demoted": 0
+      },
+      "hedge_demotions": {
+       "reviewer_demoted": 0
+      },
+      "telemetry": {
+       "reviewer": [
+        {
+         "attempt": 0
+        }
+       ]
+      },
+      "gate_demotions": {
+       "reviewer_demoted": 0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "debate_id": "round1_20261226_162225_9c6917",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json",
+    "prompt_version": "v11.4-marked-intent+combined5",
+    "judge_version": "j35-comment-state-thread-starts"
+   },
+   "inputs": {
+    "diff_sha256": "26148c48f37e3bb6a47d01dfb906b2282eb90c8af890eaf0234e689ab4ee46ff"
+   },
+   "outputs": {
+    "round_history": [
+     {
+      "round": 1,
+      "reviewer": {
+       "verdict": "reject",
+       "blockers": [],
+       "questions": [
+        "What is the intended behavior when rc indicates a transport error but num > 0? Should the frame be processed or rejected?",
+        "How does the retired shared ring affect the pipe-based communication's error handling semantics?",
+        "What is the relationship between the 'Finding 1' comment and the hard-failure arm that it references?",
+        "claim: count before status violation: rc is never checked when num > 0, allowing processing of potentially invalid data after a transport error; file: core/src/j2534_loader.cpp; quote:     if (num == 0) {\n        *got_frame = false;\n        if (rc == kPtStatusNoError) {\n            return QT_OK;   /* idle */\n        }\n        if (rc == QTTUNE_PT_STATUS_TIMEOUT) {\n            return QT_ERR_VEHICLE_TIMEOUT;\n        }\n        if (rc == QTTUNE_PT_STATUS_BUFFER_EMPTY) {\n            return QT_OK;   /* queue drained \u2014 quiet, not failed.\n                             * Finding 1: this return previously hit\n                             * the hard-failure arm and permanently\n                             * silenced the poll loop, because only a\n                             * good frame healed it. */\n        }\n        return QT_ERR_TRANSPORT_HARD_FAILURE;\n    }\n\n    /* num > 0: DELIVER even under a nonzero status */\n    *out_frame = qttune_frame_t{};\n    if (msg.RxStatus & (QTTUNE_PT_TX_INDICATION | QTTUNE_PT_TX_MSG_TYPE)) {\n        *got_frame = false;\n        return QT_OK;\n    }\n    out_frame->arbitration_id = 0;\n    out_frame->channel_id = 0;\n    out_frame->flags = (msg.RxStatus & QTTUNE_PT_CAN_29BIT_ID)\n                        ? QTTUNE_FRAME_FLAG_EXTENDED : 0u;\n    out_frame->timestamp_us = msg.Timestamp;\n    unsigned long n = msg.DataSize;\n    if (n > sizeof(out_frame->data)) n = sizeof(out_frame->data);\n    out_frame->data_length = static_cast<uint16_t>(n);\n    memcpy(out_frame->data, msg.Data, n);"
+       ]
+      },
+      "evidence_demotions": {
+       "reviewer_demoted": 0
+      },
+      "hedge_demotions": {
+       "reviewer_demoted": 1
+      },
+      "telemetry": {
+       "reviewer": [
+        {
+         "attempt": 0
+        }
+       ]
+      },
+      "gate_demotions": {
+       "reviewer_demoted": 0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "debate_id": "round1_20261226_174655_2752c3",
+    "corpus_manifest": "docs/fixtures/corpus_v2.json",
+    "prompt_version": "v11.4-marked-intent+combined5",
+    "judge_version": "j35-comment-state-thread-starts"
+   },
+   "inputs": {
+    "diff_sha256": "c035da8eb3dab86335e80ba07cb6e8e467d46a2573bf3a2465e1532fc74c327b"
+   },
+   "outputs": {
+    "round_history": [
+     {
+      "round": 1,
+      "reviewer": {
+       "verdict": "conditional",
+       "blockers": [
+        "claim: Buffer size assumption: qttune_decode_signal called with hardcoded 8 bytes, but frame data is 64 bytes; file: app/qttunebridge.cpp; quote: if (qttune_decode_signal(&def, frame->data, 8, &val) == 0) {"
+       ],
+       "questions": [
+        "What is the intended behavior for the parameter '8' passed to qttune_decode_signal? Is this a byte offset, bit offset, or data length?",
+        "Does qttune_mock_signal_set() return a stable pointer that remains valid across frame callbacks?",
+        "Is the destructor supposed to wait for queued frame handlers to complete before destroying the bridge?",
+        "claim: Potential use-after-free: lambda captures raw pointer to potentially destroyed object; file: app/qttunebridge.cpp; quote: QMetaObject::invokeMethod(self, [self, copy]() {\n        self->m_inFlightFrames.fetch_sub(1, std::memory_order_relaxed);\n        self->handleFrameInternal(&copy);\n    }, Qt::QueuedConnection);"
+       ]
+      },
+      "evidence_demotions": {
+       "reviewer_demoted": 0
+      },
+      "hedge_demotions": {
+       "reviewer_demoted": 1
+      },
+      "telemetry": {
+       "reviewer": [
+        {
+         "attempt": 0
+        }
+       ]
+      },
+      "gate_demotions": {
+       "reviewer_demoted": 0
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "labels": {
+  "round1_20261226_161915_b12388": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ],
+    "#h1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261226_162143_5cf1d0": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261226_162225_9c6917": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#h1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261226_174655_2752c3": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  }
+ }
+}

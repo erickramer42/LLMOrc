@@ -415,7 +415,7 @@ class PackMatchesCommittedRecord(unittest.TestCase):
         if index.get("index_version") != sent["index_version"]:
             self.skipTest("the committed index was rebuilt after the record")
         diff = (root / "docs/fixtures/qttune_bridge_refactor.diff").read_text(encoding="utf-8")
-        text, report = rc.build_context_pack(diff, index)
+        text, report = rc.build_context_pack(diff, index, facts=False)
         self.assertEqual(text, sent["text"])
         self.assertEqual(report, {k: v for k, v in sent.items() if k not in ("text", "sha256")})
 

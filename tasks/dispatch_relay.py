@@ -1,0 +1,420 @@
+"""The runner's side of a run_in job with no GitHub login: its commits taken out as an untrusted bundle and pushed, its requests answered (ADR-0184)."""
+
+import contextlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from agent_tools import pr_create, prose_tells
+from tasks import (
+    dispatch_env,
+    dispatch_iso,
+    dispatch_push,
+    dispatch_push_guard,
+    dispatch_readback,
+    dispatch_state_table,
+    stop_writes,
+)
+from tasks.dispatch_unpushed import BODY_FILE
+
+POLL_S = 3.0
+STEP_S = dispatch_iso.STOP_S
+READ_S = 300
+GIT_S = 120
+CI_S = 7200
+LOCK_S = 60
+REQUEST_MAX = 8192
+BODY_MAX = 65536
+TITLE_MAX = 200
+COMMITS_MAX = 500
+KINDS = ("push", "text", "wait")
+ID = re.compile(r"[0-9A-Za-z_-]{1,64}\Z")
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+INCOMING = "refs/incoming/head"
+OUT_MAX = 4000
+INSIDE_SPARE_S = 20
+PYTHON = "python3"
+
+
+class Refused(Exception):
+    """What the runner will not do for the job or take from its clone; the message is the answer the job reads."""
+
+
+def _text(value) -> str:
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
+
+
+def safe_env(base: Optional[dict] = None) -> dict:
+    """The environment of git runs over a bundle's contents: none of git's own variables, no system or user config, no prompt."""
+    out = {k: v for k, v in (os.environ if base is None else base).items() if not k.upper().startswith("GIT_")}
+    out.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+    return out
+
+
+def read_capped(argv: List[str], env: dict, cap: int, timeout: float, run: Callable) -> Tuple[int, bytes, str]:
+    """A program's stdout up to `cap` bytes: (exit code, the bytes, stderr). Output past the cap ends the program and refuses
+    the read, so an oversize bundle is never held whole; a caller's own runner (a test's) answers whole and is checked after."""
+    argv = [shutil.which(argv[0]) or argv[0], *argv[1:]]
+    if run is not subprocess.run:
+        out = run(argv, capture_output=True, check=False, env=env, timeout=timeout)
+        data = out.stdout if isinstance(out.stdout, bytes) else (out.stdout or "").encode("utf-8")
+        if len(data) > cap:
+            raise Refused(f"the bundle is over the {cap // 2**20} MB cap (run_in.max_bundle_mb)")
+        return out.returncode, data, _text(out.stderr)
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, env=env)
+        timer = threading.Timer(timeout, proc.kill)
+        timer.start()
+        try:
+            data = proc.stdout.read(cap + 1)
+            if len(data) > cap:
+                proc.kill()
+                raise Refused(f"the bundle is over the {cap // 2**20} MB cap (run_in.max_bundle_mb)")
+            code = proc.wait()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+            proc.stdout.close()
+        err.seek(0)
+        return code, data, err.read(4000).decode("utf-8", "replace")
+
+
+@contextlib.contextmanager
+def _hooks_or_none(hooks: Optional[Path]):
+    """The hooks folder a host git run over the job's commits uses: the job's guard folder (which under run_in chains none of
+    the repository's hooks), else an empty folder of the runner's own, so no hook of the tree or the repository runs."""
+    if hooks is not None:
+        yield hooks
+        return
+    empty = Path(tempfile.mkdtemp(prefix="llmorc-nohooks-"))
+    try:
+        yield empty
+    finally:
+        shutil.rmtree(empty, ignore_errors=True)
+
+
+def host_git(tree: Path, hooks: Path, *args: str) -> List[str]:
+    """A host git command line in the job's tree with `hooks` as its hooks folder and its attributes read from the empty tree,
+    so no hook, filter or diff driver the job's commits name runs on the host."""
+    return ["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "-c", f"attr.tree={dispatch_push_guard.EMPTY_TREE}", *args]
+
+
+DOCS_CHECK = "\n".join([
+    f'[ -f {pr_create.DOCS_SCRIPT} ] || exit 0',
+    f'PR_BODY=$(cat -- {BODY_FILE} 2>/dev/null || true)',
+    "export PR_BODY",
+    f'exec "$1" {pr_create.DOCS_SCRIPT} check "$2" "$3"',
+    ""])
+
+
+class Relay:
+    """One job's relay: `serve_once` answers the request the job left (a push, a pull request text, a CI wait), `sync` takes the
+    clone's commits out and pushes them, `end` does that when the job is over. Everything the clone says is data: it is read
+    over the wsl or docker process and checked here, and nothing in the clone (a hook, a config, a script) runs on the host:
+    the checks that run the job's code (a fix round's rerun gate, the docs map check) run in its clone, through
+    `llmorc-job inside`, and the runner takes only their exit code and the end of their output."""
+
+    def __init__(self, cfg, rec: dict, tree: Path, job, hub=None, run: Callable = subprocess.run, hooks: Optional[Path] = None):
+        self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks = cfg, rec, tree, job, hub, run, hooks
+        self.start = dispatch_readback.head_of(tree, run)
+        self._lock = threading.Lock()
+        self._skipped = ""
+
+    def _step(self, step: str, *args: str, data: Optional[bytes] = None, timeout: float = STEP_S):
+        argv = dispatch_iso.entry(self.cfg.run_in, self.job.clone, f"{self.job.name}-{step}", step, *args, interactive=data is not None)
+        return dispatch_iso._call(argv, self.job.env, self.run, timeout, data)
+
+    def inside(self, script: str, *args: str, timeout: float = READ_S) -> Tuple[int, str]:
+        """The shell script run in the job's clone (`llmorc-job inside`) with no stdin, and ended there with all it started
+        INSIDE_SPARE_S before the host's timeout, which ends only the wsl or docker process: its exit code and the end of its
+        output, never more; a run that cannot start or ends at the host's timeout is a Refused naming that."""
+        limit = max(1, int(timeout - INSIDE_SPARE_S))
+        try:
+            out = self._step("inside", str(limit), *args, data=script.encode("utf-8"), timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Refused(f"the check in the clone did not finish: {' '.join(str(exc).split())[:300]}") from None
+        return out.returncode, dispatch_iso.said(out, OUT_MAX)
+
+    def gate(self, quick: bool = False) -> None:
+        """A fix round's rerun gate (tasks/dispatch_rerun.py), when the job's guard folder holds one, run in the clone; a
+        Refused with its output when it fails."""
+        script = self.hooks / dispatch_push_guard.GATE if self.hooks else None
+        if not (script and script.is_file()):
+            return
+        code, said = self.inside(script.read_text(encoding="utf-8"), timeout=dispatch_push.PUSH_S if quick else dispatch_push.HOOK_S)
+        if code != 0:
+            raise Refused(f"the rerun gate refused the push in the clone (exit {code}): {' '.join(said.split())[-600:]}")
+
+    def docs(self, head: str) -> List[str]:
+        """The docs map check (agent_tools/pr_create.docs_refusal) run in the clone on the head taken, with the clone's
+        scripts/docs_map.py and body file; its refusal lines, empty when it passes or the clone has no such script."""
+        code, said = self.inside(DOCS_CHECK, PYTHON, f"origin/{self.cfg.trunk}", head)
+        return pr_create.docs_lines(code, said)
+
+    def _answer(self, rid: str, ok: bool, message: str) -> None:
+        self._step("answer", rid, data=f"{'ok' if ok else 'refused'}\n{message}\n".encode("utf-8"))
+
+    def serve_once(self) -> bool:
+        """The request the job left, answered; false when there is none or it cannot be read as one."""
+        try:
+            out = self._step("request")
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        text = _text(out.stdout) if out.returncode == 0 else ""
+        if not text.strip() or text == self._skipped:
+            return False
+        lines = text.splitlines()
+        if len(text) >= REQUEST_MAX or len(lines) < 2 or not ID.match(lines[0]):
+            self._skipped = text
+            return False
+        rid, kind, args = lines[0], lines[1], lines[2:]
+        try:
+            self._answer(rid, True, self.handle(kind, args))
+        except Refused as why:
+            self._answer(rid, False, str(why))
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._answer(rid, False, " ".join(f"{type(exc).__name__}: {exc}".split())[:600])
+        return True
+
+    def handle(self, kind: str, args: List[str]) -> str:
+        """The refusals of the host's push guard, then the request: a report job pushes nothing, no push while the stop-writes
+        switch is on, and only the job's own branch is ever pushed (the request names no ref)."""
+        if kind not in KINDS:
+            raise Refused(f"no request {kind!r}: the kinds are push, text and wait")
+        barred = self._barred()
+        if barred:
+            raise Refused(barred)
+        if kind == "text":
+            return self.text(args)
+        if args:
+            raise Refused(f"{kind} takes no argument")
+        if kind == "push":
+            return self._sync()
+        return self.wait()
+
+    def _barred(self) -> str:
+        """The push guard's one refusal for every way out (a request, the wall push, the end), empty when a push may go."""
+        if self.rec.get("report"):
+            return "this job pushes nothing: it is a report job"
+        why = stop_writes.reason(project=self.cfg.project, repo=self.cfg.github)
+        return f"writes are stopped ({why}): nothing is pushed while the switch is on" if why else ""
+
+    def unpushed(self) -> str:
+        """Empty, or the note for commits the host tree took from the clone that origin's branch still lacks."""
+        head = dispatch_readback.head_of(self.tree, self.run)
+        if not head or head == self.start or dispatch_readback.holds(self.tree, self.rec["branch"], head, self.run):
+            return ""
+        return f"the runner took commit {head[:7]} into the host tree {self.tree} but did not push it"
+
+    def text(self, args: List[str]) -> str:
+        """The branch pushed, then its pull request opened as a draft or its text edited, from the title asked for and the body
+        file in the clone, under the host's login; the host's text checks and the docs map check, run in the clone, refuse what
+        they refuse."""
+        rec = self.rec
+        if len(args) != 1 or not args[0].strip() or len(args[0]) > TITLE_MAX:
+            raise Refused(f"text takes the pull request's title, one line of 1 to {TITLE_MAX} characters, with the body in {BODY_FILE}")
+        if rec["safety"] or rec.get("batch") or rec["kind"] == "fix":
+            raise Refused("the runner opens and updates this job's pull request itself: ask for a push only")
+        if self.hub is None:
+            raise Refused("the runner has no GitHub access for a pull request here")
+        body = self._body()
+        note = self._sync()
+        docs = self.docs(dispatch_readback.head_of(self.tree, self.run))
+        if docs:
+            raise Refused("; ".join(docs))
+        branch, title = rec["branch"], args[0].strip()
+        found = self.hub.for_branch(branch)
+        if found:
+            self.hub.edit_text(found[0], title, body)
+            return f"{note}; the text of #{found[0]} is updated"
+        number = self.hub.create(branch, title, body, self.cfg.trunk, [])
+        return f"{note}; #{number} is open as a draft"
+
+    def _body(self) -> str:
+        out = self._step("body", BODY_FILE)
+        data = out.stdout if out.returncode == 0 else ""
+        if not (data or "").strip():
+            raise Refused(f"write the pull request body to {BODY_FILE} in the clone first")
+        if len(data.encode("utf-8")) > BODY_MAX:
+            raise Refused(f"{BODY_FILE} is over {BODY_MAX} bytes")
+        return data
+
+    def wait(self) -> str:
+        """The branch pushed, then the host's CI wait on its head (exit 0 green, 1 red, 2 not finished in time)."""
+        note = self._sync()
+        head = dispatch_readback.head_of(self.tree, self.run)
+        argv = [sys.executable, str(dispatch_env.REPO_ROOT / "scripts" / "run_tasks.py"), "ci-wait", "--project", self.cfg.project,
+                "--branch", self.rec["branch"], "--sha", head, "--block"]
+        try:
+            out = self.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=CI_S)
+        except subprocess.TimeoutExpired:
+            raise Refused(f"CI at {head[:7]} had not finished in {CI_S} s") from None
+        tail = " ".join(((out.stdout or "") + (out.stderr or "")).split())[-600:]
+        if out.returncode == 0:
+            return f"{note}; CI is green at {head[:7]}: {tail}"
+        raise Refused(f"CI {'is red' if out.returncode == 1 else 'had not finished'} at {head[:7]}: {tail}")
+
+    def sync(self, quick: bool = False, wait_s: float = LOCK_S) -> str:
+        """Empty when the clone's commits are out of it and pushed (or there are none), else why not; nothing is taken or
+        pushed for a report job or while the stop-writes switch is on."""
+        barred = self._barred()
+        if barred:
+            return barred
+        try:
+            self._sync(quick, wait_s)
+            return ""
+        except Refused as why:
+            return str(why)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return " ".join(f"{type(exc).__name__}: {exc}".split())[:600]
+
+    def end(self) -> str:
+        """The job is over: its commits taken out and pushed, as for a request; a report job pushes nothing, and writes stopped
+        by the switch leave them in the clone. Empty when it went through."""
+        return "" if self.rec.get("report") else self.sync()
+
+    def _sync(self, quick: bool = False, wait_s: float = LOCK_S) -> str:
+        if not self._lock.acquire(timeout=wait_s):
+            raise Refused("the runner is busy with an earlier request of this job")
+        try:
+            took = self._take()
+            head, branch, tree = dispatch_readback.head_of(self.tree, self.run), self.rec["branch"], self.tree
+            if not head or head == self.start:
+                return "nothing to push: the clone holds no commit after the job's start"
+            if not took and dispatch_readback.holds(tree, branch, head, self.run):
+                return f"nothing to push: origin's {branch} holds {head[:7]}"
+            self.gate(quick)
+            self._table_body()
+            try:
+                stop_writes.check("dispatch relay push", project=self.cfg.project, repo=self.cfg.github)
+            except stop_writes.WritesStopped as exc:
+                raise Refused(f"writes are stopped ({exc}): nothing is pushed while the switch is on") from None
+            limit = dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
+            with _hooks_or_none(self.hooks) as hooks:
+                argv = host_git(tree, hooks, "push", "--no-recurse-submodules", "origin", f"HEAD:refs/heads/{branch}")
+                _, failed = dispatch_push.push(tree, argv, branch, head, limit, self.run, tries=1)
+            if failed:
+                raise Refused(f"the push of {head[:7]} was refused: {failed[:600]}")
+            return f"pushed {head[:7]} to {branch}"
+        finally:
+            self._lock.release()
+
+    def _table_body(self) -> None:
+        """In the state table's body mode, the clone's body file written into the host tree before a push, since the
+        state-table gate in the guard folder reads it at the tree's root (ADR-0187), never through a link there
+        (dispatch_iso.write_body); a clone with none leaves the tree as it is, for the gate to refuse."""
+        if not (self.hooks and (self.hooks / dispatch_push_guard.TABLE_GATE).is_file()
+                and dispatch_state_table.body_mode(self.cfg)):
+            return
+        out = self._step("body", BODY_FILE)
+        data = out.stdout if out.returncode == 0 else ""
+        if not (data or "").strip():
+            return
+        if len(data.encode("utf-8")) > BODY_MAX:
+            raise Refused(f"{BODY_FILE} is over {BODY_MAX} bytes")
+        try:
+            dispatch_iso.write_body(self.tree, data)
+        except dispatch_iso.IsoError as exc:
+            raise Refused(str(exc)) from None
+
+    def _take(self) -> bool:
+        """The clone's commits after the host tree's head read out as a bundle, checked and fast-forwarded into the host tree;
+        false when the clone holds none."""
+        base = dispatch_readback.head_of(self.tree, self.run)
+        state = self._step("state")
+        lines = _text(state.stdout).splitlines() if state.returncode == 0 else []
+        if not (lines and SHA.match(lines[0].strip())):
+            raise Refused(f"the clone could not be read: {dispatch_iso.said(state, 200) or 'no HEAD'}")
+        if lines[0].strip() == base:
+            return False
+        argv = dispatch_iso.entry(self.cfg.run_in, self.job.clone, f"{self.job.name}-bundle", "bundle", base, self.rec["branch"])
+        code, data, err = read_capped(argv, self.job.env, self.cfg.run_in.max_bundle_mb * 2**20, READ_S, self.run)
+        if code != 0 or not data:
+            raise Refused(f"nothing new on the job's branch {self.rec['branch']} in the clone (commits go on that branch): {' '.join(err.split())[:200]}")
+        try:
+            self._accept(data, base)
+        except dispatch_iso.IsoError as exc:
+            raise Refused(str(exc)) from None
+        return True
+
+    def _git(self, repo: Path, hooks: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
+        return self.run(["git", "-C", str(repo), "-c", f"core.hooksPath={hooks}", "-c", "transfer.fsckObjects=true",
+                         "-c", "fetch.fsckObjects=true", *args],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, env=env, timeout=GIT_S)
+
+    def _accept(self, data: bytes, base: str) -> str:
+        """The bundle checked in a scratch repository of the runner's own (the host's objects read through alternates, the
+        bundle's written to the scratch alone): the job's branch only, a fast-forward of `base`, every commit the host tree's own
+        origin/<trunk> lacks by the owner as author and committer with a message the text rules pass (so a trunk merge brings
+        GitHub's commits in), fsck on, no hook or config of the clone read; then its tip fetched into the host tree and
+        fast-forwarded there. The tip."""
+        branch, tree, run = self.rec["branch"], self.tree, self.run
+        who = dispatch_iso.identity(tree, run)
+        scratch = Path(tempfile.mkdtemp(prefix="llmorc-take-"))
+        try:
+            repo, hooks, bundle, env = scratch / "repo", scratch / "nohooks", scratch / "in.bundle", safe_env()
+            hooks.mkdir()
+            bundle.write_bytes(data)
+            made = run(["git", "init", "--quiet", "--bare", str(repo)], capture_output=True, text=True, check=False, env=env, timeout=GIT_S)
+            objects = run(["git", "-C", str(tree), "rev-parse", "--path-format=absolute", "--git-path", "objects"],
+                          capture_output=True, text=True, check=False, timeout=GIT_S)
+            if made.returncode != 0 or objects.returncode != 0 or not (objects.stdout or "").strip():
+                raise Refused("the runner could not set up a scratch repository to check the bundle in")
+            (repo / "objects" / "info").mkdir(parents=True, exist_ok=True)
+            (repo / "objects" / "info" / "alternates").write_text(objects.stdout.strip() + "\n", encoding="utf-8", newline="\n")
+            git = lambda *a: self._git(repo, hooks, env, *a)  # noqa: E731
+            want = f"refs/heads/{branch}"
+            heads = git("bundle", "list-heads", str(bundle))
+            refs = [line.split(None, 1) for line in (heads.stdout or "").splitlines() if line.strip()]
+            if heads.returncode != 0 or len(refs) != 1 or refs[0][1:] != [want]:
+                raise Refused(f"the bundle must hold {want} alone, not {', '.join(r[-1] for r in refs) or 'what it holds'}")
+            fetched = git("fetch", "--quiet", str(bundle), f"+{want}:{INCOMING}")
+            if fetched.returncode != 0:
+                raise Refused(f"the bundle was refused: {' '.join((fetched.stderr or '').split())[:300]}")
+            tip = (git("rev-parse", "--verify", f"{INCOMING}^{{commit}}").stdout or "").strip()
+            if not SHA.match(tip) or tip != refs[0][0]:
+                raise Refused("the bundle's branch does not read back as the commit it says")
+            if git("merge-base", "--is-ancestor", base, tip).returncode != 0:
+                raise Refused(f"the branch is not a fast-forward of {base[:7]}, the head the runner already holds: commits taken out earlier stay as they are")
+            if (git("ls-tree", "--name-only", tip, "--", BODY_FILE).stdout or "").strip():
+                raise Refused(f"the branch's tip tracks {BODY_FILE}, the runner's pull request body file, which stays untracked: "
+                              f"git rm --cached {BODY_FILE}, commit, and ask again")
+            trunk = dispatch_iso.trunk_head(tree, self.cfg.trunk, run)
+            log = git("log", f"--max-count={COMMITS_MAX + 1}", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", f"{base}..{tip}",
+                      *([f"^{trunk}"] if trunk else []))
+            records = [r.strip("\n") for r in (log.stdout or "").split("\x1e") if r.strip()]
+            if log.returncode != 0 or tip == base or len(records) > COMMITS_MAX:
+                raise Refused(f"the bundle holds {'over ' + str(COMMITS_MAX) if records else 'no'} commits after {base[:7]} "
+                              f"that the host's origin/{self.cfg.trunk} lacks")
+            for record in records:
+                self._commit(record, who)
+            got = run(host_git(tree, hooks, "-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-recurse-submodules", str(repo), INCOMING),
+                      capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_S)
+            merged = run(host_git(tree, hooks, "merge", "--ff-only", "--quiet", tip),
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_S)
+            if got.returncode != 0 or merged.returncode != 0 or dispatch_readback.head_of(tree, run) != tip:
+                raise Refused(f"the host tree {tree} could not take the commits: {' '.join(((got.stderr or '') + (merged.stderr or '')).split())[:300]}")
+            return tip
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    @staticmethod
+    def _commit(record: str, who: Tuple[str, str]) -> None:
+        parts = record.split("\x1f")
+        if len(parts) != 6:
+            raise Refused("a commit message holds a control character the runner does not take")
+        sha, author, author_mail, committer, committer_mail, message = parts
+        if (author, author_mail) != who or (committer, committer_mail) != who:
+            raise Refused(f"commit {sha[:7]} is by {author} <{author_mail}> and committed by {committer} <{committer_mail}>, not by the "
+                          f"owner {who[0]} <{who[1]}>: the clone's git carries the owner's name and email, so a commit made another way is not taken")
+        found = prose_tells.check_message(message, git_comments=False)
+        if found:
+            shown = "; ".join(f"line {f.line} {f.rule}: {f.text.strip()[:60]}" for f in found[:3])
+            raise Refused(f"commit {sha[:7]} holds {len(found)} text finding(s): {shown}")

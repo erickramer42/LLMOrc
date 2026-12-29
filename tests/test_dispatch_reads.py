@@ -1,6 +1,7 @@
 """The dispatcher's reads fail closed: an unreadable job record holds its slot, and a line whose send failed is sent again."""
 
 import clean_env  # noqa: F401  # isort: skip
+import os
 import sys
 import tempfile
 import unittest
@@ -37,14 +38,14 @@ class Base(unittest.TestCase):
         self.sent.append((self.up, key))
         return "sent" if self.up else DOWN
 
-
-class UnreadableRecord(Base):
     def corrupt(self, name="z-0.json"):
         path = dispatch_state.jobs_dir(self.cfg.state_dir) / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{not json", encoding="utf-8")
         return path
 
+
+class UnreadableRecord(Base):
     def test_an_unparsable_record_still_holds_its_slot_and_its_item(self):
         dispatch_state.write(self.cfg.state_dir, job("y", state="merged"))
         path = self.corrupt()
@@ -82,6 +83,90 @@ class UnreadableRecord(Base):
         dispatch.status(self.cfg, self.said.append, alive=lambda pid: True)
         self.assertTrue(any(path.name in line and "z" in line for line in self.said), self.said)
         self.assertTrue(path.exists(), "the file is kept in place")
+
+
+class UnreadableTold(Base):
+    def told(self):
+        """A notifier that keeps its keys as the real one does: a key sent before sends nothing."""
+        def send(key, text):
+            if key in self.keys:
+                return ""
+            self.keys.append(key)
+            self.texts.append(text)
+            return "noted"
+        return send
+
+    def fill(self):
+        with mock.patch("tasks.stop_writes.reason", return_value=None), \
+                mock.patch("tasks.dispatch.dispatch_hold.fill_paused", return_value=False), \
+                mock.patch("tasks.dispatch.slot_free", return_value=False), \
+                mock.patch("tasks.dispatch.dispatch_usage.tend"), \
+                mock.patch("tasks.dispatch.dispatch_wait.reread"), \
+                mock.patch("tasks.dispatch.dispatch_wait.safety_again"), \
+                mock.patch("tasks.dispatch.dispatch_wait.look", return_value=None), \
+                mock.patch("tasks.dispatch._settle_records"), \
+                mock.patch("tasks.dispatch.dispatch_runtime.prune"), \
+                mock.patch("tasks.dispatch.dispatch_retry.take_lean"), \
+                mock.patch("tasks.dispatch.dispatch_retry.start_queued", return_value=False), \
+                mock.patch("tasks.dispatch.dispatch_retry.retry_all"), \
+                mock.patch("tasks.dispatch.dispatch_reprepare.retry"), \
+                mock.patch("tasks.dispatch.dispatch_reprepare.memory_retry"):
+            return dispatch.fill(self.cfg, self.said.append, run=lambda *a, **k: completed(), free=lambda: 64.0, scheduled=True,
+                                 notify=self.told())
+
+    def test_a_fill_tells_report_to_once_per_file_naming_the_path_and_the_fix_and_the_slot_stays_held(self):
+        self.keys, self.texts = [], []
+        dispatch_state.write(self.cfg.state_dir, job("y", state="merged"))
+        path, other = self.corrupt(), self.corrupt("w-0.json")
+        before = path.read_bytes()
+        for _ in range(2):
+            self.fill()
+        self.assertEqual(sorted(k.rsplit(":", 1)[0] for k in self.keys), sorted(f"dispatch:unreadable:{p}" for p in (path, other)),
+                         "one line per file, a readable record not told")
+        mine = next(t for t in self.texts if str(path) in t)
+        self.assertTrue("JSONDecodeError): fix or remove it" in mine and "repair" not in mine, mine)
+        records = dispatch_state.read_all(self.cfg.state_dir)
+        self.assertTrue(all(dispatch_state.live(r) for r in records if r["state"] == "unreadable"))
+        self.assertEqual(dispatch_state.slots_taken(records, dispatch_state.live), 2)
+        self.assertEqual(path.read_bytes(), before, "the file is never written")
+
+    def test_the_line_carries_the_cause_the_record_names(self):
+        self.keys, self.texts = [], []
+        path = dispatch_state.jobs_dir(self.cfg.state_dir) / "v-0.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"hello": 1}', encoding="utf-8")
+        self.fill()
+        self.assertIn("not a job record", self.texts[0])
+        self.assertNotIn("does not parse", self.texts[0])
+
+    def test_a_file_fixed_and_unreadable_again_is_told_again(self):
+        self.keys, self.texts = [], []
+        path = self.corrupt()
+        self.fill()
+        dispatch_state.write(self.cfg.state_dir, job("z", state="merged"))
+        self.fill()
+        self.assertEqual(len(self.keys), 1, "a fixed file is not told")
+        before = path.stat().st_mtime_ns
+        self.corrupt()
+        os.utime(path, ns=(before + 10**9, before + 10**9))
+        self.fill()
+        self.fill()
+        self.assertEqual(len(self.keys), 2, "the second unreadable occurrence is told again, once")
+
+    def test_a_file_read_as_unreadable_is_read_again_and_told_only_while_it_still_does_not_read(self):
+        """The fill reads its records outside the start lock: one caught while its runner replaced it, or one removed since,
+        is not told as a file to fix or remove."""
+        fixed = lambda path: dispatch_state.write(self.cfg.state_dir, job("z"))  # noqa: E731
+        for name, change, told in (("still does not read", lambda path: None, 1), ("reads now", fixed, 0),
+                                   ("gone", Path.unlink, 0)):
+            with self.subTest(name):
+                self.keys, self.texts = [], []
+                path = self.corrupt()
+                records = dispatch_state.read_all(self.cfg.state_dir)
+                change(path)
+                for _ in range(2):
+                    dispatch_run.tell_unreadable(self.cfg, records, self.told())
+                self.assertEqual(len(self.keys), told)
 
 
 class LandedLine(Base):

@@ -165,10 +165,30 @@ def _calls(commands: dict[str, Tally]) -> int:
     return sum(t.calls for t in commands.values())
 
 
+def misuse(tallies: dict[str, dict[str, Tally]]) -> list[tuple[str, int, int]]:
+    """Each command's exit-2 calls and calls over every caller, most exit-2 calls first; commands with none left out."""
+    calls: Counter = Counter()
+    bad: Counter = Counter()
+    for commands in tallies.values():
+        for name, t in commands.items():
+            calls[name] += t.calls
+            bad[name] += t.exits.get(MISUSE, 0)
+    return sorted(((n, bad[n], calls[n]) for n in calls if bad[n]), key=lambda r: (-r[1], r[0]))
+
+
+def _share(part: int, whole: int) -> str:
+    return f"{100 * part / whole:.1f}%" if whole else "0.0%"
+
+
 def describe(tallies: dict[str, dict[str, Tally]], bad: int, path: Path, since: str) -> list[str]:
     calls = sum(_calls(commands) for commands in tallies.values())
     head = f"usage {path}: {calls} calls" + (f" since {since}" if since else "")
     out = [head + (f", {bad} unreadable lines" if bad else "")]
+    rows = misuse(tallies)
+    wrong = sum(r[1] for r in rows)
+    out.append(f"exit 2 (a refused call): {wrong} of {calls} calls ({_share(wrong, calls)})"
+               + (", by command:" if rows else ""))
+    out += [f"  {name}: {n} of {total} ({_share(n, total)})" for name, n, total in rows]
     for who, commands in sorted(tallies.items(), key=lambda kv: (-_calls(kv[1]), kv[0])):
         out.append(f"caller {who}: {_calls(commands)} calls")
         for name, t in sorted(commands.items(), key=lambda kv: (-kv[1].calls, kv[0])):
@@ -178,6 +198,15 @@ def describe(tallies: dict[str, dict[str, Tally]], bad: int, path: Path, since: 
                        f"{max(t.out_bytes) / 1024:.1f} KB, input {t.in_bytes / 1024:.0f} KB, "
                        f"median {statistics.median(t.secs):.2f} s")
     return out
+
+
+def misuse_json(tallies: dict[str, dict[str, Tally]]) -> dict:
+    calls = sum(_calls(commands) for commands in tallies.values())
+    rows = misuse(tallies)
+    wrong = sum(r[1] for r in rows)
+    return {"calls": calls, "exit_2": wrong, "share": round(wrong / calls, 4) if calls else 0.0,
+            "commands": {name: {"calls": total, "exit_2": n, "share": round(n / total, 4)}
+                         for name, n, total in rows}}
 
 
 def as_json(tallies: dict[str, dict[str, Tally]]) -> dict:

@@ -145,9 +145,30 @@ class ClientRun(unittest.TestCase):
         out = self.run_client(cfg, FakeClient([assistant("m1"), assistant("m2")]), clock=lambda: float(next(ticks)),
                               kill=lambda p: None, run=lambda cmd, **k: pushes.append(cmd) or completed())
         self.assertEqual(out.stop.kind, "wall")
+        pushes = [cmd for cmd in pushes if "push" in cmd]
         self.assertEqual(len(pushes), 1)
         self.assertEqual(pushes[0][-3:], ["push", "origin", "HEAD:refs/heads/dispatch/x"][-3:])
         self.assertFalse(dispatch_job.push_branch(self.root, "b", lambda *a, **k: completed(code=1)))
+
+    def test_a_wall_push_under_a_pre_push_hook_is_one_short_try_and_the_job_still_ends_at_the_wall(self):
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\n", encoding="utf-8")
+        ticks = itertools.count(0, 4 * 60)
+        limits = []
+
+        def run(cmd, **kw):
+            if "--git-path" in cmd:
+                return completed(str(hooks))
+            if "push" in cmd:
+                limits.append(kw.get("timeout"))
+                raise subprocess.TimeoutExpired(cmd, kw.get("timeout") or 0)
+            return completed()
+
+        cfg = make_config(self.root, budgets=(("max_wall_min", 10.0),))
+        out = self.run_client(cfg, FakeClient([assistant("m1"), assistant("m2")]), clock=lambda: float(next(ticks)),
+                              kill=lambda p: None, run=run)
+        self.assertEqual((out.stop.kind, limits), ("wall", [dispatch_job.PUSH_S]))
 
     def test_a_branch_push_that_timed_out_counts_when_origin_holds_head(self):
         def run(cmd, **kw):
@@ -362,6 +383,45 @@ class Retry(unittest.TestCase):
                 self.assertEqual(self.popen.called, held is None)
                 if held:
                     self.assertEqual(self.said, [f"x: its retry waits: {held}"])
+
+    def test_a_retry_that_starts_a_round_is_held_by_the_start_gate_for_each_cause_with_its_own_line(self):
+        self.cfg = self.cfg._replace(min_free_gb=8, max_jobs=1)
+        busy = job(state="running", runner_pid=1, round=5, item="y")
+        rows = [("free memory cannot be read", lambda: None, [], "x: its retry waits: free memory cannot be read, so min_free_gb 8"),
+                ("free memory under min_free_gb", lambda: 3.0, [], "x: its retry waits for 8 GB of free memory"),
+                ("no free job slot", lambda: 20.0, [busy], "x: its retry waits for a free job slot"),
+                ("the machine gate", lambda: 20.0, [], "x: its retry waits: the GPU holds ollama x 9 GB")]
+        for name, free, others, line in rows:
+            with self.subTest(name), mock.patch("agent_tools.lane_status.alive", return_value=True):
+                shutil.rmtree(self.cfg.state_dir, ignore_errors=True)
+                self.popen.reset_mock()
+                self.said.clear()
+                lost = job(state="lost", fault="lost", pr=None, head=None)
+                for rec in [lost, *others]:
+                    dispatch_state.write(self.cfg.state_dir, rec)
+                dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull(branch=OTHER)), [lost, *others], self.notify, self.said.append,
+                                         self.popen, self.run_git(0), free=free,
+                                         machine=lambda cfg: "the GPU holds ollama x 9 GB")
+                self.popen.assert_not_called()
+                self.assertTrue(self.said[0].startswith(line), self.said)
+        shutil.rmtree(self.cfg.state_dir, ignore_errors=True)
+        lost = job(state="lost", fault="lost", pr=None, head=None)
+        dispatch_state.write(self.cfg.state_dir, lost)
+        dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull(branch=OTHER)), [lost], self.notify, self.said.append, self.popen,
+                                 self.run_git(0), free=lambda: 20.0, machine=lambda cfg: None)
+        self.popen.assert_called_once()
+
+    def test_a_block_is_reported_with_no_gate_while_free_memory_cannot_be_read(self):
+        self.cfg = self.cfg._replace(min_free_gb=8, max_jobs=1)
+        first = job(state="failed", fault="failed", pr=None, retry="fresh", round=1)
+        for rec in (job(state="failed", fault="failed", pr=None), first):
+            dispatch_state.write(self.cfg.state_dir, rec)
+        with mock.patch.object(dispatch_run, "start_gate", side_effect=AssertionError("no gate for a block")):
+            dispatch_retry.retry_all(self.cfg, FakeHub(raw_pull(branch=OTHER)), [job(state="failed", fault="failed", pr=None), first],
+                                     self.notify, self.said.append, self.popen, self.run_git(0), free=lambda: None,
+                                     machine=lambda cfg: "the GPU holds x 9 GB")
+        self.assertEqual(dispatch_state.read_all(self.cfg.state_dir)[-1]["state"], "blocked")
+        self.popen.assert_not_called()
 
     def test_a_lost_job_with_no_commits_restarts_fresh_and_keeps_its_fault(self):
         lost = job(state="lost", fault="lost", pr=None, head=None, worktree="/old")

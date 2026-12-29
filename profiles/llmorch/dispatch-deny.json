@@ -3,8 +3,8 @@
     {
       "id": "job-no-branch-delete",
       "tools": ["shell"],
-      "match": "(?i)\\bgit\\b[^\\n;&|]*\\b(?:branch\\b[^\\n;&|]*\\s(?:-d|--delete|-m|--move)\\b|update-ref\\b[^\\n;&|]*\\s-d\\b|worktree\\s+(?:remove|prune)\\b)",
-      "message": "no branch delete, rename or worktree removal: the dispatcher cleans up its own branches and trees"
+      "match": "(?i)\\bgit\\b[^\\n;&|]*\\b(?:branch\\b[^\\n;&|]*\\s(?:-d|--delete|-m|--move)\\b|update-ref\\b[^\\n;&|]*\\s-d\\b|worktree\\s+prune\\b|worktree\\s+remove\\b(?!(?:\\s+--force)?\\s+(?![^\\s;&|]*\\.\\.)[A-Za-z0-9_./:-]*/\\.scratch/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?(?=[ \\t]*(?:$|[;&|)\\n]|\\d*>))))",
+      "message": "no branch delete, rename, worktree prune or worktree removal but of a worktree you added under your scratch folder, <wt-parent>/.scratch/<name>/<dir> (git -C <your worktree> worktree remove --force <it>, alone or chained): the dispatcher cleans up its own branches and trees"
     },
     {
       "id": "job-no-api-write",
@@ -58,8 +58,8 @@
     {
       "id": "job-no-live-model-harness",
       "tools": ["shell"],
-      "match": "(?i)\\b(?:eval_harness|tribunal-worker|tribunal_worker)\\b|\\bpr-review\\b|\\bollama(?:\\.exe)?\\s+(?:run|pull|serve|create|push|cp|rm)\\b",
-      "message": "a dispatcher job never runs a live model or posts a review (it holds the GPU): leave it to an interactive lane"
+      "match": "(?i)\\b(?:tribunal-worker|tribunal_worker)\\b|\\bpr-review\\b|\\bollama(?:\\.exe)?\\s+(?:run|pull|serve|create|push|cp|rm)\\b",
+      "message": "a dispatcher job never runs a live model or posts a review (it holds the GPU): leave it to an interactive lane (a model request from the code, agent_client or eval_harness/raw_call, refuses on its own under a job; a read, grep, git or unit test naming eval_harness passes)"
     }
   ]
 }

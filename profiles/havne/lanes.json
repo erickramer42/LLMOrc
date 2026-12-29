@@ -13,15 +13,22 @@
     "trees": ["build", "build-win32"],
     "old_roots_env": "HAVNE_OLD_BUILD_ROOTS"
   },
+  "ui_run": {
+    "env": {
+      "build": ["bash", "scripts/msvc_env.sh", "x64"],
+      "build-win32": ["bash", "scripts/msvc_env.sh", "x86"]
+    }
+  },
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
     "Read havne-state/coordination.md \"Now\", then do this one task: {task}",
     "Tools (from {tools_dir}): agent_tools where <Symbol> before grep chains; build|ctest|tests <log> for failures; owner <PR> for the lane and worktree holding a branch; round for one digest of the coordination file, open pull requests and main CI; affected origin/main..HEAD for what to run. Verify with bash scripts/verify-turn.sh --changed plus the affected suites (it runs verify.sh in the build slot; a bare verify.sh is denied); changelog.d fragment if <cond>; no attribution lines. precheck (bare = origin/main..HEAD) before land.sh (a UI or consent change lists its screens: ui-run --build --cmake-option -DHAVNE_APP_GRAB=ON once, then ui-run --screen <name> grabs each PNG under the scratch dir and prints its path); land.sh pr on green, then gh pr merge N --auto --squash. Report to havne1 by SendMessage, 6 lines max."
   ],
+  "context_size_warn": [100000, 160000],
   "board": {
     "file": "../havne-state/coordination.md",
     "section": "## Sessions",
-    "max_lines": 60,
+    "max_lines": 40,
     "max_line_chars": 400,
     "max_bytes": 6000,
     "headings": [
@@ -56,6 +63,11 @@
     "caps_files": "scripts/filelength_check.py",
     "caps_functions": "scripts/tidy-size-baseline.txt",
     "passed_records": ["Testing/land/merged/{sha}"],
+    "fix_rounds": "quick",
+    "first_pushes": "quick",
+    "fix_round_suites": ["bash", "scripts/verify-turn.sh", "--no-cross", "-R", "{ctest}"],
+    "fix_round_ci": {"coverage": "diff-coverage"},
+    "fix_round_log": "{tmp}/havne-logs/fix-round.jsonl",
     "screens": [
       {
         "name": "consent",
@@ -260,6 +272,9 @@
     "slots": {
       "build": {
         "count": 2,
+        "gpu_idle": {
+          "count": 3
+        },
         "jobs": 8,
         "env": {
           "HAVNE_BUILD_JOBS": "{jobs}",
@@ -303,6 +318,18 @@
         ],
         "env": {
           "HAVNE_VS_DIR": "${HAVNE_VS_DIR:-C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools}"
+        },
+        "tests": {
+          "count": 2,
+          "min_idle_pct": 25,
+          "settle_s": 20,
+          "env": {
+            "HAVNE_SETTINGS_DIR": "{turn_tmp}/settings",
+            "VERIFY_TURN_DIR": "{state}"
+          },
+          "ignore": [
+            "llama-server"
+          ]
         },
         "route": {
           "queue": "linux",
@@ -420,6 +447,35 @@
     },
     "timeout_s": 3600,
     "slot": "wsl",
+    "fail_patterns": [
+      "^FAILED: ",
+      "^ninja: build stopped",
+      ": (fatal )?error: ",
+      "\\b[1-9][0-9]* tests? failed out of",
+      "No tests were found",
+      "^Errors while running CTest",
+      "\\((Failed|Timeout|SEGFAULT|Not Run|Subprocess aborted)\\)$"
+    ]
+  },
+  "ready_check": {
+    "on": true,
+    "steps": [
+      {
+        "name": "test-registration",
+        "build": true,
+        "run": [
+          "bash",
+          "-c",
+          "set -e; l={main}/.claude/skills/linux/linux.sh; bash $l sync; git -c core.quotepath=off ls-files --cached --others --exclude-standard | MSYS_NO_PATHCONV=1 wsl.exe -e bash -lc 'set -eo pipefail; cd '\"${HAVNE_WSL_SRC:?}\"'; w=$(mktemp); trap \"rm -f $w\" EXIT; LC_ALL=C sort > $w; find . -type f -not -path \"./build*\" -not -path \"./dist/*\" -not -regex \"\\./[^/]*\\.log\" | sed \"s#^\\./##\" | LC_ALL=C sort | LC_ALL=C comm -23 - $w | tr \"\\n\" \"\\0\" | xargs -0 -r rm -fv; p=$HOME/havne-pytest/bin/python3; [ -x $p ] || { echo \"ready check: no $p (python3 -m venv ~/havne-pytest; ~/havne-pytest/bin/pip install pytest)\"; exit 1; }; grep -qx \"Python3_EXECUTABLE:[A-Z]*=$p\" build-core/CMakeCache.txt 2>/dev/null || cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON -DPython3_EXECUTABLE=$p > /dev/null'; bash $l build core; bash $l test core -R \"'^(CliWriteTest\\.EveryModeIsInOneCase|PythonTest\\.test_operation_every_test_in_one_case)\\$'\""
+        ]
+      }
+    ],
+    "env": {
+      "HAVNE_WSL_SRC": "$HOME/src/havne-ready-check",
+      "HAVNE_LINUX_HOST": ""
+    },
+    "slot": "wsl",
+    "timeout_s": 900,
     "fail_patterns": [
       "^FAILED: ",
       "^ninja: build stopped",

@@ -77,10 +77,15 @@ def precheck(proj) -> dict:
     that checks each one (generated_files.py), parity, the CI-first checks and their mode (parity_config.py), and
     caps, fail (the default) or warn for the size-caps result, with caps_files, the project's file-length script (its LIMIT, exempt and BASELINE), and caps_functions, its function baseline, and checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
     templates with {sha} (under the main checkout, the git common directory's parent) whose file marks a commit another tool
-    already verified, so a push of it skips the pre-push checks."""
-    section = _paths(proj, "precheck", "compile_db", *precheck_caps.KEYS, lists=("test_paths", "passed_records"),
-                     raw=("generated", "parity", "checks", "screens"))
-    bad = generated_files.problem(section["generated"]) if "generated" in section else ""
+    already verified, so a push of it skips the pre-push checks, and fix_rounds and first_pushes, each full (the default)
+    or quick, with fix_round_suites, fix_round_ci and fix_round_log, a dispatcher job's quick push (precheck_quick.py)."""
+    # trap: precheck imports this module and precheck_quick imports precheck, so a top-level import is a cycle
+    from agent_tools import precheck_quick
+    section = _paths(proj, "precheck", "compile_db", *precheck_caps.KEYS, *precheck_quick.KEYS,
+                     lists=("test_paths", "passed_records", *precheck_quick.LISTS),
+                     raw=("generated", "parity", "checks", "screens", *precheck_quick.RAW))
+    bad = precheck_quick.problem(section)
+    bad = bad or (generated_files.problem(section["generated"]) if "generated" in section else "")
     bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
@@ -153,6 +158,23 @@ def build_home(proj) -> dict:
     if bad:
         raise LaneConfigError(f"lanes.json: build_home.trees names {bad[0]!r}; each is one folder name directly in the worktree")
     return section
+
+
+UI_RUN_ENV = ("lanes.json: ui_run.env maps a build folder name in the worktree to the command (a list of non-empty "
+              "strings, run there) that prints that tree's compiler environment as export lines")
+
+
+def ui_run_env(proj) -> dict:
+    """The project's optional ui_run.env: for each build folder name, the command that prints its compiler environment
+    as `export NAME='value'` lines, used by ui-run --build for that tree's configure and build when it is a Ninja tree
+    on Windows; empty when absent."""
+    env = _paths(proj, "ui_run", raw=("env",)).get("env", {})
+    ok = isinstance(env, dict) and all(
+        isinstance(k, str) and k.strip() and k not in (".", "..") and "/" not in k and chr(92) not in k
+        and isinstance(v, list) and v and all(isinstance(a, str) and a.strip() for a in v) for k, v in env.items())
+    if not ok:
+        raise LaneConfigError(UI_RUN_ENV)
+    return env
 
 
 def reap(proj) -> dict:

@@ -1,9 +1,10 @@
-"""`dispatch.run_in`: a job's client in a container or a dedicated distro under WSL, on a clone, with only its credentials (ADR-0184)."""
+"""`dispatch.run_in`: a job's client in a container or a dedicated distro under WSL, on a clone with no GitHub credential and no remote; the runner brings the commits in and takes them out (ADR-0184)."""
 
 import os
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
@@ -20,11 +21,13 @@ SECRET = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 DISTRO = re.compile(r"[\w.-]+\Z")
 USER = re.compile(r"[a-z_][a-z0-9_-]*\Z")
 KEEP_ENV = ("SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "HOME", "LANG", "DOCKER_HOST")
-KEYS = {"docker": {"wsl", "image", "secrets", "root", "uid"}, "distro": {"wsl", "user", "secrets", "root"}}
-PROBLEM = ('dispatch.run_in takes {"docker": {"wsl": <distro> (left out off Windows), "image": <tag>, "secrets": {"GH_TOKEN": <file>, ...}, '
-           '"root": <clone folder> (optional), "uid": <user id, not 0> (optional)}} or {"distro": {"wsl": <distro>, "user": <non-root '
-           'user>, "secrets": {...}, "root": <clone folder> (optional)}}: each secret an absolute file the runner reads, GH_TOKEN the '
-           "job's write-role token (ADR-0182)")
+KEYS = {"docker": {"wsl", "image", "secrets", "root", "uid", "max_bundle_mb"}, "distro": {"wsl", "user", "secrets", "root", "max_bundle_mb"}}
+BUNDLE_MB = 64
+PROBLEM = ('dispatch.run_in takes {"docker": {"wsl": <distro> (left out off Windows), "image": <tag>, "secrets": {"<variable>": <file>, ...} '
+           '(optional), "root": <clone folder> (optional), "uid": <user id, not 0> (optional), "max_bundle_mb": <whole number> (optional)}} '
+           'or {"distro": {"wsl": <distro>, "user": <non-root user>, "secrets": {...} (optional), "root": <clone folder> (optional), '
+           '"max_bundle_mb": <whole number> (optional)}}: each secret an absolute file the runner reads; the job gets no GitHub '
+           "credential unless a secret names one (ADR-0184)")
 
 
 class IsoError(RuntimeError):
@@ -39,6 +42,7 @@ class RunIn(NamedTuple):
     image: Optional[str] = None
     user: Optional[str] = None
     uid: int = 1000
+    max_bundle_mb: int = BUNDLE_MB
 
 
 class Job(NamedTuple):
@@ -49,7 +53,10 @@ class Job(NamedTuple):
 
 
 def _secrets(value) -> Tuple[Tuple[str, str], ...]:
-    if not (isinstance(value, dict) and "GH_TOKEN" in value):
+    """The secrets as sorted pairs; none is needed, and a project may still name GH_TOKEN."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
         raise ValueError(PROBLEM)
     for name, path in value.items():
         if not (SECRET.match(name) and isinstance(path, str) and (Path(path).is_absolute() or PureWindowsPath(path).is_absolute())):
@@ -72,17 +79,20 @@ def parse(value) -> Optional[RunIn]:
     if root is not None and not (isinstance(root, str) and root.startswith("/") and ".." not in root.split("/")):
         raise ValueError(PROBLEM)
     secrets = _secrets(inner.get("secrets"))
+    cap = inner.get("max_bundle_mb", BUNDLE_MB)
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+        raise ValueError(PROBLEM)
     if mode == "distro":
         user = inner.get("user")
         if not (isinstance(user, str) and USER.match(user) and user != "root"):
             raise ValueError(PROBLEM)
-        return RunIn(mode, wsl, secrets, root or CLONES, user=user)
+        return RunIn(mode, wsl, secrets, root or CLONES, user=user, max_bundle_mb=cap)
     image, uid = inner.get("image"), inner.get("uid", 1000)
     if not (isinstance(image, str) and image.strip() and not re.search(r"\s", image)):
         raise ValueError(PROBLEM)
     if isinstance(uid, bool) or not isinstance(uid, int) or uid < 1:
         raise ValueError(PROBLEM)
-    return RunIn(mode, wsl, secrets, root or CLONES, image=image, uid=uid)
+    return RunIn(mode, wsl, secrets, root or CLONES, image=image, uid=uid, max_bundle_mb=cap)
 
 
 def clone_dir(run_in: RunIn, tree: Path) -> str:
@@ -138,7 +148,7 @@ def environ(run_in: RunIn, values: Dict[str, str], base: Optional[dict] = None) 
     base = os.environ if base is None else base
     out = {k: v for k, v in base.items() if k.upper() in KEEP_ENV}
     out.update(values)
-    if run_in.wsl:
+    if run_in.wsl and values:
         out["WSLENV"] = ":".join(f"{secret}/u" for secret in values)
     return out
 
@@ -158,13 +168,76 @@ def inner(command: List[str], client: str, flags: Tuple[Optional[str], ...]) -> 
     return out
 
 
-def _call(argv: List[str], env: dict, run: Callable, timeout: int) -> subprocess.CompletedProcess:
+def _call(argv: List[str], env: dict, run: Callable, timeout: int, data: Optional[bytes] = None) -> subprocess.CompletedProcess:
+    """One program run with the job's environment; `data` goes to its stdin as bytes (a bundle), and then its output is bytes too."""
     argv = [shutil.which(argv[0]) or argv[0], *argv[1:]]
+    if data is not None:
+        return run(argv, input=data, capture_output=True, check=False, env=env, timeout=timeout)
     return run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, env=env, timeout=timeout)
 
 
+def said(out: subprocess.CompletedProcess, size: int = 400) -> str:
+    """The tail of a run's stderr then stdout as text, whether the run gave text or bytes."""
+    return "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x or "" for x in (out.stderr, out.stdout)).strip()[-size:]
+
+
+def identity(tree: Path, run: Callable = subprocess.run) -> Tuple[str, str]:
+    """The owner's configured git user.name and user.email as the host tree reads them: what the job's own git carries, and the
+    only author and committer the runner takes a commit from (ADR-0184)."""
+    got = []
+    for key in ("user.name", "user.email"):
+        out = run(["git", "-C", str(tree), "config", "--get", key], capture_output=True, text=True, check=False)
+        got.append((out.stdout or "").strip() if out.returncode == 0 else "")
+    if not all(got):
+        raise IsoError(f"run_in: git user.name and user.email are not both set for {tree}: the job's commits carry the owner's, so set them there")
+    return got[0], got[1]
+
+
+def _text(value) -> str:
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
+
+
+def trunk_ref(trunk: str) -> str:
+    """The trunk's remote-tracking ref: the host tree's own, which the clone is given at each prepare so a job can merge the trunk with no remote."""
+    return f"refs/remotes/origin/{trunk}"
+
+
+def trunk_head(tree: Path, trunk: str, run: Callable = subprocess.run) -> str:
+    """The commit the host tree's origin/<trunk> names, empty when it has none; read in the host tree, never from a bundle."""
+    out = run(["git", "-C", str(tree), "rev-parse", "--verify", "--quiet", f"{trunk_ref(trunk)}^{{commit}}"],
+              capture_output=True, text=True, check=False)
+    sha = (out.stdout or "").strip() if out.returncode == 0 else ""
+    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+
+
+def bundle(tree: Path, have: str, trunk: str, run: Callable = subprocess.run) -> bytes:
+    """The host tree's HEAD and its origin/<trunk> as a git bundle for the clone, less what the clone already holds at `have`
+    when the host tree has that commit too; the clone gets its commits from the host's repository, never from a login."""
+    argv = ["git", "-C", str(tree), "bundle", "create", "-", "HEAD", trunk_ref(trunk)]
+    if have and run(["git", "-C", str(tree), "cat-file", "-e", f"{have}^{{commit}}"], capture_output=True, check=False).returncode == 0:
+        argv.append(f"^{have}")
+    out = run(argv, capture_output=True, check=False)
+    data = out.stdout if isinstance(out.stdout, bytes) else (out.stdout or "").encode("utf-8")
+    if out.returncode != 0 or not data:
+        raise IsoError(f"run_in: the host tree {tree} could not be bundled for the clone: {said(out, 200) or 'empty bundle'}")
+    return data
+
+
+def _held(run_in: RunIn, clone: str, name: str, shas: Tuple[str, ...], env: dict, run: Callable) -> Tuple[str, bool]:
+    """The clone's HEAD (empty when it has none) and whether it holds every one of `shas`."""
+    try:
+        out = _call(entry(run_in, clone, f"{name}-have", "have", *shas), env, run, STOP_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise IsoError(f"run_in: the clone {clone} could not be read: {exc}") from exc
+    lines = (out.stdout or "").splitlines() if out.returncode == 0 else []
+    head = lines[0].strip() if lines and re.fullmatch(r"[0-9a-f]{40}", lines[0].strip()) else ""
+    answers = [x.strip() for x in lines[1:]]
+    return head, len(answers) == len(shas) and all(x == "yes" for x in answers)
+
+
 def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subprocess.run) -> Job:
-    """The clone made or moved onto the job's branch at the host tree's head (refused when it holds uncommitted work), and the
+    """The clone made or moved onto the job's branch at the host tree's head from a bundle of the host's repository (refused when
+    it holds uncommitted work), with the host's origin/<trunk> set there each time, carrying the owner's git identity, and the
     command line and environment that run the client in it."""
     run_in = cfg.run_in
     env = environ(run_in, read_secrets(run_in))
@@ -173,28 +246,24 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
     sha = (head.stdout or "").strip()
     if head.returncode != 0 or not sha:
         raise IsoError(f"run_in: the host tree {tree} has no head to start the clone from")
+    trunk = trunk_head(tree, cfg.trunk, run)
+    if not trunk:
+        raise IsoError(f"run_in: the host tree {tree} has no origin/{cfg.trunk} for the clone to merge: fetch it there")
+    who = identity(tree, run)
     keep = cfg.warm_pool.build_dirs if cfg.warm_pool else ()
-    steps = [[*_host(run_in), "mkdir", "-p", clone]] if run_in.mode == "docker" else []
-    steps.append(entry(run_in, clone, f"{name}-prepare", "prepare", f"https://github.com/{cfg.github}.git", rec["branch"], sha, *keep))
-    for step in steps:
-        try:
-            out = _call(step, env, run, PREPARE_S)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise IsoError(f"run_in: the clone {clone} could not be prepared: {exc}") from exc
-        if out.returncode != 0:
-            said = ((out.stderr or "") + (out.stdout or "")).strip()[-400:]
-            raise IsoError(f"run_in: the clone {clone} could not be prepared (exit {out.returncode}): {said}")
+    try:
+        if run_in.mode == "docker":
+            _call([*_host(run_in), "mkdir", "-p", clone], env, run, PREPARE_S)
+        have, held = _held(run_in, clone, name, (sha, trunk), env, run)
+        data = b"" if held else bundle(tree, have, cfg.trunk, run)
+        out = _call(entry(run_in, clone, f"{name}-prepare", "prepare", rec["branch"], sha, trunk_ref(cfg.trunk), trunk, *who, *keep,
+                          interactive=True), env, run, PREPARE_S, data)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise IsoError(f"run_in: the clone {clone} could not be prepared: {exc}") from exc
+    if out.returncode != 0:
+        raise IsoError(f"run_in: the clone {clone} could not be prepared (exit {out.returncode}): {said(out)}")
     argv = entry(run_in, clone, name, "run", *inner(command, cfg.client, (cfg.settings_flag, cfg.mcp_flag)), interactive=True)
     return Job([shutil.which(argv[0]) or argv[0], *argv[1:]], env, clone, name)
-
-
-def push(cfg, job: Job, branch: str, run: Callable = subprocess.run) -> bool:
-    """The clone's commits pushed to the job branch from inside, under the job's own token; False when it fails."""
-    argv = entry(cfg.run_in, job.clone, f"{job.name}-push", "push", branch)
-    try:
-        return _call(argv, job.env, run, PREPARE_S).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
 
 
 def _step(cfg, job: Job, step: str, run: Callable, *args: str) -> Tuple[Optional[subprocess.CompletedProcess], str]:
@@ -205,6 +274,16 @@ def _step(cfg, job: Job, step: str, run: Callable, *args: str) -> Tuple[Optional
         return None, str(exc)
     said = ((out.stderr or "") + (out.stdout or "")).strip()[-200:]
     return out, "" if out.returncode == 0 else f"exit {out.returncode}: {said}"
+
+
+def write_body(tree: Path, text: str) -> None:
+    """The clone's body file written at the host tree's top, for the ends and the state-table gate to read there; an IsoError,
+    and nothing written, when that path is a link or not a file, so a link a job's commits left there never takes its text
+    into a file of the owner's (ADR-0184)."""
+    path = tree / BODY_FILE
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise IsoError(f"{BODY_FILE} in the host tree {tree} is a link or not a file, so no body is written through it: remove it there")
+    path.write_text(text, encoding="utf-8")
 
 
 def _ancestor(tree: Path, sha: str, ref: str, run: Callable) -> bool:
@@ -227,7 +306,10 @@ def left(cfg, job: Job, tree: Path, pushed: Optional[str], run: Callable = subpr
         body, why = _step(cfg, job, "body", run, BODY_FILE)
         if why or not body or not (body.stdout or "").strip():
             return f"{where} holds {BODY_FILE}, which could not be brought into the host tree ({why or 'empty'}): look there"
-        (tree / BODY_FILE).write_text(body.stdout, encoding="utf-8")
+        try:
+            write_body(tree, body.stdout)
+        except IsoError as exc:
+            return f"{where} holds {BODY_FILE}, which could not be brought into the host tree ({exc}): look there"
     held = [] if any(_ancestor(tree, head, ref, run) for ref in (pushed, "HEAD") if ref) else [f"commit {head[:7]}, which origin's branch lacks"]
     paths = [x[3:] for x in lines[1:] if x.strip() and x.rstrip() != f"?? {BODY_FILE}"]
     if paths:
@@ -239,24 +321,62 @@ def left(cfg, job: Job, tree: Path, pushed: Optional[str], run: Callable = subpr
 
 class Isolate:
     """run_client's popen, kill and wall push for a job under run_in: the popen prepares the clone and starts the client in it
-    with the job's environment alone, the kill stops the job inside first, and the push runs from the clone."""
+    with the job's environment alone and a relay that answers the job's requests while it runs, the kill stops the job inside
+    first, and the push and the end take the clone's commits out and push them from the host (tasks/dispatch_relay.py)."""
 
-    def __init__(self, cfg, rec: dict, tree: Path, popen: Callable, kill: Callable, run: Callable = subprocess.run):
-        self.cfg, self.rec, self.tree, self._popen, self._kill, self.run = cfg, rec, tree, popen, kill, run
+    def __init__(self, cfg, rec: dict, tree: Path, popen: Callable, kill: Callable, run: Callable = subprocess.run, hub=None,
+                 hooks: Optional[Path] = None):
+        self.cfg, self.rec, self.tree, self._popen, self._kill, self.run, self.hub = cfg, rec, tree, popen, kill, run, hub
+        self.hooks = hooks
         self.job: Optional[Job] = None
+        self.relay = None
+        self.refused = ""
+        self._over = threading.Event()
+        self._thread: Optional[threading.Thread] = None
 
     def popen(self, command: List[str], **kw):
+        from tasks import dispatch_relay
         self.job = start(self.cfg, self.rec, self.tree, command, self.run)
-        return self._popen(self.job.argv, **{**kw, "env": self.job.env})
+        proc = self._popen(self.job.argv, **{**kw, "env": self.job.env})
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks)
+        self._thread = threading.Thread(target=self._serve, args=(proc,), daemon=True)
+        self._thread.start()
+        return proc
+
+    def _serve(self, proc) -> None:
+        """The relay answers the job's requests once a poll until the client has ended; one that fails is kept as the refusal."""
+        from tasks import dispatch_relay
+        while not self._over.wait(dispatch_relay.POLL_S) and proc.poll() is None:
+            try:
+                self.relay.serve_once()
+            except Exception as exc:  # noqa: BLE001  # the thread outlives one bad request
+                self.refused = f"a request could not be answered ({type(exc).__name__}: {exc})"
 
     def kill(self, proc) -> None:
         (killer(self.cfg, self.job, self._kill, self.run) if self.job else self._kill)(proc)
 
     def push(self) -> bool:
-        return bool(self.job) and push(self.cfg, self.job, self.rec["branch"], self.run)
+        """The wall push: the clone's commits taken out and pushed under the short limit, or false when that is busy or refused."""
+        return bool(self.relay) and self.relay.sync(quick=True, wait_s=1) == ""
+
+    def end(self) -> None:
+        """The client has ended: the relay stops, and the clone's commits are taken out and pushed (what the job asked for or
+        not); a refusal is kept for left(). Once."""
+        if not self.relay or self._over.is_set():
+            return
+        self._over.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+        self.refused = self.relay.end() or self.refused
 
     def left(self, pushed: Optional[str]) -> Optional[str]:
-        return left(self.cfg, self.job, self.tree, pushed, self.run) if self.job else None
+        """The job's end: its commits taken out and pushed first (end), then the note for what the clone still holds."""
+        self.end()
+        note = left(self.cfg, self.job, self.tree, pushed, self.run) if self.job else None
+        if note:
+            return f"{note} (the runner did not take it: {self.refused})" if self.refused else note
+        held = self.relay.unpushed() if self.refused and self.relay else ""
+        return f"{held}: {self.refused}" if held else None
 
     def client_args(self) -> dict:
         return {"popen": self.popen, "kill": self.kill, "push": self.push}

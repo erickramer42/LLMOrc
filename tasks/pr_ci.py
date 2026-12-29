@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import flake_rerun, infra_rerun, lane_route, pr_notify, pr_service
+from tasks import flake_rerun, infra_rerun, lane_route, no_runner, pr_notify, pr_service
 from tasks.board import STAMP, Board, TaskError
 from tasks.lane_route import LaneOf
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
@@ -167,11 +167,12 @@ def _registered(w: dict) -> datetime:
 
 
 def undecided(runs: List[dict], jobs: Dict[int, List[dict]]) -> bool:
-    """True when every run that did not pass failed with jobs canceled and no
-    job failed or timed out (GitHub canceling a matrix job on infrastructure
-    is no red); False when a run's jobs could not be read."""
+    """True when every run that did not pass failed or was canceled with jobs
+    canceled and no job failed or timed out (GitHub canceling a matrix job, or
+    a job no runner took, on infrastructure is no red); False when a run's
+    jobs could not be read."""
     bad = [r for r in runs if r.get("conclusion") not in PASSED_CHECKS]
-    return bool(bad) and all(r.get("conclusion") == "failure" and r["id"] in jobs and jobs[r["id"]]
+    return bool(bad) and all(r.get("conclusion") in ("failure", "cancelled") and r["id"] in jobs and jobs[r["id"]]
                              and all(j.get("conclusion") == "cancelled" for j in jobs[r["id"]])
                              for r in bad)
 
@@ -324,8 +325,9 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             pending: Optional[Dict[int, str]] = None,
             flake: Optional["flake_rerun.Flake"] = None) -> Tuple[List[dict], List[Tuple[dict, str]], List[str]]:
     """Each waiter kept, each (waiter, text) to send and each line to log. A
-    failed run whose jobs were all canceled is told once as not judged and
-    waited on; as an attempt of a rerun it is red. A told key is added to told
+    failed run whose jobs were all canceled, or whose failed jobs ran no step
+    (no_runner.not_judged, whatever their conclusion), is told once as not
+    judged and waited on; canceled jobs as an attempt of a rerun are red. A told key is added to told
     and to pending under its waiter's id, for the caller to undo when unsent."""
     told = {} if told is None else told
     pending = {} if pending is None else pending
@@ -351,15 +353,18 @@ def _settle(gh: GitHub, waiters: List[dict], branches: Dict[str, List[dict]], no
             lines.append(f"error: ci: jobs of {_name(w)}: {exc}")
             continue
         failed = {rid: [j["name"] for j in js] for rid, js in jobs.items()}
-        twice = verdict == RED and undecided(chosen, jobs) and repeated(chosen)
-        if verdict == RED and undecided(chosen, jobs) and not twice:
+        stuck = verdict == RED and bool(jobs) and all(no_runner.not_judged(js) for js in jobs.values())
+        cancelled = verdict == RED and undecided(chosen, jobs)
+        twice = cancelled and repeated(chosen) and not stuck
+        if (cancelled or stuck) and not twice:
             ids = ",".join(str(r["id"]) for r in chosen)
             key = f"{_name(w)}:{ids}"
             if key not in told:
                 told[key] = 1
                 pending[id(w)] = key
                 names = ", ".join(n for rid in failed for n in failed[rid])
-                outbox.append((w, f"CI {ids} {_name(w)}: jobs canceled, not judged: {names}"))
+                why = "jobs canceled" if cancelled else "no runner took the jobs"
+                outbox.append((w, f"CI {ids} {_name(w)}: {why}, not judged: {names}"))
             if now - _registered(w) < timedelta(hours=WAIT_HOURS):
                 keep.append(w)
                 continue

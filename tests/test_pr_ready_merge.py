@@ -1,0 +1,317 @@
+"""The ready check (ADR-0193) on real git merges, with a fake step runner, build slot and fix route."""
+
+import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+for p in (TESTS.parent, TESTS):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from tasks import dispatch, dispatch_config, dispatch_m68, dispatch_notify, pr_ci, pr_notify, pr_ready_merge  # noqa: E402
+from tasks.board import TaskError  # noqa: E402
+from tasks.projects import ProjectError  # noqa: E402
+
+FILE = "src/tests.txt"
+SECTION = {"on": True, "steps": [{"name": "test-registration", "run": ["check-reg", "{tree}", "{trunk}"]},
+                                 {"name": "abi", "run": ["abi-check"], "build": True}],
+           "fail_patterns": ["^FAILED: "]}
+
+
+def git(root, *args):
+    done = subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          capture_output=True, check=True)
+    return done.stdout.decode("utf-8").strip()
+
+
+class Slot:
+    """A build slot stand-in: free or taken, and counting the steps run holding it."""
+
+    def __init__(self, free=True):
+        self.free, self.taken = free, []
+
+    def free_now(self):
+        return self.free
+
+    def what(self):
+        return "slot wsl, held by another build"
+
+    @contextlib.contextmanager
+    def held(self, priority, command, say=None):
+        self.taken.append(command)
+        yield self
+
+    def child_env(self, env):
+        return {**env, "SLOT": "held"}
+
+
+class ReadyCheck(unittest.TestCase):
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.root = self.tmp / "clone"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        self.base = self.commit("a\nb\nc\n")
+        git(self.root, "checkout", "-q", "-b", "topic")
+        self.head = self.commit("a\nb\nc\nd\n", "src/topic.txt")
+        git(self.root, "checkout", "-q", "main")
+        self.trunk = self.commit("a\nb\nc\ne\n", "src/other.txt")
+        self.profile = self.tmp / "profile"
+        self.profile.mkdir()
+        self.setting(SECTION)
+        root = self.root
+
+        def run_git(*args, cwd=None, **kw):
+            try:
+                return git(cwd or root, *args)
+            except subprocess.CalledProcessError as exc:
+                raise ProjectError(exc.stderr.decode("utf-8", "replace")) from None
+        self.proj = SimpleNamespace(name="demo", root=root, github="o/r", profile=self.profile, git=run_git,
+                                    resolve=lambda s: git(root, "rev-parse", s))
+        self.board = SimpleNamespace(dir=self.tmp / "state" / "board", projects_file=None)
+        self.ran, self.fixes, self.tags, self.slot = [], [], [], Slot()
+        self.codes = {}
+
+    def commit(self, text, path=FILE):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text, encoding="utf-8")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "c")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def setting(self, section):
+        data = {"turn": {}} if section is None else {"ready_check": section}
+        (self.profile / "lanes.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def step(self, argv, cwd, env, timeout):
+        tree = Path(cwd)
+        self.ran.append((argv, {p: (tree / p).is_file() for p in ("src/topic.txt", "src/other.txt")}, env.get("SLOT")))
+        return self.codes.get(argv[0], (0, "ok\n"))
+
+    def fix(self, board, proj, number, head, text, tag):
+        self.fixes.append(text)
+        self.tags.append(tag)
+        return "fix job 1 for #5 started"
+
+    def check(self, head=None, trunk=None):
+        pull = {"number": 5, "head": head or self.head, "base_ref": "main"}
+        return pr_ready_merge.refusal(self.board, self.proj, pull, trunk_of=lambda proj, base: trunk or self.trunk,
+                                      step=self.step, build_of=lambda proj, where, cfg: self.slot, fix=self.fix)
+
+    def test_the_setting_off_runs_nothing_and_holds_nothing(self):
+        for section in (None, {"on": False, "steps": [{"name": "x", "run": ["x"]}]}):
+            self.setting(section)
+            self.assertIsNone(self.check())
+        (self.profile / "lanes.json").unlink()
+        self.assertIsNone(self.check())
+        self.assertEqual((self.ran, self.fixes), ([], []))
+        self.assertFalse(pr_ready_merge.state_path(self.board, "demo").exists())
+
+    def test_a_project_whose_jobs_run_in_a_sandbox_runs_no_step_of_the_merged_tree_on_the_host(self):
+        projects = self.tmp / "projects.json"
+        self.board.projects_file = projects
+        for block, steps in (({"run_in": {"distro": {"wsl": "jobs", "user": "job"}}}, []), ({}, ["check-reg", "abi-check"])):
+            with self.subTest(run_in="run_in" in block):
+                projects.write_text(json.dumps({"projects": {"demo": {"dispatch": block}}}), encoding="utf-8")
+                self.ran = []
+                self.assertIsNone(self.check())
+                self.assertEqual([argv[0] for argv, _, _ in self.ran], steps)
+
+    def test_a_pass_runs_each_step_on_the_head_merged_with_the_trunk_and_the_build_step_holds_the_slot(self):
+        self.assertIsNone(self.check())
+        self.assertEqual([argv[0] for argv, _, _ in self.ran], ["check-reg", "abi-check"])
+        for _, files, _ in self.ran:
+            self.assertEqual(files, {"src/topic.txt": True, "src/other.txt": True})
+        reg = self.ran[0][0]
+        self.assertEqual(reg[2], self.trunk)
+        self.assertTrue(reg[1].replace("\\", "/").split("/")[-1].startswith("ready_check_"))
+        self.assertEqual([slot for _, _, slot in self.ran], [None, "held"])
+        self.assertEqual(self.slot.taken, ["abi-check"])
+        self.assertEqual(self.fixes, [])
+
+    def test_a_pass_is_cached_by_head_and_trunk_and_a_moved_trunk_runs_it_again(self):
+        self.assertIsNone(self.check())
+        self.assertIsNone(self.check())
+        self.assertEqual(len(self.ran), 2)
+        kept = json.loads(pr_ready_merge.state_path(self.board, "demo").read_text(encoding="utf-8"))["5"]
+        self.assertEqual((kept["head"], kept["trunk"], kept["result"]), (self.head, self.trunk, "pass"))
+        moved = self.commit("a\nb\nc\ne\nf\n", "src/other.txt")
+        self.codes["abi-check"] = (1, "FAILED: the ABI drops qttune_open\n")
+        why = self.check(trunk=moved)
+        self.assertEqual(len(self.ran), 4)
+        self.assertIn(f"on main at {moved[:7]} failed: abi", why)
+        self.setting({**SECTION, "timeout_s": 60})
+        self.codes.clear()
+        self.assertIsNone(self.check(trunk=moved))
+        self.assertEqual(len(self.ran), 6)
+
+    def test_a_failure_keeps_the_draft_and_sends_its_error_lines_as_one_fix_note_once(self):
+        self.codes["check-reg"] = (1, "building\nTestFoo is not registered in tests/CMakeLists.txt\n")
+        self.codes["abi-check"] = (0, "FAILED: abidiff found an incompatible change\n")
+        why = self.check()
+        self.assertIn("failed: test-registration, abi", why)
+        self.assertTrue(why.endswith("; fix job 1 for #5 started"), why)
+        note, = self.fixes
+        self.assertIn(f"#5's head {self.head[:7]} merged with main at {self.trunk[:7]}", note.splitlines()[0])
+        self.assertIn("  TestFoo is not registered in tests/CMakeLists.txt", note)
+        self.assertIn("exit 0, but the output matches a fail pattern: FAILED: abidiff found an incompatible change", note)
+        again = self.check()
+        self.assertIn("fix note sent at", again)
+        self.assertEqual((len(self.ran), len(self.fixes)), (2, 1))
+
+    def test_a_fix_note_not_taken_is_kept_and_sent_at_the_next_pass_without_running_again(self):
+        self.codes["abi-check"] = (2, "abi.txt: error\n")
+
+        def refuse(*args):
+            raise TaskError("#5 has had its extra round")
+        pull = {"number": 5, "head": self.head, "base_ref": "main"}
+        why = pr_ready_merge.refusal(self.board, self.proj, pull, trunk_of=lambda p, b: self.trunk, step=self.step,
+                                     build_of=lambda p, w, c: self.slot, fix=refuse)
+        self.assertIn("fix note not sent, tried again next pass: #5 has had its extra round", why)
+        self.assertTrue(self.check().endswith("; fix job 1 for #5 started"))
+        self.assertEqual((len(self.ran), len(self.fixes)), (2, 1))
+
+    def test_a_conflict_keeps_the_draft_names_the_files_and_runs_no_step(self):
+        git(self.root, "checkout", "-q", "topic")
+        head = self.commit("a\nB\nc\n")
+        git(self.root, "checkout", "-q", "main")
+        trunk = self.commit("a\nb2\nc\n")
+        why = self.check(head=head, trunk=trunk)
+        self.assertIn(f"{head[:7]} conflicts with main at {trunk[:7]} in {FILE}", why)
+        note, = self.fixes
+        self.assertIn("conflicts in 1 file(s), so it stays a draft", note)
+        self.assertIn(FILE, note.splitlines()[1])
+        self.assertEqual(self.ran, [])
+        self.assertIn("fix note sent at", self.check(head=head, trunk=trunk))
+        self.assertEqual(len(self.fixes), 1)
+
+    def test_a_tree_that_cannot_be_made_is_reported_not_ready_and_not_kept(self):
+        told = []
+        with mock.patch.object(pr_notify, "note", side_effect=lambda b, p, key, text: told.append(text) or "noted: x"):
+            why = self.check(trunk="0" * 40)
+            unread = pr_ready_merge.refusal(self.board, self.proj, {"number": 5, "head": self.head},
+                                            trunk_of=lambda p, b: "", step=self.step, fix=self.fix)
+        self.assertIn("could not be made or checked", why)
+        self.assertIn("main's head could not be read, so no merged tree was made", unread)
+        self.assertEqual(len(told), 2)
+        self.assertEqual((self.ran, self.fixes), ([], []))
+        self.assertFalse(pr_ready_merge.state_path(self.board, "demo").exists())
+        self.assertIsNone(self.check())
+
+    def test_a_taken_build_slot_waits_for_a_later_pass_and_keeps_nothing(self):
+        self.slot.free = False
+        self.assertIn("waits for the build slot (slot wsl, held by another build)", self.check())
+        self.assertEqual(self.ran, [])
+        self.slot.free = True
+        self.assertIsNone(self.check())
+
+    def test_a_setting_that_does_not_load_holds_the_ready(self):
+        for section, words in ((["x"], "is an object"), ({"on": True}, "steps is a non-empty list"),
+                               ({"on": True, "steps": [{"name": "x", "run": ["{nope}"]}]}, "names {nope}"),
+                               ({"on": True, "steps": [{"name": "x", "run": ["x"], "build": "yes"}]}, "build is true"),
+                               ({"on": "yes", "steps": []}, "on is true or false"),
+                               ({**SECTION, "timeout_s": pr_ready_merge.MAX_TIMEOUT + 1},
+                                f"at most {pr_ready_merge.MAX_TIMEOUT}")):
+            self.setting(section)
+            self.assertIn(words, self.check())
+        self.assertEqual(self.ran, [])
+
+    def test_the_timeout_cap_follows_pr_watchs_silent_limit(self):
+        from tasks import pr_stall
+        self.assertEqual(pr_ready_merge.SILENT_MINUTES, pr_stall.SILENT_MINUTES)
+
+    def test_the_steps_share_one_deadline_and_a_wait_for_the_slot_counts_in_it(self):
+        cfg = pr_ready_merge.config({**SECTION, "timeout_s": 60})
+        for times, gave, abi in (([0, 0, 0, 50, 50], [60, 10], []), ([0, 0, 0, 61], [60], ["not run"]),
+                                 ([0, 0, 0, 30, 61], [60], ["not run"])):
+            got, self.slot = [], Slot()
+
+            def step(argv, cwd, env, timeout, got=got):
+                got.append(timeout)
+                return 0, "ok\n"
+            clock = iter(times).__next__
+            failed = pr_ready_merge.run_steps(self.proj, self.tmp, cfg, self.trunk, self.head, step, self.slot, clock)
+            self.assertEqual(got, gave)
+            self.assertEqual([w.split(":")[0] for n, why in failed for w in why], abi)
+            self.assertEqual(self.slot.taken, ["abi-check"] if times[3] < 60 else [])
+
+    def test_a_fix_note_is_keyed_by_the_trunk_and_the_setting(self):
+        self.codes["abi-check"] = (1, "FAILED: x\n")
+        self.check()
+        moved = self.commit("a\nb\nc\ne\nf\n", "src/other.txt")
+        self.check(trunk=moved)
+        digest = pr_ready_merge.read_config(self.profile).digest
+        self.assertEqual(self.tags, [f"{self.trunk[:12]} {digest}", f"{moved[:12]} {digest}"])
+
+    def test_a_state_file_that_cannot_be_read_holds_the_ready_with_its_own_reason(self):
+        with mock.patch.object(pr_ci, "read_json", side_effect=OSError("disk gone")):
+            why = self.check()
+        self.assertIn("the ready check's state", why)
+        self.assertIn("disk gone", why)
+
+
+class Routes(unittest.TestCase):
+
+    def send(self, rec, line, told=False, report_to="coord"):
+        cfg = SimpleNamespace(state_dir=Path("s"), report_to=report_to, project="demo")
+        board, proj = SimpleNamespace(projects_file=None), SimpleNamespace(name="demo")
+        keys = []
+
+        def notify(cfg_, board_):
+            return lambda key, text: keys.append(key) or line
+        load = mock.patch("tasks.dispatch_config.load", return_value=cfg) if rec else \
+            mock.patch("tasks.dispatch_config.load", side_effect=dispatch_config.NoDispatch("none"))
+        with load, mock.patch("tasks.dispatch_state.read_all", return_value=[rec] if rec else []), \
+                mock.patch("tasks.dispatch_state.for_pr", return_value=rec), \
+                mock.patch.object(dispatch_notify, "notifier", side_effect=notify), \
+                mock.patch.object(pr_notify, "note", side_effect=lambda b, p, key, text: keys.append(key) or line), \
+                mock.patch.object(pr_notify, "told", return_value=told):
+            try:
+                return pr_ready_merge.send_fix(board, proj, 5, "a" * 40, "the note", "b" * 12 + " d1"), keys
+            except TaskError as exc:
+                return f"refused: {exc}", keys
+
+    def test_an_inbox_or_safety_note_not_delivered_is_not_taken(self):
+        safety = {"item": "x", "round": 1, "pr": 5, "safety": True}
+        unsent = "notify: the line for k is unsent, pipe p closed (OSError)"
+        for rec in (None, safety):
+            self.assertEqual(self.send(rec, unsent)[0], f"refused: {unsent}")
+            self.assertEqual(self.send(rec, "")[0], "refused: no inbox is configured for the note")
+            self.assertTrue(self.send(rec, "", told=True)[0].endswith(": sent before"))
+            said, keys = self.send(rec, "noted: the note")
+            self.assertTrue(said.endswith(": sent"), said)
+            self.assertIn("a" * 40 + " " + "b" * 12 + " d1", keys[0])
+        self.assertTrue(self.send(safety, "noted: n")[0].startswith("fix note for coord: "))
+
+    def test_a_dispatcher_job_takes_the_note_as_a_fix_round_started_by_the_ready_check(self):
+        cfg = SimpleNamespace(state_dir=Path("s"))
+        rec = {"item": "x", "round": 1, "pr": 5}
+        board, proj = SimpleNamespace(projects_file=None), SimpleNamespace(name="demo")
+        with mock.patch("tasks.dispatch_config.load", return_value=cfg), \
+                mock.patch("tasks.dispatch_state.read_all", return_value=[rec]), \
+                mock.patch("tasks.dispatch_state.for_pr", return_value=rec), \
+                mock.patch.object(dispatch, "pre_fix", return_value="fix job 2 for #5 started") as pre:
+            said = pr_ready_merge.send_fix(board, proj, 5, "a" * 40, "the note")
+        self.assertEqual(said, "fix note: fix job 2 for #5 started")
+        self.assertEqual(pre.call_args.kwargs["by"], pr_ready_merge.BY)
+
+    def test_a_round_the_ready_check_started_is_the_dispatchers_in_m68(self):
+        rounds = [{"kind": "fix", "round": 2, "state": "draft", "owner_note": "n", "started_by": pr_ready_merge.BY}]
+        self.assertEqual(dispatch_m68.record_steps("x", rounds), [])
+        rounds[0]["started_by"] = "a person"
+        self.assertEqual(len(dispatch_m68.record_steps("x", rounds)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

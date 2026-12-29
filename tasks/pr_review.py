@@ -97,10 +97,32 @@ def _read_in_part(view: dict) -> List[str]:
     return ["every changed file (the read does not mark how each was read)"]
 
 
-def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[Tuple[str, str]]:
+def _holds(low: str, entry: str, word_start: bool = True) -> bool:
+    """Whether the folded line holds the folded plain entry. With word_start,
+    an entry that starts with a letter or digit matches only where the
+    character before it is not a letter or digit, so "generated with" does not
+    match inside "regenerated with"; an entry that starts with another
+    character, or any entry without word_start, matches anywhere."""
+    if not entry:
+        return False
+    if not word_start or not entry[0].isalnum():
+        return entry in low
+    at = low.find(entry)
+    while at >= 0:
+        if at == 0 or not low[at - 1].isalnum():
+            return True
+        at = low.find(entry, at + 1)
+    return False
+
+
+def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str],
+                  word_start: bool = True) -> List[Tuple[str, str]]:
     """(where, line) for each line of the texts holding a refused string, in any case.
-    An entry starting with ^ matches only at a line's start, after optional
-    Markdown heading marks and spaces."""
+    With word_start, a plain entry that starts with a letter or digit matches
+    only from a word's start (the character before it is not a letter or
+    digit); without it a plain entry matches anywhere. An entry starting
+    with ^ matches only at a line's start, after optional Markdown heading marks
+    and spaces."""
     folded = [r.casefold() for r in refused if not r.startswith("^")]
     anchored = [r[1:].casefold() for r in refused if r.startswith("^") and len(r) > 1]
     out = []
@@ -109,7 +131,7 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
         for n, line in enumerate(lines, 1):
             low = line.casefold()
             start = low.lstrip("# \t") if anchored else ""
-            if (any(r in low for r in folded)
+            if (any(_holds(low, r, word_start) for r in folded)
                     or any(start.startswith(a) for a in anchored)):
                 at = where if where == "title" else f"{where} line {n}"
                 out.append((at, line.strip()[:200]))
@@ -119,9 +141,10 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
 def refused_headings(texts: List[Tuple[str, str]], refused: Iterable[str]
                      ) -> List[Tuple[str, str]]:
     """(where, line) for each Markdown heading line of the body holding a
-    refused string, in any case."""
+    refused string, in any case; a heading entry matches anywhere in the line,
+    inside a word too."""
     return [(where, line) for where, line in
-            refused_lines([(w, t) for w, t in texts if w == "body"], refused)
+            refused_lines([(w, t) for w, t in texts if w == "body"], refused, word_start=False)
             if line.startswith("#")]
 
 
@@ -338,7 +361,9 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     under a rule without first_read. With fresh,
     a read at the head that failed or was withdrawn before any review, or is
     done but unanswered, is replaced, at most FRESH_READS times, and kept in
-    earlier_reads. With full, the read is a full one, whatever the plan. With
+    earlier_reads; so is a record marked over_cap (it only posted the
+    not-reviewed-over-the-cap comment, no task), so a cap or generated-glob change
+    gets its read. With full, the read is a full one, whatever the plan. With
     since (pr_reapprove.delta_since_approval), the plan's read fields are
     those of a delta from an approved ancestor head, unless the read is full.
     On a pull request carrying the project's safety label, a read that is no
@@ -375,11 +400,14 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     record.update(pr_settled.carried(board, proj.github, number, head))
     replies = _author_replies(gh, number, pull, records, head)
     record.update(pr_answers.answered(proj, records, replies, head))
+    skipped = proj.generated_changed(base, head)
+    if skipped:
+        record["generated_unread"] = skipped
     read_lines, read_files = _read_size(proj, record, lines, files)
     over = read_lines > kinds.MAX_DIFF_LINES or read_files > kinds.MAX_DIFF_FILES
     cut = pr_moves.plan(proj, record.get("delta_from", base), head) if over else None
     grouped = None
-    if over and not cut and not record.get("earlier_findings"):
+    if over and not cut:
         grouped = pr_groups.plan(proj, record.get("delta_from", base), head)
     sides = None if grouped else pr_pair.sides(board, proj, records, record, changed,
                                                pull["labels"], pair)
@@ -390,6 +418,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
                 f"{kinds.MAX_DIFF_LINES} lines and {kinds.MAX_DIFF_FILES} files. "
                 "Split the change to get a review.")
         record["review"] = _post(gh, proj, number, head, COMMENT, body)
+        record["over_cap"] = True
     else:
         _start_read(board, project, proj, number, base, record, records, changed, replies,
                      (cut, grouped, sides), old)
@@ -418,8 +447,11 @@ def _start_read(board: Board, project: str, proj: Project, number: int, base: st
                    **_unread_first(board, proj, records, record, changed),
                    **({"moves": cut["payload"]} if cut else {})}
         if grouped:
+            shares = pr_groups.carried(payload["earlier"], grouped["groups"])
             out, record["group_tasks"] = _post_groups(board, project, number, head, payload,
-                                                      grouped["groups"], held)
+                                                      grouped["groups"], held, shares)
+            if payload["earlier"]:
+                record["group_earlier"] = shares
         elif sides:
             out = board.submit_pair(kinds.LARGE_DIFF_READ, project, head, payload,
                                     sides, caller=f"pr-{number}")
@@ -443,13 +475,15 @@ def _start_read(board: Board, project: str, proj: Project, number: int, base: st
 
 
 def _post_groups(board: Board, project: str, number: int, head: str, payload: dict,
-                 groups: List[dict], held: Optional[List[str]] = None) -> Tuple[dict, List[str]]:
+                 groups: List[dict], held: Optional[List[str]] = None,
+                 shares: Optional[List[List[int]]] = None) -> Tuple[dict, List[str]]:
     """Posts each group of a read in groups (pr_groups.plan) as a task, each held for the
-    held patterns; the first and the others' ids. A group the board refuses withdraws
-    those made, so no group reads alone."""
+    held patterns and carrying its share of the earlier findings (pr_groups.carried); the
+    first and the others' ids. A group the board refuses withdraws those made, so no group
+    reads alone."""
     made: List[dict] = []
     try:
-        for each in pr_groups.payloads(payload, groups):
+        for each in pr_groups.payloads(payload, groups, shares):
             made.append(board.submit(kinds.LARGE_DIFF_READ, project, head, each,
                                      caller=f"pr-{number}", workers=held))
     except TaskError:
@@ -577,6 +611,11 @@ def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     was withdrawn before any review, or is done but unanswered or its carry
     refused (ADR-0095), and the head has fresh reads left."""
     at = f"#{record['pr']} at {record['head'][:12]}"
+    if record.get("over_cap") and record.get("review") and not record.get("task_id"):
+        entry = {"task_id": None, "state": "not_reviewed", "why": "over the review cap",
+                 "review": record["review"], "created_utc": record["created_utc"],
+                 "replaced_utc": _now()}
+        return list(record.get("earlier_reads") or []) + [entry]
     if record.get("review") or not record.get("task_id"):
         raise NotReplaced(f"{at} already has a review")
     view = {**board.peek(record["task_id"]), "state": pr_pair.state(board, record)}

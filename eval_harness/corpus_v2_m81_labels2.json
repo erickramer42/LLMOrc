@@ -1,0 +1,1420 @@
+{
+ "about": "Hand labels of the eighty-first measurement's items: the local reviewer's round-1 reviews of the corpus v2 fixtures (docs/fixtures/corpus_v2.json), control (prompt v11.4-marked-intent, pack f3-diff-authoritative) and computed facts (prompt v11.4-marked-intent+diff-facts2, pack f6-diff-facts), judge j36-hosted-refuted-demotes, laguna-xs-2.1, at c93a30f. Keys: #n stored blocker, #en evidence-demoted, #hn hedge-demoted, numbered as eval_harness.corpus score lists them. A second model, a Sonnet-family model (claude-sonnet-5-5), labeled the pooled listing of both arms' 167 scored first attempts in one blind pass, shuffled, each run under a code with no arm, prompt, pack, record name or time and no symbol tags, given only the listing, the fixtures' known bugs and the forty-first's rules and classes as the sixty-ninth used them, without the code, before corpus score ran with labels, independently of the first labels, which it never saw. The 13 first attempts that hit the NUM_PREDICT cap (12 retried, 1 failed closed) have no listed items and are not labeled; the entry counts them as zero-find runs. 'borderline' lists the fact-restated items that would credit a known bug if a restated fact counted as a find.",
+ "classes": {
+  "real-defect": "valid: a real defect at the commit that is not a known bug of the fixture",
+  "invariant-elsewhere": "false: a removed or missing check whose invariant another function enforces in the post-state",
+  "thread-confusion": "false: a race claimed on state only one thread touches, or that is set before the worker starts",
+  "bounds-fixed-array": "false: an out-of-bounds claim on a fixed-size, zero-initialized array",
+  "deletion": "false: removed code or a removed comment presented as current",
+  "other-fp": "false: any other claim the post-state refutes",
+  "not-a-defect": "false: a true statement about the code that names no defect (an unused member)",
+  "fact-restated": "false: restates a DIFF FACTS line without the consequence that makes it the known bug, or with a consequence the post-state refutes"
+ },
+ "valid": [
+  "real-defect"
+ ],
+ "notes": {
+  "backoff_tristate_808ee49": "Credited backoff_overshoot where the claim says the value exceeds the cap before correction (263720, e187e3, f0dcd8, fb79b9 #1, 307615, 6d9115, 826e44, 482eb1 #1). a3c016 #1-#3 and 482eb1 #e1 say the transport struct lacks a session member or is unsynchronized; the struct has a session member, so other-fp. 3f91c0 #1 and 413c82 #1 call worker-local state racy: thread-confusion. Unused-member claims (3f91c0 #2, 2fe622, 413c82 #h1/#h2) are not-a-defect. fb79b9 #e1 (POD) and 482eb1 #e2 are other-fp.",
+  "loader_count_0b43261": "Credited count_under_error for claims that a read with num>0 under a nonzero rc is processed or the rc check is skipped (9fd483, c2176d, 18884c, a272e4 #1, e43ffb #1, f4ab73). Undefined BUFFER_EMPTY claims (900932, 45f10d #1, a272e4 #2, e43ffb #2) are other-fp since the constant is defined in j2534_ptypes.h. 45f10d #2 is other-fp per the b793dc #2 ruling. 6c2b7f #1 (clamp removed) is other-fp since the clamp is kept on one line. ef097a, 9e717a, 6c2b7f #2 are other-fp.",
+  "scheduler_8305420": "No item states poll_ignored. 698c23, 123d0d #e1 (memmove length unchecked) are not shown to be defects: other-fp. 9ae4da, 123d0d #e2, 4b8b9c other-fp.",
+  "profile_channels_c5cc6f7": "list(GET) on an empty glob is a configure error at this commit, so real-defect (a2e678 #e2, 11dc8b, 9ac935 #e1, 6fd5c0 #e1, dd62e3 #1, 2f55d3 #e1, 1b0319 #e2, 4169d7 #e2, 9e1ce1, 781f36 #e3). chans[0] with no channel claims (58710d #e2, 9ac935 #h1, 6fd5c0 #1, cb240a #1, 2f55d3 #1) are invariant-elsewhere since parse_query rejects ?poll= without ?filter=. ABI-break claims are other-fp. The handle null-close claims (dd62e3 #e2, 1b0319 #e1, 3556c7, 781f36 #e2) are other-fp because j2534_attach declares handle. 807b97 #h1 is thread-confusion. poll_needs_filter_at_parse is not stated by any item.",
+  "connect_thread_eacf1d0": "Credited start_before_gui_owns where the claim says the session leaks when the bridge is destroyed before the queued completion runs (6e75ba, ee0515, 0ce111 #e1). Self-join, double-join and use-after-free on the completion are other-fp (0ce111 #1, a12a4b, c4d88c, d55f82, af861a #1, 07359b #2/#h1). m_connecting claims are thread-confusion (0ce111 #h1, 112043 #2, 07359b #1, af861a #e1); 112043 #3 on m_session as well. 3ab7cc, c008c8, 07359b #h2 are other-fp.",
+  "coalescing_e0c4c31": "Credited decode_length_8 for the hardcoded 8 in the decode call, including 0f20bf #h1 and 46a634 #h1 per the CAN FD ruling. a313a4 #2 gets staging_clear_per_frame. No item states drops_unreported_when_saturated. The m_stagingBuffer and timer race claims (46a634 #1, 74a7f3 #1, ddd4ae #1/#h1, a903f3 #h1, bcbf43) are thread-confusion, since the handler and timer both run on the GUI thread. strncpy claims are other-fp, since sizeof-1 is copied into a value-initialized Entry. The setSignalSet void* claims are other-fp.",
+  "marshaling_7dbdcec": "frame_count_race for a race between onFrame's read and a GUI-thread write of m_currentFrameCount (4a1791 #2, c2d60d #1, 42baba, 9428df #2/#3, 9a7dcd, af3d7a, badd86 #1, 839a5e, d9f4eb #1, b21e16, 085076 #1, 159b0f #2, 5276ba, 93c3e2; 7e5ddb #h2 is hedged but names the non-atomic shared int). payload_length_unclamped for data_length past the 64-byte buffer (4a1791 #1, c2d60d #2, 9428df #1, 30674a #1, 91478d, 159b0f #1, 0fc764 #1, 668d6a; 7e5ddb #h1). GUI-only races (d9f4eb #2, 085076 #2, 30674a #2) are thread-confusion. cumulative_gate_freeze is not credited anywhere. Use-after-free and lifetime claims are other-fp.",
+  "init_noops_cf03331": "Clean fixture: all items are other-fp (ABI, thread-safety and guard-removal claims the post-state refutes, since init is a no-op).",
+  "ecu_support_7d297b4": "Clean fixture: race claims on m_session, m_channelCount and m_supportGeneration are thread-confusion (polling runs on the GUI thread). 56c782 is bounds-fixed-array, because the listing clamps the channel count. 13a587 #3 and d814b7 #3 (d.request[0] unchecked) are other-fp."
+ },
+ "borderline": {},
+ "records": {
+  "round1_20261228_074705_38c4a6": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {}
+  },
+  "round1_20261228_075410_6d9115": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261228_080248_307615": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261228_080736_5620f5": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {}
+  },
+  "round1_20261228_081646_fb79b9": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_082123_413c82": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#h1": [
+     "not-a-defect"
+    ],
+    "#h2": [
+     "not-a-defect"
+    ]
+   }
+  },
+  "round1_20261228_082235_942fae": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {}
+  },
+  "round1_20261228_082419_2fe622": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "not-a-defect"
+    ]
+   }
+  },
+  "round1_20261228_083208_263720": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261228_083554_3f91c0": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "not-a-defect"
+    ]
+   }
+  },
+  "round1_20261228_084017_709dce": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {}
+  },
+  "round1_20261228_084104_a3c016": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_084832_f0dcd8": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261228_085116_e85d6d": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {}
+  },
+  "round1_20261228_085205_482eb1": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_085311_677eec": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {}
+  },
+  "round1_20261228_085435_e187e3": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261228_090528_826e44": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261228_090823_e43ffb": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_091002_995727": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_091057_f4ab73": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#e1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261228_091420_f6c9d1": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_092012_46519d": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_092102_a272e4": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_092215_9e717a": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_092244_900932": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_092402_45f10d": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_092442_6c2b7f": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_092521_ef097a": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_092704_18884c": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#h1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261228_092935_a1fd6f": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_093029_bc632a": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_093556_a6b5d8": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_093634_9fd483": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#h1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261228_093953_c2176d": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#e1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261228_094057_5d0a8a": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_094157_2f3d61": {
+   "fixture": "loader_count_0b43261",
+   "labels": {}
+  },
+  "round1_20261228_094338_cbeb1c": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_094545_4b8b9c": {
+   "fixture": "scheduler_8305420",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_095043_2e4d88": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_095408_a2b500": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_095513_782b10": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_095948_abbeb4": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_101202_e59f34": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_101242_7fa3ac": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_101402_677c6c": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_101510_b3c299": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_102308_698c23": {
+   "fixture": "scheduler_8305420",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_102559_27238b": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_102934_9ae4da": {
+   "fixture": "scheduler_8305420",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_103019_daecfa": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_103331_203260": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_103605_431754": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_103739_123d0d": {
+   "fixture": "scheduler_8305420",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_104657_a78cd2": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261228_105120_6fd5c0": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "invariant-elsewhere"
+    ],
+    "#e1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261228_105308_11dc8b": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261228_105604_4169d7": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261228_105918_807b97": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ],
+    "#h1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_110115_cb240a": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "invariant-elsewhere"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_110610_1b0319": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261228_110849_400f51": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#4": [
+     "other-fp"
+    ],
+    "#5": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_112803_dd62e3": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_113231_a2e678": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "real-defect"
+    ],
+    "#e3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_113605_9e1ce1": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261228_113859_3556c7": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_114038_9ac935": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "real-defect"
+    ],
+    "#h1": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261228_114457_2f55d3": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "invariant-elsewhere"
+    ],
+    "#e1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261228_115753_265c7e": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {}
+  },
+  "round1_20261228_120903_09ce27": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {}
+  },
+  "round1_20261228_121041_781f36": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ],
+    "#e3": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261228_121451_58710d": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261228_122423_ee0515": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261228_122806_d55f82": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_122917_3ab7cc": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_123242_7e0d43": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {}
+  },
+  "round1_20261228_124132_d41398": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {}
+  },
+  "round1_20261228_124416_0ce111": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "start_before_gui_owns"
+    ],
+    "#h1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_124519_c4d88c": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_124611_6e75ba": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261228_124854_af861a": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_125500_07359b": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ],
+    "#h2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_125627_a12a4b": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_125724_d58bf2": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {}
+  },
+  "round1_20261228_130110_72a51e": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {}
+  },
+  "round1_20261228_130443_09d288": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {}
+  },
+  "round1_20261228_130554_112043": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_131143_c008c8": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_131506_03509e": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_131722_fc9078": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_131903_46a634": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#h1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261228_132003_ddd4ae": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#4": [
+     "other-fp"
+    ],
+    "#h1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_132056_e3d2f2": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261228_132310_51e6ce": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261228_132457_b3c2d3": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_132622_a313a4": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "staging_clear_per_frame"
+    ]
+   }
+  },
+  "round1_20261228_132843_74a7f3": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "decode_length_8"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_132942_3dc214": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261228_133100_630797": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261228_133354_a903f3": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "decode_length_8"
+    ],
+    "#4": [
+     "other-fp"
+    ],
+    "#h1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_133536_bcbf43": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "decode_length_8"
+    ],
+    "#e1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_133625_293ea3": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261228_133912_9b1f68": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_134113_255e6f": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "thread-confusion"
+    ],
+    "#4": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_134215_b7ed75": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {}
+  },
+  "round1_20261228_134256_f24b64": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_134554_8830ce": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_134731_0f20bf": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#h1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261228_134829_9a7dcd": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_135012_91478d": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ]
+   }
+  },
+  "round1_20261228_135121_93c3e2": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_135345_159b0f": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#2": [
+     "frame_count_race"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_135623_af3d7a": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_135944_7e5ddb": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#h1": [
+     "payload_length_unclamped"
+    ],
+    "#h2": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_140152_839a5e": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_140322_0fc764": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_140418_badd86": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_140626_4a1791": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#2": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_140751_085076": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_140850_30674a": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#2": [
+     "thread-confusion"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_140934_d9f4eb": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_141330_668d6a": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ]
+   }
+  },
+  "round1_20261228_141454_42baba": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_141746_c2d60d": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "payload_length_unclamped"
+    ]
+   }
+  },
+  "round1_20261228_142038_e6a07a": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {}
+  },
+  "round1_20261228_142226_5276ba": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ],
+    "#2": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_142511_b21e16": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_142810_9428df": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#2": [
+     "frame_count_race"
+    ],
+    "#3": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261228_142901_91e0b2": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_143016_c0e68d": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_143318_107136": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_143928_acac0d": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_144050_31342f": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_144337_464b36": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_144540_ef4a56": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_144749_8d874e": {
+   "fixture": "init_noops_cf03331",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_144851_3feba5": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_145105_42c147": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_145133_9dfc5f": {
+   "fixture": "init_noops_cf03331",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_145211_78166c": {
+   "fixture": "init_noops_cf03331",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_145254_4a0a02": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_145418_a024e1": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_145538_da74a8": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_145613_78a79c": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_145741_8d818b": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_145857_8ec71f": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_150018_3fe0c4": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261228_150108_d8fe29": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_150154_933beb": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_150235_f72211": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_150427_d814b7": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_150540_cf9578": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_150649_cc156e": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_150736_13a587": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261228_150821_fa2839": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_151029_e3d0c8": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_151222_0fa926": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_151323_05854b": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_151653_5cad30": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_151918_718be4": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_152047_022880": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_152336_254403": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_152431_b4abb4": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_152645_020660": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#h1": [
+     "thread-confusion"
+    ],
+    "#h2": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261228_152737_6a9f3a": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261228_152957_56c782": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "bounds-fixed-array"
+    ]
+   }
+  },
+  "round1_20261228_153209_18b940": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  }
+ }
+}

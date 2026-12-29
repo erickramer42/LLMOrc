@@ -25,6 +25,7 @@ from tasks import (  # noqa: E402
     dispatch_hub,
     dispatch_job,
     dispatch_run,
+    dispatch_sleep,
     dispatch_state,
     job_guard,
     pr_github,
@@ -122,6 +123,37 @@ class DenyRules(unittest.TestCase):
 
     def ids(self, rules, tool, command):
         return [r.id for r in deny_rules.hits(rules, {"tool_name": tool, "tool_input": {"command": command}})]
+
+    def test_a_read_only_reader_s_read_glob_and_grep_outside_its_worktree_are_refused(self):
+        tree = self.root / "tree"
+        (tree / "src").mkdir(parents=True)
+        cfg = make_config(self.root)
+        reader = deny_rules.load_rules(dispatch_deny.write_read_only(self.root / "reader.json"))
+        coding = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "coding.json"))
+        coding_safety = deny_rules.load_rules(dispatch_deny.write(cfg, self.root / "safety.json", safety=True))
+        outside = str(self.root / "elsewhere.txt")
+        for tool, key in [("Read", "file_path"), ("Glob", "path"), ("Grep", "path")]:
+            for path, refused in [(outside, True), ("../elsewhere.txt", True), (str(tree / ".." / "x"), True),
+                                  (str(tree / "src" / "a.py"), False), ("src/a.py", False)]:
+                call = {"tool_name": tool, "cwd": str(tree), "tool_input": {key: path}}
+                with self.subTest(tool=tool, path=path):
+                    self.assertEqual(bool(deny_rules.hits(reader, call)), refused)
+                    self.assertEqual(deny_rules.hits(coding, call), [])
+                    self.assertEqual(deny_rules.hits(coding_safety, call), [])
+        for tool, inside in [("Glob", True), ("Grep", True), ("Read", False)]:
+            with self.subTest(missing=tool):
+                call = {"tool_name": tool, "cwd": str(tree), "tool_input": {}}
+                self.assertEqual(not deny_rules.hits(reader, call), inside)
+
+    def test_read_settings_hook_only_the_read_tools_and_name_the_one_rule_file(self):
+        cfg = make_config(self.root)
+        path = dispatch_env.read_settings(cfg, self.root / "run")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        groups = data["hooks"]["PreToolUse"]
+        self.assertEqual([g["matcher"] for g in groups], ["Read|Glob|Grep"])
+        self.assertIn("deny_commands.py", groups[0]["hooks"][0]["command"])
+        named = Path(next(iter(data["env"].values())))
+        self.assertEqual([r.id for r in deny_rules.load_rules(named)], ["read-in-worktree"])
 
     def test_each_rule_hits_its_forms_in_bash_and_powershell(self):
         _, rules = self.rules()
@@ -327,7 +359,7 @@ class JobFiles(unittest.TestCase):
         files = dispatch_env.build(cfg, self.rec, self.git)
         data = json.loads(files.settings.read_text(encoding="utf-8"))
         commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
-        self.assertTrue(any("deny_commands.py" in c and "--project demo" in c and "--projects-file" in c for c in commands))
+        self.assertTrue(any("job_hook.py" in c and "--project demo" in c and "--projects-file" in c and c.endswith(" pre") for c in commands))
         self.assertEqual(data["hooks"].get("SessionStart", [{}])[0]["hooks"][0]["command"].count("ci_inbox"), 0)
         self.assertEqual(files.mcp, None)
         rules = {r["id"]: r for r in json.loads(files.deny.read_text(encoding="utf-8"))["rules"]}
@@ -360,7 +392,7 @@ class JobFiles(unittest.TestCase):
         with mock.patch.dict("os.environ", tokens), mock.patch("tasks.stop_writes.reason", return_value=None):
             hub = dispatch_hub.Hub("o/demo", run=run, acts=self.root / "state")
             writes = [lambda: hub.create("dispatch/x", "t", "body", "dev", ["a"]), lambda: hub.edit_body(9, "body"),
-                      lambda: hub.label(9, "a"), lambda: hub.close(9, "why"), lambda: hub.arm(9, "merge", "h" * 40),
+                      lambda: hub.edit_text(9, "t", "body"), lambda: hub.label(9, "a"), lambda: hub.close(9, "why"), lambda: hub.arm(9, "merge", "h" * 40),
                       lambda: hub.disarm(9)]
             for write in writes:
                 write()
@@ -370,8 +402,8 @@ class JobFiles(unittest.TestCase):
             self.assertEqual({k for k in call.kwargs["env"] if k in tokens}, {"KEEP"}, call.args[0])
         acts = dispatch_acts.read(self.root / "state")
         self.assertEqual([(a["pr"], a["action"]) for a in acts],
-                         [(9, "create"), (9, "edit"), (9, "label"), (9, "close"), (9, "arm"), (9, "disarm")])
-        self.assertEqual(acts[4]["head"], "h" * 40)
+                         [(9, "create"), (9, "edit"), (9, "edit"), (9, "label"), (9, "close"), (9, "arm"), (9, "disarm")])
+        self.assertEqual(acts[5]["head"], "h" * 40)
 
     def test_a_hub_with_no_state_folder_takes_no_write_and_an_arm_is_recorded_before_gh_runs(self):
         run = mock.Mock(return_value=completed(""))
@@ -558,10 +590,11 @@ class JobFiles(unittest.TestCase):
         with mock.patch.object(dispatch_env, "WINDOWS", False):
             self.assertEqual(dispatch_env.process_env(cfg, base), base)
 
-    def test_the_client_bash_timeout_is_a_ceiling_past_the_tool_budget_so_a_wait_in_the_build_line_is_not_cut_off(self):
+    def test_the_client_bash_timeout_is_a_ceiling_for_every_job_so_a_wait_in_the_build_line_is_not_cut_off(self):
         ceiling = str(dispatch_env.CLIENT_TOOL_CEILING_MIN * 60_000)
         self.assertGreater(dispatch_env.CLIENT_TOOL_CEILING_MIN, 8 * 60)
-        for budgets, want in [((("max_tool_min", 45.0),), ceiling), ((), None)]:
+        self.assertEqual(ceiling, str(dispatch_sleep.TIMEOUT_MS))
+        for budgets, want in [((("max_tool_min", 45.0),), ceiling), ((), ceiling)]:
             with self.subTest(budgets):
                 files = dispatch_env.build(make_config(self.root, budgets=budgets), self.rec, self.git)
                 env = json.loads(files.settings.read_text(encoding="utf-8")).get("env", {})

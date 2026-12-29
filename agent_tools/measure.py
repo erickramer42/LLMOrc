@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, lane_status
+from agent_tools import VERSION, lane_status, measure_cites
 
 FOLDER = "docs/decisions"
 MAX_LINES = 300
@@ -377,7 +377,28 @@ def check(root: Path, ident: str) -> dict:
                         f"branch before its first sample")
     else:
         problems = _registration(root, sha, ident) + _samples(root, ident, sha) + problems
-    return {"id": ident, "file": f"{FOLDER}/{path.name}", "registered": sha, "problems": problems}
+    return {"id": ident, "file": f"{FOLDER}/{path.name}", "registered": sha, "problems": problems,
+            "warnings": cite_warnings(root, ident)}
+
+
+def entry_texts(root: Path) -> dict[str, tuple[int, str]]:
+    """Each measurement entry's first line and text, by id."""
+    out = {}
+    for _, text, items in holders(root):
+        lines = text.splitlines()
+        out.update({ident: (lo, "\n".join(lines[lo - 1:hi])) for ident, _, lo, hi in items})
+    return out
+
+
+def cite_warnings(root: Path, ident: str, lines: set[int] | None = None) -> list[str]:
+    """The cited figures and SE sums of one entry that its linked entries or its counts do not bear out; with `lines`,
+    only those on those file lines. A warning, never a failure."""
+    found = entry_texts(root)
+    if ident not in found:
+        return []
+    first, body = found[ident]
+    warned = measure_cites.entry_warnings(body, ident, first, {i: t for i, (_, t) in found.items()})
+    return [w for w in warned if lines is None or int(w.split(":", 1)[0][5:]) in lines]
 
 
 def main(args) -> int:
@@ -391,9 +412,9 @@ def main(args) -> int:
                 raise MeasureError("measure check needs an id, such as M-58")
             payload = check(root, args.id)
             found = payload["problems"]
-            lines = [f"FAIL {p}" for p in found] + [f"{args.id}: {len(found)} problem(s)" if found else
-                                                      f"{args.id}: OK (registered {payload['registered'][:10]}, "
-                                                      f"{payload['file']})"]
+            lines = [f"WARN {w}" for w in payload["warnings"]] + [f"FAIL {p}" for p in found] + [
+                f"{args.id}: {len(found)} problem(s)" if found else
+                f"{args.id}: OK (registered {payload['registered'][:10]}, {payload['file']})"]
     except (MeasureError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action}: {exc}", file=sys.stderr)
         return 2

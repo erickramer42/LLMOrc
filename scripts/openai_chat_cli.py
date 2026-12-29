@@ -5,9 +5,16 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Callable, Optional
 
 import requests
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from llmorch import job_guard  # noqa: E402
 
 DEFAULT_TIMEOUT_S = 1700
 DETAIL_CHARS = 300
@@ -47,6 +54,10 @@ def call(base_url: str, key: str, payload: dict, timeout: float, post: Callable)
     """The chat reply's body; raises CliError on a transport error, a status
     other than 200 or a body that is not a JSON object."""
     url = base_url.rstrip("/") + "/chat/completions"
+    try:
+        job_guard.check(url, post, (requests.api.post,))
+    except job_guard.LiveModelRefused as exc:
+        raise CliError(str(exc), 2) from None
     try:
         response = post(url, headers={"Authorization": f"Bearer {key}",
                                       "Content-Type": "application/json"},

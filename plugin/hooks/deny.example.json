@@ -3,13 +3,13 @@
     {
       "id": "force-push",
       "tools": ["shell"],
-      "match": "\\bgit\\b(?:(?>[^;&|\\n]*?\\spush\\b)|[^;&|\\n]*\\npush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
+      "match": "(?:^|[;&|\\n])(?>[^;&|\\n]*?\\bgit\\b)(?:(?>[^;&|\\n]*?\\spush\\b)|[^;&|\\n]*\\npush\\b)[^;&|\\n]*(?:(?<![\\w-])(?:--for(?:c(?:e(?:-[\\w-]*)?)?)?(?:=\\S*)?|-(?!-)[a-z]*f[a-z]*)(?![\\w-])|\\s\\+\\S)",
       "message": "no force push; rebase or merge instead"
     },
     {
       "id": "push-main-or-tags",
       "tools": ["shell"],
-      "match": "\\bgit\\b[^;&|\\n]*\\spush\\b[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|'\"]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
+      "match": "(?:^|[;&|\\n])(?>[^;&|\\n]*?\\bgit\\b)(?>[^;&|\\n]*?\\spush\\b)[^;&|\\n]*(?:(?:^|[\\s:+]|refs/heads/)main(?=[\\s;&|'\"]|$)|--tags|--follow-tags|--mirror\\b|--all\\b|--prune\\b|refs/tags|--delete\\s+(?:\\S+\\s+)?main\\b)",
       "message": "no push of main, tags, every branch (--all, --mirror) or a deletion (--delete main, --prune): those are the owner's"
     },
     {
@@ -35,14 +35,14 @@
       "id": "script-in-shell-string",
       "tools": ["shell"],
       "match": "\\bpython[\\d.]*(?:\\.exe)?(?:\\s[^\\n]*)?\\s-c\\s+\\\"[^\\\"\\n]*[\\\\`$]|\\bpython[\\d.]*(?:\\.exe)?\\b[^\\n]*<<",
-      "message": "a script with a backslash, backtick, dollar sign or apostrophe breaks in a -c string or a heredoc: write the whole command as python - <<'EOF', the body, and EOF alone on the last line (one word of letters, digits and underscores in quotes, nothing else on the first line but an optional cd <path> &&), or write the script to a scratch file with the Write tool and run the file",
+      "message": "no inline Python script (a backslash, backtick, dollar sign or apostrophe breaks it in a -c string or a heredoc): write the script to a file with the Write tool and run the file",
       "unless_whole": "(?s)(?!.*[\\r\\x00])(?:cd[ \\t]+[A-Za-z0-9_./:-]+[ \\t]+&&[ \\t]+)?(?:python3?|py)(?:[ \\t]+-[IPu])*(?:[ \\t]+-)?[ \\t]+<<(['\\\"])([A-Za-z_][A-Za-z0-9_]*)\\1\\n(?:(?!\\2\\n)[^\\n]*\\n)*\\2"
     },
     {
       "id": "sed-in-place",
       "tools": ["shell"],
       "match": "\\bsed\\b[^;&|\\n]*\\s-[a-zA-Z]*i\\b|\\bsed\\s+--in-place",
-      "message": "no sed -i on tracked files (it rewrites CRLF as LF); use the Edit tool"
+      "message": "no sed -i (it rewrites CRLF as LF): change files with the Edit tool (replace_all for a repeated change)"
     },
     {
       "id": "watchers",
@@ -59,9 +59,21 @@
     {
       "id": "restore-by-checkout",
       "tools": ["shell"],
-      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?--\\s+\\S|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S)",
-      "message": "refused because it discards uncommitted work; do the same safely: set the change aside in its own call with git stash push -- <path> (or commit it) and run this command again, which passes once the path has no uncommitted change; or keep a copy and write the old text over the file: cp <path> <path>.bak && git show <ref>:<path> > <path>; to see a test fail with a fix reverted, use python -m agent_tools mutants",
+      "match": "\\bgit\\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path))(?:\\s+|=)\\S+\\s+|--?[\\w-]+(?:=\\S+)?\\s+)*(?:checkout\\s+(?:[^;&|\\n]*\\s)?(?:--\\s+\\S|(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?![\\w-])|\\.(?=[\\s;&|)'\\\"]|$))|checkout(?![^;&|\\n]*\\s(?:-[bB]|--orphan|--detach|-t|--track)(?![\\w-]))(?:[ \\t]+-[^\\s;&|]*)*[ \\t]+(?!\\d*[<>])[^\\s;&|<>()-][^\\s;&|<>()]*[ \\t]+(?!\\d*[<>])[^\\s;&|<>()#-]|restore\\s+(?!(?:--staged|-S)\\b(?![^;&|\\n]*\\s(?:--worktree\\b|-[A-Za-z]*W)))[^;&|\\n]*\\S|reset\\s+(?:[^;&|\\n]*\\s)?--hard(?![\\w-])|switch\\s+(?:[^;&|\\n]*\\s)?(?:-[a-zA-Z]*f[a-zA-Z]*|--force|--discard-changes)(?![\\w-])|clean\\s+(?:[^;&|\\n]*\\s)?(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?![\\w-]))",
+      "message": "refused because it discards uncommitted work (git checkout -- <path>, checkout ., checkout -f, checkout <ref> <path>, restore, reset --hard, switch -f, clean -f); it passes once the tree has nothing it would discard: set the change aside in its own call with git stash push -- <path> (or commit it) and run this command again; or keep a copy and write the old text over the file: cp <path> <path>.bak && git show <ref>:<path> > <path>; to see a test fail with a fix reverted, use python -m agent_tools mutants",
       "unless_clean": true
+    },
+    {
+      "id": "stash-drop",
+      "tools": ["shell"],
+      "match": "\\bgit\\b[^;&|\\n]*\\sstash\\s+(?:drop|clear)\\b",
+      "message": "git stash drop and clear discard stashed work, and the stash stack is shared with every worktree: apply it first (git stash apply <sha>), commit what you keep, and leave the entry"
+    },
+    {
+      "id": "push-version-tag",
+      "tools": ["shell"],
+      "match": "(?:^|[;&|\\n])(?>[^;&|\\n]*?\\bgit\\b)(?>[^;&|\\n]*?\\spush\\b)[^;&|\\n]*\\s(?:tag\\s+)?[+:]?(?:refs/tags/)?v\\d+(?:\\.\\d+)+(?:[-+.][\\w.-]*)?(?::\\S*)?(?=[\\s;&|)'\\\"]|$)",
+      "message": "no push of a version tag (v1.2.3): a release tag is the owner's; push your branch, and the owner tags the release (the remote close is a GitHub tag ruleset on v*)"
     },
     {
       "id": "pr-body-inline",

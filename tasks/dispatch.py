@@ -1,4 +1,4 @@
-"""`python -m tasks dispatch`: plan, fill, status, job, fix, drop, requeue, stop, m68 and nightly for a project's queued roadmap items."""
+"""`python -m tasks dispatch`: plan, fill, status, job, fix, drop, requeue, stop, built-on, m68 and nightly for a project's queued roadmap items."""
 
 import argparse
 import contextlib
@@ -13,24 +13,31 @@ from agent_tools import brief_pr, capacity, followups, roadmap_stale
 from tasks import (
     dispatch_admit,
     dispatch_batch,
+    dispatch_batch_rebuild,
     dispatch_batch_run,
+    dispatch_built_on,
     dispatch_canary,
     dispatch_config,
     dispatch_docs,
     dispatch_drop,
     dispatch_end,
     dispatch_env,
+    dispatch_fill_holds,
     dispatch_fold,
     dispatch_gate,
+    dispatch_hand_read,
     dispatch_hc,
     dispatch_hold,
+    dispatch_hold_text,
     dispatch_job,
+    dispatch_late,
     dispatch_m68,
     dispatch_mark,
     dispatch_nightly,
     dispatch_orphan,
     dispatch_own,
     dispatch_prepare,
+    dispatch_preread,
     dispatch_prune,
     dispatch_queue,
     dispatch_quiet,
@@ -40,6 +47,7 @@ from tasks import (
     dispatch_retry,
     dispatch_run,
     dispatch_runtime,
+    dispatch_safety_read,
     dispatch_share,
     dispatch_source,
     dispatch_stale,
@@ -47,6 +55,8 @@ from tasks import (
     dispatch_stop,
     dispatch_strand,
     dispatch_suggest,
+    dispatch_usage,
+    dispatch_wait,
     stop_writes,
 )
 from tasks.dispatch_config import Config, DispatchError
@@ -54,7 +64,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "canary", "resume-lost", "prune")
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -64,22 +74,32 @@ PERSONS = ("blocked", "stopped", "failed", "lost", "unfinished", "question", "me
 
 def add_parser(sub) -> None:
     d = sub.add_parser("dispatch", help="Run queued roadmap items as headless jobs, each ending merge-ready (ADR-0143)")
-    d.add_argument("action", choices=ACTIONS)
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix: the pull request number; hold-arm, hold-fill: on, off or status")
-    d.add_argument("--project", required=True)
+    d.add_argument("action", choices=ACTIONS,
+                   help="job: runs the item's running round as its runner (fill starts it; refused while that round's "
+                        "runner is alive); status views the jobs")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it")
+    d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
                    help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
     d.add_argument("--apply", action="store_true", help="prune: delete what the dry run lists as deletable; without it prune only reports")
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
-    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole")
+    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole; on a running job it waits for its next round")
+    d.add_argument("--note-file", help="fix: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
+    d.add_argument("--checklist", help="safety-read: the findings file the read checks (JSON from an earlier read, or any text); default the last read's")
+    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest)")
+    d.add_argument("--findings-file", help="hand-read-record: the coordinator's findings, JSON: a list of {file, line, claim, fix, severity}, [] for none")
+    d.add_argument("--cost-usd", type=float, help="hand-read-record: what the coordinator's hand check cost, priced as the client prices tokens")
+    d.add_argument("--labels", help="hand-read-report: the labels file (finding id to serious, minor or false, or {\"label\": ..., \"same\": id}); without it the list is printed for labeling")
     d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
-    d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief")
+    d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
+    d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
+    d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief; on a running job it waits for its next round")
     d.add_argument("--since", default=dispatch_m68.SINCE, help="m68: the commit or ISO time the sample starts after")
     d.add_argument("--log", help=f"m68: the hand-step log, one JSON line per step (default: the file {dispatch_m68.LOG_ENV} names)")
     d.add_argument("--hours", type=int, default=dispatch_nightly.HOURS, help="nightly: how far back a job counts as touched")
     d.add_argument("--send", action="store_true", help="nightly: also send the report to report_to's inbox")
-    d.add_argument("--all", action="store_true", help="status: every job, not only the running ones")
+    d.add_argument("--all", action="store_true", help="status: every job, not only the running ones; stop: every running job of --project, or of every project without it")
     d.add_argument("--json", action="store_true", help="status: one JSON array of the records shown, nothing else on stdout")
     d.add_argument("--as", dest="mark_as", choices=dispatch_state.CAP_SKIPS,
                    help="mark: the job pull request is folded into another or held for merge order, and max_open does not count it")
@@ -91,7 +111,7 @@ def add_parser(sub) -> None:
                         "crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
     d.add_argument("--os", choices=("windows", "linux", "macos"), help="resume-lost --install: the target OS (default: this one)")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
-    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; drop, requeue: print what would change, write nothing")
+    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; pre-read: read and print the note, write and post nothing; drop, requeue: print what would change, write nothing; stop --all: name each job it would end, end none")
 
 
 def lines_of(cfg: Config) -> List[str]:
@@ -106,6 +126,12 @@ def queue_of(cfg: Config) -> dispatch_source.Queue:
     return dispatch_source.Queue(*dispatch_queue.parse(lines_of(cfg)))
 
 
+def _usage_hold(cfg: Config) -> Optional[tuple]:
+    """The client's hold on new jobs as the plan takes it: its words and whether an urgent item starts anyway; None when none."""
+    held = dispatch_usage.hold(cfg)
+    return (held.why, held.urgent_ok) if held else None
+
+
 def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait,
               admit: Optional[Callable] = None) -> List[dispatch_queue.Entry]:
@@ -113,7 +139,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.areas(),
-                                        dispatch_fold.caps(cfg))
+                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg), _usage_hold(cfg))
     for e in entries:
         tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
@@ -146,7 +172,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         return 0
     if scheduled and dispatch_hold.fill_paused(cfg):
         return 0
-    idle = scheduled and not slot_free(cfg)
+    idle, checked = scheduled and not slot_free(cfg), None if dry else _client_wait(cfg, say, popen, run, free, machine, hub, notify)
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
@@ -154,6 +180,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             dispatch_runtime.prune(cfg, records, run)
             dispatch_retry.take_lean(cfg, records, notify or notifier(cfg), say)
             dispatch_run.tell_asked(cfg, records, notify or notifier(cfg))
+            dispatch_wait.resume(cfg, records, say, popen, run, free, machine, checked)
             if dispatch_retry.start_queued(cfg, records, say, popen, run, free, machine):
                 say("fill starts no new item: a kept answer or resume waits for the start gate")
                 return 0
@@ -164,7 +191,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 return 0
             queue = queue_of(cfg)
             dispatch_batch_run.settle(cfg, records, queue.items, hub, notify or notifier(cfg), say, _waits_retry(records),
-                                      queue.landed)
+                                      queue.landed, queue.known, admission.hold, run)
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
         entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
@@ -195,10 +222,13 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
         except dispatch_job.JobError as exc:
             say(f"fill starts nothing: the trunk could not be fetched ({exc})")
             return 0
-        held = dispatch_prepare.check(cfg, run) or dispatch_canary.gate(cfg, run, popen)
+        held = _start_gate(cfg, run, popen, notify or notifier(cfg))
         if held:
-            say(f"fill starts nothing: {held}")
-            return 0
+            ready = [e for e in ready if e.item.report]
+            if not ready:
+                say(f"fill starts nothing: {held}")
+                return 0
+            say(f"fill starts only report lines, which build nothing: {held}")
         rest = others(cfg)
         with dispatch_state.start_lock(dispatch_share.share_file().parent / "machine") if rest else contextlib.nullcontext():
             try:
@@ -207,6 +237,34 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Callable, machine: Callable,
+                 hub: Optional[Hub], notify: Optional[Callable]) -> Optional[bool]:
+    """The fill's pass over the client's outage, made before the start lock is taken, since each part may wait on the client
+    for minutes while every start, end and event waits only 30 s for that lock: the usage file tended (the breaker closed
+    when its window resets or a cheap check passes), the reads that could not run made again (each taking the lock only to
+    claim its read and to write it), the safety reads that could not run started again, and the resume pass's cheap check
+    made; each job record file read as `unreadable` (it does not parse or is not a job record) is told to report_to once
+    (dispatch_run.tell_unreadable). Its answer, None when no waiting job needs one; the resume itself runs under the lock."""
+    notify, records = notify or notifier(cfg), dispatch_state.read_all(cfg.state_dir)
+    dispatch_run.tell_unreadable(cfg, records, notify)
+    dispatch_usage.tend(cfg, records, notify, say)
+    settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
+    dispatch_wait.reread(cfg, say, run, settle)
+    dispatch_wait.safety_again(cfg, say, lambda args, log: dispatch_run.detach(cfg, args, log), settle, hub)
+    return dispatch_wait.look(cfg, free, machine)
+
+
+def _start_gate(cfg: Config, run: Callable, popen: Callable, notify: Callable) -> Optional[str]:
+    """Why a fill starts nothing, from prepare or its canary, or None. A lost or failed canary that keeps fills held is a
+    fill hold: shown in status and told to the coordinator once (dispatch_fill_holds)."""
+    held = dispatch_prepare.check(cfg, run)
+    if held:
+        return held
+    held = dispatch_canary.gate(cfg, run, popen)
+    dispatch_fill_holds.canary(cfg, held, dispatch_canary.read(cfg), notify)
+    return held
 
 
 def _launch(cfg: Config, ready: List[dispatch_queue.Entry], records: List[dict], say: Say, popen: Callable) -> int:
@@ -264,16 +322,19 @@ def slot_free(cfg: Config) -> bool:
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
                                      dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.areas(),
-                                     dispatch_fold.caps(cfg))
+                                     dispatch_fold.caps(cfg), None, _usage_hold(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
-            or any(e.blocker is None for e in entries)
+            or bool(dispatch_wait.waiting(records) or dispatch_wait.held_reads(records) or dispatch_usage.read(cfg)["breaker"])
+            or any(e.blocker is None for e in entries) or dispatch_batch_rebuild.due(records)
             or dispatch_batch.due(records, items, cfg.batch_max, _waits_retry(records), dispatch_state.live, queue.landed,
-                                dispatch_fold.caps(cfg)))
+                                  dispatch_fold.caps(cfg), known=queue.known, per_area=cfg.areas(),
+                                  admit=dispatch_admit.Admission(cfg).hold, age_h=cfg.batch_age_h))
 
 
 def _waits_retry(records: List[dict]) -> tuple:
-    """The records whose automatic retry or continued round is still due: a batch waits for them."""
-    return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records))
+    """The records whose automatic retry or continued round is still due, and each member blocked on its push alone, which
+    waits for a person's `dispatch recheck` in its batch: a batch waits for them."""
+    return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records), *dispatch_batch_run.push_blocked(records))
 
 
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable,
@@ -283,7 +344,8 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
     while True:
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
-                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg))
+                                         machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg),
+                                         dispatch_fill_holds.read(cfg), _usage_hold(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:
@@ -308,6 +370,8 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Opt
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     if item.key:
         rec["roadmap"] = item.key
+    if item.urgent:
+        rec["urgent"] = True
     rec["branch"] = dispatch_state.branch_for(item.id, records)
     return dispatch_batch.enter(rec, batch or "", records)
 
@@ -373,7 +437,9 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     stuck = {id(r) for r in records if (r["state"] in ("blocked", "stopped", "question") or (r["state"] == "unfinished" and r.get("prepare_stale")))
              and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
-    shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans]
+    due = {id(r) for r in dispatch_retry.fix_due(records)}
+    shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans
+             or id(r) in due or (r["state"] == "waiting" and r is dispatch_state.latest(records, r["item"]))]
     if as_json:
         say(json.dumps([{**r, "age_min": int((now - datetime.fromisoformat(r["started"])).total_seconds() // 60),
                          "restart": dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""} for r in shown],
@@ -384,22 +450,26 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         restart = dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""
         say(f"{r['item']} {r['kind']}{r['round']} {r['state']} {'#' + str(r['pr']) if r.get('pr') else '-'} "
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
+            + (f"; {r['context_warn']}" if r.get("context_warn") else "")
             + _waits(r, waiting)
-            + (f"; {r['note']}" if r["state"] == "unreadable" else "")
+            + dispatch_late.pending(r)
+            + (f"; {r['note']}" if r["state"] in ("unreadable", "waiting") else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
             + (f"; {r['cap_skip']}: max_open does not count it" if r.get("cap_skip") and r.get("pr") else "")
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")
             + (f"; restart: {restart}" if restart else ""))
-    for line in dispatch_batch.lines(records, cfg.batch_max):
+    for line in dispatch_batch.lines(records, cfg.batch_max) + dispatch_batch_rebuild.lines(records):
         say(line)
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
     for line in dispatch_hold.lines(cfg):
         say(line)
+    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
+        say(line)
     if cfg.pause_fill:
-        say("fills paused: dispatch.pause_fill is on, so the webhook, a job's exit and the scheduled task start nothing; `dispatch fill` by hand does")
+        say(f"fills paused: dispatch.pause_fill is on, so {dispatch_hold.EFFECT['fill']}")
     if quiet := dispatch_quiet.why(cfg.quiet_hours, datetime.now()):
         say(f"fills held: {quiet}; a running job's next build-slot claim waits too")
     if held := dispatch_prepare.barred(cfg):
@@ -407,11 +477,15 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     if canary := dispatch_canary.line(cfg):
         say(canary)
     say(("counts: " + dispatch_state.counts(records)) if records else "no jobs")
+    if denied := dispatch_state.denial_line(records):
+        say(denied)
 
 
 def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen=subprocess.Popen,
-                extra: Optional[dict] = None, asked: bool = False, dry: bool = False) -> int:
+                extra: Optional[dict] = None, asked: bool = False, dry: bool = False, *, again: bool = False) -> int:
     """The event handler for a job pull request: settle it, or start its fix job; 1 when it is not a job's.
+    A note for a job that still runs waits for its next round (dispatch_late); when the job ends as the note comes, the
+    record is read again (again) and the note goes to the round that ended, and when it cannot be kept either way, 1.
     dry (`fix --dry-run`) says what would start and starts and writes nothing.
     extra (only, note) is a person's one round past fix_rounds. asked is `dispatch fix` itself, which takes the pull request
     of any ended job: a fix round when it has trouble or a note, else the record takes the pull request's state, and a head
@@ -423,18 +497,17 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     records = dispatch_state.read_all(cfg.state_dir)
     if not dry:
         dispatch_state.reap_lost(cfg.state_dir, records)
-    rec = _pull_job(cfg, hub, records, number, say, asked, dry)
+    rec = _pull_job(cfg, hub, records, number, say, asked, dry, extra)
     if rec is None:
         return 1
     if rec["state"] == "running":
-        say(f"#{number}: its job is still running")
-        return 0
+        return _running(cfg, rec, number, say, (hub, notify, popen), extra, asked, dry, again)
     spent = rec["state"] == "blocked" and dispatch_retry.retried(records, rec)
     if dry and not spent and any(r is rec for r in dispatch_retry.faulted(records)):
         say(f"#{number}: dry run: would recover the faulted job, nothing started")
         return 0
     if not spent and any(r is rec for r in dispatch_retry.faulted(records)):
-        return _recover(cfg, hub, number, say, notify, popen)
+        return _recover(cfg, hub, number, say, notify, popen, asked)
     reread = rec["state"] == "blocked" and not extra and dispatch_end.rereadable(rec)
     takes = asked and not reread and dispatch_own.takes(rec)
     carried = not asked and not extra and dispatch_own.carried_on(hub, rec)
@@ -520,12 +593,31 @@ def _reread(cfg: Config, hub: Hub, rec: dict, others: list, number: int, say: Sa
     return 0
 
 
-def _pull_job(cfg: Config, hub: Hub, records: List[dict], number: int, say: Say, asked: bool, dry: bool) -> Optional[dict]:
+def _running(cfg: Config, rec: dict, number: int, say: Say, via: tuple, extra: Optional[dict], asked: bool, dry: bool,
+             again: bool) -> int:
+    """handle_pull on a job that still runs: a note kept for its next round; when the job ended meanwhile, handle_pull
+    again on the record read anew; 1 when the note is kept neither way. via is handle_pull's hub, notify and popen."""
+    noted = bool(extra and extra["note"] and not dry)
+    kept = dispatch_late.add(cfg, rec, extra["note"]) if noted else ""
+    if kept or not noted:
+        say(f"#{number}: its job is still running" + (f"; {kept}" if kept else ""))
+        return 0
+    if not again:
+        # trap: the job ended between the read and the add, so the record is read again and the note goes to the round
+        return handle_pull(cfg, number, say, *via, extra, asked, dry, again=True)
+    say(f"#{number}: the note was not kept: its job ended as the note came; run the command again")
+    return 1
+
+
+def _pull_job(cfg: Config, hub: Hub, records: List[dict], number: int, say: Say, asked: bool, dry: bool,
+              extra: Optional[dict] = None) -> Optional[dict]:
     """The record that holds this pull request, or with `dispatch fix` the one that adopts it (dispatch_orphan); else None,
-    the line saying why said."""
+    the line saying why said. A round pr-watch's stale fix asks for (its note's `by`) is adopted on that note when no
+    review item holds."""
     rec = dispatch_state.for_pr(records, number) or _unverified_task(hub, records, number) or _branch_job(cfg, hub, records, number)
     if rec is None and asked:
-        rec = dispatch_orphan.adopt(cfg, hub, records, number, write=not dry)
+        stale = extra and extra.get("by") == dispatch_orphan.STALE_BY
+        rec = dispatch_orphan.adopt(cfg, hub, records, number, write=not dry, cause=extra["note"] if stale else None)
         if isinstance(rec, str):
             say(rec)
             return None
@@ -554,10 +646,18 @@ def _with_blocker(rec: dict, extra: Optional[dict]) -> Optional[dict]:
     return extra
 
 
-def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable) -> int:
-    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock."""
-    why = stop_writes.reason(project=cfg.project, repo=cfg.github)
+def _recover(cfg: Config, hub: Hub, number: int, say: Say, notify, popen: Callable, asked: bool = False) -> int:
+    """A lost, failed or transiently blocked job at an event for its pull request: its one automatic retry, under the start lock.
+    An event obeys the fill hold (`dispatch hold-fill`) as the scheduled, webhook and exit fills do: it starts and pushes
+    nothing, but still settles the job's own record when its pull request is merged or closed. `dispatch fix` by hand (asked)
+    does not obey the hold."""
+    stopped = stop_writes.reason(project=cfg.project, repo=cfg.github)
+    why = stopped or (None if asked else dispatch_hold.fill_paused(cfg))
     if why:
+        if not stopped:
+            with dispatch_state.start_lock(cfg.state_dir):
+                if dispatch_retry.settle_pull(cfg, hub, dispatch_state.read_all(cfg.state_dir), number, notify, say):
+                    return 0
         say(f"#{number}: no retry: {why}")
         return 0
     with dispatch_state.start_lock(cfg.state_dir):
@@ -584,8 +684,36 @@ def hold_command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say
                           lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
 
 
+def note_of(text: Optional[str], path: Optional[str]) -> str:
+    """The fix note of --note or --note-file, stripped; refused over the note limit, with both given, and while it holds a
+    safety read draft's DRAFT line, which only a person's edit deletes."""
+    if text and path:
+        raise DispatchError("give --note or --note-file, not both")
+    note = (Path(path).read_text(encoding="utf-8") if path else text or "").strip()
+    if dispatch_safety_read.MARK in note:
+        raise DispatchError("the note is a safety read's draft with its DRAFT line still in it: a person edits it and "
+                            "deletes that line before it is sent")
+    if len(note) > brief_pr.NOTE_LIMIT:
+        raise DispatchError(f"the note is {len(note)} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
+                            "shorten it, or put the rest in a pull request comment")
+    return note
+
+
+def stop_all_command(args: argparse.Namespace, say: Say = print) -> int:
+    """`dispatch stop --all [--project P] --why TEXT [--dry-run]`: every running job of P, or of each project with a dispatch
+    block when no --project is given."""
+    from tasks import services_install
+    names = [args.project] if args.project else services_install.dispatch_projects()
+    return dispatch_stop.stop_all(names, dispatch_config.load, args.why or "", say, args.dry_run)
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
+        if args.action == "stop" and getattr(args, "all", False):
+            return stop_all_command(args, say)
+        if not args.project:
+            print("dispatch: --project is required (only stop --all runs without it, over every project)", file=sys.stderr)
+            return 2
         cfg = dispatch_config.load(args.project)
         dispatch_env.apply(cfg)
         if args.action == "plan":
@@ -598,22 +726,21 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fix":
             if args.only and not args.extra_round:
                 raise DispatchError("--only goes with --extra-round")
-            if len((args.note or "").strip()) > brief_pr.NOTE_LIMIT:
-                raise DispatchError(f"--note is {len(args.note.strip())} characters, over the limit of {brief_pr.NOTE_LIMIT}: "
-                                    "shorten it, or put the rest in a pull request comment")
-            extra = {"only": args.only, "note": (args.note or "").strip()} if args.extra_round or (args.note or "").strip() else None
+            note = note_of(args.note, getattr(args, "note_file", None))
+            extra = {"only": args.only, "note": note} if args.extra_round or note else None
             return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
+        elif args.action == "safety-read":
+            return dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
+                                                notify=None if args.dry_run else notifier(cfg))
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
             say(dispatch_retry.answer(cfg, args.target or "", args.text or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "recheck":
-            with dispatch_state.start_lock(cfg.state_dir):
-                records = dispatch_state.read_all(cfg.state_dir)
-                rec = dispatch_state.latest(records, args.target or "")
-                if rec is None:
-                    raise DispatchError(f"no job record for {args.target!r}")
-                say(dispatch_batch_run.recheck(cfg, rec, subprocess.run, dispatch_run._pushed, records))
+            line = dispatch_batch_run.by_hand(cfg, args.target or "", subprocess.run, dispatch_run._pushed)
+            if line is None:
+                raise DispatchError(f"no job record for {args.target!r}")
+            say(line)
         elif args.action == "mark":
             dispatch_mark.mark(cfg, args.target or "", args.mark_as, args.why or "", args.clear, say)
         elif args.action == "m68":
@@ -625,6 +752,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                                     stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action == "hold-text":
+            dispatch_hold_text.command(cfg, args.target or "", args.body_file, args.title, say)
         elif args.action == "drop":
             dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir), args.dry_run, args.close)
         elif args.action == "requeue":
@@ -640,6 +769,13 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                 dispatch_prune.report(dispatch_prune.plan(cfg, records, hub), say)
         elif args.action == "resume-lost":
             return dispatch_resume.command(cfg, say, args.install, apply=args.apply, os_name=args.os)
+        elif args.action == "pre-read":
+            return pre_read(cfg, int(args.target or 0), say, args.dry_run)
+        elif args.action in dispatch_hand_read.ACTIONS:
+            return dispatch_hand_read.command(cfg, args.action, int(args.target or 0), args.head, say, args.findings_file,
+                                              args.cost_usd, args.labels, notifier(cfg))
+        elif args.action == "built-on":
+            return dispatch_built_on.command(cfg, args.target or "", say)
         elif args.action == "canary":
             return 0 if dispatch_canary.run_canary(cfg, load_project(cfg.project))["state"] == "passed" else 1
         else:
@@ -656,6 +792,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     rec = dispatch_state.latest(records, item_id or "")
     if rec is None or rec["state"] != "running":
         raise DispatchError(f"no running job record for {item_id!r}: `job` is started by `fill`, not by hand")
+    dispatch_run.claim(cfg, rec)
     dispatch_stop.honor(cfg, rec)
     contain = (lambda proc: None)
     if sys.platform == "win32":
@@ -672,5 +809,61 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
         except followups.FollowupsError as exc:
             print(f"dispatch: the next item did not start: {exc}", file=sys.stderr)
 
-    dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
+    done = dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
+    if isinstance(done, dict):
+        dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
+        line = dispatch_hand_read.after_round(cfg, done, notify)
+        if line:
+            print(f"dispatch: {line}", file=sys.stderr)
+    return 0
+
+
+def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen,
+            by: str = dispatch_preread.BY) -> str:
+    """`dispatch fix <pr> --note <the pre-read's findings, or the ready check's errors>`, its round marked started_by by
+    (pre-read, or ready-check); what it said.
+    DispatchError with those words when handle_pull returns 1 (the note was not kept, or the pull request is not a job's)
+    or the note was refused (a cap, a moved round: no round started, the start gate did not keep it and no running job
+    holds it), so the send is kept as not posted."""
+    said: List[str] = []
+    code = handle_pull(cfg, number, said.append, hub, notify, popen,
+                       extra={"only": [], "note": note, "by": by}, asked=True)
+    if code or not dispatch_late.taken("; ".join(said)):
+        raise DispatchError("; ".join(said) or f"#{number}: dispatch fix --note returned {code}")
+    return "; ".join(said)
+
+
+def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callable = subprocess.run,
+             client: Optional[dispatch_preread.Client] = None, fix: Optional[Callable[[str], str]] = None,
+             tell: Optional[Callable[[str, str], str]] = None) -> int:
+    """`dispatch pre-read <pr>`: the pull request's newest job round read again by hand at its head in its worktree, whatever
+    pre_read.on says; the record and the fix note (on a safety job, the line to report_to) as at a round's end. Findings
+    kept at the record's head and not posted yet (a send that failed) are sent again with no new read. dry reads and
+    prints the note, writes and posts nothing."""
+    if cfg.pre_read is None:
+        raise DispatchError(f"project {cfg.project!r}: dispatch.pre_read is not set, so no model is named for the read")
+    rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
+    if rec is None or rec["state"] == "running" or not rec.get("head") or not rec.get("worktree"):
+        say(f"#{number}: no ended job round with a head and a worktree holds it, nothing read")
+        return 1
+    def send() -> Optional[str]:
+        return dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
+    old = rec.get("pre_read") or {}
+    if not dry and old.get("state") == dispatch_preread.FINDINGS and old.get("head") == rec["head"] and "posted" not in old:
+        said = send()
+        say(f"#{number}: the findings kept at {rec['head'][:7]} sent again, no new read: "
+            + (said or "nothing sent: the pull request is not open or another send holds them"))
+        return 0 if said and not said.startswith("not posted") else 1
+    got = dispatch_preread.read(cfg, rec, number, rec["head"], Path(rec["worktree"]), run, client)
+    say(f"#{number}: pre-read {got['note']}, ${got['cost']:.2f}")
+    if dry:
+        if got["state"] == dispatch_preread.FINDINGS:
+            say(dispatch_preread.note(got["findings"], got["model"], got["head"]))
+        return 0
+    if dispatch_preread.keep(cfg, rec, got) is None:
+        say(f"#{number}: the job record is gone (requeued?), the read is not kept and nothing is sent")
+        return 1
+    said = send()
+    if said:
+        say(f"#{number}: {said}")
     return 0

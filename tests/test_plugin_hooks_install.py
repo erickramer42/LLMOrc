@@ -58,6 +58,7 @@ class HooksInstallTests(unittest.TestCase):
         out = self.hooks(apply=True)
         self.assertEqual(out["result"], "written")
         self.assertEqual(self.commands(), [
+            ("PostToolUse", None, "context_warn.py"),
             ("PostToolUse", "Bash|PowerShell", "premise_loop.py"),
             ("PostToolUse", "Edit|Write", "state_check.py"),
             ("PostToolUseFailure", "Bash|PowerShell", "premise_loop.py"),
@@ -97,11 +98,11 @@ class HooksInstallTests(unittest.TestCase):
     def test_the_deny_hook_needs_a_deny_file_and_the_inbox_hook_a_notify_entry(self):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"})
         self.assertEqual(sorted(h["hook"] for h in self.hooks()["hooks"]),
-                         ["clear_gate", "message_shape", "model_gate", "model_gate", "premise_loop", "premise_loop", "root_clutter",
+                         ["clear_gate", "context_warn", "message_shape", "model_gate", "model_gate", "premise_loop", "premise_loop", "root_clutter",
                           "start_gate", "state_check", "state_check", "where_hint"])
         self.configure(notify={"inbox_file": str(self.tmp / "inbox.json")})
         self.assertEqual(sorted(h["hook"] for h in self.hooks()["hooks"]),
-                         ["ci_inbox", "clear_gate", "deny_commands", "message_shape", "model_gate", "model_gate", "premise_loop",
+                         ["ci_inbox", "clear_gate", "context_warn", "deny_commands", "message_shape", "model_gate", "model_gate", "premise_loop",
                           "premise_loop", "prompt_alert", "root_clutter", "start_gate", "state_check", "state_check", "where_hint"])
 
     def test_hooks_that_are_not_ours_stay_whatever_runs(self):
@@ -150,7 +151,7 @@ class HooksInstallTests(unittest.TestCase):
     def test_uninstall_removes_only_ours_and_a_file_left_empty_goes_with_its_folder(self):
         self.hooks(apply=True)
         dry = self.hooks(uninstall=True)
-        self.assertEqual((dry["result"], len(dry["hooks"])), ("dry run", 12))
+        self.assertEqual((dry["result"], len(dry["hooks"])), ("dry run", 13))
         self.assertTrue(self.settings.exists())
         gone = self.hooks(apply=True, uninstall=True)
         self.assertEqual((gone["result"], {h["state"] for h in gone["hooks"]}), ("removed", {"removed"}))

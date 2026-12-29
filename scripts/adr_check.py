@@ -12,7 +12,8 @@ HEAD_LINES = 12
 SUPERSEDES = re.compile(r"^Supersedes: (ADR-\d{4}(?:, ADR-\d{4})*)\s*$", re.MULTILINE)
 SUPERSEDED = re.compile(r"^Status: Superseded by (ADR-\d{4}\b.*)$", re.MULTILINE)
 STATUS = re.compile(r"^Status: (.+?)\s*$", re.MULTILINE)
-CITED = re.compile(r"^(Registered|Amended): (\S+)\s*$", re.MULTILINE)
+CITED = re.compile(r"^(Registered|Amended):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+LEADING_SHA = re.compile(r"[0-9a-f]{40}(?![0-9a-f])")
 NOUN = {"Registered": ("registration", "registers"), "Amended": ("amending", "cites the amendment")}
 SHA = re.compile(r"[0-9a-f]{40}")
 PENDING = "pending"
@@ -136,9 +137,15 @@ def sha_problem(root: Path, where: str, kind: str, sha: str, pending_ok: bool, t
     if sha == PENDING:
         return "" if pending_ok else f"{where} is `{kind}: {PENDING}`: fill in the {noun} commit's full sha before pushing"
     if not SHA.fullmatch(sha):
+        if LEADING_SHA.match(sha):
+            return (f"{where} has `{kind}: {sha}`, words after the sha: a cite line holds the bare sha alone, so write "
+                    f"`{kind}: {sha[:40]}` and move the note into the Status paragraph")
         if kind == "Amended":
             return (f"{where} has `Amended: {sha}`, not a full sha: write the 40-character sha of the commit that "
                     f"amended it, or `Amended: {PENDING}` until that commit lands")
+        if sha:
+            return (f"{where} has `Registered: {sha}`, not a full sha: write the 40-character sha of the commit "
+                    f"that put its prediction in before the first sample, or `Registered: {PENDING}` until it lands")
         return (f"{where} has no `Registered: <full sha>` line: add the 40-character "
                 f"sha of the commit that put its prediction in before the first sample")
     if git_status(root, "cat-file", "-e", f"{sha}^{{commit}}") != 0:
@@ -239,6 +246,30 @@ def index_problems(root: Path) -> list:
 CHECKS = (number_problems, status_problems, supersede_problems, index_problems)
 
 
+def cite_warnings(root: Path) -> list:
+    """Warnings for the staged lines of the measurement files: a cited figure its linked entry does not state, an SE sum
+    that its counts do not give. Printed, never a failure."""
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from agent_tools import measure
+    try:
+        diff = subprocess.run(["git", "-C", str(root), "diff", "--cached", "-U0", "--no-color", "-M", "--", FOLDER],
+                              capture_output=True, text=True, encoding="utf-8").stdout
+    except OSError:
+        return []
+    out = []
+    for path, found in sorted(measure.parse_diff(diff).items()):
+        name = path.rsplit("/", 1)[-1]
+        target = root / path
+        if not (path.startswith(f"{FOLDER}/measurements-") and name.endswith(".md") and target.is_file()):
+            continue
+        added = {n for n, _ in found.added}
+        for ident, _, lo, hi in measure.entries(read(target)):
+            if ident.startswith("M-") and any(lo <= n <= hi for n in added):
+                out += [f"{path} {w}" for w in measure.cite_warnings(root, ident, added)]
+    return out
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
     staged = "--staged" in args
@@ -252,6 +283,9 @@ def main(argv=None) -> int:
     problems = [p for check in CHECKS for p in check(root)] + measurement_problems(root, staged, trunk)
     for problem in problems:
         print(problem)
+    if staged:
+        for warning in cite_warnings(root):
+            print(f"warning: {warning}")
     if problems:
         return 1
     print("adr: every number once, a Status on each, supersede links agree, measurements registered, the index matches")

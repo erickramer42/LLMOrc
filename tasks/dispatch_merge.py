@@ -8,7 +8,7 @@ from typing import Callable, Optional
 
 from tasks import dispatch_end, dispatch_state, stop_writes
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub
+from tasks.dispatch_hub import Hub, HubError
 
 
 def _git(tree: Path, run: Callable, *args: str):
@@ -34,7 +34,7 @@ def behind(cfg: Config, branch: str, run: Callable = subprocess.run) -> bool:
 def merge(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
     """The trunk merged into the job's pull request branch in a scratch worktree and pushed, no model, and a line saying so;
     None when the branch is not behind, the merge conflicts (a fix round resolves it), the pull request cannot be unarmed, or
-    git refuses. The merge is recorded on the record (`merged_main`) and is no fix round."""
+    git refuses. The merge is recorded on the record (`merged_main`) and is no fix round. The caller asks `clean` first."""
     branch = rec["branch"]
     if not behind(cfg, branch, run):
         return None
@@ -61,6 +61,20 @@ def merge(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run) -> O
         rec["state"] = "ready"
     dispatch_state.write(cfg.state_dir, rec)
     return f"#{rec['pr']}: origin/{cfg.trunk} merged into {branch} at {sha[:7]} and pushed, no model"
+
+
+def clean(cfg: Config, hub: Hub, rec: dict) -> Optional[str]:
+    """A line, and no trunk merge or fix round, when the pull request is approved, green and mergeable, behind its trunk or not,
+    or when that cannot be read, since a trunk merge or a fix pushed to it starts its CI over; None otherwise. It can merge
+    now, and waits for arm on approval or a person (a safety or held one, or a project whose arm is on hold, for a person)."""
+    try:
+        pull = hub.view(rec["pr"])
+        if not dispatch_end.clean_approved(cfg, pull):
+            return None
+    except (HubError, dispatch_end.ReviewUnread) as exc:
+        return f"no trunk merge or fix job for #{rec['pr']}: whether it is approved and clean cannot be read: {exc}"
+    return (f"#{rec['pr']}: approved, green and mergeable at {str(pull['head'])[:7]}: no trunk merge pushed and no fix job; "
+            "it can merge now and waits for arm on approval or a person")
 
 
 def _root(cfg: Config) -> Path:

@@ -260,6 +260,9 @@ class WatchTests(PullTestCase):
         with self.assertRaisesRegex(pr_review.Attributed, r"refused text: body line 3: ### Open "
                                     r"OWNER calls$"):
             pr_review.check_attribution(self.gh, proj, 5)
+        self.fake.pull["body"] = "CODEOWNERS names the file owner.\n\n## Coowner list\n"
+        with self.assertRaisesRegex(pr_review.Attributed, r"refused text: body line 3: ## Coowner list$"):
+            pr_review.check_attribution(self.gh, proj, 5)
         self.fake.pull["body"] = "CODEOWNERS names the file owner."
         self.assertEqual(pr_review.check_attribution(self.gh, proj, 5), "")
 

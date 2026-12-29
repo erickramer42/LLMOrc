@@ -1,5 +1,6 @@
 """The runner of one job, the event handler for a job pull request, and the start of a fix job."""
 
+import json
 import os
 import subprocess
 import sys
@@ -9,9 +10,13 @@ from typing import Callable, List, Optional
 
 from agent_tools import build_lock, lane_config, lane_status
 from tasks import (
+    context_warn,
+    dispatch_batch_areas,
     dispatch_batch_run,
     dispatch_budget,
     dispatch_cap,
+    dispatch_denials,
+    dispatch_deny,
     dispatch_detach,
     dispatch_docs,
     dispatch_done,
@@ -22,17 +27,24 @@ from tasks import (
     dispatch_hold,
     dispatch_iso,
     dispatch_job,
+    dispatch_late,
     dispatch_leave,
     dispatch_merge,
+    dispatch_orphan,
     dispatch_pause,
     dispatch_prepare,
+    dispatch_preread,
+    dispatch_quick,
     dispatch_runtime,
     dispatch_source,
     dispatch_state,
     dispatch_strand,
     dispatch_unpushed,
+    dispatch_usage,
+    dispatch_web,
     dispatch_wip,
     hidden_console,
+    scratch_run,
     stop_writes,
 )
 from tasks.board import records_dir
@@ -74,18 +86,27 @@ def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess
     return proc.pid
 
 
-def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optional[Callable[[Config], Path]] = None) -> int:
-    """The runner for the job as a detached process from its pinned snapshot, kept in the record's `runtime`; its pid. A fake
+def pin_runtime(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optional[Callable[[Config], Path]] = None) -> Optional[Path]:
+    """The job's runner snapshot pinned and kept in the record's `runtime` (in memory; the caller writes it), or None. A fake
     popen starts no process, so nothing is pinned for it unless the caller passes pin."""
     pin = pin or (dispatch_runtime.pin if popen is subprocess.Popen else None)
     root = pin(cfg) if pin else None
     if root is not None:
         rec["runtime"] = str(root)
+    return root
+
+
+def spawn(cfg: Config, rec: dict, popen: Callable = subprocess.Popen, pin: Optional[Callable[[Config], Path]] = None,
+          root: Optional[Path] = None) -> int:
+    """The runner for the job as a detached process from its pinned snapshot; its pid. A caller that has written the record
+    after pinning passes the snapshot as root; without one the snapshot is pinned here, into the in-memory record only."""
+    root = root or pin_runtime(cfg, rec, popen, pin)
     return detach(cfg, ["job", rec["item"]], cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.runner.log", popen, root)
 
 
 def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
-    """The record written as running and its runner spawned from its pinned snapshot; a spawn that fails ends the record
+    """The snapshot pinned and the record written as running, with the snapshot's path, before the runner is spawned from it
+    (a runner that reads its record at start finds the path); a pin or spawn that fails ends the record
     blocked, and False; so does a fix round of a lineage at its round cap, whatever path built it. Called under the start
     lock, which every snapshot's make and prune runs under."""
     if rec["kind"] == "fix" and not rec.get("cap_extra") and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
@@ -93,29 +114,44 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
                    ended=dispatch_state.stamp(), client_started=False)
         dispatch_state.write(cfg.state_dir, rec)
         return False
-    dispatch_state.write(cfg.state_dir, rec)
     try:
-        rec["runner_pid"] = spawn(cfg, rec, popen)
+        root = pin_runtime(cfg, rec, popen)
+        dispatch_state.write(cfg.state_dir, rec)
+        rec["runner_pid"] = spawn(cfg, rec, popen, root=root)
         rec["runner_start"] = lane_status.start_time(rec["runner_pid"])
     except OSError as exc:
         rec.update(state="blocked", note=f"the runner could not start: {exc}", ended=dispatch_state.stamp(), client_started=False,
                    **({"transient": True} if isinstance(exc, dispatch_runtime.PinError) else {}))
         dispatch_state.write(cfg.state_dir, rec)
         return False
-    dispatch_state.write(cfg.state_dir, rec)
+    _write_pid(cfg, rec)
     if rec.get("runtime"):
         dispatch_runtime.prune(cfg, dispatch_state.read_all(cfg.state_dir), keep=[Path(rec["runtime"])])
     return True
 
 
+def _write_pid(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None) -> None:
+    """Launch's write of the spawned pid, under the claim lock as claim's check and write are: launch wrote the record with
+    no runner pid, so a pid on disk now under a live runner is a claim made since (the spawned runner's own, or a hand-typed
+    `dispatch job`'s), and the record is left as that runner wrote it, so the spawned runner meets the claim and refuses
+    unless it is that runner. Only the copy in memory takes the claimed pid."""
+    with dispatch_state.claim_lock(cfg.state_dir):
+        now = dispatch_state.on_disk(cfg.state_dir, rec) or {}
+        if now.get("state") == "running" and now.get("runner_pid") and (alive or dispatch_state.runner_alive)(now):
+            rec.update(runner_pid=now["runner_pid"], runner_start=now.get("runner_start"))
+            return
+        dispatch_state.write(cfg.state_dir, rec)
+
+
 def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Optional[float]]] = None,
-               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> Optional[str]:
+               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, job: Optional[dict] = None) -> Optional[str]:
     """Why a start waits (the stop-writes switch, no free job slot, memory under min_free_gb or unreadable under it, the GPU
-    loaded or unreadable), or None."""
+    loaded or unreadable), or None. `job` is the record whose next round starts: a report job's takes no job slot, so it
+    waits for none."""
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why:
         return why
-    if sum(1 for r in records if dispatch_state.live(r)) >= cfg.max_jobs:
+    if (job is None or dispatch_state.takes_slot(job)) and dispatch_state.slots_taken(records, dispatch_state.live) >= cfg.max_jobs:
         return f"all {cfg.max_jobs} job slots are in use"
     if cfg.min_free_gb:
         try:
@@ -127,6 +163,9 @@ def start_gate(cfg: Config, records: List[dict], free: Optional[Callable[[], Opt
                     "or set dispatch.min_free_gb to 0")
     if cfg.min_free_gb and room < cfg.min_free_gb:
         return f"free memory {room:.1f} GB is under min_free_gb {cfg.min_free_gb:g}"
+    held = dispatch_usage.hold(cfg)
+    if held and not (held.urgent_ok and (job or {}).get("urgent")):
+        return held.why
     return machine(cfg)
 
 
@@ -137,11 +176,18 @@ def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
     return (out.stdout or "").strip() or None if out.returncode == 0 else None
 
 
-def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callable = subprocess.run) -> dict:
+def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callable = subprocess.run,
+            denials: Optional[int] = None) -> dict:
     """The record's change at the client's exit: a task ends at a draft pull request (a batch member at the batch branch, with
-    no pull request of its own), a fix at the pull request as the project leaves it."""
+    no pull request of its own), or done with its worktree let go when an answered round changed nothing (denials, the
+    round's denied tools, unknown when None, which is never done), a fix at the pull request as the project leaves it."""
     if rec["kind"] == "task" and rec.get("batch"):
         return dispatch_batch_run.finish(cfg, rec, pushed, run, _pushed)
+    tree = Path(rec.get("worktree") or ".")
+    empty = rec["kind"] == "task" and rec.get("answer") and rec.get("worktree") and rec.get("log") and dispatch_end.empty_answer(
+        cfg, hub, rec, denials, pushed, tree, Path(rec["log"]), run)
+    if empty:
+        return {"state": "done", "note": _cleared(cfg, rec, tree, empty, run)}
     if rec["kind"] == "task":
         blocked = dispatch_end.open_safety(cfg, hub, rec, run) if rec["safety"] and pushed else None
         if blocked:
@@ -209,10 +255,49 @@ def _cleared(cfg: Config, rec: dict, tree: Path, note: str, run: Callable) -> st
     return note
 
 
-def build_holder(proj: Optional[Project]) -> Optional[str]:
-    """The tree holding the build lock now and for how long, or None."""
+RELAY_NOTE = (
+    "You run with no GitHub login and no remote, and git here carries the owner's name and email: commit as usual in this clone. "
+    "The rules above that name git push, pr-create, ci-wait or the host's scripts are replaced by requests the runner outside "
+    "answers; each prints its answer and exits 0 when it did the work. `llmorc-job ask \"$LLMORC_CLONE\" push` pushes your branch. "
+    "Write the pull request body to .dispatch-body.md, then `llmorc-job ask \"$LLMORC_CLONE\" text \"<type(scope): verb ...>\"` pushes "
+    "and opens the pull request as a draft or updates its text. `llmorc-job ask \"$LLMORC_CLONE\" wait` pushes and waits for CI on "
+    "your head (exit 1 when it is red, with what failed). A refusal names the rule it hit (the push guard, the text checks, the "
+    "owner's name on every commit): fix that and ask again. Your commits on the branch are pushed when you end either way.")
+
+
+def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
+    """The brief's closing notes: how to wait on CI and where scripts go (a pull request text is the job's own only when it
+    opens the pull request); for a job in a sandbox, the requests it makes of the runner instead (none for a report job, which
+    pushes nothing)."""
+    if cfg.run_in:
+        return "" if rec.get("report") else RELAY_NOTE
+    opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
+    scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
+    return "\n\n".join(x for x in (dispatch_job.ci_note(cfg, rec), scratch) if x)
+
+
+def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
+    """The long-context line for a job whose stream ran past the project's highest turn threshold reached, also appended to the job's log as a system event; None when it did not or the project turns it off."""
+    marks = getattr(getattr(proj, "coordination", None), "context_warn", None)
+    marks = marks if isinstance(marks, tuple) else context_warn.DEFAULT_TURNS
+    turns, cache = context_warn.turns_of(log)
+    due = context_warn.crossed(turns, marks)
+    if due is None:
+        return None
+    text = context_warn.line(turns, cache, due)
     try:
-        return build_lock.live_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
+        with log.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"type": "system", "subtype": "context_warn", "text": text}) + "\n")
+    except OSError:
+        pass
+    return text
+
+
+def build_holder(proj: Optional[Project]) -> Optional[str]:
+    """The tree holding the build lock now and for how long, or None (also when the project has no verify folder)."""
+    try:
+        root = lane_status.verify_dir(proj) if proj else None
+        return build_lock.live_holder(root, time.time()) or None if root else None
     except lane_config.LaneConfigError:
         return None
 
@@ -221,6 +306,8 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     """A budget trip: stopped by kind, the pull request and head kept when the branch has one; a tool trip names the build-lock holder."""
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": trip.kind, "note": trip.text}
+    if trip.kind == dispatch_budget.PERSON:
+        out.update(stopped_by=dispatch_budget.SWITCH_BY, stopped_why=trip.text[len(dispatch_budget.SWITCH_NOTE):], fault=None)
     if trip.kind == "tool":
         out["holder"] = build_holder(proj)
         out["stop_call"] = trip.call
@@ -264,6 +351,28 @@ def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
             dispatch_state.write(cfg.state_dir, rec)
 
 
+def tell_unreadable(cfg: Config, records: List[dict], notify: Notify) -> None:
+    """Tells report_to once per unreadable occurrence of a record file (read as `unreadable`, holding a slot and its item): the
+    path, why it cannot be read (the record's own note) and what to do. The line's key names the path and the file's mtime, so
+    the notifier sends it once, a file fixed and later unreadable again is told again, and a send that failed is tried again
+    on the next fill; the file is never written. The records are read outside the start lock, so each such file is read again
+    (dispatch_state.read_file) and told only when it is still there and still does not read as a job record: a healthy record
+    caught while its runner replaced it, or one removed since, is left out."""
+    for rec in records:
+        if rec["state"] != "unreadable" or not rec.get("unreadable"):
+            continue
+        path = Path(rec["unreadable"])
+        again = dispatch_state.read_file(path)
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        if again["state"] == "unreadable" and again.get("unreadable"):
+            notify(f"dispatch:unreadable:{path}:{stamp}",
+                   f"{cfg.project}: job record {path} cannot be read, so it holds a job slot and its item {again['item']} until a "
+                   f"person acts: {again['note']} (dispatch status lists it; the dispatcher never changes it).")
+
+
 def _gone(hub: Hub, rec: dict) -> Optional[dict]:
     """The settled change when the job's pull request is already merged or closed, else None."""
     if not rec.get("pr"):
@@ -287,7 +396,13 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     request a round that ended at one of KEEPS is stopped on that work, its pull request disarmed first when it was armed
     (a safety job's is never disarmed or continued, a person sees it), so the next fill continues a non-safety one there
     once; the worktree is locked either way. A question keeps
-    its worktree locked, and a reused or taken worktree left clean is unlocked."""
+    its worktree locked, and a reused or taken worktree left clean is unlocked; a job the stop-writes switch stopped keeps
+    its worktree locked, clean or not. A round its client's outage ended (a waiting task, or a fix round held with its round
+    kept in `fix_due`) keeps its worktree locked and its state, dirty or not: it is never stopped on its work, so nothing is
+    disarmed and no continued round is opened (ADR-0201)."""
+    if changes.get("wait"):
+        dispatch_job.keep_worktree(cfg, tree, run)
+        return {}
     out: dict = {}
     wip = dispatch_wip.save(cfg, rec, changes, tree, run)
     changes.update(wip)
@@ -313,20 +428,30 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
         dispatch_job.keep_worktree(cfg, tree, run)
     elif (rec.get("retry") == "reuse" or rec.get("kept_work")) and not dispatch_job.dirty(tree, run):
         dispatch_job.release_worktree(cfg, tree, run)
+    if changes.get("stopped_by") == dispatch_budget.SWITCH_BY:
+        dispatch_job.keep_worktree(cfg, tree, run)
     return {**wip, **out}
+
+
+def switch_of(cfg: Config) -> Callable[[], Optional[str]]:
+    """The job's read of its project's stop-writes switch: the reason while it is on, else None (ADR-0103)."""
+    return lambda: stop_writes.reason(project=cfg.project, repo=cfg.github)
 
 
 def _left(cfg: Config, hub: Hub, rec: dict, iso, client, tree: Path, run: Callable) -> Optional[dict]:
     """Under run_in, the end of a job whose clone holds work origin's branch lacks (dispatch_iso.left): blocked naming the
     clone, in place of every end that reads the host tree (no change, a report, a draft, _kept), since that tree stays at the
     job's start; its pull request kept and disarmed as _kept disarms over work left in a host tree, and the host tree locked.
-    None with no run_in or nothing left in the clone."""
+    A switch's stop keeps its stop fields, so `stop-writes off` names it. None with no run_in or nothing left in the clone."""
     note = iso.left(_pushed(tree, rec["branch"], run)) if iso else None
     if not note:
         return None
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "blocked", "note": f"{client.stop.text}; {note}" if client.stop else note,
            **{k: found[k] for k in ("pr", "head") if found.get(k)}}
+    if client.stop and client.stop.kind == dispatch_budget.PERSON:
+        out.update(stop=client.stop.kind, stopped_by=dispatch_budget.SWITCH_BY,
+                   stopped_why=client.stop.text[len(dispatch_budget.SWITCH_NOTE):])
     pr = out.get("pr") or rec.get("pr")
     if pr and not rec["safety"]:
         try:
@@ -337,28 +462,73 @@ def _left(cfg: Config, hub: Hub, rec: dict, iso, client, tree: Path, run: Callab
     return out
 
 
-def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object]) -> dict:
+def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify, fill: Callable[[], object],
+           hub: Optional[Hub] = None, popen: Callable = subprocess.Popen) -> dict:
     changes["ended"] = dispatch_state.stamp()
     changes["wall_min"] = (time.monotonic() - started) / 60
-    changes["client_started"] = bool(rec.get("client_pid"))
+    changes["client_started"] = bool(rec.get("client_pid")) and not changes.get("wait")
     dispatch_state.keep_marks(cfg.state_dir, rec)
     dispatch_end.update(cfg.state_dir, rec, changes)
     if rec["state"] in dispatch_source.NO_PULL and not rec.get("pr"):
         dispatch_source.settle(cfg, rec, rec["state"])
     notice(cfg, rec, notify)
     dispatch_state.write(cfg.state_dir, rec)
+    if hub is not None:
+        late_round(cfg, hub, rec, notify, popen)
     fill()
     return rec
+
+
+def late_round(cfg: Config, hub: Hub, rec: dict, notify: Notify, popen: Callable) -> str:
+    """The notes a person left on a running job (dispatch_late) that ended with its pull request open start the next fix round,
+    as `dispatch fix --note` would under the same round_cap (the arm waits, start_fix disarms it); a safety job's go to
+    report_to, and a job with no pull request carries them in its resume or retry brief. Empty when nothing was waiting."""
+    notes = rec.get("late_notes") or []
+    if not notes or not rec.get("pr") or rec["state"] not in KEEPS:
+        return ""
+    key = f"dispatch:{rec['item']}:{rec['round']}:late-notes"
+    if rec["safety"]:
+        notify(key, f"{rec['item']} #{rec['pr']} ended with notes left on it: " + "; ".join(notes))
+        return "told"
+    try:
+        said = start_fix(cfg, hub, rec, dispatch_state.read_all(cfg.state_dir), "held: an extra round on the note, no item holds",
+                         notify, popen, {"only": [], "note": ""})
+    except (DispatchError, HubError, JobError, OSError) as exc:
+        said = f"no fix job for #{rec['pr']}: {exc}"
+    if not said.startswith("fix job"):
+        notify(key, f"{rec['item']} #{rec['pr']} ended with notes left on it and no round started: {said}")
+    return said
+
+
+class RunnerTaken(DispatchError):
+    """A `dispatch job` start for a record whose round another live runner already runs."""
+
+
+def claim(cfg: Config, rec: dict, alive: Optional[Callable[[dict], bool]] = None) -> None:
+    """The record written as running under this process, the check and the write one step under the claim lock
+    (dispatch_state.claim_lock, which waits on no start lock); RunnerTaken, with the record and the logs unchanged, when the
+    record on disk is running under another live runner (alive). The normal start passes: launch writes the record with no
+    runner pid and then, under the same lock, the pid spawn gave unless a live runner claimed the record first (_write_pid).
+    That pid names this process, or a launcher parent of it when sys.executable re-executes Python (a venv `python.exe`
+    shim), which is why os.getppid() is exempt too. A dead runner's record passes too."""
+    me = os.getpid()
+    with dispatch_state.claim_lock(cfg.state_dir):
+        now = dispatch_state.on_disk(cfg.state_dir, rec) or {}
+        pid = now.get("runner_pid")
+        if now.get("state") == "running" and pid and pid not in (me, os.getppid()) and (alive or dispatch_state.runner_alive)(now):
+            raise RunnerTaken(f"{rec['item']} round {rec['round']} is already running under runner pid {pid}: `dispatch job` "
+                              f"runs the round and is started by `fill`; view a job with `dispatch status --project {cfg.project}`")
+        rec.update(runner_pid=me, runner_start=lane_status.start_time(me), state="running")
+        dispatch_state.write(cfg.state_dir, rec)
 
 
 def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable = subprocess.run,
             popen: Callable = subprocess.Popen, contain: Callable = lambda proc: None,
             fill: Callable[[], object] = lambda: None) -> dict:
-    """One job from worktree to the end check; the record is written at each step and the next item is filled last."""
-    started = time.monotonic()
-    tree = None
-    rec.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()), state="running")
-    dispatch_state.write(cfg.state_dir, rec)
+    """One job from worktree to the end check; the record is claimed first (claim: RunnerTaken while another live runner
+    runs the round), written at each step, and the next item is filled last."""
+    started, tree = time.monotonic(), None
+    claim(cfg, rec)
     gone = _gone(hub, rec) if rec["kind"] == "fix" else None
     if gone:
         return _close(cfg, rec, gone, started, notify, fill)
@@ -373,7 +543,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
-        dispatch_env.guard(cfg, tree, files, run)
+        dispatch_env.guard(cfg, tree, dispatch_quick.with_mode(cfg, proj, rec, hub, files, tree), run)
         said = dispatch_leave.rebase(cfg, rec, tree, dispatch_state.read_all(cfg.state_dir), run)
         if said:
             dispatch_state.write(cfg.state_dir, rec)
@@ -383,18 +553,18 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         dispatch_prepare.prepare(cfg, proj, rec, tree, run)
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
-                                     cfg.state_env, rec.get("avoid_call"), "" if cfg.run_in else dispatch_job.ci_note(cfg, rec))
+                                     cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
-        iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
+        iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub, files.hooks) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
-                                         pause=pause, **(iso.client_args() if iso else {"popen": popen}))
+                                         pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
+        outage = _observed(cfg, log)
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
-        changes["denials"], changes["first_denial"] = dispatch_job.denials(log)
-        changes["waits"] = client.waited or {}
-        changes["wait_min"] = round(sum(changes["waits"].values()), 1)
+        changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
+        changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
         if not done and client.cost_est is not None:
             changes.update(cost=round(client.cost_est, 4), cost_est=True)
         left = _left(cfg, hub, rec, iso, client, tree, run)
@@ -404,6 +574,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, client.stop, proj))
         elif dispatch_job.capped(log):
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
+        elif outage is not None:
+            changes.update(_waiting(cfg, rec, outage, notify))
         elif client.code != 0 and not done:
             changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
         elif pause.told and dispatch_pause.left(log):
@@ -414,7 +586,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
         else:
             pushed = _pushed(tree, rec["branch"], run)
-            changes.update(_finish(cfg, hub, rec, pushed, run))
+            changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"]))
             said = dispatch_done.no_change(cfg, rec, changes, pushed, tree, log, run)
             if said:
                 changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))
@@ -429,8 +601,47 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         changes = {"state": "unfinished", "note": str(exc), "prepare_stale": True}
     except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
+    return _close(cfg, rec, _ending(cfg, hub, rec, changes, tree, run), started, notify, fill, hub, popen)
+
+
+def _observed(cfg: Config, log: Path):
+    """Why the round's client could not go on (dispatch_job.outage), None when it could; the log's usage windows kept, and the
+    streak of outage ends cleared by a round that ended in a result of its own with no outage, clean or not."""
+    outage = dispatch_job.outage(log)
+    dispatch_usage.observe(cfg, [log], done=outage is None and dispatch_job.ended(log))
+    return outage
+
+
+def _waiting(cfg: Config, rec: dict, found, notify: Notify) -> dict:
+    """The change for a round the client's outage ended (an authentication, usage, rate or server error, dispatch_usage): not
+    failed, no retry or fix round spent, its worktree kept, and the outage counted toward the breaker, which two in a row across
+    jobs open (one line to report_to). A task waits for a fill's resume pass (dispatch_wait); a fix round holds its pull request
+    with the round kept (`fix_due`), which the start gate refuses while the usage hold is on. An item whose rounds ended so
+    more than dispatch_usage.WAITS_MAX times running (dispatch_usage.waiting_fields) fails instead, with one line to
+    report_to, so no round waits for good."""
+    fields = dispatch_usage.waiting_fields(rec, found, dispatch_state.read_all(cfg.state_dir))
+    try:
+        dispatch_usage.strike(cfg, rec, found, notify)
+    except OSError:
+        fields["note"] += "; the usage file could not be written, so this end did not count toward the breaker"
+    if fields["wait"]["ends"] > dispatch_usage.WAITS_MAX:
+        note = (f"failed: its client ended on an outage {fields['wait']['ends']} rounds running, past the cap of "
+                f"{dispatch_usage.WAITS_MAX} waits ({found.kind}: {fields['wait']['why']})")
+        notify(f"dispatch:{rec['item']}:waits:{rec['round']}", f"{cfg.project}: {rec['item']} {note}; it waits no more, "
+               "check the client and its last log, then retry or drop it")
+        return {"state": "failed", "fault": "failed", "note": note}
+    if rec["kind"] == "fix":
+        return {"state": "held", "fix_due": rec.get("due") or "held: its fix round waits for the client", **fields}
+    return {"state": "waiting", **fields}
+
+
+def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path], run: Callable) -> dict:
+    """The round's last change: settled when its pull request was merged or closed meanwhile, else with the pre-read when
+    one is due (dispatch_preread), made before the record leaves running so the report has it; under dispatch.web_guard
+    with the round's web use and its diff's flags first (dispatch_web), which the pre-read's brief carries."""
+    changes = {**changes, **dispatch_web.fields(cfg, rec, tree, run)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
-    return _close(cfg, rec, {**changes, **gone} if gone else changes, started, notify, fill)
+    return {**changes, **(gone or dispatch_preread.fields(cfg, rec, changes, tree, run))}
 
 
 def _raised(effort: str, rnd: int) -> str:
@@ -467,9 +678,20 @@ def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list,
     return f"{rec['item']}: {rec['state']} after end recheck {rec['rechecks']}"
 
 
+class NotHeld(DispatchError):
+    """A named --only item that is no review item holding at the head; `name` is the item."""
+
+    def __init__(self, name: str, message: str):
+        super().__init__(message)
+        self.name = name
+
+
 def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> dict:
     """The record fields of a person's extra round, or DispatchError when it is not due or names no held item."""
     past = len(fixes) >= cfg.fix_rounds
+    if past and extra.get("by") == dispatch_orphan.STALE_BY:
+        raise DispatchError(f"#{rec['pr']} has had its {cfg.fix_rounds} fix rounds: the extra round is a person's to give, "
+                            "so pr-watch's stale fix starts none")
     if past and any(f.get("extra_round") for f in fixes):
         raise DispatchError(f"#{rec['pr']} has had its extra round: read the job log and decide")
     try:
@@ -478,9 +700,13 @@ def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> 
         raise DispatchError(f"the review records could not be read: {exc}") from None
     for name in extra["only"]:
         if not any(f" {name}:" in f" {line}" for line in held):
-            raise DispatchError(f"{name} is not a review item holding at the head: "
-                                + ("; ".join(held) or "none hold"))
-    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"]}
+            raise NotHeld(name, f"{name} is not a review item holding at the head: " + ("; ".join(held) or "none hold"))
+    return {"extra_round": past, "only": list(extra["only"]), "owner_note": extra["note"], **_by(extra)}
+
+
+def _by(extra: dict) -> dict:
+    """What started a round on a note when it was not a person: `started_by`, which m68 does not count as a hand step."""
+    return {"started_by": extra["by"]} if extra.get("by") else {}
 
 
 def start_fix(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
@@ -508,8 +734,54 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
 
 
 def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Notify, popen: Callable) -> str:
-    """The fix round the start gate refused for this record, tried again; the caller holds the start lock."""
+    """The fix round the start gate refused for this record, tried again with the note kept on it; the caller holds the start
+    lock. A kept note whose pull request merged or closed meanwhile, or that the round refuses (_fix_locked), is dropped and
+    said so."""
+    if rec.get(dispatch_late.KEPT):
+        try:
+            state = hub.view(rec["pr"])["state"]
+        except HubError:
+            state = None
+        if state in ("MERGED", "CLOSED"):
+            return dispatch_late.drop(cfg, rec, f"its pull request #{rec['pr']} is {state.lower()}", notify)
     return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")))
+
+
+def _refused(cfg: Config, rec: dict, prior: Optional[dict], line: str, notify: Notify) -> str:
+    """The line of a round refused once the gate opened; a note kept before this call (prior) is put back and dropped through
+    dispatch_late.drop, so the line and report_to say so."""
+    if not prior:
+        return line
+    rec[dispatch_late.KEPT] = prior
+    return dispatch_late.drop(cfg, rec, line, notify)
+
+
+def _scoped(cfg: Config, hub: Hub, rec: dict, fixes: List[dict], extra: Optional[dict], capped: bool, by_person: bool,
+            prior: Optional[dict], notify: Notify, due: dict) -> dict:
+    """The record fields of a round on a note (_scope under the cap, _past_cap past it for a person's), or {}; a refusal of
+    a round that met a note kept before this call drops that note and says so in the DispatchError, except when only this
+    call's own note names an item that no longer holds: the kept note goes back beside `due` (the fix_due marks it had) and
+    the error names that item alone."""
+    try:
+        return (_scope(hub, cfg, rec, fixes, extra) if extra and not capped
+                else _past_cap(extra) if extra and capped and by_person else {})
+    except DispatchError as exc:
+        if not prior:
+            raise
+        if isinstance(exc, NotHeld) and exc.name not in prior["only"]:
+            rec.update(due)
+            rec[dispatch_late.KEPT] = prior
+            dispatch_state.write(cfg.state_dir, rec)
+            raise
+        raise DispatchError(_refused(cfg, rec, prior, str(exc), notify)) from None
+
+
+def _rekept(cfg: Config, rec: dict, problem: str, extra: dict, asked: bool, line: str) -> str:
+    """The round's note kept again beside fix_due after a refusal the next fill may not meet (a failed disarm); the line."""
+    rec.update(fix_due=problem, fix_due_asked=asked)
+    dispatch_late.keep(rec, extra, asked)
+    dispatch_state.write(cfg.state_dir, rec)
+    return f"{line}; the round with its note is {dispatch_late.GATED}"
 
 
 def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: str, notify: Notify,
@@ -520,31 +792,43 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     fresh = dispatch_state.latest(disk, rec["item"])
     if fresh is not None and fresh["round"] != rec["round"]:
         return f"no fix job for #{rec['pr']}: {rec['item']} moved to round {fresh['round']} {fresh['state']} since round {rec['round']} was read"
+    prior = rec.get(dispatch_late.KEPT)
+    extra = dispatch_late.gated(rec, extra)
+    asked = asked or bool(extra and extra.get("asked"))
     if problem in MERGEABLE and not extra:
+        clean = dispatch_merge.clean(cfg, hub, rec)
+        if clean:
+            return clean
         merged = dispatch_merge.merge(cfg, hub, rec)
         if merged:
             return merged
-    waits = start_gate(cfg, disk)
-    if waits and extra:
-        return f"no fix job for #{rec['pr']}: {waits}"
+    waits = start_gate(cfg, disk, job=rec) or dispatch_usage.wait_left(rec)
     if waits:
         rec.update(fix_due=problem, fix_due_asked=asked)
+        if extra:
+            dispatch_late.keep(rec, extra, asked)
         dispatch_state.write(cfg.state_dir, rec)
-        return f"no fix job for #{rec['pr']}: {waits}; kept, fill starts it when the gate opens"
-    if rec.pop("fix_due", None):
+        n = (rec.get(dispatch_late.KEPT) or {}).get("notes", 0)
+        noted = f" with its {n} note{'s' if n != 1 else ''}" if n > 1 else " with its note" if extra else ""
+        return f"no fix job for #{rec['pr']}: {waits}; the round{noted} is {dispatch_late.GATED}"
+    due = {k: rec[k] for k in ("fix_due", "fix_due_asked") if k in rec}
+    if not due.get("fix_due"):
+        due["fix_due"] = problem
+    if rec.pop("fix_due", None) is not None or rec.pop(dispatch_late.KEPT, None) is not None:
         rec.pop("fix_due_asked", None)
+        rec.pop(dispatch_late.KEPT, None)
         dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
-    fixes = [r for r in known if r["item"] == rec["item"] and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
+    fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and not r.get("merge_main") and dispatch_state.spent(r)]
     capped = dispatch_cap.reached(cfg, list(known), rec["item"])
-    scope = _scope(hub, cfg, rec, fixes, extra) if extra and not capped else _past_cap(extra) if extra and capped and asked else {}
-    settled = None if scope else _unneeded(cfg, hub, rec, problem)
+    scope = _scoped(cfg, hub, rec, fixes, extra, capped, asked and not (extra or {}).get("by"), prior, notify, due)
+    settled = None if scope or extra else _unneeded(cfg, hub, rec, problem)
     if settled:
         dispatch_end.update(cfg.state_dir, rec, settled)
         return f"#{rec['pr']}: nothing to fix, {rec['state']}"
     if capped and not scope:
-        return f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub)
+        return _refused(cfg, rec, prior, f"no fix job for #{rec['pr']}: " + dispatch_cap.block(cfg, rec, notify, hub), notify)
     hand = {} if extra or asked else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
     if isinstance(hand, str):
         return _hand_held(cfg, rec, hand)
@@ -556,13 +840,17 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     try:
         dispatch_end.disarm_confirmed(hub, rec["pr"])
     except dispatch_end.NotUnarmed as exc:
-        return f"no fix job for #{rec['pr']}: {exc}"
+        line = f"no fix job for #{rec['pr']}: {exc}"
+        return _rekept(cfg, rec, problem, extra, asked, line) if prior else line
     rnd = len(fixes) + 1
-    model = cfg.stepped(rec["model"]) if rnd >= 2 else rec["model"]
-    first = min((r for r in known if r["item"] == rec["item"]), key=lambda r: r["round"], default=rec)
-    new = dispatch_state.new_record(rec["item"], "fix", rec["text"], model, _raised(first["effort"], rnd),
-                                    rec["safety"], rec["area"], rec["round"] + 1, rec.get("intent"))
+    who = _fold_member(cfg, hub, rec, list(known), problem, scope)
+    model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
+    first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
+    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, _raised(first["effort"], rnd),
+                                    who["safety"], who["area"], who["round"] + 1, who.get("intent"))
     dispatch_state.carry(new, rec)
+    if who is not rec:
+        new["fold"] = who["fold"]
     dispatch_docs.turn_to_code(rec, new)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
                **scope, **hand, **({"fix_asked": True} if asked and not scope else {}))
@@ -571,12 +859,28 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return f"no fix job for #{rec['pr']}: {new['note']}"
     on = f" on {model}" if model != rec["model"] else ""
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
+    how += f" as {who['item']}, whose files hold what is held" if who is not rec else ""
     return f"fix job {rnd} for #{rec['pr']} started{on}{how}: {problem}"
+
+
+def _fold_member(cfg: Config, hub: Hub, rec: dict, known: List[dict], problem: str, scope: dict) -> dict:
+    """The record a fix round starts from: `rec`, or for batches closed as one pull request (ADR-0189) the member whose files
+    hold every item a person named or the review holds; a red or conflicting pull request, or items that cannot be read,
+    stay one job for all."""
+    if not rec.get("fold"):
+        return rec
+    held = [f"{name}:" for name in scope.get("only") or []]
+    if not held and problem.startswith("held"):
+        try:
+            held = dispatch_end.held_items(cfg, hub.view(rec["pr"]))
+        except (HubError, dispatch_end.ReviewUnread):
+            return rec
+    return dispatch_batch_areas.owner(rec, known, held)
 
 
 def _past_cap(extra: dict) -> dict:
     """The record fields of the one more round a person asked past the round cap."""
-    return {"cap_extra": True, "only": list(extra["only"]), "owner_note": extra["note"]}
+    return {"cap_extra": True, "only": list(extra["only"]), "owner_note": extra["note"], **_by(extra)}
 
 
 def _hand_held(cfg: Config, rec: dict, why: str) -> str:

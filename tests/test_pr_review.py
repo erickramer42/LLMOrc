@@ -138,7 +138,7 @@ class RefusedLinesTests(unittest.TestCase):
     QUESTION = "Open for the owner: ADR-0096's gate is a question to the owner."
     HEADING = "## For the owner"
 
-    def test_entries_match_by_substring_or_only_at_a_line_start(self):
+    def test_entries_match_from_a_word_start_or_only_at_a_line_start(self):
         rows = [
             ("plain entry hits the question", "For the owner", self.QUESTION, True),
             ("plain entry hits the heading", "For the owner", self.HEADING, True),
@@ -148,6 +148,23 @@ class RefusedLinesTests(unittest.TestCase):
             ("anchored entry hits an indented line", "^For the owner", "  For the owner", True),
             ("anchored entry skips mid-line text", "^For the owner", "Note: For the owner", False),
             ("a lone caret refuses nothing", "^", self.QUESTION, False),
+            ("a word entry skips the same letters inside a word", "Generated with",
+             "The JSON file was regenerated with its script.", False),
+            ("a word entry skips a digit before it", "Generated with", "Run 2generated with x", False),
+            ("a word entry hits a line's start", "Generated with", "Generated with a tool", True),
+            ("a word entry hits after a space", "Generated with",
+             "The table was generated with scripts/x.py", True),
+            ("a word entry hits after an emoji", "Generated with", "\U0001F916 Generated with a tool", True),
+            ("a word entry hits after a bracket", "Generated with", "[Generated with a tool]", True),
+            ("a word entry hits after a later start", "Generated with",
+             "regenerated with x, then generated with y", True),
+            ("a trailer entry hits a trailer line", "Co-Authored-" "By",
+             "Co-Authored-" "By: A Tool <a@example.com>", True),
+            ("a narrower entry skips the script line", "Generated with [",
+             "The table was generated with scripts/x.py", False),
+            ("a narrower entry hits the footer", "Generated with [",
+             "\U0001F916 Generated with [a tool](https://example.com)", True),
+            ("an entry starting with a symbol hits inside a word", "[bot]", "dependabot[bot] wrote it", True),
         ]
         for name, entry, line, hit in rows:
             with self.subTest(name):
@@ -183,7 +200,7 @@ class DecideTests(unittest.TestCase):
         body = pr_review.render(v, REQUEST_CHANGES, "", lambda f: text)
         self.assertIn("- `core/a.cpp:2`: tick() stops at 10", body)
         self.assertIn("  ```\n  " + NEW_LINE + "\n  ```", body)
-        self.assertIn("Ask &#64;someone", body)
+        self.assertIn("  ```\n  Ask @someone whether 10 is right.\n  ```", body)
         self.assertEqual(body.count(NEW_LINE), 1)
         approve = pr_review.render(view(note="Read it."), APPROVE, "", lambda f: None)
         self.assertTrue(approve.endswith("No defects found."))
@@ -805,6 +822,63 @@ class FlowTests(PullTestCase):
         self.assertEqual(self.fake.posted[0]["event"], COMMENT)
         self.assertIn("over the review cap", self.fake.posted[0]["body"])
         self.assertEqual(self.board.list(), [])
+
+    def test_fresh_replaces_a_cap_skipped_record_with_a_read_but_not_a_real_review(self):
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 1):
+            skipped = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNone(skipped["task_id"])
+        new = pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+        self.assertIsNotNone(new["task_id"])
+        old, = new["earlier_reads"]
+        self.assertEqual((old["task_id"], old["state"], old["review"]),
+                         (None, "not_reviewed", skipped["review"]))
+        self.answer(new["task_id"], [], note="Read core/a.cpp (full).")
+        pr_review.review(self.board, "demo", 5, self.gh)
+        with self.assertRaisesRegex(TaskError, "already has a review"):
+            pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+
+    def test_fresh_keeps_a_task_less_approval_record_that_is_not_over_cap(self):
+        """A reapprove or armed-approval record has a review and no task, and is no over-cap skip."""
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 1):
+            skipped = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertTrue(skipped["over_cap"])
+        path = pr_review.record_path(self.board, skipped["repo"], 5, skipped["head"])
+        record = {k: v for k, v in skipped.items() if k != "over_cap"}
+        pr_review._save(path, record)
+        with self.assertRaisesRegex(TaskError, "already has a review"):
+            pr_review.submit(self.board, "demo", 5, self.gh, fresh=True)
+
+    def add_generated(self):
+        root = self.tmp / "proj"
+        (root / "gen").mkdir(exist_ok=True)
+        (root / "gen" / "out.ts").write_text("".join(f"row {i}\n" for i in range(30)), encoding="utf-8")
+        _git(root, "add", "gen/out.ts")
+        _git(root, "commit", "-qm", "generated output")
+        self.head = self.fake.pull["head"]["sha"] = _git(root, "rev-parse", "HEAD")
+
+    def test_a_generated_file_alone_over_the_cap_leaves_the_read_on_the_rest_and_is_named_unread(self):
+        self.commit_on(self.head, "core/a.cpp", "int f = 1;\n")
+        self.fake.pull["head"]["sha"] = self.head = _git(self.tmp / "proj", "rev-parse", "HEAD")
+        self.add_generated()
+        self.configure(review={"generated": ["gen/*.ts"]})
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 10):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNotNone(rec["task_id"])
+        self.assertEqual(rec["generated_unread"], ["gen/out.ts"])
+        task = self.record(rec["task_id"])
+        self.assertNotIn("gen/out.ts", json.dumps(task["payload"]) + json.dumps(task.get("diff")))
+        self.answer(rec["task_id"], [])
+        pr_review.review(self.board, "demo", 5, self.gh)
+        self.assertIn("`gen/out.ts`", self.fake.posted[-1]["body"])
+        self.assertIn("Not read", self.fake.posted[-1]["body"])
+
+    def test_with_no_generated_setting_the_same_change_is_over_the_cap(self):
+        self.add_generated()
+        with mock.patch.object(kinds, "MAX_DIFF_LINES", 10):
+            rec = pr_review.submit(self.board, "demo", 5, self.gh)
+        self.assertIsNone(rec["task_id"])
+        self.assertNotIn("generated_unread", rec)
+        self.assertIn("over the review cap", self.fake.posted[0]["body"])
 
     def test_refusals_post_nothing(self):
         pr_review.submit(self.board, "demo", 5, self.gh)

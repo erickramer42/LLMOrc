@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 from agent_tools import review_cleared, review_decided
 from agent_tools.findings import Repo, quote_lines
@@ -59,8 +60,41 @@ def _common_dir(where: str) -> str | None:
     return os.path.normcase(os.path.realpath(out.strip())) if proc.returncode == 0 and out.strip() else None
 
 
+def _folders(name: str, entry: dict) -> list[str]:
+    """The project's root, its worktrees folder and its dispatch worktree_root, each resolved and normcased."""
+    try:
+        proj = load_project(name)
+    except ProjectError:
+        return []
+    out = [proj.root]
+    if proj.worktrees:
+        out.append(proj.root / proj.worktrees)
+    trees = (entry.get("dispatch") or {}).get("worktree_root") if isinstance(entry.get("dispatch"), dict) else None
+    if isinstance(trees, str) and trees.strip():
+        out.append(projects_path().parent / Path(trees).expanduser())
+    return [os.path.normcase(os.path.realpath(str(f))) for f in out]
+
+
+def _holds(folder: str, where: str) -> bool:
+    return where == folder or where.startswith(folder.rstrip("\\/") + os.sep)
+
+
+def _by_folder(entries: dict, where: str) -> str | None:
+    """The project whose root or worktree folder holds `where`, the deepest folder winning; None on none or a tie."""
+    here = os.path.normcase(os.path.realpath(where))
+    depth = {n: max((len(f) for f in _folders(n, e) if _holds(f, here)), default=-1)
+             for n, e in entries.items() if isinstance(e, dict) and e.get("github") and e.get("root")}
+    best = max(depth.values(), default=-1)
+    found = [n for n, d in depth.items() if d == best]
+    return found[0] if best >= 0 and len(found) == 1 else None
+
+
 def _from_cwd(entries: dict, where: str = ".") -> str | None:
-    """The project whose repository (a worktree of it too) holds `where`, the working directory by default."""
+    """The project whose root or worktree folder holds `where` (the working directory by default), else the one
+    whose repository (a worktree of it too) holds it."""
+    found = _by_folder(entries, where)
+    if found:
+        return found
     here = _common_dir(where)
     if here is None:
         return None
@@ -98,7 +132,7 @@ def project(name: str | None, github: bool = True):
             names = [here] if here else names
             if len(names) != 1:
                 raise ReviewError(f"{path.name} names {len(names)} projects with a github "
-                                  "repository: pass --project")
+                                  "repository: pass --project, or run it in one's root or worktree folder")
             proj = load_project(names[0])
     except (ProjectError, OSError, json.JSONDecodeError) as exc:
         raise ReviewError(str(exc)) from None
