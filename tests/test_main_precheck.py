@@ -302,5 +302,19 @@ class MainPrecheck(unittest.TestCase):
             self.assertEqual(main_precheck.trunk_head(proj, "0" * 40, "other"), other)
 
 
+class TrunkSha(unittest.TestCase):
+    def test_the_cheap_checks_read_the_commit_of_a_dispatch_trunk_that_is_not_main(self):
+        sha = "d" * 40
+        cases = [("dev with a copy", "dev", (sha + "\n"), sha), ("dev with none", "dev", "", ""), ("main", "main", sha + "\n", "")]
+        for name, trunk, answer, want in cases:
+            with self.subTest(name):
+                proj = SimpleNamespace(name="p", git=mock.Mock(return_value=answer))
+                with mock.patch.object(main_precheck.dispatch_config, "load", return_value=SimpleNamespace(trunk=trunk)):
+                    self.assertEqual(main_precheck.trunk_sha(proj), want)
+        self.assertEqual(main_precheck.trunk_sha(None), "")
+        with mock.patch.object(main_precheck.dispatch_config, "load", side_effect=main_precheck.dispatch_config.DispatchError("x")):
+            self.assertEqual(main_precheck.trunk_sha(SimpleNamespace(name="p")), "")
+
+
 if __name__ == "__main__":
     unittest.main()
