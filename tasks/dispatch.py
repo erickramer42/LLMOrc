@@ -245,8 +245,8 @@ def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Ca
     for minutes while every start, end and event waits only 30 s for that lock: the usage file tended (the breaker closed
     when its window resets or a cheap check passes), the reads that could not run made again (each taking the lock only to
     claim its read and to write it), the safety reads that could not run started again, and the resume pass's cheap check
-    made; each job record file that does not parse is told to report_to once (dispatch_run.tell_unreadable). Its answer, None
-    when no waiting job needs one; the resume itself runs under the lock."""
+    made; each job record file read as `unreadable` (it does not parse or is not a job record) is told to report_to once
+    (dispatch_run.tell_unreadable). Its answer, None when no waiting job needs one; the resume itself runs under the lock."""
     notify, records = notify or notifier(cfg), dispatch_state.read_all(cfg.state_dir)
     dispatch_run.tell_unreadable(cfg, records, notify)
     dispatch_usage.tend(cfg, records, notify, say)

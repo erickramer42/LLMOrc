@@ -38,7 +38,6 @@ class Base(unittest.TestCase):
         self.sent.append((self.up, key))
         return "sent" if self.up else DOWN
 
-
     def corrupt(self, name="z-0.json"):
         path = dispatch_state.jobs_dir(self.cfg.state_dir) / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,6 +152,21 @@ class UnreadableTold(Base):
         self.fill()
         self.fill()
         self.assertEqual(len(self.keys), 2, "the second unreadable occurrence is told again, once")
+
+    def test_a_file_read_as_unreadable_is_read_again_and_told_only_while_it_still_does_not_read(self):
+        """The fill reads its records outside the start lock: one caught while its runner replaced it, or one removed since,
+        is not told as a file to fix or remove."""
+        fixed = lambda path: dispatch_state.write(self.cfg.state_dir, job("z"))  # noqa: E731
+        for name, change, told in (("still does not read", lambda path: None, 1), ("reads now", fixed, 0),
+                                   ("gone", Path.unlink, 0)):
+            with self.subTest(name):
+                self.keys, self.texts = [], []
+                path = self.corrupt()
+                records = dispatch_state.read_all(self.cfg.state_dir)
+                change(path)
+                for _ in range(2):
+                    dispatch_run.tell_unreadable(self.cfg, records, self.told())
+                self.assertEqual(len(self.keys), told)
 
 
 class LandedLine(Base):
