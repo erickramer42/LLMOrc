@@ -276,6 +276,16 @@ def _step(cfg, job: Job, step: str, run: Callable, *args: str) -> Tuple[Optional
     return out, "" if out.returncode == 0 else f"exit {out.returncode}: {said}"
 
 
+def write_body(tree: Path, text: str) -> None:
+    """The clone's body file written at the host tree's top, for the ends and the state-table gate to read there; an IsoError,
+    and nothing written, when that path is a link or not a file, so a link a job's commits left there never takes its text
+    into a file of the owner's (ADR-0184)."""
+    path = tree / BODY_FILE
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise IsoError(f"{BODY_FILE} in the host tree {tree} is a link or not a file, so no body is written through it: remove it there")
+    path.write_text(text, encoding="utf-8")
+
+
 def _ancestor(tree: Path, sha: str, ref: str, run: Callable) -> bool:
     return run(["git", "-C", str(tree), "merge-base", "--is-ancestor", sha, ref], capture_output=True, text=True, check=False).returncode == 0
 
@@ -296,7 +306,10 @@ def left(cfg, job: Job, tree: Path, pushed: Optional[str], run: Callable = subpr
         body, why = _step(cfg, job, "body", run, BODY_FILE)
         if why or not body or not (body.stdout or "").strip():
             return f"{where} holds {BODY_FILE}, which could not be brought into the host tree ({why or 'empty'}): look there"
-        (tree / BODY_FILE).write_text(body.stdout, encoding="utf-8")
+        try:
+            write_body(tree, body.stdout)
+        except IsoError as exc:
+            return f"{where} holds {BODY_FILE}, which could not be brought into the host tree ({exc}): look there"
     held = [] if any(_ancestor(tree, head, ref, run) for ref in (pushed, "HEAD") if ref) else [f"commit {head[:7]}, which origin's branch lacks"]
     paths = [x[3:] for x in lines[1:] if x.strip() and x.rstrip() != f"?? {BODY_FILE}"]
     if paths:
@@ -311,8 +324,10 @@ class Isolate:
     with the job's environment alone and a relay that answers the job's requests while it runs, the kill stops the job inside
     first, and the push and the end take the clone's commits out and push them from the host (tasks/dispatch_relay.py)."""
 
-    def __init__(self, cfg, rec: dict, tree: Path, popen: Callable, kill: Callable, run: Callable = subprocess.run, hub=None):
+    def __init__(self, cfg, rec: dict, tree: Path, popen: Callable, kill: Callable, run: Callable = subprocess.run, hub=None,
+                 hooks: Optional[Path] = None):
         self.cfg, self.rec, self.tree, self._popen, self._kill, self.run, self.hub = cfg, rec, tree, popen, kill, run, hub
+        self.hooks = hooks
         self.job: Optional[Job] = None
         self.relay = None
         self.refused = ""
@@ -323,7 +338,7 @@ class Isolate:
         from tasks import dispatch_relay
         self.job = start(self.cfg, self.rec, self.tree, command, self.run)
         proc = self._popen(self.job.argv, **{**kw, "env": self.job.env})
-        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.tree, self.job, self.hub, self.run)
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks)
         self._thread = threading.Thread(target=self._serve, args=(proc,), daemon=True)
         self._thread.start()
         return proc

@@ -14,7 +14,18 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_iso, dispatch_job, dispatch_relay  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from tasks import (  # noqa: E402
+    dispatch_iso,
+    dispatch_job,
+    dispatch_prepare,
+    dispatch_push_guard,
+    dispatch_relay,
+    dispatch_rerun,
+    dispatch_state_table,
+)
+from tasks.dispatch_config import Prepare  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_hub import HubError  # noqa: E402
 from tasks.dispatch_iso import RunIn  # noqa: E402
@@ -26,8 +37,10 @@ FAKE_WSL = """
 import os, subprocess, sys
 args = sys.argv[1:]
 rest = args[args.index("llmorc-job") + 1:]
-sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "MSYS_NO_PATHCONV": "1"}}).returncode)
+path = os.environ.get("PATH", "") + os.pathsep + {shims!r}
+sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "PATH": path, "MSYS_NO_PATHCONV": "1", "LLMORC_INSIDE": "1"}}).returncode)
 """
+NO_TIMEOUT = '#!/bin/sh\n# last on the path, for a host with no timeout of its own (macOS): the limit is dropped\nshift 3\nexec "$@"\n'
 OWNER = ("Owner", "owner@example.com")
 GITHUB = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "other@example.com", "GIT_COMMITTER_NAME": "GitHub",
           "GIT_COMMITTER_EMAIL": "noreply@github.com"}
@@ -69,8 +82,11 @@ class Taken(unittest.TestCase):
         self.git(self.host, "checkout", "-q", "-b", "dispatch/x")
         self.start = self.git(self.host, "rev-parse", "HEAD")
         fake = self.root / "fake" / "wsl.py"
-        fake.parent.mkdir()
-        fake.write_text(FAKE_WSL.format(script=str(SCRIPT)), encoding="utf-8")
+        shims = fake.parent / "shims"
+        shims.mkdir(parents=True)
+        (shims / "timeout").write_text(NO_TIMEOUT, encoding="utf-8", newline="\n")
+        (shims / "timeout").chmod(0o755)
+        fake.write_text(FAKE_WSL.format(script=str(SCRIPT), shims=str(shims)), encoding="utf-8")
         patches = (mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))),
                    mock.patch.object(dispatch_relay.stop_writes, "reason", return_value=None))
         for patch in patches:
@@ -119,8 +135,9 @@ class Taken(unittest.TestCase):
         tip = self.commit()
         self.assertEqual(self.relay.sync(), "")
         self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), (tip, tip))
-        scratch = [a for a in seen if a[0] == "git" and any("core.hooksPath=" in x for x in a)]
+        scratch = [a for a in seen if a[0] == "git" and any("llmorc-take-" in x and "repo" in x for x in a[1:3])]
         self.assertTrue(scratch)
+        self.assertTrue(all(any("core.hooksPath=" in x for x in a) for a in scratch))
         self.assertTrue(all("transfer.fsckObjects=true" in a for a in scratch))
         self.assertFalse([a for a in seen if str(self.clone) in " ".join(a) and a[0] == "git"])
         self.assertEqual(self.relay.sync(), "")
@@ -232,6 +249,112 @@ class Taken(unittest.TestCase):
         self.commit()
         self.assertEqual(self.relay.sync(), "")
         self.assertFalse(marker.exists())
+
+    def test_a_whole_round_runs_nothing_the_job_wrote_on_the_host(self):
+        """The job commits a hook of each name in the repository's hooks folder, a test, a docs_map.py, a prepare script and
+        an attribute naming a filter of the owner's, each touching a marker that says where it ran; a push, a text, a fix
+        round (its prepare and its rerun gate) and the end run none of them on the host, and the docs map check and the
+        gate run in the clone."""
+        marks = self.root / "marks"
+        marks.mkdir()
+
+        def mark(name):
+            return f'#!/bin/sh\nif [ -n "${{LLMORC_INSIDE:-}}" ]; then w=inside; else w=host; fi\ntouch "{marks.as_posix()}/$w-{name}"\n'
+        self.git(self.host, "config", "core.hooksPath", "githooks")
+        self.git(self.host, "config", "filter.mark.smudge", f"sh -c 'touch {marks.as_posix()}/host-filter; cat'")
+        self.git(self.host, "config", "filter.mark.clean", "cat")
+        folder = self.root / "guard"
+        dispatch_push_guard.write(folder, "dispatch/x", dispatch_push_guard.own_hooks(self.host), sandboxed=True)
+        dispatch_push_guard.install(self.host, self.host, folder, sandboxed=True)
+        self.cfg = self.cfg._replace(rerun=("sh", "check.sh"), prepare=Prepare(("sh", "{tree}/prepare.sh")))
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.host, self.relay.job, self.hub, subprocess.run, folder)
+        docs_map = ("import os, pathlib\n"
+                    f"pathlib.Path({marks.as_posix()!r}, ('inside' if os.environ.get('LLMORC_INSIDE') else 'host') + '-docs_map').touch()\n")
+        files = {**{f"githooks/{name}": mark(name) for name in dispatch_push_guard.HOOK_NAMES}, "check.sh": mark("test"),
+                 "prepare.sh": mark("prepare"), ".gitattributes": "*.dat filter=mark\n", "b.dat": "b\n", "scripts/docs_map.py": docs_map}
+        for name, text in files.items():
+            (self.clone / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.clone / name).write_text(text, encoding="utf-8", newline="\n")
+        self.git(self.clone, "add", "-A")
+        self.git(self.clone, "commit", "-q", "-m", "feat(x): add the job's scripts")
+        with mock.patch.object(dispatch_relay, "PYTHON", Path(sys.executable).as_posix()):
+            self.assertEqual(self.asked("push")[0], 0)
+            (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+            code, said = self.asked("text", "feat(x): add the job's scripts")
+            self.assertEqual(code, 0, said)
+            self.rec.update(kind="fix", pr=12)
+            prepared = dispatch_prepare.prepare(self.cfg, None, self.rec, self.host)
+            gate = dispatch_rerun.script(self.cfg.rerun, [SimpleNamespace(name="ci", os="", tests=["t1"])], "linux")
+            (folder / dispatch_push_guard.GATE).write_text(gate, encoding="utf-8", newline="\n")
+            self.commit("fix(x): add c", "c.txt")
+            code, said = self.asked("push")
+            self.assertEqual(code, 0, said)
+            tip = self.commit("fix(x): add d", "d.txt")
+            self.assertEqual(self.relay.end(), "")
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), (tip, tip))
+        self.assertEqual((self.host / "b.dat").read_text(encoding="utf-8"), "b\n")
+        self.assertEqual(sorted(p.name for p in marks.iterdir()), ["inside-docs_map", "inside-test"])
+        self.assertIsNone(prepared)
+
+    def test_a_failing_rerun_gate_in_the_clone_refuses_the_push_after_a_command_that_reads_stdin_too(self):
+        folder = self.root / "guard"
+        folder.mkdir()
+        self.relay.hooks = folder
+        self.commit()
+        past_the_shells_buffer = "# a gate longer than a shell reads of its script at once\n" * 400
+        for label, first in (("fails", ""), ("reads stdin, then fails", "cat > /dev/null\n" + past_the_shells_buffer)):
+            with self.subTest(label):
+                (folder / dispatch_push_guard.GATE).write_text(f"#!/bin/sh\n{first}echo 'test_b failed' >&2\nexit 1\n",
+                                                               encoding="utf-8", newline="\n")
+                why = self.relay.sync()
+                self.assertIn("the rerun gate refused the push in the clone (exit 1): test_b failed", why)
+                self.assertEqual(self.origin_head(), "")
+
+    def test_a_check_in_the_clone_is_ended_there_with_what_it_started_before_the_hosts_wait_runs_out(self):
+        if subprocess.run(["sh", "-c", "command -v timeout"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("this host's sh has no timeout")
+        marker = self.root / "ran-on"
+        started = time.monotonic()
+        with mock.patch.object(dispatch_relay, "INSIDE_SPARE_S", 59):
+            code, said = self.relay.inside(f"(sleep 3; touch '{marker.as_posix()}') &\nsleep 50\n", timeout=60)
+        self.assertEqual(code, 124)
+        self.assertIn("the check ran past its limit of 1 s and was ended", said)
+        self.assertLess(time.monotonic() - started, 30)
+        time.sleep(4)
+        self.assertFalse(marker.exists())
+
+    def test_a_tip_that_tracks_the_body_file_is_refused_and_no_body_is_written_through_a_link(self):
+        self.commit("feat(x): add the body file", BODY_FILE, b"The body.\n")
+        self.assertIn(f"the branch's tip tracks {BODY_FILE}", self.relay.sync())
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+        owners = self.root / "owners.txt"
+        owners.write_text("the owner's\n", encoding="utf-8")
+        try:
+            os.symlink(owners, self.host / BODY_FILE)
+        except OSError:
+            self.skipTest("no symbolic link can be made here")
+        with self.assertRaisesRegex(dispatch_iso.IsoError, "is a link or not a file"):
+            dispatch_iso.write_body(self.host, "the job's text\n")
+        self.assertEqual(owners.read_text(encoding="utf-8"), "the owner's\n")
+
+    def test_a_safety_jobs_first_push_brings_the_clones_body_file_for_the_body_mode_state_table_gate(self):
+        self.rec.update(safety=True)
+        self.cfg = self.cfg._replace(state_table_body=True)
+        folder = self.root / "guard"
+        dispatch_push_guard.write(folder, "dispatch/x", dispatch_push_guard.own_hooks(self.host), sandboxed=True)
+        dispatch_push_guard.install(self.host, self.host, folder, sandboxed=True)
+        self.assertTrue(dispatch_state_table.write(self.cfg, self.rec, folder))
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.host, self.relay.job, self.hub, subprocess.run, folder)
+        (self.clone / "tests").mkdir()
+        self.commit("test(x): add the table's test", "tests/test_x.py", b"pass\n")
+        why = self.relay.sync()
+        self.assertIn(f"{BODY_FILE}, the pull request body file, is not in the worktree", why)
+        self.assertEqual(self.origin_head(), "")
+        table = "## State table\n\n| State | Action | Front end | Expected |\n|---|---|---|---|\n| a | b | c | d |\n\nTests: tests/test_x.py\n"
+        (self.clone / BODY_FILE).write_text(table, encoding="utf-8", newline="\n")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), self.git(self.clone, "rev-parse", "HEAD"))
+        self.assertEqual((self.host / BODY_FILE).read_text(encoding="utf-8"), table)
 
     def test_a_clone_with_no_new_commit_has_nothing_to_push(self):
         self.assertEqual(self.relay.sync(), "")

@@ -178,7 +178,7 @@ class PushGuard(Case):
                 mock.patch.object(dispatch_env, "resolve", return_value=self.root), \
                 mock.patch.object(dispatch_env.dispatch_deny, "write"), \
                 mock.patch.object(dispatch_env.dispatch_push_guard, "own_hooks", return_value=None), \
-                mock.patch.object(dispatch_env.dispatch_push_guard, "write", side_effect=lambda *a: seen.update(switch=a[3])), \
+                mock.patch.object(dispatch_env.dispatch_push_guard, "write", side_effect=lambda *a, **kw: seen.update(switch=a[3])), \
                 mock.patch.object(dispatch_env.dispatch_rerun, "write", return_value=""), \
                 mock.patch.object(dispatch_env.dispatch_state_table, "write", return_value=""):
             dispatch_env.build(self.cfg, dispatch_state.new_record("x", "task", "t", "m", "e", False, None))

@@ -25,7 +25,7 @@ REPEATS = (
     ("drafted", re.compile(r"#(\d+) draft\b")),
     ("merged", re.compile(r"#(\d+) merged\b|\bmerged:? #(\d+)\b")),
 )
-CLEAN_COMMENT = "answer the COMMENT"
+CLEAN_COMMENT = ("answer the COMMENT", "wait for #")
 
 
 def level(entry: Optional[dict]) -> str:

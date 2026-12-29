@@ -147,6 +147,7 @@ class Config(NamedTuple):
     state_table_body: bool = False
     pre_read: Optional[PreRead] = None
     web_guard: bool = False
+    fix_stale: bool = False
     tools: Tuple[str, ...] = ()
     usage_hold: float = 0.90
     hand_read: Optional[HandRead] = None
@@ -334,6 +335,15 @@ def _usage(entry: dict, name: str) -> float:
                             "(default 0.9): over it fill starts no new job until the window resets, except an item tagged urgent; "
                             "0 turns the hold off")
     return float(value)
+
+
+def _stale(entry: dict, name: str) -> bool:
+    value = entry.get("fix_stale", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.fix_stale takes true (pr-watch starts one fix round for a non-safety pull request "
+                            "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
+                            "the rest) or false (the default)")
+    return value
 
 
 def _areas(entry: dict, name: str) -> bool:
@@ -555,7 +565,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read")
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "fix_stale")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -596,7 +606,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name),
         tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,
@@ -652,3 +662,13 @@ def load(name: str, path: Optional[Path] = None) -> Config:
         raise NoDispatch(f"project {name!r} has no dispatch block: add one with worktree_root to its projects.json "
                             "entry to turn the dispatcher on")
     return parse(entry, proj, path.parent, records_dir(), path.resolve())
+
+
+def runs_in(name: str, path: Optional[Path] = None) -> bool:
+    """Whether the project's dispatch block sets run_in (ADR-0184), read from the projects file with no other check of the
+    block; a file, project or block that is not there says no, as the dispatcher then starts no job."""
+    try:
+        entry = json.loads(profile_pin.read_path(Path(path or projects_path())).read_text(encoding="utf-8"))["projects"][name].get("dispatch")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return isinstance(entry, dict) and entry.get("run_in") is not None

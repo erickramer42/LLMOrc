@@ -21,6 +21,8 @@ MERGE_IT = "merge it"
 READY = "ready: manual merge (auto-merge not set)"
 AUTO_MERGE = "wait for its checks or for GitHub's auto-merge"
 DRAFT_IDLE = "skipped: a draft"
+MERGE_WAIT = "wait for #"
+ORDER = re.compile(r"; not ready: waits for #(\d+), open before it and changing ([^;]+)")
 STEPS = (
     ("held: " + pr_escalate.HOLD, OWNER,
      "decide what its reason names, then release the hold (pr-hold --release)"),
@@ -74,12 +76,25 @@ def classify(step: str, failed_read: bool = False, in_part: bool = False,
                           "pr-review --read-in-full")
     if event and event[1] == pr_review.COMMENT and for_owner:
         return OWNER, "decide the concerns its review lists; no blocker stands"
+    order = ORDER.search(step) if event and event[1] == pr_review.COMMENT else None
+    if order:
+        return AUTHOR, f"{MERGE_WAIT}{order[1]} to merge first (it changes {order[2].strip()}): merge order, nothing to fix on this one"
     if event:
         return AUTHOR, f"answer the {event[1]}: fix what it names and push"
     for prefix, move, need in STEPS:
         if step.startswith(prefix):
             return move, need
     return REVIEWER, "look at pr-watch's line"
+
+
+def must_fix(state: str) -> bool:
+    """Whether the step is a must-fix item holding the pull request: changes requested, a blocker hold, red checks or
+    refused text. A COMMENT (a draft's own reason) or a skipped draft, which waits on merge order or its author by
+    design, is not."""
+    state = WITHDREW.sub("", state)
+    event = EVENT.match(state)
+    return bool(event and event[1] == pr_review.REQUEST_CHANGES
+                or state.startswith(("held:", "checks failed", "blocked: refused text")))
 
 
 def _utc(stamp: str) -> datetime:

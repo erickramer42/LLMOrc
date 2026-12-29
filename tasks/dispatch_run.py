@@ -30,6 +30,7 @@ from tasks import (
     dispatch_late,
     dispatch_leave,
     dispatch_merge,
+    dispatch_orphan,
     dispatch_pause,
     dispatch_prepare,
     dispatch_preread,
@@ -531,7 +532,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
-        iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub) if cfg.run_in else None
+        iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub, files.hooks) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
@@ -665,6 +666,9 @@ class NotHeld(DispatchError):
 def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> dict:
     """The record fields of a person's extra round, or DispatchError when it is not due or names no held item."""
     past = len(fixes) >= cfg.fix_rounds
+    if past and extra.get("by") == dispatch_orphan.STALE_BY:
+        raise DispatchError(f"#{rec['pr']} has had its {cfg.fix_rounds} fix rounds: the extra round is a person's to give, "
+                            "so pr-watch's stale fix starts none")
     if past and any(f.get("extra_round") for f in fixes):
         raise DispatchError(f"#{rec['pr']} has had its extra round: read the job log and decide")
     try:
