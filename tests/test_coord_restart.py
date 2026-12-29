@@ -210,7 +210,7 @@ class RunCase(RestartCase):
         coord_save.write_json(coord_save.session_path(self.where), {"session_id": "s1", "transcript_path": str(self.transcript)})
         coord_save.write_json(coord_save.save_path("demo", "coord1"), self.save)
         self.told, self.killed, self.opened, self.slept, self.started = [], [], [], [], []
-        self.fresh, self.fixed, self.stops = 200, 1_000, True
+        self.fresh, self.fixed, self.stops, self.lives = 200, 1_000, True, True
 
     def kill(self, pid):
         self.killed.append(pid)
@@ -222,7 +222,8 @@ class RunCase(RestartCase):
         if isinstance(self.fresh, Exception):
             raise self.fresh
         if self.fresh:
-            self.alive.add(self.fresh)
+            if self.lives:
+                self.alive.add(self.fresh)
             lane_open.write_record(self.where, {"pid": self.fresh, "start": f"t{self.fresh}"})
         else:
             lane_open.write_record(self.where, {})
@@ -249,7 +250,7 @@ class RunCase(RestartCase):
     def read(self, kind):
         return coord_save.read_json(coord_run.path_of(self.proj, self.rule, kind))
 
-    def run(self):
+    def restart(self):
         return coord_run.run(self.proj, self.rule, self.env())
 
 
@@ -271,7 +272,7 @@ class HandoffAndRunTests(RunCase):
         self.now = T0 + timedelta(seconds=100)
         self.request()
         with mock.patch.object(coord_checks, "never_while", return_value=None):
-            lines = self.run()
+            lines = self.restart()
         self.assertEqual((self.slept[0], self.killed, len(self.opened)), (500.0, [100], 1), lines)
         self.assertIn("q1: may the release go out? context: tag v2 waits", self.opened[0])
         self.assertIn("job j1: dispatch status", self.opened[0])
@@ -282,14 +283,14 @@ class HandoffAndRunTests(RunCase):
                 self.killed, self.opened, self.alive = [], [], {100, 101}
                 coord_save.write_json(self.where, {**self.record, **record})
                 self.request()
-                self.run()
+                self.restart()
                 self.assertEqual((self.killed, len(self.opened)), (killed, 1))
 
     def test_a_stop_that_does_not_take_holds_and_opens_nothing(self):
         self.stops = False
         self.request()
         with mock.patch.object(coord_checks, "never_while", return_value=None):
-            self.run()
+            self.restart()
         self.assertEqual((self.killed, self.opened), ([100], []))
         self.assertIn("still runs 60 s after the stop", self.read("hold")["why"])
         self.assertIn("restart held", self.told[0])
@@ -301,9 +302,8 @@ class HandoffAndRunTests(RunCase):
                 self.fresh, self.alive = fresh, {100, 101}
                 coord_save.write_json(self.where, self.record)
                 self.request()
-                if name == "exits at once":
-                    self.open = lambda *a, **k: lane_open.write_record(self.where, {"pid": 201, "start": "t201"})
-                self.run()
+                self.lives = name != "exits at once"
+                self.restart()
                 held = self.read("hold")
                 self.assertIn(why, held["why"])
                 self.assertEqual((held["session_id"], held["resume"].endswith("--model m --effort e --resume s1")),
@@ -311,9 +311,8 @@ class HandoffAndRunTests(RunCase):
                 self.assertIn("--resume s1", self.told[-1])
                 self.assertIn("--resume s1", coord_save.read_json(coord_save.save_path("demo", "coord1"))["resume"])
                 self.request()
-                self.assertIn("held", self.run()[0])
+                self.assertIn("held", self.restart()[0])
                 coord_run.path_of(self.proj, self.rule, "hold").unlink()
-                del self.open
 
     def test_each_cap_and_a_stale_save_refuse_and_mark_the_request(self):
         def recent(n, age):
@@ -333,7 +332,7 @@ class HandoffAndRunTests(RunCase):
             with self.subTest(name):
                 change()
                 self.request()
-                self.assertIn(want, self.run()[0])
+                self.assertIn(want, self.restart()[0])
                 self.assertIn(want, self.read("restart")["refused"])
                 self.assertEqual((self.killed, self.opened), ([], []))
                 for kind in ("hold", "done"):
@@ -344,7 +343,7 @@ class HandoffAndRunTests(RunCase):
         recent(3, 25)
         self.request()
         with mock.patch.object(coord_checks, "never_while", return_value=None):
-            self.assertIn("restarted", self.run()[0])
+            self.assertIn("restarted", self.restart()[0])
 
 
 class SweepTests(RunCase):
@@ -371,7 +370,7 @@ class SweepTests(RunCase):
     def test_a_refused_request_is_retried_at_most_max_retries_times_then_dropped_with_a_notice(self):
         self.idle = 5.0
         self.request()
-        self.run()
+        self.restart()
         for n in range(1, 7):
             self.assertIn("a person is typing", self.sweep()[0])
             self.assertEqual(self.read("restart")["retries"], n)
