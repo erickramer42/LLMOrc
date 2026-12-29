@@ -38,7 +38,8 @@ class Stop(Exception):
 
 
 def load_pilot(path: str) -> dict:
-    """The pilot file: {"copies": [{"project", "copy", "heads": [{"carrier", "pr", "head", "base"}]}]}; no kind in it."""
+    """The pilot file: {"first_plant" (optional), "copies": [{"project", "copy", "heads": [{"carrier", "pr", "head",
+    "base"}]}]}; no kind in it."""
     try:
         got = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -50,12 +51,10 @@ def load_pilot(path: str) -> dict:
     return got
 
 
-def copy_config(cfg: Config, src: Config) -> Config:
-    """The copy's settings, refused when it is a source project, shares the source's repository or is not on hold."""
-    if cfg.project in pt.SOURCES or cfg.github.lower() == src.github.lower():
-        raise DispatchError(f"{cfg.project} is not a copy: its project or repository is the source's")
-    if cfg.arm != "hold":
-        raise DispatchError(f"{cfg.project}: dispatch.arm is {cfg.arm!r}, not hold")
+def copy_config(cfg: Config, src: Config, repos: Optional[set] = None) -> Config:
+    """The copy's settings, refused when it is a source project, its repository is any source's (each read from its
+    project entry, dispatch_plant.guard) or it is not on hold."""
+    pt.guard(cfg, src, repos)
     return cfg
 
 
@@ -239,10 +238,11 @@ def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Calla
     return kept
 
 
-def first_plant(copies: List[Tuple[Config, List[dict]]], run: Callable) -> datetime:
-    """The pilot's first plant: the earliest commit time over every copy's heads, each made by the planting script when it
-    planted; DispatchError when a head's time cannot be read, so the 14 days are never skipped."""
-    times = []
+def first_plant(copies: List[Tuple[Config, List[dict]]], run: Callable, given: Optional[datetime] = None) -> datetime:
+    """The pilot's first plant: the earliest of `given` (the pilot file's `first_plant`, the time of the first try,
+    discarded or refused ones included) and the commit times over every copy's heads, each made by the planting script
+    when it planted; DispatchError when a head's time cannot be read, so the 14 days are never skipped."""
+    times = [given] if given is not None else []
     for cfg, heads in copies:
         for h in heads:
             raw = (_git(run, cfg.repo, "show", "-s", "--format=%cI", h["head"]) or "").strip()
@@ -257,13 +257,25 @@ def first_plant(copies: List[Tuple[Config, List[dict]]], run: Callable) -> datet
 
 
 def pilot_began(pilot: dict, load: Callable[[str], Config], run: Callable = subprocess.run) -> datetime:
-    """The first plant over every copy in the pilot file, each copy's heads fetched into its own clone first."""
+    """The first plant over every copy in the pilot file and its optional `first_plant` time (ISO 8601 with its offset),
+    each copy's heads fetched into its own clone first, without its trunk, which a new copy has none of yet;
+    DispatchError when `first_plant` cannot be read."""
+    given = None
+    if pilot.get("first_plant") is not None:
+        raw = pilot["first_plant"]
+        try:
+            given = datetime.fromisoformat(raw) if isinstance(raw, str) else None
+        except ValueError:
+            given = None
+        if given is None or given.tzinfo is None:
+            raise DispatchError(f"the pilot file's first_plant {raw!r} is not a time in ISO 8601 with its offset, so the {DAYS} "
+                                "days from the first plant cannot be counted")
     copies = []
     for e in pilot["copies"]:
         cfg = load(e["copy"])
-        fetch(cfg, e["heads"], run)
+        fetch(cfg, e["heads"], run, trunk=False)
         copies.append((cfg, e["heads"]))
-    return first_plant(copies, run)
+    return first_plant(copies, run, given)
 
 
 def run_copy(cfg: Config, src: Config, entry: dict, out: Path, other_usd: float, began: datetime, say: Say,
@@ -579,6 +591,18 @@ def _json(path: str, what: str) -> dict:
     return got
 
 
+def _usd(raw: str) -> float:
+    """A spend in USD: refused unless finite and 0 or more, since nan or a negative number would keep the cap from ever
+    stopping a read, or grow it."""
+    try:
+        got = float(raw)
+    except ValueError:
+        got = math.nan
+    if not (math.isfinite(got) and got >= 0):
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a finite number of 0 or more")
+    return got
+
+
 def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     from tasks import dispatch_config
     from tasks.board import records_dir
@@ -589,7 +613,7 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     def cmd(name: str, said: str) -> argparse.ArgumentParser:
         return sub.add_parser(name, help=said, description=said)
     tr = cmd("trunk", "show, and with --push set, a copy's trunk at the newest merge base of its carriers, read from and "
-                      "pushed to the copy's origin only when its owner/name is the copy's own repository and not the "
+                      "pushed to the copy's origin only when its owner/name is the copy's own repository and not any "
                       "source's; a copy with no trunk yet shows nothing")
     rn = cmd("run", "read each head of a copy by the pre-read (its own model, 2 USD, an empty web line) and the headless hand "
                     "read (its own model at effort high, 4 USD, the fixed packet line), posting nothing: a head whose diff against the trunk "
@@ -605,8 +629,9 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     for x in (tr, rn):
         x.add_argument("--copy", required=True, help="the copy's project name")
     tr.add_argument("--push", action="store_true")
-    rn.add_argument("--spent-usd", type=float, required=True, help="the spend outside this runner so far (planting, labels, "
-                                                                     "the coordinator's and the pool's reads)")
+    rn.add_argument("--spent-usd", type=_usd, required=True, help="the spend outside this runner so far (planting, labels, "
+                                                                   "the coordinator's and the pool's reads), a finite "
+                                                                   "number of 0 or more")
     pc.add_argument("--copy", required=True)
     pc.add_argument("--source", default="havne", choices=pt.SOURCES)
     for x in (lb, sc):

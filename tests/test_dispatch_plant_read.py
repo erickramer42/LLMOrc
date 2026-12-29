@@ -21,6 +21,7 @@ from tasks import dispatch_plant_read as rd  # noqa: E402
 from tasks.dispatch_config import DispatchError  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 from tests.test_dispatch_hand_read import answer, found  # noqa: E402
+from tests.test_dispatch_plant import sources_at  # noqa: E402
 
 H1, H2, B1, B2 = "1" * 40, "2" * 40, "a" * 40, "b" * 40
 URL = "https://github.com/o/z.git"
@@ -103,6 +104,9 @@ class Base(unittest.TestCase):
         self.entry = {"project": "havne", "copy": "z", "heads": [{"carrier": 577, "pr": 1, "head": H1, "base": "base-1"},
                                                                  {"carrier": 576, "pr": 2, "head": H2, "base": "base-2"}]}
         self.out, self.said = self.root / "out", []
+        sources = sources_at(self.root)
+        sources.start()
+        self.addCleanup(sources.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -204,13 +208,23 @@ class Runner(Base):
             if argv[3] == "show":
                 when = times.get(argv[-1])
                 return subprocess.CompletedProcess(argv, 0 if when else 128, (when or "") + "\n", "")
-            return copy_git()(argv, **kw)
+            return copy_git(trunk=None)(argv, **kw)
         other = make_config(self.root / "w", project="w", github="o/w", arm="hold", trunk="main")
         pilot = {"copies": [self.entry, {"project": "llmorch", "copy": "w", "heads": [{"carrier": 9, "pr": 3, "head": "3" * 40,
                                                                                          "base": "base-1"}]}]}
         load = {"z": self.cfg, "w": other}.get
         began = rd.pilot_began(pilot, load, run)
-        self.assertEqual(began, datetime.fromisoformat(times["3" * 40]), "the other copy's head is the first plant")
+        self.assertEqual(began, datetime.fromisoformat(times["3" * 40]),
+                         "the other copy's head is the first plant, read with no copy's trunk there yet")
+        for given, want in (("2026-12-19T12:00:00-06:00", "2026-12-19T12:00:00-06:00"),
+                            ("2026-12-21T12:00:00Z", times["3" * 40])):
+            with self.subTest(first_plant=given):
+                self.assertEqual(rd.pilot_began({**pilot, "first_plant": given}, load, run), datetime.fromisoformat(want),
+                                 "the pilot file's first try counts when it is earlier than every head")
+        for bad in ("the 19th", "2026-12-19T12:00:00", 20261219):
+            with self.subTest(first_plant=bad), self.assertRaises(DispatchError) as unread:
+                rd.pilot_began({**pilot, "first_plant": bad}, load, run)
+            self.assertIn("first_plant", str(unread.exception))
         client = Seq(answer([]))
         late = lambda: began + timedelta(days=14, seconds=1)  # noqa: E731
         self.assertEqual(self.run_copy(client, now=late, began=times["3" * 40]), 1)
@@ -251,8 +265,24 @@ class Runner(Base):
         rd.read_one(self.cfg, self.out, rd.PRE, self.entry["heads"][0], {"branch": "b", "text": "t"}, lambda: 100.0, copy_git(), client)
         self.assertTrue(seen and seen[0], "the attempt is marked on disk before the client runs")
 
+    def test_the_spend_outside_the_runner_is_a_finite_number_of_0_or_more(self):
+        import io
+        from contextlib import redirect_stderr
+        for raw, ok in (("nan", False), ("inf", False), ("-1", False), ("-0.5", False), ("0", True), ("12.5", True)):
+            with self.subTest(raw=raw), redirect_stderr(io.StringIO()) as err:
+                said, args = [], ["run", "--pilot", str(self.root / "none.json"), "--copy", "z", "--spent-usd", raw]
+                if ok:
+                    self.assertEqual(rd.main(args, said.append), 1)
+                    self.assertTrue(said[0].startswith("error: the pilot file cannot be read"), said)
+                    continue
+                with self.assertRaises(SystemExit):
+                    rd.main(args, said.append)
+                self.assertIn("is not a finite number of 0 or more", err.getvalue())
+                self.assertEqual(said, [])
+
     def test_the_runner_refuses_a_copy_that_is_a_source_or_is_not_on_hold(self):
-        for kw, why in (({"project": "havne"}, "is not a copy"), ({"github": "o/havne"}, "is not a copy"), ({"arm": "auto"}, "not hold")):
+        for kw, why in (({"project": "havne"}, "is not a copy"), ({"github": "o/havne"}, "is not a copy"),
+                        ({"github": "O/LLMOrch"}, "is not a copy"), ({"arm": "auto"}, "not hold")):
             with self.subTest(why=why), self.assertRaises(DispatchError) as got:
                 rd.copy_config(self.cfg._replace(**kw), self.src)
             self.assertIn(why, str(got.exception))

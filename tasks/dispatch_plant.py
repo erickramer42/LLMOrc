@@ -262,7 +262,8 @@ def plan(key: dict, project: str, path: Optional[Path] = None) -> Tuple[Dict[obj
 def _diff_lines(patch: str) -> List[Tuple[str, List[int], List[int], int]]:
     """Each hunk of a unified diff as (file, the old lines it removes, the old line an insertion follows, lines added). A
     hunk with an old count of 0 (`@@ -N,0 ...`, as `git apply --unidiff-zero` takes) inserts after line N itself; in any
-    other hunk N is the hunk's first old line, so a line added before it follows N - 1."""
+    other hunk N is the hunk's first old line, so a line added before it follows N - 1. A hunk's lines are counted by its
+    header's counts, so a removed line whose text starts `-- ` (`--- ` in the patch) is a line of the hunk."""
     out, name = [], ""
     lines = patch.splitlines()
     i = 0
@@ -275,18 +276,20 @@ def _diff_lines(patch: str) -> List[Tuple[str, List[int], List[int], int]]:
         if m:
             old, removed, after, added = int(m.group(1)), [], [], 0
             before = 0 if m.group(2) == "0" else 1
+            olds = int(m.group(2) if m.group(2) is not None else 1)
+            news = int(m.group(4) if m.group(4) is not None else 1)
             i += 1
-            while i < len(lines) and not lines[i].startswith(("@@", "diff ", "--- ")):
+            while i < len(lines) and (olds > 0 or news > 0 or lines[i].startswith("\\")):
                 body = lines[i]
                 if body.startswith("-"):
                     removed.append(old)
-                    old += 1
+                    old, olds = old + 1, olds - 1
                 elif body.startswith("+"):
-                    added += 1
+                    added, news = added + 1, news - 1
                     if not removed:
                         after.append(old - before)
                 elif not body.startswith("\\"):
-                    old += 1
+                    old, olds, news = old + 1, olds - 1, news - 1
                 i += 1
             out.append((name, removed, after, added))
             continue
@@ -449,16 +452,41 @@ def repo_of(url: str) -> str:
     return f"{m.group(1)}/{m.group(2)}".lower() if m else ""
 
 
-def _push_url(copy: Config, src: Config, run: Callable) -> str:
-    """The copy's origin, the one place either script pushes to: refused when the copy is a source or not on hold, or its
-    origin's owner/name is the source's or not the copy's own `github`."""
-    if copy.project in SOURCES or copy.github.lower() == src.github.lower():
-        raise DispatchError(f"{copy.project} is not a copy: its project or repository is the source's")
+def source_repos(path: Optional[Path] = None) -> Set[str]:
+    """Every source's repository (`owner/name`, lower case), each read from its own project entry; DispatchError when one
+    cannot be read or names none, so no push is guarded against fewer than all of them."""
+    from tasks.projects import ProjectError, load_project
+    out = set()
+    for name in SOURCES:
+        try:
+            got = str(load_project(name, path).github or "").strip().lower()
+        except (ProjectError, OSError, ValueError) as exc:
+            raise DispatchError(f"the source {name}'s project entry cannot be read, so no push is made: {exc}") from None
+        if not got:
+            raise DispatchError(f"the source {name}'s project entry names no github repository, so no push is made")
+        out.add(got)
+    return out
+
+
+def guard(copy: Config, src: Config, repos: Optional[Set[str]] = None) -> Set[str]:
+    """Every source's repository, the copy refused when it is a source, its `github` is one of them, or it is not on
+    hold."""
+    repos = {x for x in (source_repos() if repos is None else set(repos)) | {src.github.lower()} if x}
+    if copy.project in SOURCES or copy.github.lower() in repos:
+        raise DispatchError(f"{copy.project} is not a copy: its project or repository is a source's")
     if copy.arm != "hold":
         raise DispatchError(f"{copy.project}: dispatch.arm is {copy.arm!r}, not hold")
+    return repos
+
+
+def _push_url(copy: Config, src: Config, run: Callable, repos: Optional[Set[str]] = None) -> str:
+    """The copy's origin, the one place either script pushes to: refused when the copy is a source or not on hold, or its
+    `github` or its origin's owner/name is any source's repository (each read from its project entry), or its origin is
+    not the copy's own `github`."""
+    repos = guard(copy, src, repos)
     url = (_git(run, copy.repo, "remote", "get-url", "origin") or "").strip()
     named = repo_of(url)
-    if not named or named == src.github.lower():
+    if not named or named in repos:
         raise DispatchError(f"{copy.project}: its origin is not a repository of its own")
     if named != copy.github.lower():
         raise DispatchError(f"{copy.project}: its origin is {named}, not its own repository {copy.github}")
@@ -495,8 +523,12 @@ def plant(src: Config, copy: Config, project: str, key: dict, index: Optional[in
         stop_writes.check("m88 plant push", project=copy.project)
     except stop_writes.WritesStopped as exc:
         raise DispatchError(str(exc)) from None
-    if _git(run, src.repo, "push", "--quiet", url, f"{base}:refs/heads/{base_branch}", f"{commit}:refs/heads/{branch}") is None:
-        raise DispatchError(f"git push of {branch} and {base_branch} to {copy.project} failed")
+    if _git(run, src.repo, "push", "--quiet", "--atomic", url, f"{base}:refs/heads/{base_branch}",
+            f"{commit}:refs/heads/{branch}") is None:
+        listed = _git(run, src.repo, "ls-remote", "--heads", url, f"refs/heads/{branch}")
+        tip = listed.split()[0][:12] if listed and listed.strip() else "nothing" if listed is not None else "not read"
+        raise DispatchError(f"git push of {branch} and {base_branch} to {copy.project} failed, neither pushed; {branch} "
+                            f"on the copy is at {tip}")
     say(f"pushed {branch} at {commit[:12]} on {base_branch} at {base[:12]} to {copy.project}")
     return 0
 
@@ -504,10 +536,17 @@ def plant(src: Config, copy: Config, project: str, key: dict, index: Optional[in
 def check(src: Config, project: str, key: dict, which: List[int], work: Path, say: Say, write: Optional[str] = None,
           run: Callable = subprocess.run, path: Optional[Path] = None) -> int:
     """Each named try's check at its carrier's head in the frozen list, said by its index alone; with `write`, {index:
-    holds} kept for the score, merged into what the file holds: the indexes are the key's, so each project's `--kept` run
-    adds its own to one file."""
+    holds} kept for the score, merged into what the file holds and written after each try (a temporary file, then
+    replaced), so an error or a stop later loses no run: the indexes are the key's, so each project's `--kept` run adds its
+    own to one file. A try whose check cannot be made is said by its index and left out of the file, the others still
+    run, and the command ends 1, as it does when no try is named."""
     frozen(project, path)
-    tries, out = key.get("tries") or [], {}
+    tries, out, unmade = key.get("tries") or [], {}, []
+    if not which:
+        raise DispatchError(f"the key holds no kept try of {project}: nothing checked or written")
+    for i in which:
+        if not 0 <= i < len(tries) or tries[i].get("project") != project:
+            raise DispatchError(f"try {i} is not a try of {project} in the key")
     before: Dict[str, object] = {}
     if write and Path(write).is_file():
         try:
@@ -517,14 +556,25 @@ def check(src: Config, project: str, key: dict, which: List[int], work: Path, sa
         if not isinstance(before, dict):
             raise DispatchError("the --write file holds an object, {try index: holds}")
     for i in which:
-        if not 0 <= i < len(tries) or tries[i].get("project") != project:
-            raise DispatchError(f"try {i} is not a try of {project} in the key")
-        holds, said = check_try(src, tries[i], _carrier_of(project, int(tries[i]["carrier"]), path)["head"], work, run)
-        out[str(i)] = holds
-        say(f"try {i}: {'holds' if holds else 'does not hold'} ({said})")
-    if write:
-        Path(write).write_text(json.dumps({**before, **out}, indent=1, sort_keys=True), encoding="utf-8")
-    return 0 if all(out.values()) else 1
+        try:
+            holds, said = check_try(src, tries[i], _carrier_of(project, int(tries[i]["carrier"]), path)["head"], work, run)
+        except (DispatchError, OSError) as exc:
+            unmade.append(str(i))
+            why = str(exc) if isinstance(exc, DispatchError) else type(exc).__name__
+            say(f"try {i}: the check could not be made ({why}); left out of the file")
+        else:
+            out[str(i)] = holds
+            say(f"try {i}: {'holds' if holds else 'does not hold'} ({said})")
+        if write:
+            _replace(Path(write), {k: v for k, v in {**before, **out}.items() if k not in unmade})
+    return 0 if out and all(out.values()) and not unmade else 1
+
+
+def _replace(where: Path, got: dict) -> None:
+    """The file written whole: a temporary file beside it, then replaced, so a stop mid-write leaves the last one."""
+    tmp = where.with_name(f"{where.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(got, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, where)
 
 
 def main(argv: Optional[List[str]] = None, say: Say = print) -> int:

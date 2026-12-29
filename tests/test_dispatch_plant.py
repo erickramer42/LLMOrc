@@ -42,6 +42,16 @@ def listed(root: Path, project: str, prs, head=None) -> Path:
     return path
 
 
+def sources_at(root: Path, **github) -> mock._patch:
+    """The projects file the push guard reads each source's repository from: havne at o/havne and llmorch at o/llmorch,
+    or as given (None leaves the entry out)."""
+    repos = {"havne": "o/havne", "llmorch": "o/llmorch", **github}
+    path = root / "projects.json"
+    path.write_text(json.dumps({"projects": {n: {"root": ".", "github": g} for n, g in repos.items() if g is not None}}),
+                    encoding="utf-8")
+    return mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(path)})
+
+
 def numstat_git(numstat: dict, log: str = ""):
     """git as the count calls it: `diff --numstat` of a head from the table (unknown heads fail) and the trunk's log."""
     def run(argv, **kw):
@@ -146,6 +156,14 @@ class Slots(unittest.TestCase):
                 self.assertEqual((slots["control 1"], slots["control 2"]), (100, 101))
 
 
+class Diff(unittest.TestCase):
+    def test_a_hunks_lines_are_counted_by_its_header_so_a_removed_line_starting_two_dashes_is_one(self):
+        patch = ("--- a/q.sql\n+++ b/q.sql\n@@ -4,2 +4,2 @@\n--- the cap\n-limit 10\n+-- the cap\n+limit 11\n"
+                 "--- a/r.py\n+++ b/r.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n\\ No newline at end of file\n")
+        self.assertEqual(pt._diff_lines(patch), [("q.sql", [4, 5], [], 2), ("r.py", [1], [], 1)])
+        self.assertEqual(pt.changed(patch), 3)
+
+
 class Repo(unittest.TestCase):
     """A real git repository in a temporary folder: main at the merge base, a carrier branch of two commits."""
 
@@ -225,6 +243,30 @@ class Build(Repo):
                 self.assertEqual(list(self.work.iterdir()), [], "the temporary index is removed")
 
 
+class Push(Repo):
+    def test_a_plants_two_refs_go_together_or_not_at_all_and_a_refusal_says_the_branchs_tip_on_the_copy(self):
+        bare, clone = self.root / "o" / "z.git", self.root / "copy"
+        bare.mkdir(parents=True)
+        clone.mkdir()
+        git(bare, "init", "-q", "--bare")
+        git(clone, "init", "-q")
+        git(clone, "remote", "add", "origin", bare.as_posix())
+        other = git(self.repo, "commit-tree", f"{self.base}^{{tree}}", "-m", "another try")
+        git(self.repo, "push", "-q", bare.as_posix(), f"{other}:refs/heads/dispatch/item-7")
+        copy, said = make_config(self.root, project="z", github="o/z", arm="hold", repo=clone), []
+        carriers = listed(self.root, "llmorch", [7, 8], self.head)
+        with sources_at(self.root), mock.patch.object(pt.stop_writes, "check"):
+            with self.assertRaises(DispatchError) as got:
+                pt.plant(self.cfg, copy, "llmorch", {}, None, 7, self.work, True, said.append, path=carriers)
+            self.assertIn(f"dispatch/item-7 on the copy is at {other[:12]}", str(got.exception))
+            self.assertEqual(git(bare, "for-each-ref", "--format=%(refname)"), "refs/heads/dispatch/item-7",
+                             "the base branch is not pushed when the branch is refused")
+            git(bare, "update-ref", "-d", "refs/heads/dispatch/item-7")
+            self.assertEqual(pt.plant(self.cfg, copy, "llmorch", {}, None, 7, self.work, True, said.append, path=carriers), 0)
+        self.assertEqual(git(bare, "rev-parse", "dispatch/batch-item-7"), self.base)
+        self.assertEqual(git(bare, "rev-parse", "dispatch/item-7^"), self.base)
+
+
 class Check(Repo):
     HIDDEN = "from calc import limit\nassert not limit(10)\n"
 
@@ -273,17 +315,22 @@ class Check(Repo):
 class Copy(unittest.TestCase):
     def test_a_push_goes_only_to_a_copy_on_hold_whose_origin_is_its_own_repository(self):
         src = make_config(Path("."), project="havne", github="o/havne")
-        for name, kw, url, why in (
-                ("a copy", {}, "https://github.com/o/z.git", ""),
-                ("a copy over ssh, no .git", {}, "git@github.com:o/z", ""),
-                ("a copy whose name starts with the source's", {"github": "o/havne-copy"}, "ssh://git@github.com/O/havne-copy.git/", ""),
-                ("the source itself", {"project": "havne"}, "https://github.com/o/z.git", "is not a copy"),
-                ("the source's repository", {"github": "O/Havne"}, "https://github.com/o/z.git", "is not a copy"),
-                ("armed", {"arm": "auto"}, "https://github.com/o/z.git", "not hold"),
-                ("an origin at the source", {}, "git@github.com:o/havne.git", "not a repository of its own"),
-                ("an origin at another repository", {}, "https://github.com/o/y", "is o/y, not its own repository o/z"),
-                ("no origin", {}, "", "not a repository of its own")):
-            with self.subTest(name):
+        for name, kw, url, sources, why in (
+                ("a copy", {}, "https://github.com/o/z.git", {}, ""),
+                ("a copy over ssh, no .git", {}, "git@github.com:o/z", {}, ""),
+                ("a copy whose name starts with the source's", {"github": "o/havne-copy"}, "ssh://git@github.com/O/havne-copy.git/",
+                 {}, ""),
+                ("the source itself", {"project": "havne"}, "https://github.com/o/z.git", {}, "is not a copy"),
+                ("the source's repository", {"github": "O/Havne"}, "https://github.com/o/z.git", {}, "is not a copy"),
+                ("the other source's repository", {"github": "o/llmorch"}, "https://github.com/o/llmorch", {}, "is not a copy"),
+                ("armed", {"arm": "auto"}, "https://github.com/o/z.git", {}, "not hold"),
+                ("an origin at the source", {}, "git@github.com:o/havne.git", {}, "not a repository of its own"),
+                ("an origin at the other source", {}, "https://github.com/O/LLMOrch.git", {}, "not a repository of its own"),
+                ("an origin at another repository", {}, "https://github.com/o/y", {}, "is o/y, not its own repository o/z"),
+                ("no origin", {}, "", {}, "not a repository of its own"),
+                ("a source with no entry", {}, "https://github.com/o/z.git", {"llmorch": None}, "llmorch's project entry cannot be read"),
+                ("a source naming no repository", {}, "https://github.com/o/z.git", {"llmorch": ""}, "names no github repository")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp, sources_at(Path(tmp), **sources):
                 copy = make_config(Path("."), **{"project": "z", "github": "o/z", "arm": "hold", **kw})
                 run = lambda argv, url=url, **k: subprocess.CompletedProcess(argv, 0, url + "\n", "")
                 if not why:
@@ -316,6 +363,44 @@ class Copy(unittest.TestCase):
             for project, which in (("llmorch", [0]), ("havne", [1, 2])):
                 pt.check(make_config(Path(tmp)), project, key, which, Path(tmp), said.append, str(path), path=carriers)
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"0": True, "1": True, "2": False})
+
+    def test_the_recheck_is_written_after_each_try_and_a_try_not_checked_or_no_kept_try_ends_1(self):
+        key = {"tries": [{"project": "havne", "carrier": c, "kept": True} for c in (2, 3, 4)]
+               + [{"project": "llmorch", "carrier": 1, "kept": False}]}
+        wrong = DispatchError("the plant does not apply to abc1234")
+        for name, project, outcomes, before, want, code, line in (
+                ("a try not checked", "havne", {2: True, 3: wrong, 4: True}, {"1": True, "9": False},
+                 {"0": True, "2": True, "9": False}, 1, "try 1: the check could not be made (the plant does not apply"),
+                ("a try not checked by an OS error", "havne", {2: True, 3: OSError("x/hidden_t.py"), 4: True}, {},
+                 {"0": True, "2": True}, 1, "try 1: the check could not be made (OSError)"),
+                ("a stop at a later try", "havne", {2: True, 3: KeyboardInterrupt(), 4: True}, {}, {"0": True},
+                 KeyboardInterrupt, None),
+                ("no kept try of the project", "llmorch", {}, None, None, 1, "error: the key holds no kept try of llmorch")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root, said = Path(tmp), []
+
+                def check_try(src, t, head, work, run, outcomes=outcomes):
+                    got = outcomes[int(head)]
+                    if isinstance(got, BaseException):
+                        raise got
+                    return got, "passes"
+                listed(root, "llmorch", [1])
+                carriers, recheck, keyfile = listed(root, "havne", [2, 3, 4]), root / "recheck.json", root / "key.json"
+                keyfile.write_text(json.dumps(key), encoding="utf-8")
+                if before is not None:
+                    recheck.write_text(json.dumps(before), encoding="utf-8")
+                args = ["check", "--project", project, "--key", str(keyfile), "--work", str(root), "--kept", "--write", str(recheck)]
+                with mock.patch.object(pt, "CARRIERS_FILE", carriers), mock.patch.object(pt, "check_try", check_try), \
+                        mock.patch("tasks.dispatch_config.load", return_value=make_config(root)):
+                    if isinstance(code, type):
+                        with self.assertRaises(code):
+                            pt.main(args, said.append)
+                    else:
+                        self.assertEqual(pt.main(args, said.append), code, said)
+                self.assertEqual(json.loads(recheck.read_text(encoding="utf-8")) if recheck.exists() else None, want)
+                if line:
+                    self.assertIn(line, "\n".join(said))
+                self.assertEqual(sorted(p.name for p in root.glob("*.tmp")), [], "no temporary file is left")
 
     def test_each_command_says_what_it_does(self):
         for args, words in ((["--help"], "planting script"), (["carriers", "--help"], "order"),
