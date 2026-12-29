@@ -138,7 +138,7 @@ class RefusedLinesTests(unittest.TestCase):
     QUESTION = "Open for the owner: ADR-0096's gate is a question to the owner."
     HEADING = "## For the owner"
 
-    def test_entries_match_by_substring_or_only_at_a_line_start(self):
+    def test_entries_match_from_a_word_start_or_only_at_a_line_start(self):
         rows = [
             ("plain entry hits the question", "For the owner", self.QUESTION, True),
             ("plain entry hits the heading", "For the owner", self.HEADING, True),
@@ -148,6 +148,23 @@ class RefusedLinesTests(unittest.TestCase):
             ("anchored entry hits an indented line", "^For the owner", "  For the owner", True),
             ("anchored entry skips mid-line text", "^For the owner", "Note: For the owner", False),
             ("a lone caret refuses nothing", "^", self.QUESTION, False),
+            ("a word entry skips the same letters inside a word", "Generated with",
+             "The JSON file was regenerated with its script.", False),
+            ("a word entry skips a digit before it", "Generated with", "Run 2generated with x", False),
+            ("a word entry hits a line's start", "Generated with", "Generated with a tool", True),
+            ("a word entry hits after a space", "Generated with",
+             "The table was generated with scripts/x.py", True),
+            ("a word entry hits after an emoji", "Generated with", "\U0001F916 Generated with a tool", True),
+            ("a word entry hits after a bracket", "Generated with", "[Generated with a tool]", True),
+            ("a word entry hits after a later start", "Generated with",
+             "regenerated with x, then generated with y", True),
+            ("a trailer entry hits a trailer line", "Co-Authored-" "By",
+             "Co-Authored-" "By: A Tool <a@example.com>", True),
+            ("a narrower entry skips the script line", "Generated with [",
+             "The table was generated with scripts/x.py", False),
+            ("a narrower entry hits the footer", "Generated with [",
+             "\U0001F916 Generated with [a tool](https://example.com)", True),
+            ("an entry starting with a symbol hits inside a word", "[bot]", "dependabot[bot] wrote it", True),
         ]
         for name, entry, line, hit in rows:
             with self.subTest(name):

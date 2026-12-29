@@ -112,8 +112,9 @@ A REQUEST_CHANGES or COMMENT does not wait. The approval says how many checks pa
   must have passed.
 
 **Attribution.** A project lists text it refuses in pull requests as `refuse_pr_text` (substrings matched in any
-case: a tool footer, a co-author trailer; an entry starting with `^` matches only at a line's start, after optional
-heading marks and spaces) and `refuse_pr_headings` (matched only against the body's Markdown heading lines).
+case, from a word's start for an entry starting with a letter or digit: `Generated with` skips `regenerated with`
+but refuses `generated with scripts/x.py`, which `Generated with [` spares; `^` anchors to a line's start) and
+`refuse_pr_headings` (matched only against the body's heading lines).
 
 - Before an APPROVE and before `pr-reapprove`, the title, body and commit messages are read through gh. A match stops
   the approval and records nothing for that head; a blocker or COMMENT still posts. GitHub listing fewer commits than
@@ -213,8 +214,7 @@ open reads at older heads withdrawn (held or draft included, ADR-0062), then `pr
 check passed, else `pr-submit` (once settled, ADR-0024); a finished read gets `pr-review --require-checks` once each
 blocker has its hand check; an open read, pending checks, an unfetched head or an already-reviewed head gets a line and
 nothing else. It never posts an APPROVE on a failed, pending or missing check, a failed or unanswered read, and never
-fetches. Each pass then lists the project's open tasks oldest first as `waiting:` lines; a failed listing is a pass
-error.
+fetches. Each pass then lists the project's open tasks oldest first as `waiting:` lines; a failed listing is an error.
 
 **The service.** `pr-watch-service --project <name>` runs one pass and exits, for the operating system's scheduler every
 five minutes. A pass fetches the open pull requests' heads and bases the clone lacks by commit id over https with no

@@ -97,10 +97,30 @@ def _read_in_part(view: dict) -> List[str]:
     return ["every changed file (the read does not mark how each was read)"]
 
 
+def _holds(low: str, entry: str) -> bool:
+    """Whether the folded line holds the folded plain entry. An entry that
+    starts with a letter or digit matches only where the character before it
+    is not a letter or digit, so "generated with" does not match inside
+    "regenerated with"; an entry that starts with another character matches
+    anywhere."""
+    if not entry:
+        return False
+    if not entry[0].isalnum():
+        return entry in low
+    at = low.find(entry)
+    while at >= 0:
+        if at == 0 or not low[at - 1].isalnum():
+            return True
+        at = low.find(entry, at + 1)
+    return False
+
+
 def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[Tuple[str, str]]:
     """(where, line) for each line of the texts holding a refused string, in any case.
-    An entry starting with ^ matches only at a line's start, after optional
-    Markdown heading marks and spaces."""
+    A plain entry that starts with a letter or digit matches only from a word's
+    start (the character before it is not a letter or digit). An entry starting
+    with ^ matches only at a line's start, after optional Markdown heading marks
+    and spaces."""
     folded = [r.casefold() for r in refused if not r.startswith("^")]
     anchored = [r[1:].casefold() for r in refused if r.startswith("^") and len(r) > 1]
     out = []
@@ -109,7 +129,7 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
         for n, line in enumerate(lines, 1):
             low = line.casefold()
             start = low.lstrip("# \t") if anchored else ""
-            if (any(r in low for r in folded)
+            if (any(_holds(low, r) for r in folded)
                     or any(start.startswith(a) for a in anchored)):
                 at = where if where == "title" else f"{where} line {n}"
                 out.append((at, line.strip()[:200]))
