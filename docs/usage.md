@@ -114,7 +114,7 @@ python scripts/approve_at_green.py <n> --head <sha> --body-file <f> --session <i
 python scripts/aag_launch.py <n> <sha> <body-file> <inbox> [--project <name>]   # start approve_at_green detached (a new session off Windows) from a fresh worktree of origin/main, the same command on every OS; `python scripts/sign_approval.py --repo R --pr N --head SHA --key K` prints a signed approval comment that pr-watch records (ADR-0108)
 ```
 
-The `dispatch` commands (fix, safety-read, pre-read, recheck, fill, prune, resume-lost and its `--install`) are on [usage-dispatch.md](usage-dispatch.md).
+The `dispatch` commands (fix, safety-read, pre-read, recheck, fill, prune, resume-lost and its `--install`, and `set`, `settings` and `set-undo`: a project's own coordinator changes its dispatch settings and its lanes.json slot counts with no edit of projects.json by hand, checked by the dispatcher's loader, backed up, logged and undone with one command) are on [usage-dispatch.md](usage-dispatch.md).
 
 Finding numbers in `--refuted` are 0-based; a delta read's earlier findings start at 100, side B of two first readers at 200, a scoped full read at 400. A refutation carries to later heads while its quoted lines are unchanged ([ADR-0026](decisions/pr-reviews-gating.md#adr-0026-a-refutation-carries-to-later-heads)). With `"check_blockers": true` in the `pool` entry, the pool's other model checks each blocker; every blocker holds whatever it answers.
 
