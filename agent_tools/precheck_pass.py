@@ -27,12 +27,23 @@ def _git(run: precheck.Runner, repo: str, args: List[str]) -> str:
 
 
 def scope(project: str, section: dict, compile_db: str, tool_root: str, check_set: Optional[dict] = None) -> dict:
-    """What does the checking: the project, a sha256 of its precheck section, compile database and the check set the
+    """What does the checking: the project, a sha256 of its precheck section and compile database, the check set the
     run decided (its parity mode and quick push, cli_precheck.plan), the tool's root."""
-    config = json.dumps({"precheck": section, "compile_db": compile_db, **({"set": check_set} if check_set else {})},
-                        sort_keys=True, default=str)
+    config = json.dumps({"precheck": section, "compile_db": compile_db}, sort_keys=True, default=str)
     return {"project": project, "config": hashlib.sha256(config.encode("utf-8")).hexdigest(),
+            **({"set": json.loads(json.dumps(check_set, default=str))} if check_set else {}),
             "tool": os.path.normcase(str(Path(tool_root).resolve()))}
+
+
+def serving(checker: Optional[dict]) -> List[Optional[dict]]:
+    """The checkers whose pass serves a run under `checker`: itself, then, when its parity mode decided warn, the same
+    checker under block. A run that blocks makes the same steps and fails on more, and an offline pre-push run of an
+    auto mode past its warn days cannot read CI and always warns where a standalone precheck may block; a pass under
+    warn never serves a run that blocks."""
+    found = (checker or {}).get("set") or {}
+    if found.get("parity") != "warn":
+        return [checker]
+    return [checker, {**(checker or {}), "set": {**found, "parity": "block"}}]
 
 
 def _state(run: precheck.Runner, repo: str) -> Optional[Tuple[str, str, str, str]]:
@@ -163,8 +174,9 @@ def fresh(path: Path, now: float, window: int = WINDOW) -> bool:
 
 def reuse(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process, clock: Clock = time.time,
           scope: Optional[dict] = None) -> bool:
-    path = where(repo, lines, run, scope)
-    return path is not None and fresh(path, clock())
+    """Whether a pass of every pushed ref under `scope`, or under a stricter one that serves it, is in the window."""
+    paths = (where(repo, lines, run, checker) for checker in serving(scope))
+    return any(path is not None and fresh(path, clock()) for path in paths)
 
 
 def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner = precheck.run_process,

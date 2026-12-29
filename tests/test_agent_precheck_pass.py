@@ -263,6 +263,24 @@ class ServesThePush(Repo):
                 self.assertEqual(self.command(push_line=line), want)
                 (Path(self.repo) / "untracked").unlink(missing_ok=True)
 
+    def test_a_pass_under_block_serves_a_push_that_warns_and_never_the_reverse(self):
+        """An auto parity mode past its warn days: the side that reads its evidence blocks, the side that cannot warns."""
+        parity = {"mode": "auto", "since": "2000-01-01", "warn_days": 1, "min_pairs": 1, "max_false_alarms": 0}
+        folder = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) / precheck_pass.FOLDER
+        cases = [("read by the precheck, unread by the push", True, 0),
+                 ("unread by the precheck, read by the push", False, 1)]
+        for name, online_reads, want in cases:
+            def evidence(section, github, gh, online_reads=online_reads):
+                reads = (gh is not cli_precheck._offline) == online_reads
+                return cli_precheck.parity_config.Evidence(1 if reads else 0, 0, not reads)
+            with self.subTest(name), mock.patch.object(cli_precheck.parity, "evidence", evidence), \
+                    mock.patch.object(cli_precheck.parity, "for_range", lambda *a, **k: []):
+                shutil.rmtree(folder, ignore_errors=True)
+                self.calls, self.section = 0, {**self.SECTION, "parity": parity}
+                self.command()
+                self.assertEqual(self.calls, 1)
+                self.assertEqual(self.command(push_line=f"HEAD {self.head} refs/heads/feat {ZERO}"), want)
+
 
 class Unread(unittest.TestCase):
     def test_a_pushed_ref_line_that_does_not_parse_fails_the_push(self):
