@@ -1,0 +1,372 @@
+"""`gpu-stop` and `service-restart`: who holds the GPU and the end of a run's tree, a service's scheduled task run again and its answer read, the fix lines of health, and the docs block that lists them."""
+
+import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TESTS = Path(__file__).resolve().parent
+for folder in (REPO_ROOT, TESTS):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+import test_agent_health as base  # noqa: E402
+from agent_tools import (  # noqa: E402
+    cli_parser,
+    gpu_stop,
+    health,
+    health_digest,
+    health_report,
+    recovery_log,
+    schedule_os,
+    start,
+)
+from agent_tools.health import Row  # noqa: E402
+from tasks import __main__ as tasks_cli  # noqa: E402
+from tasks import job_guard, service_restart  # noqa: E402
+
+LISTING = "NAME ID SIZE PROCESSOR UNTIL\nqwen3:14b abc123 11 GB 100% GPU 4 minutes from now\n"
+LIVE, GONE, REUSED, UNVERIFIED, UNREADABLE = (gpu_stop.LIVE, gpu_stop.GONE, gpu_stop.REUSED, gpu_stop.UNVERIFIED,
+                                              gpu_stop.UNREADABLE)
+
+
+class World:
+    """Processes by pid with their start times, the ending of a tree, and what each call did in order."""
+
+    def __init__(self, procs, ends=True):
+        self.procs, self.ends, self.calls = dict(procs), ends, []
+
+    def is_alive(self, pid):
+        return pid in self.procs
+
+    def start_of(self, pid):
+        return self.procs.get(pid)
+
+    def end(self, pid):
+        self.calls.append(("end", pid))
+        if self.ends:
+            self.procs.pop(pid, None)
+        return None if self.ends else "access denied"
+
+    def unload(self, names):
+        self.calls.append(("unload", tuple(names)))
+        return [f"unloaded {n}" for n in names]
+
+    def probes(self, listing=LISTING):
+        return gpu_stop.Probes(self.is_alive, self.start_of, lambda: [], self.end, lambda: listing, self.unload, lambda s: None)
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.markers, self.records = self.root / "gpu-run", self.root / "records"
+        self.said = []
+
+    def say(self, text):
+        self.said.append(text)
+
+    def marker(self, name, text):
+        self.markers.mkdir(exist_ok=True)
+        (self.markers / name).write_text(text, encoding="utf-8")
+        return self.markers / name
+
+    def log(self):
+        path = recovery_log.path(self.records)
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+class WhoHoldsTheGpu(Case):
+    def test_each_marker_reads_as_one_state_by_its_pid_and_start_time(self):
+        cases = [("live", "100 555\nrun a\n", {100: 555}, LIVE, True),
+                 ("process gone", "101 555\nrun b\n", {}, GONE, True),
+                 ("pid reused by another process", "102 555\nrun c\n", {102: 999}, REUSED, True),
+                 ("no start time recorded", "103\nrun d\n", {103: 1}, UNVERIFIED, False),
+                 ("start time of the pid unreadable", "104 555\nrun e\n", {104: None}, UNVERIFIED, False),
+                 ("no pid", "x\nrun f\n", {}, UNREADABLE, False)]
+        for label, text, procs, state, ok in cases:
+            with self.subTest(label):
+                world = World(procs)
+                path = self.marker("m.run", text)
+                found = gpu_stop.read_holder(path, world.is_alive, world.start_of, lambda: [])
+                self.assertEqual(found.state, state)
+                self.said.clear()
+                self.assertEqual(gpu_stop.stop(True, "red timing case", self.say, self.markers, world.probes(), self.records), 0 if ok else 1)
+                self.assertEqual([c for c in world.calls if c[0] == "end"], [("end", int(text.split()[0]))] if state == LIVE else [])
+                self.assertTrue(path.exists(), "a stopped run's marker is kept, so its holder can start it again")
+                world.calls.clear()
+                path.unlink()
+
+    def test_the_dry_run_names_the_holder_and_the_model_and_ends_and_logs_nothing(self):
+        world = World({100: 555})
+        self.marker("a.run", "100 555\nm-81 gpu arm\n")
+        self.assertEqual(gpu_stop.stop(False, "", self.say, self.markers, world.probes(), self.records), 0)
+        text = "\n".join(self.said)
+        self.assertIn("m-81 gpu arm (pid 100, started 555): live", text)
+        self.assertIn("qwen3:14b loaded", text)
+        self.assertIn("dry run", text)
+        self.assertEqual((world.calls, self.log(), 100 in world.procs), ([], [], True))
+
+    def test_apply_ends_the_run_before_it_unloads_the_model_and_logs_who_when_and_why(self):
+        world = World({100: 555})
+        path = self.marker("a.run", "100 555\nm-81 gpu arm\n")
+        code = gpu_stop.stop(True, "timing case red beside it", self.say, self.markers, world.probes(), self.records, "me (test)")
+        self.assertEqual((code, world.calls), (0, [("end", 100), ("unload", ("qwen3:14b",))]))
+        self.assertTrue(path.exists())
+        begin, end = self.log()
+        self.assertEqual((begin["phase"], end["phase"], begin["why"], begin["who"], begin["command"]),
+                         ("begin", "end", "timing case red beside it", "me (test)", "gpu-stop"))
+        self.assertEqual(begin["runs"], [{"label": "m-81 gpu arm", "pid": 100, "start": "555", "state": "live"}])
+        self.assertIn("time", begin)
+
+    def test_a_reused_pid_is_never_ended_even_when_its_start_time_changes_after_the_read(self):
+        world = World({100: 555})
+        self.marker("a.run", "100 555\nrun\n")
+        reads = iter([555])
+        late = gpu_stop.Probes(world.is_alive, lambda pid: next(reads, 777), lambda: [], world.end, lambda: "",
+                               world.unload, lambda s: None)
+        self.assertEqual(gpu_stop.stop(True, "why", self.say, self.markers, late, self.records), 0)
+        self.assertEqual(world.calls, [])
+        self.assertIn("it ended or the pid changed since the read", "\n".join(self.said))
+
+    def test_a_run_that_survives_its_end_fails_the_command_and_keeps_the_model_loaded(self):
+        world = World({100: 555}, ends=False)
+        self.marker("a.run", "100 555\nrun\n")
+        self.assertEqual(gpu_stop.stop(True, "why", self.say, self.markers, world.probes(), self.records), 1)
+        self.assertEqual(world.calls, [("end", 100)])
+        self.assertIn("still running, the OS said: access denied", "\n".join(self.said))
+        self.assertIn("models left loaded", "\n".join(self.said))
+
+    def test_apply_needs_a_reason_and_a_log_that_can_be_written(self):
+        world = World({100: 555})
+        self.marker("a.run", "100 555\nrun\n")
+        self.assertEqual(gpu_stop.stop(True, "  ", self.say, self.markers, world.probes(), self.records), 2)
+        blocked = self.root / "file"
+        blocked.write_text("x", encoding="utf-8")
+        self.assertEqual(gpu_stop.stop(True, "why", self.say, self.markers, world.probes(), blocked / "inside"), 1)
+        self.assertEqual(world.calls, [])
+
+    def test_the_tree_is_ended_by_taskkill_on_windows_and_leaves_first_elsewhere(self):
+        asked = []
+
+        def run(argv, **kw):
+            asked.append(argv)
+            return mock.Mock(returncode=1, stdout="", stderr="Access is denied.")
+        self.assertEqual(gpu_stop.end_tree(7, run=run, windows=True), "Access is denied.")
+        self.assertEqual(asked, [["taskkill", "/F", "/T", "/PID", "7"]])
+        rows = [{"ProcessId": 7, "ParentProcessId": 1}, {"ProcessId": 8, "ParentProcessId": 7},
+                {"ProcessId": 9, "ParentProcessId": 8}, {"ProcessId": 10, "ParentProcessId": 1}]
+        killed, groups = [], []
+        self.assertIsNone(gpu_stop.end_tree(7, kill=lambda pid, sig: killed.append(pid), getpgid=lambda pid: pid,
+                                            killpg=lambda pid, sig: groups.append(pid), getpgrp=lambda: 1,
+                                            windows=False, table=lambda: rows))
+        self.assertEqual((killed, groups), ([9, 8, 7], [7]))
+
+    def test_a_dispatcher_job_is_refused_before_anything_is_read(self):
+        args = mock.Mock(apply=True, reason="why", caller=None)
+        with mock.patch.dict(os.environ, {job_guard.ENV: "deny.json"}), mock.patch.object(gpu_stop, "stop") as stop, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(gpu_stop.main(args), 2)
+        stop.assert_not_called()
+        self.assertIn("never a dispatcher job's", err.getvalue())
+
+
+class FakeScheduler(schedule_os.Scheduler):
+    def __init__(self, tasks, fail=""):
+        self.listed, self.fail, self.ran = tasks, fail, []
+
+    def tasks(self):
+        return dict(self.listed)
+
+    def rerun(self, name):
+        self.ran.append(name)
+        if self.fail:
+            raise schedule_os.ScheduleError(self.fail)
+
+
+ENTRY = {"root": ".", "github": "o/demo", "tribunal_task": "llmorch tribunal-worker demo", "watch_task": "llmorch pr-watch demo"}
+TASKS = {"llmorch pr-watch demo": True, "llmorch worker-pool demo": True, "llmorch tribunal-worker demo": True,
+         "llmorch ci-watch demo": True, "llmorch gh-webhook demo": True, "llmorch lumo-keeper": True, "llmorch mcp-http": True,
+         "llmorch dispatch-fill demo": True}
+SERVICE_TASKS = {"pr-watch": "llmorch pr-watch demo", "worker-pool": "llmorch worker-pool demo",
+                 "tribunal-worker": "llmorch tribunal-worker demo", "ci-watch": "llmorch ci-watch demo",
+                 "webhook": "llmorch gh-webhook demo", "lumo-keeper": "llmorch lumo-keeper", "mcp-http": "llmorch mcp-http",
+                 "dispatch-fill": "llmorch dispatch-fill demo"}
+T0 = base.NOW
+
+
+def fresh(service, minutes_after=1.0):
+    return Row(service, health.STATE_OK, T0 + timedelta(minutes=minutes_after), "ok", 20)
+
+
+class ServiceRestart(Case):
+    def restart(self, service, scheduler=None, apply=True, reason="why", rows=None, wait_s=30.0):
+        rows = list(rows or [fresh(service)])
+        clock = iter(range(0, 10_000, 5))
+        scheduler = scheduler or FakeScheduler(TASKS)
+        code = service_restart.restart("demo", service, apply, reason, self.say, scheduler, ENTRY,
+                                       lambda: rows.pop(0) if len(rows) > 1 else rows[0], wait_s, lambda s: None,
+                                       lambda: next(clock), lambda: T0, self.records, "me (test)")
+        return code, scheduler
+
+    def test_each_service_runs_its_own_scheduled_task_and_says_it_answers(self):
+        self.assertEqual(set(SERVICE_TASKS), set(service_restart.NAMES))
+        for service, task in SERVICE_TASKS.items():
+            with self.subTest(service):
+                self.said.clear()
+                row = Row(service, health.STATE_OK, T0 + timedelta(minutes=1), "ok", 20)
+                code, scheduler = self.restart(service, rows=[row])
+                self.assertEqual(scheduler.ran, [task])
+                want = 0
+                if service == "dispatch-fill":
+                    self.assertIn("a fill leaves no heartbeat", self.said[-1])
+                else:
+                    self.assertIn("answers", self.said[-1])
+                self.assertEqual(code, want)
+                self.assertIn(f"restarted {task!r}", "\n".join(self.said))
+
+    def test_the_dry_run_names_the_task_and_runs_nothing(self):
+        for service, task in SERVICE_TASKS.items():
+            with self.subTest(service):
+                self.said.clear()
+                code, scheduler = self.restart(service, apply=False, reason="")
+                self.assertEqual((code, scheduler.ran, self.log()), (0, [], []))
+                self.assertIn(f"{task!r} is registered and enabled", self.said[0])
+                self.assertIn("dry run", self.said[-1])
+
+    def test_what_cannot_be_restarted_is_named_and_runs_nothing(self):
+        gone = {k: v for k, v in TASKS.items() if k != "llmorch worker-pool demo"}
+        off = {**TASKS, "llmorch mcp-http": False}
+        cases = [("an unknown name", "pr-wach", None, "why", "unknown service 'pr-wach': one of pr-watch"),
+                 ("no registered task", "worker-pool", FakeScheduler(gone), "why",
+                  "python -m tasks worker-pool --project demo --install --apply"),
+                 ("a disabled task", "mcp-http", FakeScheduler(off), "why", "is disabled, so running it again starts nothing"),
+                 ("no reason", "pr-watch", None, " ", "--apply needs --reason")]
+        for label, service, scheduler, reason, text in cases:
+            with self.subTest(label):
+                self.said.clear()
+                scheduler = scheduler or FakeScheduler(TASKS)
+                code, _ = self.restart(service, scheduler, reason=reason)
+                self.assertEqual((code, scheduler.ran, self.log()), (2, [], []))
+                self.assertIn(text, "\n".join(self.said))
+
+    def test_a_project_s_own_watch_task_is_the_one_restarted_and_either_webhook_task_will_do(self):
+        entry = {**ENTRY, "watch_task": "custom watch"}
+        scheduler = FakeScheduler({**TASKS, "custom watch": True, "llmorch gh-webhook demo": False, "LLMORCH GH-WEBHOOK-REPEAT DEMO": True})
+        self.assertEqual(service_restart.plan("pr-watch", "demo", entry, scheduler.tasks()), "custom watch")
+        self.assertEqual(service_restart.plan("webhook", "demo", entry, {"LLMORCH GH-WEBHOOK-REPEAT DEMO": True}),
+                         "LLMORCH GH-WEBHOOK-REPEAT DEMO")
+
+    def test_the_answer_is_read_until_it_comes_and_a_service_that_stays_silent_fails(self):
+        before = Row("pr-watch", health.STATE_OK, T0 - timedelta(minutes=3), "ok", 20)
+        stale = Row("pr-watch", health.STATE_STALE, T0 - timedelta(minutes=30), "ok", 20)
+        cases = [("answers on the third read", [before, before, fresh("pr-watch")], 0, "answers: its last pass"),
+                 ("never answers", [before], 1, "does not answer yet: its last pass or heartbeat was at"),
+                 ("stale to the end", [stale], 1, "does not answer: health reads it as stale"),
+                 ("idle, nothing can tell", [Row("tribunal-worker", health.STATE_IDLE, None, "none", 60)], 0, "nothing can tell")]
+        for label, rows, code, text in cases:
+            with self.subTest(label):
+                self.said.clear()
+                service = rows[0].service
+                got, _ = self.restart(service, rows=rows, wait_s=20)
+                self.assertEqual(got, code)
+                self.assertIn(text, self.said[-1])
+
+    def test_a_task_that_will_not_run_fails_and_the_log_keeps_who_when_and_why(self):
+        code, scheduler = self.restart("pr-watch", FakeScheduler(TASKS, fail="schtasks /Run failed: busy"), reason="stalled 40 min")
+        self.assertEqual((code, scheduler.ran), (1, ["llmorch pr-watch demo"]))
+        begin, end = self.log()
+        self.assertEqual((begin["phase"], end["phase"], begin["why"], begin["who"], begin["service"], begin["task"]),
+                         ("begin", "end", "stalled 40 min", "me (test)", "pr-watch", "llmorch pr-watch demo"))
+        self.assertIn("could not run", end["result"])
+
+    def test_a_dispatcher_job_is_refused_and_a_bad_project_is_a_usage_error(self):
+        args = mock.Mock(project="demo", service="pr-watch", apply=True, reason="why", caller=None)
+        with mock.patch.dict(os.environ, {job_guard.ENV: "deny.json"}), mock.patch.object(service_restart, "restart") as run, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(service_restart.command(args), 2)
+        run.assert_not_called()
+        self.assertIn("never a dispatcher job's", err.getvalue())
+        with self.assertRaises(service_restart.RestartError):
+            service_restart.entry_of("nope", self.root / "none.json")
+
+
+def commands_in(text):
+    """Each `python -m tasks|agent_tools ...` or `python scripts/run_tasks.py ...` a line names, as (parser, argv)."""
+    out = []
+    for found in re.finditer(r"python (?:-m (tasks|agent_tools)|scripts/run_tasks\.py) ([^,;`]*)", text):
+        out.append((found.group(1) or "tasks", shlex.split(found.group(2).strip())))
+    return out
+
+
+def parses(kind, argv):
+    parser = cli_parser.build_parser()[0] if kind == "agent_tools" else tasks_cli._parser()
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        try:
+            parser.parse_args(argv)
+        except SystemExit:
+            return err.getvalue().strip().splitlines()[-1:] or ["exit"]
+    return None
+
+
+def broken_report():
+    rows = [Row(s, health.STATE_STALE, T0 - timedelta(hours=2), "ok", 20) for s in health.SERVICES]
+    old = {"task_id": "t1", "age_minutes": 90, "services": ["worker-pool"], "shadow": False, "workers": ["demo-pool-"]}
+    old2 = {**old, "task_id": "t2", "services": []}
+    report = health.Report("demo", T0, rows, [old], {"file": "k/STOP", "text": "x", "route": "stdio", "service": "lumo-keeper"},
+                           "writes stopped", {"stage": "budget reached", "line": "pool budget reached"}, {}, health.Config(),
+                           Path("rec"), unnamed_tools=[("gpu-stop", "docs/x.md")], state_backup="archive 3 days old")
+    return report, health.Report("demo", T0, rows, [old2], None, None, None, {}, health.Config(), Path("rec"))
+
+
+class FixLines(unittest.TestCase):
+    def test_every_command_a_health_fix_line_names_parses_on_this_version(self):
+        fixes = []
+        for report in broken_report():
+            fixes += [p.fix for p in health_report.problems(report)]
+            fixes += [p.fix for p in health_digest.restart_problems("demo", ENTRY, report, set())]
+        fixes += [p.fix for p in start._health("demo", lambda name, records: broken_report()[0])[1]]
+        fixes += [f.format(p="demo") for f in service_restart.INSTALL.values()]
+        named = [c for fix in fixes for c in commands_in(fix)]
+        self.assertGreater(len(named), 20)
+        self.assertEqual([(c, parses(*c)) for c in named if parses(*c)], [])
+
+    def test_a_service_that_is_down_gets_the_restart_of_that_service_and_one_that_has_no_task_its_installer(self):
+        report = broken_report()[0]
+        down = {p.where: p.fix for p in health_report.problems(report) if p.where in health.SERVICES and "STOP file" not in p.text}
+        self.assertEqual(down, {s: f"python -m tasks service-restart --project demo --service {s}" for s in health.SERVICES})
+        held = [p.fix for p in health_report.problems(report) if p.where == "reads" and "oldest" in p.text]
+        self.assertEqual(held, ["python -m tasks service-restart --project demo --service worker-pool"])
+        unrouted = [p.fix for p in health_report.problems(broken_report()[1]) if p.where == "reads" and "oldest" in p.text]
+        self.assertEqual(unrouted, ["python -m tasks pr-actions --project demo"])
+        for row in report.rows:
+            [one] = health_digest.restart_problems("demo", ENTRY, health.Report("demo", T0, [row], [], None, None, None, {}, health.Config(), Path("r")), set())
+            self.assertRegex(one.fix, r"^python -m tasks [a-z-]+ .*--apply$")
+            self.assertEqual(parses(*commands_in(one.fix)[0]), None)
+
+    def test_the_webhook_texts_name_the_same_restart_the_fix_lines_do(self):
+        self.assertEqual(health_report.FILES["webhook"][1].format(p="demo"), health.gh_webhook_service.restart_command("demo"))
+
+
+class DocsBlock(unittest.TestCase):
+    def test_usage_lists_symptom_and_command_for_each_stop(self):
+        text = (REPO_ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
+        block = text[text.index("When something stops"):]
+        for need in ("gpu-stop", "service-restart", "pr-watch", "worker-pool", "ci-watch", "webhook", "dispatch-fill",
+                     "dispatch stop", "recheck", "hold-text", "gh run rerun"):
+            self.assertIn(need, block)
+
+
+if __name__ == "__main__":
+    unittest.main()

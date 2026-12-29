@@ -92,15 +92,16 @@ class VerdictTests(HealthCase):
         pr = self.records / "pr_watch"
         cases = {
             "pr-watch": (lambda: put(pr / "demo.health.json", {"last_pass": {"finished": ago(90), "result": "ok"}, "last_ok": ago(90)}),
-                         "FAIL", 2, "pr_watch/demo.health.json", "pr-watch-health"),
+                         "FAIL", 2, "pr_watch/demo.health.json", "service-restart --project demo --service pr-watch"),
             "worker-pool": (lambda: put(self.records / "worker_pool" / "demo.health.json",
                                         {"last_pass": {"finished": ago(70), "result": "ok"}}),
-                            "FAIL", 2, "worker_pool/demo.health.json", "worker-pool-health"),
+                            "FAIL", 2, "worker_pool/demo.health.json", "service-restart --project demo --service worker-pool"),
             "ci-watch": (lambda: put(pr / "demo.ci_watch.json", {"last": ago(40)}),
-                         "WARN", 1, "pr_watch/demo.ci_watch.json", "ci-watch --project demo"),
+                         "WARN", 1, "pr_watch/demo.ci_watch.json", "service-restart --project demo --service ci-watch"),
             "webhook": (lambda: put(pr / "demo.webhook_service.json", {"supervisor": ago(30), "children": {}}),
-                        "WARN", 1, "demo.webhook_service.log", "gh-webhook-service"),
-            "mcp-http": (lambda: setattr(self, "up", False), "WARN", 1, "mcp_http", "mcp_server --http"),
+                        "WARN", 1, "demo.webhook_service.log", "service-restart --project demo --service webhook"),
+            "mcp-http": (lambda: setattr(self, "up", False), "WARN", 1, "mcp_http",
+                         "service-restart --project demo --service mcp-http"),
         }
         for service, (break_it, level, code, file, fix) in cases.items():
             with self.subTest(service):
@@ -184,7 +185,7 @@ class VerdictTests(HealthCase):
                 if want:
                     self.assertEqual((found[0].level, found[0].where), ("WARN", "webhook"))
                     self.assertIn("runs old code", found[0].text)
-                    self.assertIn("gh-webhook-service --project demo", found[0].fix)
+                    self.assertIn("service-restart --project demo --service webhook", found[0].fix)
 
     def test_a_project_whose_ci_line_covers_ci_has_no_ci_watch_warning_for_a_missing_pass_record(self):
         (self.records / "pr_watch" / "demo.ci_watch.json").unlink()

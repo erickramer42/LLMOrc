@@ -14,7 +14,7 @@ from typing import Callable, Dict, List, Optional
 from agent_tools import health, health_report, schedule_os
 from agent_tools.health import FAIL, OK, WARN, Problem
 from plugin.hooks import lane_session
-from tasks import context_warn, pipe_inbox, pr_notify, stop_writes
+from tasks import context_warn, pipe_inbox, pr_notify, service_restart, stop_writes
 from tasks.projects import ProjectError
 
 STATE_NAME = "health_digest.json"
@@ -24,12 +24,7 @@ GLOBAL = (health.KEEPER, health.MCP)
 PER_ENTRY = 6
 HEX_ID = re.compile(r"(?<![0-9a-z])(?=[0-9a-f]*[0-9])[0-9a-f]{6,}(?![0-9a-z])", re.I)
 task_names = health.task_names
-FIX = {
-    health.WEBHOOK: "python scripts/run_tasks.py gh-webhook-service --project {p} --install --apply",
-    health.KEEPER: "python -m tasks services-install --apply",
-    health.MCP: "python -m tasks services-install --apply",
-}
-FIX_DEFAULT = "register the scheduled job for it in docs/usage.md (Scheduled tasks)"
+FIX = service_restart.INSTALL
 
 
 @dataclass
@@ -107,7 +102,7 @@ def restart_problems(project: str, entry: dict, report: health.Report, registere
         names = task_names(row.service, project, entry)
         if any(n.lower() in registered for n in names):
             continue
-        fix = FIX.get(row.service, FIX_DEFAULT).format(p=project)
+        fix = FIX[row.service].format(p=project)
         out.append(Problem(WARN, row.service, f"no restart path: scheduled task {names[0]!r} is not registered",
                            "Task Scheduler", fix))
     return out

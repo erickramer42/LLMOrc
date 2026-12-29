@@ -68,6 +68,11 @@ def state_path(board: Board, project: str) -> Path:
     return _file(board, project, "webhook_service.json")
 
 
+def restart_command(project: str) -> str:
+    """The command that restarts the project's webhook through its scheduled task (a dry run; --apply --reason restarts)."""
+    return f"python -m tasks service-restart --project {project} --service webhook"
+
+
 def log_path(board: Board, project: str) -> Path:
     return _file(board, project, "webhook_service.log")
 
@@ -420,12 +425,12 @@ def forwarder_outage(board: Board, project: str, now: datetime,
         went = datetime.fromisoformat(str(began)) if began else None
     except ValueError:
         return "unreadable", (f"{state_path(board, project).name} is unreadable: delete it and run "
-                              f"python -m tasks gh-webhook-service --project {project}")
+                              f"{restart_command(project)}")
     if now - beat > timedelta(minutes=minutes):
         return f"supervisor silent since {_stamp(beat)}", (
             f"the webhook supervisor wrote nothing for {int((now - beat).total_seconds() // 60)} minutes "
             f"(last at {_stamp(beat)}), so the gh webhook forwarder is down: start it with "
-            f"python -m tasks gh-webhook-service --project {project}")
+            f"{restart_command(project)}")
     if went is not None and now - went > timedelta(minutes=minutes):
         return f"forwarder down since {_stamp(went)}", (
             f"the gh webhook forwarder has been down {int((now - went).total_seconds() // 60)} minutes "
@@ -556,7 +561,7 @@ def code_stale(board: Board, project: str, repo: Optional[Path] = None, run: Cal
     except ValueError:
         began = None
     pid = state.get("pid")
-    fix = (f"end it (taskkill /F /T /PID {pid}) and run python -m tasks gh-webhook-service --project {project} "
+    fix = (f"end its task's run and run it again with {restart_command(project)} "
            f"(the repeating task also starts it within {REPEAT_MINUTES} minutes)")
     loaded = loaded_code_changed(state, repo)
     if loaded:
