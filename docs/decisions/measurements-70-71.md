@@ -192,6 +192,7 @@ Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
 Amended: 371f582a32307dae576d009e325695575e2dcdbd
+Amended: 96976f88739dda8ad8d53c3c37a4611f65cfde2f
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
