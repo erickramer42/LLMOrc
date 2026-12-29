@@ -250,6 +250,10 @@ class Table(unittest.TestCase):
         pushes = [m for m in dm.MOVES if m.writer in ("dispatch_retry._push_retries", "dispatch_batch_run._settle")]
         self.assertTrue(pushes and all(dm.PUSH in m.acts and dm.STOP_WRITES in m.checks for m in pushes))
 
+    def test_a_lost_rounds_pass_end_unarms_before_it_pushes_and_starts_its_runner(self):
+        """end_one's push goes through dispatch_strand._origin, which unarms the pull request first."""
+        self.assertEqual({m.acts for m in dm.MOVES if m.writer == "dispatch_resume.end_one"}, {(dm.DISARM, dm.PUSH, dm.START)})
+
     def test_every_state_write_is_a_move_the_table_holds_and_every_row_is_written(self):
         sites, starts = scan()
         self.assertGreater(len(sites), 100)

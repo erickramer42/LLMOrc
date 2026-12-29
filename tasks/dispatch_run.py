@@ -542,15 +542,27 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     """One job from worktree to the end check; the record is claimed first (claim: RunnerTaken while another live runner
     runs the round), written at each step, and the next item is filled last. A lost round's pass end (`pass_end`, which
     dispatch_resume.end_one set when it started this runner) starts no client: its end is read from the lost round's stream
-    log in its worktree (_end_round)."""
-    started, tree = time.monotonic(), None
+    log in its worktree (_end_round). The round's stream log, named on the record and made empty at the claim (a pass
+    end's is the lost round's, kept as it is), is kept fresh from the claim to the close (dispatch_job.Beat)."""
+    started = time.monotonic()
+    if not rec.get("pass_end"):
+        rec["log"] = str(cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log")
     claim(cfg, rec)
+    if not rec.get("pass_end"):
+        dispatch_job.empty_log(Path(rec["log"]))
+    with dispatch_job.Beat(Path(rec["log"])):
+        return _round(cfg, proj, rec, hub, notify, run, popen, contain, fill, started)
+
+
+def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run: Callable, popen: Callable,
+           contain: Callable, fill: Callable[[], object], started: float) -> dict:
+    """The claimed round from its start to its close (run_job)."""
+    tree, log = None, Path(rec["log"])
     gone = _gone(hub, rec) if rec["kind"] == "fix" else None
     if gone:
         return _close(cfg, rec, gone, started, notify, fill)
     if rec.get("pass_end"):
-        return _end_round(cfg, proj, hub, rec, Path(rec["worktree"]), Path(rec["log"]), None, notify, run, popen, fill, started)
-    log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
+        return _end_round(cfg, proj, hub, rec, Path(rec["worktree"]), log, None, notify, run, popen, fill, started)
     try:
         _memory_gate(cfg)
         files = dispatch_env.build(cfg, rec, run)
@@ -601,7 +613,12 @@ def _end_round(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log:
     closed meanwhile, else the pre-read when one is due) and the close (_close: the marks kept, the update, the settle of a
     no-pull end, the notice, the write, the late round and the fill), so a step added to any of them reaches both. A pass
     end's `client_started` reads true from the lost round's client pid, so the round counts as spent, and its wall time is
-    this runner's, since the lost round's died with its runner; what its exit reads differently is named in _exit."""
+    this runner's, since the lost round's died with its runner; what its exit reads differently is named in _exit. A
+    client's round writes `log_at`, its log's change time at the client's exit, first, since the beat keeps touching the
+    log to the close, a pre-read's minutes included (dispatch_usage.recent_logs); a pass end's is end_one's."""
+    if client is not None:
+        rec["log_at"] = time.time()
+        dispatch_state.write(cfg.state_dir, rec)
     try:
         changes = _exit(cfg, proj, hub, rec, tree, log, client, pause, iso, notify, run)
     except UNRUN as exc:

@@ -1,7 +1,6 @@
 """The fixes for the steps people took on the first dispatched Havne items: a red run still going, a person's review, a warm worktree, a void retry and a continued round."""
 
 import clean_env  # noqa: F401  # isort: skip
-import itertools
 import json
 import os
 import subprocess
@@ -18,10 +17,19 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import brief_deep, brief_pr, ci, lane_status, person_review, review  # noqa: E402
-from tasks import dispatch, dispatch_end, dispatch_hub, dispatch_job, dispatch_m68, dispatch_retry, dispatch_state  # noqa: E402
-from tasks.dispatch_env import Files  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_end,
+    dispatch_hub,
+    dispatch_job,
+    dispatch_m68,
+    dispatch_retry,
+    dispatch_run,
+    dispatch_state,
+    dispatch_usage,
+)
 from tasks.dispatch_hub import Hub  # noqa: E402
-from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
+from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
 HEAD = "a" * 40
 FAILED = {"status": "COMPLETED", "conclusion": "FAILURE"}
@@ -334,17 +342,87 @@ class RefusedPid(Base):
         if os.name == "nt":
             self.assertEqual((dispatch_state.refused(4), lane_status.alive(4)), (True, False))
 
-    def test_the_watch_touches_the_stream_log_once_a_beat_while_the_client_runs(self):
-        files = Files(self.root / "s.json", None, self.root / "d.json")
-        log = self.root / "log" / "x.log"
-        for name, clock, least, most in (("the clock stands still", lambda: 0.0, 1, 1),
-                                         ("the clock moves a beat a read", itertools.count(0, dispatch_state.BEAT_S).__next__, 2, 99)):
-            with self.subTest(name), mock.patch.object(dispatch_job, "touch") as touch:
-                dispatch_job.run_client(make_config(self.root, budgets=()), {"model": "m", "effort": "low", "branch": "dispatch/x"},
-                                        "dispatch1", self.root, "go", log, files, clock=clock, poll_s=0.01,
-                                        popen=lambda *a, **k: FakeClient([assistant("m1"), assistant("m2"), result()]))
-                self.assertTrue(least <= touch.call_count <= most, touch.call_count)
-                self.assertEqual(touch.call_args.args, (log,))
+    def fresh_soon(self, log: Path, wait_s: float = 5.0) -> bool:
+        """Whether the log reads fresh to a refused pid's check within `wait_s`, the beat being a thread of its own."""
+        end = time.time() + wait_s
+        while not self.alive(log) and time.time() < end:
+            time.sleep(0.01)
+        return self.alive(log)
+
+    def test_the_runners_beat_makes_a_missing_log_and_touches_it_each_beat_until_it_ends(self):
+        log = self.root / "logs" / "x-0.stream.log"
+        old = (time.time() - dispatch_state.BEAT_FRESH_S - 60,) * 2
+        with dispatch_job.Beat(log, period=0.01):
+            self.assertTrue(self.alive(log))
+            os.utime(log, old)
+            self.assertTrue(self.fresh_soon(log))
+        os.utime(log, old)
+        time.sleep(0.1)
+        self.assertFalse(self.alive(log))
+
+    def test_a_refused_runner_pid_reads_live_through_the_rounds_pre_read_after_its_client_exited(self):
+        """The client's log last changed when the client exited; the pre-read, up to 15 minutes, runs after it."""
+        cfg = make_config(self.root)
+        cfg.repo.mkdir(parents=True)
+        seen = []
+
+        def pre_read(cfg, rec, changes, tree, run):
+            log = Path(dispatch_state.on_disk(cfg.state_dir, rec)["log"])
+            os.utime(log, (time.time() - dispatch_state.BEAT_FRESH_S - 60,) * 2)
+            seen.append(self.fresh_soon(log))
+            return {}
+        self.run_round(cfg, "x", pre_read)
+        self.assertEqual(seen, [True])
+
+    def run_round(self, cfg, item: str, pre_read=lambda cfg, rec, changes, tree, run: {}, free=None) -> dict:
+        """One round of `item` through run_job with its client, worktree and pre-read faked; its record on disk."""
+        rec = dispatch_state.new_record(item, "task", f"do {item}", "sonnet", "high", False, None)
+        rec.update(lane="dispatch1")
+        with mock.patch("tasks.dispatch_run.dispatch_env.build", return_value=mock.Mock()), \
+                mock.patch("tasks.dispatch_run.dispatch_job.make_worktree", return_value=self.root / "tree"), \
+                mock.patch("tasks.dispatch_run.dispatch_job.footer", return_value="You are dispatch1."), \
+                mock.patch("tasks.dispatch_run.dispatch_job.run_client", return_value=dispatch_job.Client(0, None, 5)), \
+                mock.patch("tasks.dispatch_run.dispatch_job.dirty", return_value=False), \
+                mock.patch("tasks.dispatch_unpushed.changed", return_value=False), \
+                mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=free), \
+                mock.patch("tasks.dispatch_run.dispatch_preread.fields", side_effect=pre_read), \
+                mock.patch("tasks.dispatch_run.dispatch_env.guard"), \
+                mock.patch("tasks.dispatch_run.dispatch_leave.rebase", return_value=""), \
+                mock.patch("tasks.dispatch_run.dispatch_prepare.prepare"), \
+                mock.patch("tasks.dispatch_run.dispatch_strand.tree_head", return_value=HEAD), \
+                mock.patch.object(dispatch_state, "BEAT_S", 0.01):
+            dispatch_run.run_job(cfg, mock.Mock(), rec, FakeHub(raw_pull(draft=True)), self.notify, run=mock.Mock(),
+                                 fill=lambda: None)
+        return dispatch_state.on_disk(cfg.state_dir, rec)
+
+    def test_the_usage_read_orders_a_round_whose_pre_read_closes_late_at_its_clients_exit(self):
+        """x's client exits first and its pre-read runs while y's round runs and closes; x's beat touches its log after y's
+        close, yet x's usage windows are the older and must not pass y's."""
+        cfg = make_config(self.root)
+        cfg.repo.mkdir(parents=True)
+        later = []
+
+        def pre_read(cfg, rec, changes, tree, run):
+            later.append(self.run_round(cfg, "y"))
+            log, other, end = Path(rec["log"]), Path(later[0]["log"]), time.time() + 5.0
+            while os.path.getmtime(log) <= os.path.getmtime(other) and time.time() < end:
+                time.sleep(0.01)
+            self.assertGreater(os.path.getmtime(log), os.path.getmtime(other))
+            return {}
+        x = self.run_round(cfg, "x", pre_read)
+        self.assertEqual(dispatch_usage.recent_logs(dispatch_state.read_all(cfg.state_dir)),
+                         [Path(x["log"]), Path(later[0]["log"])])
+
+    def test_a_new_rounds_log_is_made_empty_at_its_claim_when_an_earlier_job_left_one_of_its_name(self):
+        """A requeued item starts at round 0 again; a round that ends before its client (the memory gate here) leaves no
+        dropped job's events under its record's log."""
+        cfg = make_config(self.root, min_free_gb=8)
+        cfg.repo.mkdir(parents=True)
+        log = cfg.state_dir / "logs" / "x-0.stream.log"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b'{"type": "result"}\n')
+        rec = self.run_round(cfg, "x", free=1.0)
+        self.assertEqual((rec["state"], rec["log"], log.read_bytes()), ("blocked", str(log), b""))
 
 
 class Continued(Base):
