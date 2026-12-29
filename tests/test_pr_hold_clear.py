@@ -91,7 +91,7 @@ class ClearTest(unittest.TestCase):
     def test_a_safety_pull_request_a_quote_not_in_the_file_and_a_second_line_reason_are_refused(self):
         held, number = self.holding()
         for kw, message in (({"pull": {"labels": ["safety"], "files": []}}, "safety pull request"),
-                            ({"pull": {"labels": [], "files": ["app/x.cpp"]}}, "safety pull request"),({"quote": "not in the file"}, "not verbatim"),
+                            ({"pull": {"labels": [], "files": ["app/x.cpp"]}}, "safety pull request"), ({"quote": "not in the file"}, "not verbatim"),
                             ({"reason": "a\nb"}, "one line"), ({"reason": " "}, "one line")):
             with self.subTest(message=message), self.assertRaisesRegex(pr_hold_clear.ClearError, message):
                 self.clear(number, **kw)

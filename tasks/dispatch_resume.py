@@ -1,5 +1,7 @@
 """The resume of a job whose runner died, in its own worktree, before the one automatic retry (ADR-0143)."""
 
+import contextlib
+import os
 import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Set
@@ -126,7 +128,7 @@ def end_one(cfg: Config, hub: Hub, rec: dict, popen: Callable, run: Callable) ->
     """The lost round's end with no model round when its worktree is clean, the round moved HEAD off the head it started
     at and precheck passed that HEAD after its start (dispatch_strand.kept_pass), and its branch has an open pull request
     (_pulled): the head pushed to origin when origin lacks it, then the record running again with `pass_end` the head
-    under a runner of its own (dispatch_run.launch), whose run_job starts no client and ends the round through the end a
+    and `log_at` its stream log's change time before the end runner's beat (dispatch_usage.recent_logs) under a runner of its own (dispatch_run.launch), whose run_job starts no client and ends the round through the end a
     client's exit gives (dispatch_run._end_round), outside the start lock, so a pre-read due there, minutes of a paid
     client, holds no start and no other lost job of this pass. Empty when it holds no such pass, its start is unread or the
     branch has no open pull request or GitHub cannot be read (a first task round that died in its push, before the job
@@ -152,6 +154,8 @@ def end_one(cfg: Config, hub: Hub, rec: dict, popen: Callable, run: Callable) ->
         return (f"{rec['item']}: not ended at its precheck pass of {head[:7]}: {sent['rescue_failed']}; "
                 "the next pass resumes it")
     rec.pop("rescue_failed", None)
+    with contextlib.suppress(OSError):
+        rec["log_at"] = os.path.getmtime(rec["log"])
     rec.update(sent, state="running", fault=None, ended=None, pass_end=head,
                note=f"its runner died after a precheck pass of {head[:7]}: it ends with no model round")
     if not dispatch_run.launch(cfg, rec, popen):

@@ -201,7 +201,7 @@ class KeyTest(Records):
             self.assertEqual(said[0], f"listing {d}, from {key}")
             self.assertIn("undecided: 1 Lumo item(s) carry no label", said[-1])
         self.assertFalse(any("mean recall" in s for s in said), said)
-        cases =[("labels of another listing", ["score", "--labels"], {"digest": "0" * 16, "labels": {}}, "not the key's"),
+        cases = [("labels of another listing", ["score", "--labels"], {"digest": "0" * 16, "labels": {}}, "not the key's"),
                  ("a listing over a key of another digest", ["listing"], None, "holds the key of listing")]
         for name, args, content, why in cases:
             with self.subTest(name):

@@ -153,7 +153,9 @@ def describe_plan(plan: dict) -> list[str]:
            f"index: {plan['index']}"]
     out += [f"note: {note}" for note in plan["notes"]]
     out.append("commit alone: the entry (Status, `Registered: pending`, Question, Sample, Measures, Prediction, Ship rule), "
-               "its index bullet and STATUS.md's In progress line, landed on the trunk by itself; a second commit then "
+               "its index bullet and STATUS.md's In progress line (one bullet of at most 300 characters: the number "
+               "linked to the entry, the question in a few words, the state, the next step), landed on the trunk by "
+               "itself; a second commit then "
                "replaces pending with the 40-character sha of the trunk commit that holds the first (after a squash "
                "merge, its squash commit, in a follow-up). No sample before the first commit")
     return out

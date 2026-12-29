@@ -205,24 +205,37 @@ def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Calla
     """The stage's read of the head, made or resumed: a try starts only while `late` gives no reason to stop and the
     spend plus the stage's cap stays within the total cap; a failed try is tried once more, both costs counted. The try is
     marked on disk when the client is called. A try that stops before the client is called, or meets the client's
-    outage, stops the run and leaves the read open."""
+    outage, stops the run and leaves the read open. Each try is claimed as dispatch_hand_read.keep claims a read: under a
+    lock of the read's own the record is read again, and a try still running in a live process, another runner's, stops
+    this run with the read left to it, so two runners never take one read and lose a result."""
     path = path_of(out, cfg.project, h, stage)
-    kept = _settle(hr._load(path) or {"pr": h["pr"], "head": h["head"], "stage": stage, "attempts": []})
+    fresh = {"pr": h["pr"], "head": h["head"], "stage": stage, "attempts": []}
     reading = cfg._replace(state_dir=out / cfg.project, pre_read=PreRead(on=False), hand_read=HandRead(on=False))
+    name = f"#{h['pr']} {h['head'][:7]} {stage}"
 
     def mark() -> None:
         kept["attempts"][-1] = {**kept["attempts"][-1], "called": dispatch_state.stamp()}
         hr._write(path, kept)
-    while not final(kept):
-        why = late()
-        if why:
-            raise Stop(why)
-        if room() < CAPS[stage]:
-            raise Stop(f"the cap: ${TOTAL_CAP - room():.2f} is spent of ${TOTAL_CAP:.2f} and a {stage} read may cost "
-                       f"${CAPS[stage]:.2f}")
-        start = {"pr": h["pr"], "head": h["head"], "at": dispatch_state.stamp(), "findings": [], "cost": 0.0}
-        kept["attempts"] = kept["attempts"] + [{**start, "state": hr.RUNNING, "pid": os.getpid()}]
-        hr._write(path, kept)
+    while True:
+        try:
+            with dispatch_state.os_lock(path.with_suffix(".lock"), hr.CLAIM_WAIT_S, f"another run is starting {name}"):
+                kept = _settle(hr._load(path) or fresh)
+                if final(kept):
+                    return kept
+                last = (kept["attempts"] or [{}])[-1]
+                if last.get("state") == hr.RUNNING:
+                    raise Stop(f"{name}: another run (process {last.get('pid')}) is reading it; the read is left to it")
+                why = late()
+                if why:
+                    raise Stop(why)
+                if room() < CAPS[stage]:
+                    raise Stop(f"the cap: ${TOTAL_CAP - room():.2f} is spent of ${TOTAL_CAP:.2f} and a {stage} read may cost "
+                               f"${CAPS[stage]:.2f}")
+                start = {"pr": h["pr"], "head": h["head"], "at": dispatch_state.stamp(), "findings": [], "cost": 0.0}
+                kept["attempts"] = kept["attempts"] + [{**start, "state": hr.RUNNING, "pid": os.getpid()}]
+                hr._write(path, kept)
+        except TimeoutError:
+            raise Stop(f"{name}: another run is starting it; the read is left to it") from None
         called: List[Optional[dict]] = []
         try:
             got = attempt(reading, stage, h, rec, start, run, _counting(client, called, mark))
@@ -234,8 +247,7 @@ def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Calla
         kept["attempts"] = kept["attempts"][:-1] + ([got] if called else [])
         hr._write(path, kept)
         if not called or got.get("state") not in (DONE, FAILED):
-            raise Stop(f"#{h['pr']} {h['head'][:7]} {stage}: {got.get('note')}; the read stays open: run again")
-    return kept
+            raise Stop(f"{name}: {got.get('note')}; the read stays open: run again")
 
 
 def first_plant(copies: List[Tuple[Config, List[dict]]], run: Callable, given: Optional[datetime] = None) -> datetime:
@@ -329,19 +341,28 @@ def budget_of(command: List[str]) -> Optional[float]:
 
 
 def pool_wrong(copy: str, source: str, projects_file: Path) -> List[str]:
-    """What keeps the pool from reading the copy, or a read from being held to 7 USD; empty when nothing."""
+    """What keeps the pool from reading the copy as it reads the source (its workers, profile, strong and light models,
+    strong paths and side route each the source's, one line per mismatch), or a read from being held to 7 USD; empty when
+    nothing. The side route is compared as written (pool.uncopied_route), since the copy's pool runs with shadow-only off."""
     from tasks import pool_budget
     from tasks.projects import ProjectError, load_project
     board, bad = SimpleNamespace(projects_file=projects_file), []
     try:
         mine, theirs = load_project(copy, projects_file), load_project(source, projects_file)
         spec, src_spec = pool_budget.pool_spec(board, copy), pool_budget.pool_spec(board, source)
+        routes = [pool_budget.route(n, pool_budget.pool_entry(board, n)) for n in (copy, source)]
     except ProjectError as exc:
         return [str(exc)]
     if copy in pt.SOURCES or (mine.github or "").lower() == (theirs.github or "").lower():
         bad.append(f"{copy} is not a copy: its project or repository is the source's")
     if spec.prefix != src_spec.prefix:
         bad.append(f"the pool's workers are {spec.prefix!r}, not the source's {src_spec.prefix!r}")
+    for what, got, want in (("strong model", spec.strong, src_spec.strong), ("light model", spec.light, src_spec.light),
+                            ("strong paths", list(spec.strong_paths), list(src_spec.strong_paths))):
+        if got != want:
+            bad.append(f"the pool's {what} {'are' if what.endswith('s') else 'is'} {got!r}, not the source's {want!r}")
+    if routes[0] != routes[1]:
+        bad.append(f"the pool's side route (pool.{pool_budget.ROUTE_KEY}) is not the source's")
     if mine.profile != theirs.profile:
         bad.append("the copy's profile is not the source's")
     if spec.sample is not None:

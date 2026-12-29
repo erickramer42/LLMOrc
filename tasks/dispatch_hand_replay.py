@@ -426,7 +426,7 @@ def _pct(r: dict) -> str:
 
 def score(data: dict, out: Path, labels: Dict[str, object], say: Say, second: Optional[Dict[str, object]] = None) -> dict:
     rows, unlabeled = score_heads(data, out, labels)
-    by ={m: {g: measures([r for r in rows if r["model"] == m and keep(r)]) for g, keep in GROUPS.items()} for m in MODELS}
+    by = {m: {g: measures([r for r in rows if r["model"] == m and keep(r)]) for g, keep in GROUPS.items()} for m in MODELS}
     for m in MODELS:
         for g, x in by[m].items():
             if not x["reads"]:

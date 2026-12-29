@@ -59,7 +59,7 @@ single labeler that was shown no known bug, so a defect is a known bug only when
 
 ## M-56: Cheap Blocker Checkers in Shadow Beside the Hosted Check
 
-Status: Registered, not run.
+Status: Sampled until M-54 stopped; not scored. The sample awaits the score on M-54's labels, and the shadow checks stay on for Havne's pull request reads.
 Registered: 392954d3c244c517350e930d65acd39da728228f
 
 Question: can a free route check a stored blocker about as well as the hosted check, so it can replace the hosted check and the hand
@@ -282,7 +282,7 @@ change this (at most 7 of 23 would be recovered). `labeled` and Lumo are not run
 
 ## M-90: Lumo's Development Reads of Corpus v2 Through the Board, Three per Fixture
 
-Status: Registered 2026-12-29, before any read. No throwaway repository, no task and no read exists under this entry yet, and its scripts are not built. No result yet.
+Status: Registered 2026-12-29, before any read. No throwaway repository, no task and no read exists under this entry yet. The scripts the Steps paragraph lists as missing are built (#510): the build of the nine repositories and the posting of the slots, the keeper's new-chat setting, the void check, the listing, the score and the union. No result yet.
 Registered: 3545a4335394d33026fe2edfb7f6f1b403483665
 
 Question: Lumo (worker `stdio`, the desktop app the keeper drives, [ADR-0089](task-board-claims.md#adr-0089-a-deterministic-keeper-keeps-the-lumo-desktop-app-working-the-board)) has no labeled read on corpus v2 and no labeled blocker beside another reader's on one head ([M-50](measurements-48-59.md#m-50-lumos-pull-request-reads-against-the-hosted-pools-paired) is unscored), so its rate, and what one of its reads adds to the local reader's pooled reads, cannot be counted. What does it find on the 9 corpus v2 fixtures, read through the board with the form fixes of [ADR-0205](task-board-claims.md#adr-0205-the-board-numbers-findings-prefills-the-note-and-gives-facts-behind-facts_workers) in and the facts file on? This is a development read on a tuned-on corpus: it ships nothing and turns nothing on, and it decides only whether Lumo is proposed as one reader of a held-out pooled test that is not registered yet. Corpus v3, corpus v4 and M-87's records are not opened for it.

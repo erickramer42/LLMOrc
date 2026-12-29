@@ -5,6 +5,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional
@@ -158,28 +159,59 @@ def _at_end(rec: dict, tree: Path) -> bool:
             and own_push(str(args.get("command") or ""), tree, str(rec.get("branch") or "")))
 
 
+def _move(src: Path, dst: Path) -> None:
+    """`src` moved to `dst`, tried again a short while (dispatch_state.REPLACE_TRIES) while Windows refuses it, as it does
+    while a reader holds either file; the last refusal raised."""
+    for attempt in range(dispatch_state.REPLACE_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError:
+            if attempt == dispatch_state.REPLACE_TRIES - 1:
+                raise
+            time.sleep(dispatch_state.REPLACE_WAIT_S)
+
+
+def _put_back(aside: Path, body: Path, when: str) -> None:
+    """The body file moved from the git folder back into the worktree; a move that still fails is said on stderr, the file
+    left in the git folder for the next read to put back."""
+    try:
+        _move(aside, body)
+    except OSError as exc:
+        print(f"dispatch: {body} not put back from {aside} {when}: {exc}; the next read of the tree puts it back",
+              file=sys.stderr)
+
+
 @contextlib.contextmanager
 def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
     """The runner's untracked body file moved into the worktree's git folder while the block runs, then back, since
-    precheck's read of a clean tree counts any untracked file where dispatch_unpushed.changed skips this one; false when it
-    is there and cannot be moved."""
+    precheck's read of a clean tree counts any untracked file where dispatch_unpushed.changed skips this one; each move
+    tried again a short while, and a put-back that still fails said on stderr. A body file an earlier read left in the git
+    folder is put back first when the worktree has none, and is replaced by the worktree's when the worktree has one, a
+    later round's runner having written it since. False when the body file is there and cannot be moved aside."""
     body = tree / dispatch_unpushed.BODY_FILE
+    folder = _out(tree, run, "rev-parse", "--absolute-git-dir")
+    aside = Path(folder) / f"aside{dispatch_unpushed.BODY_FILE}" if folder else None
+    if aside is not None and aside.is_file() and not body.exists():
+        _put_back(aside, body, "where an earlier read left it")
     if not body.is_file() or _out(tree, run, "ls-files", "--", dispatch_unpushed.BODY_FILE):
         yield True
         return
-    folder = _out(tree, run, "rev-parse", "--absolute-git-dir")
-    aside = Path(folder) / f"aside{dispatch_unpushed.BODY_FILE}" if folder else None
     try:
-        if aside is None or aside.exists():
-            raise OSError("no free place to set the body file aside")
-        os.replace(body, aside)
-    except OSError:
+        if aside is None:
+            raise OSError("no git folder to set the body file aside in")
+        if aside.exists():
+            print(f"dispatch: {aside}, a body file an earlier read left, is replaced by the worktree's newer {body}",
+                  file=sys.stderr)
+        _move(body, aside)
+    except OSError as exc:
+        print(f"dispatch: {body} not set aside for the read of a kept pass: {exc}", file=sys.stderr)
         yield False
         return
     try:
         yield True
     finally:
-        os.replace(aside, body)
+        _put_back(aside, body, "after the read of a kept pass")
 
 
 def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run) -> Optional[str]:

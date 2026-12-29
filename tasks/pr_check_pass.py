@@ -195,7 +195,7 @@ def grant(board: Board, project: str, number: int, check: str, reason: str, head
     except (ProjectError, OSError, ValueError) as exc:
         raise PassError(str(exc)) from None
     marks = _marks(proj.coordination)
-    pull =pull if pull is not None else _pull(proj.github, number)
+    pull = pull if pull is not None else _pull(proj.github, number)
     if str(pull.get("state", "OPEN")).upper() != "OPEN":
         raise PassError(f"#{number} is {str(pull['state']).lower()}, not open, so nothing passed")
     if dispatch_end.is_safety(marks, pull):
