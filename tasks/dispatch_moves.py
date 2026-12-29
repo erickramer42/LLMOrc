@@ -236,8 +236,8 @@ COMPUTED: Dict[str, Tuple[str, ...]] = {
 }
 
 FOLLOW_UPS: Dict[str, str] = {
-    "dead end: no move leaves unreadable": "an unreadable record holds its slot until a person fixes or removes the file; no "
-                                           "pass says so beyond status",
+    "dead end: no move leaves unreadable": "an unreadable record holds its slot until a person fixes or removes the file; a fill "
+                                           "tells report_to once per file (dispatch_run.tell_unreadable), naming the path",
 }
 
 

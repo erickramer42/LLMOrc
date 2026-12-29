@@ -27,6 +27,7 @@ SHAPES = ((USAGE_LIMIT, re.compile(r"(?:\w+ ){0,2}usage limit reached|(?:[\w-]+ 
                               r"bad gateway|gateway time-?out|timed out|econnreset|econnrefused|connection (?:error|refused|reset)|"
                               r"fetch failed|socket hang up)", re.I)))
 PERCENT_FROM = 1.5
+WINDOW_KINDS = ("five_hour", "seven_day")
 EPOCH_TAIL = re.compile(r"\|\s*(\d{9,13})\b")
 TOOLS_OFF = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Read", "Glob", "Grep")
 WORDS_SAID = 200
@@ -200,22 +201,50 @@ class PrintMode:
             return at if at.tzinfo else at.astimezone()
         return None
 
-    def rate_limit(self, event: object) -> Optional[Window]:
-        """The usage window a stream's rate limit event reports; None for any other event. A used share over PERCENT_FROM is
-        a clear percent, divided by 100; one over 1 up to it is a share past the window's end, read as the whole window."""
+    @staticmethod
+    def _share(value: object) -> Optional[float]:
+        """A used share from a `utilization` value: a value over PERCENT_FROM is a clear percent, divided by 100; one over 1 up
+        to it is a share past the window's end, read as the whole window; None when it is no number or is negative."""
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            return None
+        used = float(value)
+        return (min(used / 100, 1.0) if used > PERCENT_FROM else 1.0) if used > 1 else used
+
+    def rate_limit(self, event: object) -> List[Window]:
+        """The usage windows a stream's rate limit event reports, none for any other event. The event's `unifiedWindows` gives
+        one window for each of WINDOW_KINDS it holds, each with its own share, reset and status; its other entries and every
+        other figure of the event (`usageScopes`, `fastWeeklyPace`) are no window. A top-level `rejected` status still counts for
+        the window `rateLimitType` names, and the top level's share, reset and overage flag are that window's when its own entry
+        leaves them out. An event with no `unifiedWindows` is read from the top level alone, as the one window `rateLimitType`
+        names."""
         info = event.get("rate_limit_info") if isinstance(event, dict) and event.get("type") == "rate_limit_event" else None
         if not isinstance(info, dict):
-            return None
-        used = info.get("utilization")
-        used = float(used) if isinstance(used, (int, float)) and not isinstance(used, bool) and used >= 0 else None
-        if used is not None and used > 1:
-            used = min(used / 100, 1.0) if used > PERCENT_FROM else 1.0
-        return Window(str(info.get("rateLimitType") or "window"), used, self._when(info.get("resetsAt")),
-                      str(info.get("status") or ""), info.get("isUsingOverage") is True)
+            return []
+        named = str(info.get("rateLimitType") or "window")
+        top = {"used": self._share(info.get("utilization")), "resets_at": self._when(info.get("resetsAt")),
+               "status": str(info.get("status") or ""), "overage": info.get("isUsingOverage") is True}
+        unified = info.get("unifiedWindows")
+        if not isinstance(unified, dict):
+            return [Window(named, top["used"], top["resets_at"], top["status"], top["overage"])]
+        found: Dict[str, Window] = {}
+        for kind in WINDOW_KINDS:
+            entry = unified.get(kind)
+            if not isinstance(entry, dict):
+                continue
+            mine = top if kind == named else {"used": None, "resets_at": None, "status": "", "overage": False}
+            status = str(entry.get("status") or "") or mine["status"]
+            if kind == named and top["status"] == REJECTED:
+                status = REJECTED
+            used = self._share(entry.get("utilization"))
+            found[kind] = Window(kind, mine["used"] if used is None else used, self._when(entry.get("resetsAt")) or mine["resets_at"],
+                                 status, mine["overage"])
+        if top["status"] == REJECTED and named not in found:
+            found[named] = Window(named, top["used"], top["resets_at"], REJECTED, top["overage"])
+        return list(found.values())
 
     def windows(self, log: Path) -> List[Window]:
-        """The stream log's rate limit events in order."""
-        return [w for w in (self.rate_limit(e) for e in self.events(log)) if w is not None]
+        """The stream log's rate limit events' windows in order."""
+        return [w for e in self.events(log) for w in self.rate_limit(e)]
 
     @staticmethod
     def kind_of(text: str) -> Optional[str]:
@@ -258,9 +287,9 @@ class PrintMode:
         reset: Optional[datetime] = None
         ended: Optional[dict] = None
         for event in self.events(log):
-            window = self.rate_limit(event)
-            if window is not None:
-                reset = window.resets_at if window.status == REJECTED and window.resets_at else reset
+            if isinstance(event, dict) and event.get("type") == "rate_limit_event":
+                for window in self.rate_limit(event):
+                    reset = window.resets_at if window.status == REJECTED and window.resets_at else reset
                 continue
             kind = self._error_kind(event)
             if kind:

@@ -294,9 +294,10 @@ def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
 
 
 def build_holder(proj: Optional[Project]) -> Optional[str]:
-    """The tree holding the build lock now and for how long, or None."""
+    """The tree holding the build lock now and for how long, or None (also when the project has no verify folder)."""
     try:
-        return build_lock.live_holder(lane_status.verify_dir(proj), time.time()) or None if proj else None
+        root = lane_status.verify_dir(proj) if proj else None
+        return build_lock.live_holder(root, time.time()) or None if root else None
     except lane_config.LaneConfigError:
         return None
 
@@ -348,6 +349,28 @@ def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
                 continue
             notice(cfg, rec, notify)
             dispatch_state.write(cfg.state_dir, rec)
+
+
+def tell_unreadable(cfg: Config, records: List[dict], notify: Notify) -> None:
+    """Tells report_to once per unreadable occurrence of a record file (read as `unreadable`, holding a slot and its item): the
+    path, why it cannot be read (the record's own note) and what to do. The line's key names the path and the file's mtime, so
+    the notifier sends it once, a file fixed and later unreadable again is told again, and a send that failed is tried again
+    on the next fill; the file is never written. The records are read outside the start lock, so each such file is read again
+    (dispatch_state.read_file) and told only when it is still there and still does not read as a job record: a healthy record
+    caught while its runner replaced it, or one removed since, is left out."""
+    for rec in records:
+        if rec["state"] != "unreadable" or not rec.get("unreadable"):
+            continue
+        path = Path(rec["unreadable"])
+        again = dispatch_state.read_file(path)
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        if again["state"] == "unreadable" and again.get("unreadable"):
+            notify(f"dispatch:unreadable:{path}:{stamp}",
+                   f"{cfg.project}: job record {path} cannot be read, so it holds a job slot and its item {again['item']} until a "
+                   f"person acts: {again['note']} (dispatch status lists it; the dispatcher never changes it).")
 
 
 def _gone(hub: Hub, rec: dict) -> Optional[dict]:

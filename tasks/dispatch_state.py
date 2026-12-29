@@ -137,17 +137,20 @@ def unreadable_record(path: Path, why: str) -> dict:
     return rec
 
 
+def read_file(path: Path) -> dict:
+    """The job record the file holds, or its `unreadable` stand-in when the file cannot be read, does not parse or is not a
+    job record (fail closed)."""
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return unreadable_record(path, type(exc).__name__)
+    return rec if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec) else unreadable_record(path, "not a job record")
+
+
 def read_all(state_dir: Path) -> List[dict]:
-    """Every job record, oldest start first; a void retry is skipped, and a file that does not parse stands in as an
-    `unreadable` record, so it still holds a slot and its item (fail closed)."""
-    out = []
-    for path in sorted(jobs_dir(state_dir).glob("*.json")):
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            out.append(unreadable_record(path, type(exc).__name__))
-            continue
-        out.append(rec if isinstance(rec, dict) and {"item", "round", "state"} <= set(rec) else unreadable_record(path, "not a job record"))
+    """Every job record, oldest start first; a void retry is skipped, and a file that cannot be read as a job record stands in
+    as an `unreadable` record (read_file), so it still holds a slot and its item (fail closed)."""
+    out = [read_file(path) for path in sorted(jobs_dir(state_dir).glob("*.json"))]
     by_round = {(r["item"], r["round"]): r for r in out}
     out = [r for r in out if not void(r, by_round.get((r["item"], r["round"] - 1))) and r.get("settled_under") is None]
     return sorted(out, key=lambda r: (r.get("started") or "", r["round"]))
