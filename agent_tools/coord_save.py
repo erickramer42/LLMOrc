@@ -11,8 +11,8 @@ from typing import Callable, Optional
 from agent_tools import schedule_os
 from tasks import context_warn
 from tasks.board import records_dir
+from tasks.coord_restart_config import RECORD_ENV  # noqa: F401
 
-RECORD_ENV = "LLMORCH_COORD_RECORD"
 SAVED = re.compile(r"\bcoord\s+saved\b")
 TALK = ("user", "assistant")
 

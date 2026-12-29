@@ -36,13 +36,14 @@ def pause_for(proj):
     return read
 
 
-def tell_for(proj):
-    """Tells a person: a line in the project's inbox and a desktop notice; True unless the inbox line's send failed
-    (pr_notify.note's "notify:" reason), which is then tried again. With no inbox configured the notice alone tells."""
+def tell_for(proj, projects_file=None):
+    """Tells a person: a line in the inbox of the project as projects_file (the hook's --projects-file, None for the
+    default) names it and a desktop notice; True unless the inbox line's send failed (pr_notify.note's "notify:"
+    reason), which is then tried again. With no inbox configured the notice alone tells."""
     def tell(key: str, text: str, note=pr_notify.note) -> bool:
         from plugin.hooks import common
 
-        out = note(Board(), proj.name, key, text)
+        out = note(Board(projects_file=projects_file), proj.name, key, text)
         common.desktop_notice(f"{proj.name} coordinator", text)
         return not out.startswith("notify:")
     return tell
@@ -70,10 +71,16 @@ def main(args, load=review.project) -> int:
     try:
         proj = load(args.project)
         if args.action == "open":
+            rule = rule_of(proj)
+            if rule.restart is None:
+                raise coord_save.SaveError(f"project {proj.name!r} sets no coordination.restart, so no hook saves or "
+                                           "restarts the coordinator: set coordination.restart in projects.json and "
+                                           "apply the hooks with python plugin hooks <repo> --apply, or open it "
+                                           "with `lane open`")
             missing = [f"--{n.replace('_', '-')}" for n in ("model", "effort", "start_file") if not getattr(args, n)]
             if missing:
                 raise coord_save.SaveError(f"coord open takes {', '.join(missing)}")
-            lines = lane_open.open_lane(proj, rule_of(proj).coordinator, args.model, args.effort, args.start_file,
+            lines = lane_open.open_lane(proj, rule.coordinator, args.model, args.effort, args.start_file,
                                         args.task, args.cwd, args.dry_run, coord=True)
         else:
             lines = saved(proj, args.question or [], args.running or [])

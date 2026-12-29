@@ -2,6 +2,7 @@
 
 from typing import NamedTuple, Optional
 
+RECORD_ENV = "LLMORCH_COORD_RECORD"
 COUNTS = (("context_tokens", 150_000, 1), ("idle_s", 300, 0), ("input_idle_s", 600, 0), ("max_retries", 6, 0),
           ("max_asks", 2, 1), ("max_per_day", 3, 0), ("min_turns", 20, 0))
 

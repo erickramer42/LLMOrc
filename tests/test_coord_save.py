@@ -12,10 +12,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from agent_tools import coord, coord_save
+from agent_tools import coord, coord_save, lane_open
 from plugin import settings_hooks
 from plugin.hooks import common
 from plugin.hooks import coord_restart as hook
+from tasks import pr_notify
 from tasks.coord_restart_config import RestartConfig, parse
 from tasks.projects import ProjectError, load_project
 from tests.coord_support import CoordCase
@@ -280,8 +281,8 @@ class HookTests(CoordCase):
         self.env = {coord_save.RECORD_ENV: str(self.record)}
         self.ours = True
 
-    def restart_on(self, block):
-        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **block})
+    def restart_on(self, block, **entry):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **block}, **entry)
 
     def run_hook(self, event, **data):
         return hook.run(common.parse(self.argv()), {"hook_event_name": event, "session_id": "s1",
@@ -355,6 +356,38 @@ class HookTests(CoordCase):
                     line = coord.saved(load_project("demo", self.projects), [], [], environ=self.env)[0]
                 self.assertTrue(line.endswith(f"word for word: Saved. This session restarts once it has been idle for "
                                               f"{wait} s; any message to it cancels this restart."), line)
+
+    def test_coord_open_refuses_a_project_without_coordination_restart_before_it_writes_or_launches(self):
+        start = self.tmp / "start.txt"
+        start.write_text("You are lane1. Do this one task: x", encoding="utf-8")
+        args = Namespace(action="open", project="demo", model="m", effort="e", start_file=str(start), task=None,
+                         cwd=None, dry_run=False)
+        for block, code, opened in (({}, 2, 0), ({"restart": {}}, 0, 1)):
+            with self.subTest(block=block), mock.patch.object(lane_open, "open_lane", return_value=["opened"]) as opener, \
+                    contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.restart_on(block)
+                self.assertEqual(coord.main(args, load=lambda name: load_project(name, self.projects)), code)
+            self.assertEqual(opener.call_count, opened)
+            self.assertEqual("coordination.restart" in err.getvalue(), not opened, err.getvalue())
+
+    def test_past_max_asks_the_notice_goes_to_the_inbox_the_hooks_projects_file_names(self):
+        box = self.tmp / "box.json"
+        self.restart_on({"restart": {}}, notify={"inbox_file": str(box)})
+        self.run_hook("SessionStart")
+        coord_save.write_json(coord_save.save_path("demo", "lane1"), {"session_id": "s1", "asks": 2})
+        sent = []
+
+        def note(board, project, key, line):
+            try:
+                sent.append(pr_notify.inbox_file(board, project))
+            except ProjectError as exc:
+                sent.append(str(exc))
+            return "noted: x"
+
+        with mock.patch.object(pr_notify, "note", note):
+            self.assertEqual(self.run_hook("Stop"), "")
+        self.assertEqual(sent, [box])
+        self.assertTrue(coord_save.read_json(coord_save.save_path("demo", "lane1"))["told_asks"])
 
     def test_tell_is_false_only_when_the_inbox_lines_send_failed(self):
         tell = coord.tell_for(SimpleNamespace(name="demo"))

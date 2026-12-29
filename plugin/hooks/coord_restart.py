@@ -1,4 +1,4 @@
-"""SessionStart and Stop hook of a coordinator `coord open` started, installed only under coordination.restart (ADR-0206): the session into its record, and past the size one ask for the save."""
+"""SessionStart and Stop hook of a coordinator `coord open` started, installed only under coordination.restart (ADR-0206): the session into a file beside its record, and past the size one ask for the save."""
 
 import json
 import os
@@ -11,17 +11,21 @@ sys.path.insert(0, str(_HERE.parents[1]))
 
 from plugin.hooks import common  # noqa: E402
 from tasks import projects  # noqa: E402
+from tasks.coord_restart_config import RECORD_ENV  # noqa: E402
 
 
 def run(ns, data: dict, environ=os.environ, owns=None) -> str:
     """The text to print, "" for none. The session goes into a file beside the record, never the record `lane open`
-    writes the pid's start time into; owns (coord_save.own_session) says whether the record's pid is this process's."""
+    writes the pid's start time into; owns (coord_save.own_session) says whether the record's pid is this process's.
+    Every lane runs this hook, so the variable comes first, then the rule, and only past both the heavy imports."""
+    where = environ.get(RECORD_ENV)
+    if not where or not Path(where).is_file():
+        return ""
+    rule = common.load(ns)
+    if rule.restart is None:
+        return ""
     from agent_tools import coord, coord_save
 
-    rule = common.load(ns)
-    where = environ.get(coord_save.RECORD_ENV)
-    if rule.restart is None or not where or not Path(where).is_file():
-        return ""
     event = data.get("hook_event_name")
     if event == "SessionStart":
         session = coord_save.session_path(Path(where))
@@ -37,7 +41,7 @@ def run(ns, data: dict, environ=os.environ, owns=None) -> str:
     path = coord_save.save_path(proj.name, rule.coordinator)
     save = coord_save.read_json(path)
     reason, fresh = coord_save.on_stop(proj, rule, data, record, save, coord.digests_for(proj, rule),
-                                       coord.tell_for(proj), coord.pause_for(proj))
+                                       coord.tell_for(proj, common.projects_file(ns)), coord.pause_for(proj))
     if fresh is not None:
         coord_save.write_json(path, fresh)
     return json.dumps({"decision": "block", "reason": reason}) if reason else ""
