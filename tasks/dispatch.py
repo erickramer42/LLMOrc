@@ -199,6 +199,9 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
         entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
+        if not dry:
+            dispatch_fill_holds.premise(cfg, {e.item.id: e.blocker for e in entries if e.blocker and admission.held.get(e.item.id) == e.blocker},
+                                        notify or notifier(cfg))
         ready = [e for e in entries if e.blocker is None]
         if not ready:
             return 0
