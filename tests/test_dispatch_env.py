@@ -601,6 +601,20 @@ class JobFiles(unittest.TestCase):
                 self.assertEqual((env.get("BASH_MAX_TIMEOUT_MS"), env.get("BASH_DEFAULT_TIMEOUT_MS")), (want, want))
                 self.assertEqual(env.get(job_guard.ENV), str(files.deny))
 
+    def test_a_job_is_told_the_bases_its_pull_request_may_target_in_its_settings_and_its_client_env(self):
+        cases = (("a plain job", {}, "dev"), ("a stacked job", {"base": "feat/earlier"}, "feat/earlier dev"),
+                 ("a batch member", {"batch": "3", "base": "dispatch/batch-3"}, "dispatch/batch-3 dev"),
+                 ("the first batch member", {"batch": "3"}, "dev dispatch/batch-3"))
+        cfg = make_config(self.root, trunk="dev")
+        for name, changes, want in cases:
+            with self.subTest(name):
+                rec = {**self.rec, **changes}
+                files = dispatch_env.build(cfg, rec, self.git)
+                settings = json.loads(files.settings.read_text(encoding="utf-8"))["env"]
+                self.assertEqual(settings[job_guard.BASES_ENV], want)
+                agent = dispatch_job.env(cfg, "lane", files, bases=dispatch_env.bases_value(cfg, rec))
+                self.assertEqual(job_guard.own_bases(agent), want.split())
+
     def test_each_unresolved_source_refuses(self):
         cases = [("no coordination block", dict(coordinated=False), "no coordination block"),
                  ("no settings flag", dict(settings_flag=""), "settings_flag"),

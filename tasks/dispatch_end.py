@@ -11,6 +11,7 @@ from agent_tools import person_review, review
 from tasks import (
     dispatch_acts,
     dispatch_cold,
+    dispatch_env,
     dispatch_hold,
     dispatch_job,
     dispatch_preread,
@@ -355,6 +356,39 @@ def end_check(hub: Hub, rec: dict) -> dict:
                     "settled": f"{people[-1]} readied #{pull['number']}: it is theirs to merge; settle its roadmap item by hand"}
         return {"state": "blocked", "note": f"#{pull['number']} is not a draft at exit"}
     return {"state": "draft", "pr": pull["number"], "head": pull["head"], "note": None}
+
+
+def base_check(cfg: Config, hub: Hub, rec: dict, found: dict) -> Optional[dict]:
+    """The round end's second line behind pr-create's base check: a task's draft pull request (as end_check found it) whose
+    base is not the job's own, its project's trunk or its batch branch is set back to the job's own base (the right one),
+    and when GitHub will not take that, or still shows another base, the round ends blocked with the reason and nothing
+    arms it. A base GitHub would not show (the view failed, or it names none) ends the round unverified, so the recheck reads
+    it again. None when the base is allowed, and when the set-back worked (found then gets a note)."""
+    if rec["kind"] != "task" or found.get("state") != "draft" or not found.get("pr"):
+        return None
+    allowed = dispatch_env.bases_value(cfg, rec).split()
+    try:
+        base = hub.view(found["pr"]).get("base")
+    except HubError as exc:
+        return {"state": "unverified", "pr": found["pr"], "head": found.get("head"),
+                "note": f"#{found['pr']}'s base could not be read: {exc}"}
+    if not base:
+        return {"state": "unverified", "pr": found["pr"], "head": found.get("head"),
+                "note": f"#{found['pr']} shows no base: it is read again at the next check"}
+    if base in allowed:
+        return None
+    where = f"#{found['pr']} targets {base}, not {allowed[0]}"
+    try:
+        hub.set_base(found["pr"], allowed[0])
+        now = hub.view(found["pr"]).get("base")
+    except (HubError, WritesStopped) as exc:
+        return {"state": "blocked", "pr": found["pr"], "head": found.get("head"),
+                "note": f"{where}: it could not be set back ({exc}); nothing armed"}
+    if now != allowed[0]:
+        return {"state": "blocked", "pr": found["pr"], "head": found.get("head"),
+                "note": f"{where}: still on {now} after the set-back; nothing armed"}
+    found["note"] = f"base set back from {base} to {allowed[0]}"
+    return None
 
 
 def _moved(hub: Hub, rec: dict, pull: Pull) -> dict:
