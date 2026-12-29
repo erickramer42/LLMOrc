@@ -338,16 +338,18 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
         if voids.get(r["task_id"]):
             say(f"  void: slot {r['slot']} ({r['fixture']}): " + "; ".join(voids[r["task_id"]]))
     board = type("B", (), {"dir": tasks})()
-    ended = [c for s in slots for c in rd.slot_claims(board, s)]
+    pins = rd._pins(state)
+    ended = [c for s in slots for c in rd.slot_claims(board, s, pins)]
     every = code = 0
     posted = [s for s in slots if s.get("tasks")]
     for s in posted:
         for t in s["tasks"]:
             task = rd.raw_task(board, t["task_id"])
-            n = len(rd.no_answer_claims(task)) + bool(task.get("claim"))
-            every, code = every + n, code + (n if t.get("ended") == "code" else 0)
-    say(f"claims: {_f(every / len(posted) if posted else None, 2)} a slot over the {len(posted)} posted, {code} of them on "
-        "tasks posted again under another code hash; ended "
+            mine = rd.no_answer_claims(task) + ([task["claim"]] if task.get("claim") else [])
+            every += len(mine)
+            code += len(mine) if t.get("ended") == "code" else sum(rd._other_code(c, pins) for c in mine)
+    say(f"claims: {_f(every / len(posted) if posted else None, 2)} a slot over the {len(posted)} posted, {code} of them "
+        "outside the 4 for another code hash (under it, or on a task posted again for its live claim under it); ended "
         "with no answer by cause: "
         + (", ".join(f"{k} {n}" for k, n in Counter(cause(c, keeper or []) for c in ended).most_common()) or "none")
         + ("" if keeper else f"; no keeper action row was read{f' from {keeper_path}' if keeper_path else ''}, so a "

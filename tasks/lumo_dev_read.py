@@ -215,17 +215,19 @@ def no_answer_claims(task: dict) -> List[dict]:
     return [*(task.get("claims") or []), *(task.get("withdrawn_claims") or []), *(task.get("superseded_claims") or [])]
 
 
-def slot_claims(board, slot: dict) -> List[dict]:
+def slot_claims(board, slot: dict, pins: Optional[dict] = None) -> List[dict]:
     """The slot's no-answer claims on every task posted for it, a claim held when the task was withdrawn included (the
     board leaves it in claim, ended at the withdrawal and under its reason, so one this script withdrew at the 4-claim
-    rule keeps LOST_WHY), but the tasks posted again for a claim under another code hash, which count apart."""
+    rule keeps LOST_WHY), but a claim under another code hash than the pin, on whatever task and in whatever state, and
+    the tasks posted again for a live claim under another code hash, which count apart."""
     out = []
     for t in slot.get("tasks") or []:
         if t.get("ended") != "code":
             task = raw_task(board, t["task_id"])
-            out += no_answer_claims(task)
+            got = no_answer_claims(task)
             if task.get("state") == "withdrawn" and task.get("claim"):
-                out.append({**task["claim"], **(task.get("withdrawn") or {})})
+                got.append({**task["claim"], **(task.get("withdrawn") or {})})
+            out += [c for c in got if not _other_code(c, pins or {})]
     return out
 
 
@@ -237,9 +239,12 @@ def _own_end(task: dict) -> Optional[str]:
 
 
 def _lapsed_end(claim: dict, task_id: str, rows: List[dict]) -> str:
-    """When a lapsed claim ended: its lease's end or the keeper's release row for its task within it, the earlier; the
-    board stamps expired_utc only when it next looks at the task, which may be long after."""
-    lease = (_utc(claim["claimed_utc"]) + timedelta(minutes=LEASE)).strftime(STAMP)
+    """When a lapsed claim ended: its lease's end (the lease run from its last attempt sent, else from the claim, as the
+    board runs it) or the keeper's release row for its task within it, the earlier; the board stamps expired_utc only
+    when it next looks at the task, which may be long after."""
+    tries = claim.get("attempts") or []
+    start = (tries[-1].get("submitted_utc") if tries else None) or claim["claimed_utc"]
+    lease = (_utc(start) + timedelta(minutes=LEASE)).strftime(STAMP)
     released = [str(k["utc"]) for k in rows if k.get("release") == task_id and not k.get("dry_run")
                 and claim["claimed_utc"] <= str(k.get("utc")) <= claim["expired_utc"]]
     return min([lease, claim["expired_utc"], *released])
@@ -342,22 +347,21 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
          voids: Callable[[dict], int] = lambda state: 0, code_on_disk: Optional[Callable[[], str]] = None,
          keeper: Callable[[], List[dict]] = list) -> str:
     """One step of the posting: record the open slot's answer (before the stop rules, so a read sent is never dropped) or
-    end, post again or the next slot, or stop. given holds the main checkout's commit and the app version and model name
-    given by hand; voids counts the void reads of a state, again once an answer is recorded; keeper gives the keeper's
-    action rows, for the new chat before the answer's claim. A claim of the live task under another code hash than the
-    pin, live or ended with no answer, never counts toward the 4; a task left open after one is posted again.
+    end, post again or the next slot, or stop, a stop recorded before cleared once no rule holds. given holds the main
+    checkout's commit and the app version and model name given by hand; voids counts the void reads of a state, again
+    once an answer is recorded; keeper gives the keeper's action rows, for the new chat before the answer's claim. The 4
+    are slot_claims'; a task left open after a claim under another code hash ended is posted again (ended stray).
     Returns stopped, waiting or posted."""
-    now = now or datetime.now(timezone.utc)
+    now, pins = now or datetime.now(timezone.utc), _pins(state)
     slot = next((s for s in state["slots"] if s["state"] == OPEN), None)
     live = slot["tasks"][-1] if slot and slot.get("tasks") and not slot["tasks"][-1].get("ended") else None
-    pins = _pins(state)
     if live:
         state_now = board.peek(live["task_id"])["state"]
         task = raw_task(board, live["task_id"])
         claim = task.get("claim") or {}
         other = _other_code(claim, pins)
         stray = [c for c in no_answer_claims(task) if _other_code(c, pins)]
-        claims = len(slot_claims(board, slot)) - len(stray)
+        claims = len(slot_claims(board, slot, pins))
         if claims >= MAX_CLAIMS:
             _lose(board, slot, state_now, claims, say, now)
             return step(state, board, given, say, now, voids, code_on_disk, keeper)
@@ -384,6 +388,7 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
         state["stopped"] = why
         say(f"stopped: {why}")
         return "stopped"
+    state.pop("stopped", None)
     if live:
         if state_now in ("claimed", "done", "failed") and other:
             if state_now == "claimed":
@@ -394,7 +399,7 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
         elif state_now == "open" and stray:
             board.withdraw(live["task_id"], f"a claim under board code {stray[-1]['code']} ended with no answer; {TAG} "
                                             f"reads under {pins['code']}")
-            _end(slot, "code", now)
+            _end(slot, "stray", now)
             say(f"slot {slot['slot']}: {live['task_id']} had a claim under code {stray[-1]['code']}, not {pins['code']}, "
                 "that ended with no answer: posted again")
         elif state_now == "withdrawn":
@@ -472,8 +477,9 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
                         "projects.json by hand; post: one step of the 27 slots (record an answer, and whether the "
                         "keeper opened a new chat before its claim, post again a task claimed under another code hash, "
                         "by its live claim or by one that ended with no answer, end a "
-                        "slot lost after 4 claims ended with no answer, the claims on a task posted again under another "
-                        "code hash outside the 4, post the next), or every step with --watch, until a stop rule; "
+                        "slot lost after 4 claims ended with no answer, a claim under another code hash and the claims "
+                        "on a task posted again for its live claim under another code hash outside the 4, post the "
+                        "next), or every step with --watch, until a stop rule; "
                         "status: each slot and the pins")
     p.add_argument("--folder", help="build: a folder outside every clone for the nine repositories")
     p.add_argument("--source", help="build: the Havne clone the base trees are archived from")

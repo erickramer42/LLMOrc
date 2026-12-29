@@ -458,16 +458,23 @@ class ScoreTest(Records):
         (self.tasks / f"{code}.json").write_text(json.dumps(
             {"task_id": code, "state": "withdrawn", "claim": {"claimed_utc": stamp(T0), "code": "old"},
              "claims": [{"claimed_utc": stamp(T0), "expired_utc": stamp(T0)}]}), encoding="utf-8")
-        self.state["slots"][0]["tasks"].insert(0, {"task_id": code, "ended": "code"})
+        stray = "task_20261230_000000_0000c1"
+        (self.tasks / f"{stray}.json").write_text(json.dumps(
+            {"task_id": stray, "state": "withdrawn", "claim": None,
+             "claims": [{"claimed_utc": stamp(T0), "expired_utc": stamp(T0), "code": c} for c in ("abc", "old")]}),
+            encoding="utf-8")
+        self.state["slots"][0]["tasks"][:0] = [{"task_id": code, "ended": "code"}, {"task_id": stray, "ended": "stray"}]
         self.state["slots"].append({"slot": 2, "round": 1, "fixture": CO, "number": 4, "state": rd.OPEN, "tasks": []})
+        self.state["pins"] = {"code": "abc"}
         rows = sc.listing(sc.reads(self.state, self.tasks), [])
         first = self.tasks / "a.json"
         first.write_text(json.dumps({r["id"]: ["other-fp"] for r in rows}), encoding="utf-8")
         said = []
         sc.score(self.state, self.tasks, rows, first, None, {}, said.append)
-        self.assertIn("claims: 3.00 a slot over the 1 posted, 2 of them on tasks posted again under another code hash; ended with no answer "
-                      "by cause: none; no keeper action row was read, so a closed app or a rate-limit hold counts as the "
-                      "lease or a release", said)
+        self.assertIn("claims: 5.00 a slot over the 1 posted, 3 of them outside the 4 for another code hash (under it, or "
+                      "on a task posted again for its live claim under it); ended with no answer by cause: the lease 1; no "
+                      "keeper action row was read, so a closed app or a rate-limit hold counts as the lease or a release",
+                      said)
 
     def test_a_find_of_the_four_counts_only_for_a_bug_of_the_reads_own_fixture(self):
         bugs = sc._bugs(rd.load_manifest())
