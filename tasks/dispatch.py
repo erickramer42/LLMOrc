@@ -48,6 +48,7 @@ from tasks import (
     dispatch_run,
     dispatch_runtime,
     dispatch_safety_read,
+    dispatch_settings,
     dispatch_share,
     dispatch_source,
     dispatch_stale,
@@ -64,7 +65,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", *dispatch_hand_read.ACTIONS)
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -77,7 +78,8 @@ def add_parser(sub) -> None:
     d.add_argument("action", choices=ACTIONS,
                    help="job: runs the item's running round as its runner (fill starts it; refused while that round's "
                         "runner is alive); status views the jobs")
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it; set: the settable key (`settings` lists them)")
+    d.add_argument("value", nargs="?", help="set: the key's new value as JSON (a string in quotes, null to remove the key), checked by the dispatcher's own loader before the file is replaced")
     d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
                    help="fix: one round past fix_rounds or past the round cap, a person's call, counted in the record")
@@ -91,7 +93,7 @@ def add_parser(sub) -> None:
     d.add_argument("--findings-file", help="hand-read-record: the coordinator's findings, JSON: a list of {file, line, claim, fix, severity}, [] for none")
     d.add_argument("--cost-usd", type=float, help="hand-read-record: what the coordinator's hand check cost, priced as the client prices tokens")
     d.add_argument("--labels", help="hand-read-report: the labels file (finding id to serious, minor or false, or {\"label\": ..., \"same\": id}); without it the list is printed for labeling")
-    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds")
+    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds; set: why the key changes, kept in the settings log (set-undo: optional)")
     d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
     d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief; on a running job it waits for its next round")
@@ -464,7 +466,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
-    for line in dispatch_hold.lines(cfg):
+    for line in dispatch_hold.lines(cfg) + dispatch_settings.lines(cfg):
         say(line)
     for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
         say(line)
@@ -752,6 +754,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
                                     stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action in dispatch_settings.ACTIONS:
+            return dispatch_settings.command(cfg, args.action, args.target, args.value, args.why or "", say)
         elif args.action == "hold-text":
             dispatch_hold_text.command(cfg, args.target or "", args.body_file, args.title, say)
         elif args.action == "drop":

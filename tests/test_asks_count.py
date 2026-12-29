@@ -48,12 +48,17 @@ def write(folder: Path, name: str, rows: list) -> None:
 
 class KindTest(unittest.TestCase):
     def test_each_message_and_command_is_counted_under_its_kind_with_the_command_that_answers_it_or_none(self):
-        none, other = asks_count.NONE, asks_count.OTHER
+        none, other, settings = asks_count.NONE, asks_count.OTHER, "a change of the dispatch settings"
         for table, text, kind, command in (
                 (asks_count.MESSAGES, "owner decided #12 item 3 stays", "an owner decision on a review item", "tasks pr-decide"),
                 (asks_count.MESSAGES, "#344 merged main: please queue a re-approval", "an approval carried across a merge", "tasks pr-reapprove"),
                 (asks_count.MESSAGES, "Owner-approved dispatcher requests: resume refuses blocked", "a change or a feature asked for", none),
                 (asks_count.MESSAGES, "give review-docs one extra round", "an extra round, resume or drop of a job", "tasks dispatch"),
+                (asks_count.MESSAGES, "please set max_jobs to 3 in havne's dispatch block", settings, "tasks dispatch set"),
+                (asks_count.MESSAGES, "request: lower dispatch.max_open to 2 until the release", settings, "tasks dispatch set"),
+                (asks_count.MESSAGES, "can the build slot count go to 3 and the idle floor to 30", settings, "tasks dispatch set"),
+                (asks_count.MESSAGES, "turn pre_read off for havne", settings, "tasks dispatch set"),
+                (asks_count.MESSAGES, "is a job waiting on the build slot? #12 is stuck", "where a pull request or a job stands", "tasks pr-actions"),
                 (asks_count.MESSAGES, "please review havne #320 at 571d4e9c", "a review or re-read of a pull request", "tasks pr-actions"),
                 (asks_count.MESSAGES, "#320 is stuck", "where a pull request or a job stands", "tasks pr-actions"),
                 (asks_count.MESSAGES, "arm #320 so it can merge", "a merge or a land", none),
