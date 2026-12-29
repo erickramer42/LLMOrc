@@ -69,8 +69,8 @@ def state_path(board: Board, project: str) -> Path:
 
 
 def restart_command(project: str) -> str:
-    """The command that restarts the project's webhook through its scheduled task (a dry run; --apply --reason restarts)."""
-    return f"python -m tasks service-restart --project {project} --service webhook"
+    """The command that restarts the project's webhook through its scheduled task; without --apply --reason it is a dry run."""
+    return f'python -m tasks service-restart --project {project} --service webhook --apply --reason "<why>"'
 
 
 def log_path(board: Board, project: str) -> Path:

@@ -43,9 +43,25 @@ class Answer:
     text: str
 
 
+APPLY = '--apply --reason "<why>"'
+OWN_KEY = {health.PR_WATCH: "watch_task", health.TRIBUNAL: "tribunal_task"}
+
+
 def command_line(service: str, project: str) -> str:
-    """The restart command of a service, a dry run; what a health fix line names."""
-    return f"{TASKS} {COMMAND} --project {project} --service {service}"
+    """The command that restarts a service, `--apply --reason` included (without them it is a dry run that starts nothing);
+    what a health fix line names."""
+    return f"{TASKS} {COMMAND} --project {project} --service {service} {APPLY}"
+
+
+def install_fix(service: str, project: str, entry: dict) -> str:
+    """What registers the task that starts the service: its installer, or, when the project's entry names its own task that the
+    installer does not register, that task (or dropping the key, so the installer's task is the one read)."""
+    line = INSTALL[service].format(p=project)
+    key = OWN_KEY.get(service, "")
+    own = entry.get(key)
+    if not (isinstance(own, str) and own) or own.lower() in (n.lower() for n in health.task_names(service, project, {})):
+        return line
+    return f"register the scheduled task {own!r} (the {key} of the project's entry), or drop {key} from the entry and run {line}"
 
 
 def entry_of(project: str, path: Optional[Path] = None) -> dict:
@@ -68,19 +84,20 @@ def task_names(service: str, project: str, entry: dict) -> List[str]:
 
 
 def plan(service: str, project: str, entry: dict, tasks: Dict[str, bool]) -> str:
-    """The registered, enabled scheduled task that starts the service; RestartError for an unknown service, a task none of the
-    names registers or a task that is disabled (running it again would start nothing)."""
+    """The first registered, enabled scheduled task that starts the service; RestartError for an unknown service, a service none
+    of whose task names is registered or one whose registered tasks are all disabled (running it again would start nothing)."""
     if service not in NAMES:
         raise RestartError(f"unknown service {service!r}: one of {', '.join(NAMES)}")
     names = task_names(service, project, entry)
     lower = {name.lower(): name for name in tasks}
-    found = next((lower[n.lower()] for n in names if n.lower() in lower), None)
-    if found is None:
+    registered = [lower[n.lower()] for n in names if n.lower() in lower]
+    if not registered:
         raise RestartError(f"no scheduled task starts {service} of {project}: none of {', '.join(map(repr, names))} is "
-                           f"registered; register it with `{INSTALL[service].format(p=project)}`")
-    if not tasks[found]:
-        raise RestartError(f"scheduled task {found!r} is disabled, so running it again starts nothing: enable it in the "
-                           "scheduler first")
+                           f"registered; register it: {install_fix(service, project, entry)}")
+    found = next((name for name in registered if tasks[name]), None)
+    if found is None:
+        raise RestartError(f"scheduled task {registered[0]!r} is disabled, so running it again starts nothing: enable it in "
+                           "the scheduler first")
     return found
 
 

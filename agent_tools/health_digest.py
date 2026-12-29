@@ -24,7 +24,6 @@ GLOBAL = (health.KEEPER, health.MCP)
 PER_ENTRY = 6
 HEX_ID = re.compile(r"(?<![0-9a-z])(?=[0-9a-f]*[0-9])[0-9a-f]{6,}(?![0-9a-z])", re.I)
 task_names = health.task_names
-FIX = service_restart.INSTALL
 
 
 @dataclass
@@ -102,9 +101,8 @@ def restart_problems(project: str, entry: dict, report: health.Report, registere
         names = task_names(row.service, project, entry)
         if any(n.lower() in registered for n in names):
             continue
-        fix = FIX[row.service].format(p=project)
         out.append(Problem(WARN, row.service, f"no restart path: scheduled task {names[0]!r} is not registered",
-                           "Task Scheduler", fix))
+                           "Task Scheduler", service_restart.install_fix(row.service, project, entry)))
     return out
 
 

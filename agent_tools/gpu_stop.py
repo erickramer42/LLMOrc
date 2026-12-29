@@ -143,23 +143,33 @@ class Probes:
     sleep: Callable = time.sleep
 
 
-def _gone(h: Holder, p: Probes) -> bool:
-    return not p.is_alive(h.pid) or str(p.start_of(h.pid)) != h.began
+def _now(h: Holder, p: Probes) -> str:
+    """GONE when the pid does not run or runs with another start time than the read's, LIVE when the start time is the same,
+    UNVERIFIED when the pid runs and its start time cannot be read (never taken for ended)."""
+    if not p.is_alive(h.pid):
+        return GONE
+    began = p.start_of(h.pid)
+    return UNVERIFIED if began is None else LIVE if str(began) == h.began else GONE
 
 
 def end_holder(h: Holder, p: Probes) -> tuple:
     """(line, ended): the live run's tree ended after its start time is matched once more, then waited on until the pid
-    is gone or END_WAIT_S passes; any other state, or a pid that changed since the read, is left alone."""
+    is gone or END_WAIT_S passes; any other state, a pid that changed since the read, or a start time that cannot be read now
+    is left alone (and not counted as ended)."""
     if h.state != LIVE:
         return f"left {h.label or 'a run'} (pid {h.pid}): {h.state}, {h.why}", h.state in (GONE, REUSED)
-    if _gone(h, p):
+    before = _now(h, p)
+    if before == GONE:
         return f"left {h.label or 'a run'} (pid {h.pid}): it ended or the pid changed since the read", True
+    if before == UNVERIFIED:
+        return f"left {h.label or 'a run'} (pid {h.pid}): its start time cannot be read now, so a reused pid cannot be told " \
+               "from the run: not ended", False
     said = (p.end or (lambda pid: end_tree(pid, table=p.table)))(h.pid)
     for _ in range(int(END_WAIT_S / POLL_S)):
-        if _gone(h, p):
+        if _now(h, p) == GONE:
             break
         p.sleep(POLL_S)
-    if not _gone(h, p):
+    if _now(h, p) != GONE:
         return f"could not end {h.label or 'a run'} (pid {h.pid}): still running" + (f", the OS said: {said}" if said else ""), False
     tree = f" and {len(h.tree)} more in its tree" if h.tree else ""
     return f"ended {h.label or 'a run'} (pid {h.pid}){tree}; its marker {h.marker.name} is kept", True

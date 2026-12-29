@@ -66,6 +66,18 @@ class World:
         return gpu_stop.Probes(self.is_alive, self.start_of, lambda: [], self.end, lambda: listing, self.unload, lambda s: None)
 
 
+class Unreadable(World):
+    """A world whose start times read for the first `readable` calls and are unreadable (None) after."""
+
+    def __init__(self, procs, readable, ends=True):
+        super().__init__(procs, ends)
+        self.readable, self.reads = readable, 0
+
+    def start_of(self, pid):
+        self.reads += 1
+        return super().start_of(pid) if self.reads <= self.readable else None
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -139,6 +151,19 @@ class WhoHoldsTheGpu(Case):
         self.assertEqual(gpu_stop.stop(True, "why", self.say, self.markers, late, self.records), 0)
         self.assertEqual(world.calls, [])
         self.assertIn("it ended or the pid changed since the read", "\n".join(self.said))
+
+    def test_a_start_time_that_cannot_be_read_when_the_run_is_to_end_is_never_taken_for_an_end(self):
+        for label, readable_reads, ends in (("before the end", 1, []), ("after the end", 2, [("end", 100)])):
+            with self.subTest(label):
+                world = Unreadable({100: 555}, readable_reads, ends=False)
+                self.marker("a.run", "100 555\nrun\n")
+                self.said.clear()
+                self.assertEqual(gpu_stop.stop(True, "why", self.say, self.markers, world.probes(), self.records), 1)
+                text = "\n".join(self.said)
+                self.assertEqual(world.calls, ends)
+                self.assertNotIn("ended run", text)
+                self.assertIn("models left loaded", text)
+                (self.markers / "a.run").unlink()
 
     def test_a_run_that_survives_its_end_fails_the_command_and_keeps_the_model_loaded(self):
         world = World({100: 555}, ends=False)
@@ -263,10 +288,28 @@ class ServiceRestart(Case):
 
     def test_a_project_s_own_watch_task_is_the_one_restarted_and_either_webhook_task_will_do(self):
         entry = {**ENTRY, "watch_task": "custom watch"}
-        scheduler = FakeScheduler({**TASKS, "custom watch": True, "llmorch gh-webhook demo": False, "LLMORCH GH-WEBHOOK-REPEAT DEMO": True})
-        self.assertEqual(service_restart.plan("pr-watch", "demo", entry, scheduler.tasks()), "custom watch")
-        self.assertEqual(service_restart.plan("webhook", "demo", entry, {"LLMORCH GH-WEBHOOK-REPEAT DEMO": True}),
-                         "LLMORCH GH-WEBHOOK-REPEAT DEMO")
+        repeat = "LLMORCH GH-WEBHOOK-REPEAT DEMO"
+        cases = [("the project's own watch task", "pr-watch", {**TASKS, "custom watch": True}, "custom watch"),
+                 ("the repeat task alone", "webhook", {repeat: True}, repeat),
+                 ("the first webhook task disabled, the repeat task enabled", "webhook",
+                  {"llmorch gh-webhook demo": False, repeat: True}, repeat),
+                 ("both enabled, the first taken", "webhook", {"llmorch gh-webhook demo": True, repeat: True},
+                  "llmorch gh-webhook demo")]
+        for label, service, tasks, want in cases:
+            with self.subTest(label):
+                self.assertEqual(service_restart.plan(service, "demo", entry, tasks), want)
+        with self.assertRaisesRegex(service_restart.RestartError, "'llmorch gh-webhook demo' is disabled"):
+            service_restart.plan("webhook", "demo", entry, {"llmorch gh-webhook demo": False, repeat: False})
+
+    def test_a_task_the_installer_does_not_register_is_named_as_the_one_to_register(self):
+        own = {**ENTRY, "watch_task": "custom watch", "tribunal_task": "llmorch tribunal-worker demo"}
+        cases = [("pr-watch", "register the scheduled task 'custom watch'"), ("tribunal-worker", "tribunal-worker --project demo --install --apply"),
+                 ("worker-pool", "worker-pool --project demo --install --apply")]
+        for service, text in cases:
+            with self.subTest(service):
+                self.assertIn(text, service_restart.install_fix(service, "demo", own))
+                with self.assertRaisesRegex(service_restart.RestartError, re.escape(text)):
+                    service_restart.plan(service, "demo", own, {})
 
     def test_the_answer_is_read_until_it_comes_and_a_service_that_stays_silent_fails(self):
         before = Row("pr-watch", health.STATE_OK, T0 - timedelta(minutes=3), "ok", 20)
@@ -345,9 +388,14 @@ class FixLines(unittest.TestCase):
     def test_a_service_that_is_down_gets_the_restart_of_that_service_and_one_that_has_no_task_its_installer(self):
         report = broken_report()[0]
         down = {p.where: p.fix for p in health_report.problems(report) if p.where in health.SERVICES and "STOP file" not in p.text}
-        self.assertEqual(down, {s: f"python -m tasks service-restart --project demo --service {s}" for s in health.SERVICES})
+        apply = 'service-restart --project demo --service {} --apply --reason "<why>"'
+        self.assertEqual(down, {s: "python -m tasks " + apply.format(s) for s in health.SERVICES})
         held = [p.fix for p in health_report.problems(report) if p.where == "reads" and "oldest" in p.text]
-        self.assertEqual(held, ["python -m tasks service-restart --project demo --service worker-pool"])
+        self.assertEqual(held, ["python -m tasks " + apply.format("worker-pool")])
+        custom = {**ENTRY, "watch_task": "custom watch"}
+        row = next(r for r in report.rows if r.service == "pr-watch")
+        [one] = health_digest.restart_problems("demo", custom, health.Report("demo", T0, [row], [], None, None, None, {}, health.Config(), Path("r")), set())
+        self.assertIn("register the scheduled task 'custom watch'", one.fix)
         unrouted = [p.fix for p in health_report.problems(broken_report()[1]) if p.where == "reads" and "oldest" in p.text]
         self.assertEqual(unrouted, ["python -m tasks pr-actions --project demo"])
         for row in report.rows:
@@ -356,7 +404,9 @@ class FixLines(unittest.TestCase):
             self.assertEqual(parses(*commands_in(one.fix)[0]), None)
 
     def test_the_webhook_texts_name_the_same_restart_the_fix_lines_do(self):
-        self.assertEqual(health_report.FILES["webhook"][1].format(p="demo"), health.gh_webhook_service.restart_command("demo"))
+        line = health.gh_webhook_service.restart_command("demo")
+        self.assertEqual(health_report.FILES["webhook"][1].format(p="demo"), line)
+        self.assertTrue(line.endswith('--apply --reason "<why>"'), "the line starts nothing without --apply")
 
 
 class DocsBlock(unittest.TestCase):
