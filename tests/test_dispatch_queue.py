@@ -437,6 +437,7 @@ class ConfigBlock(unittest.TestCase):
                            ({**ok, "client": "two words"}, "dispatch.client"),
                            ({**ok, "max_jobs": 0}, "dispatch.max_jobs"),
                            ({**ok, "round_cap": 0}, "dispatch.round_cap takes a whole number, 1 or more (default 3)"),
+                           ({**ok, "red_past_cap": "yes"}, "dispatch.red_past_cap takes true"),
                            ({**ok, "extra": 1}, "dispatch takes"),
                            ({**ok, "budgets": {"bogus": 1}}, "dispatch.budgets"),
                            ({**ok, "lane_name": "Bad Name"}, "dispatch.lane_name"),
@@ -451,6 +452,8 @@ class ConfigBlock(unittest.TestCase):
         self.assertEqual((cfg.max_jobs, cfg.fix_rounds, cfg.round_cap, cfg.max_open, cfg.lane_name, cfg.mcp_flag, cfg.coordinated),
                          (2, 2, 3, 4, "dispatch", None, False))
         self.assertEqual(dispatch_config.parse({**ok, "round_cap": 5}, proj, base, Path("rec")).round_cap, 5)
+        self.assertEqual((cfg.red_past_cap, dispatch_config.parse({**ok, "red_past_cap": True}, proj, base, Path("rec")).red_past_cap),
+                         (False, True))
 
     def test_a_job_loads_the_named_tools_else_the_core_and_allowed_ones_and_always_the_helpers(self):
         proj = mock.Mock(github="o/p", coordination=None)
