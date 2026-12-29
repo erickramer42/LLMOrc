@@ -40,7 +40,7 @@ import os, subprocess, sys
 args = sys.argv[1:]
 rest = args[args.index("llmorc-job") + 1:]
 path = os.environ.get("PATH", "") + os.pathsep + {shims!r}
-sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "PATH": path, "MSYS_NO_PATHCONV": "1", "LLMORC_INSIDE": "1"}}).returncode)
+sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, **{git!r}, "PATH": path, "MSYS_NO_PATHCONV": "1", "LLMORC_INSIDE": "1"}}).returncode)
 """
 NO_TIMEOUT = '#!/bin/sh\n# last on the path, for a host with no timeout of its own (macOS): the limit is dropped\nshift 3\nexec "$@"\n'
 OWNER = ("Owner", "owner@example.com")
@@ -91,7 +91,7 @@ class Taken(unittest.TestCase):
         shims.mkdir(parents=True)
         (shims / "timeout").write_text(NO_TIMEOUT, encoding="utf-8", newline="\n")
         (shims / "timeout").chmod(0o755)
-        fake.write_text(FAKE_WSL.format(script=str(SCRIPT), shims=str(shims)), encoding="utf-8")
+        fake.write_text(FAKE_WSL.format(script=str(SCRIPT), shims=str(shims), git=clean_env.GIT_WITHOUT_BACKGROUND_WORK), encoding="utf-8")
         patches = (mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))),
                    mock.patch.object(dispatch_relay.stop_writes, "reason", return_value=None))
         for patch in patches:
