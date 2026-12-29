@@ -73,7 +73,7 @@ class Taken(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.host,self.origin = self.root / "trees" / "host", self.root / "origin.git"
+        self.host, self.origin = self.root / "trees" / "host", self.root / "origin.git"
         self.host.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", "-b", "dev", str(self.host)], check=True)
         for key, value in zip(("user.name", "user.email"), OWNER):

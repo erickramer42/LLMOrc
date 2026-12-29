@@ -406,7 +406,7 @@ class JobScript(unittest.TestCase):
         return out.stdout.decode("utf-8")
 
     def test_prepare_from_a_bundle_the_bundle_out_the_refusals_and_the_requests(self):
-        with mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK),tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        with mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             seed, clone = root / "seed", (root / "clones" / "dispatch-pool.0").as_posix()
             subprocess.run(["git", "init", "-q", "-b", "dev", str(seed)], check=True)
