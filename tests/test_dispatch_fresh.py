@@ -70,6 +70,27 @@ class FreshMonitor(Base):
         m.feed(assistant("a", 95), 0.0)
         self.assertEqual((m.pause_due(0.0), m.pause_due(0.0)), ("tokens", None))
 
+    def test_a_job_told_fresh_that_goes_on_is_still_told_its_budget_once_and_the_pause_arms_again_for_it(self):
+        m = dispatch_budget.Monitor({"max_wall_min": 10.0}, 0.0, fresh=Fresh(turns=1))
+        m.feed(turn("a"), 0.0)
+        self.assertEqual([m.pause_due(60.0), m.pause_due(61.0), m.pause_due(9 * 60.0), m.pause_due(9 * 60.0 + 1)],
+                         ["fresh", None, "wall", None])
+        deny = self.root / "d" / "deny.json"
+        pause = dispatch_pause.Pause(make_config(self.root), job(), deny)
+        call = assistant("m1", 1, tool="Bash", args={"command": "make"}, call_id="c1")
+        refusal = lambda text: {"type": "user", "message": {"content": [{  # noqa: E731
+            "type": "tool_result", "tool_use_id": "c1", "is_error": True, "content": "denied: " + text}]}}
+        pause.feed(call)
+        pause.arm("fresh")
+        pause.feed(refusal(dispatch_pause.FRESH_TOLD))
+        self.assertEqual((pause.told, pause.armed), ("fresh", False))
+        pause.arm("wall")
+        (rule,) = [r for r in deny_rules.load_rules(deny) if r.id == dispatch_pause.RULE]
+        self.assertEqual((pause.armed, rule.message), (True, dispatch_pause.TOLD.format(kind="wall")))
+        pause.feed(refusal(rule.message))
+        pause.arm("tokens")
+        self.assertEqual((pause.told, pause.armed), ("wall", False))
+
 
 class FreshConfig(Base):
     def test_the_config_takes_fresh_context_and_an_absent_key_is_off(self):
@@ -97,6 +118,10 @@ class FreshConfig(Base):
             ("a round that was only told is no handover", job(round=3), [handed(1), job(round=2, state="draft", stop="fresh")], True),
             ("another item's handovers", job(round=3), [{**handed(1), "item": "y"}, {**handed(2), "item": "y"}], True),
             ("a report job", job(report=True), [], False),
+            ("a safety job with a pull request, which is not continued", job(kind="fix", pr=7, safety=True), [], False),
+            ("an adopted pull request", job(kind="fix", pr=7, adopted=[HEAD]), [], False),
+            ("a safety job with no pull request yet", job(safety=True), [], True),
+            ("a non-safety job with a pull request", job(kind="fix", pr=7), [], True),
         ]
         for name, rec, records, on in cases:
             with self.subTest(name):
@@ -178,6 +203,30 @@ class FreshContinue(Base):
         for name, records, due in cases:
             with self.subTest(name):
                 self.assertEqual(dispatch_retry.paused(records), due)
+
+    def test_a_task_handover_is_continued_with_no_commit_and_past_a_moved_trunk_while_a_wall_stop_is_held_for_either(self):
+        def git(ahead, moved):
+            def run(cmd, **kw):
+                if "rev-list" in cmd:
+                    return completed(f"{ahead}\n")
+                if "diff" in cmd:
+                    return completed("src/a.py\n")
+                return completed("abc1234\n" if "log" in cmd and moved else "")
+            return run
+        cases = [("a handover, no commit", "fresh", 0, False, "running", 1), ("a handover, the trunk moved", "fresh", 2, True, "running", 1),
+                 ("a wall stop, no commit", "wall", 0, False, "stopped", 0), ("a wall stop, the trunk moved", "wall", 2, True, "unfinished", 0)]
+        for name, stop, ahead, moved, state, started in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-").replace(",", ""))
+                self.popen.reset_mock()
+                rec = job(round=0, state="stopped", stop=stop, paused=True, resume_note=LEFT, head=HEAD, worktree=str(self.tree))
+                self.keep(rec)
+                dispatch_retry.retry_all(self.cfg, FakeHub(), [rec], self.notify, self.said.append, self.popen, git(ahead, moved),
+                                         lambda: 64.0, lambda cfg: None)
+                recs = self.disk()
+                self.assertEqual((recs[0]["state"] if not started else recs[-1]["state"], self.popen.call_count), (state, started))
+                if started:
+                    self.assertEqual((len(recs), recs[-1]["continued"], recs[-1].get("trunk_moved")), (2, "fresh", None))
 
     def test_the_continued_round_is_told_it_starts_fresh_and_to_carry_each_open_piece(self):
         note = dispatch_job.continued_note(job(continued="fresh", resume_note=LEFT))

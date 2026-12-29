@@ -78,6 +78,7 @@ class Monitor:
         self.repeats = 0
         self.pushed = False
         self.paused = False
+        self.freshed = False
 
     def observe(self, now: float, kind: Optional[str]) -> None:
         """What the job's pending call waits on at this time: `slot`, `memory`, `test` or None; the time spent in either is kept apart from work."""
@@ -171,7 +172,9 @@ class Monitor:
         """`tokens`, `cost`, `wall` or `fresh`, once: the budget the job is in the last tenth of (for the wall PAUSE_LEAD_MIN at
         least, half the budget at most), or, for a project that sets `cost_pause`, past COST_PAUSE_SHARE of max_cost_usd by the
         estimated spend, or, last, for a project that sets `fresh_context`, at its turn count or context size (the job's own
-        assistant turns, never a helper's), which is when it is told to wind up; None before that and after the one telling."""
+        assistant turns, never a helper's), which is when it is told to wind up; None before that and after the one telling of
+        each: the fresh telling is kept apart from the budget one, so a job told `fresh` that goes on is still told its budget
+        once, and none comes after a budget telling."""
         if self.paused:
             return None
         tokens, wall = self.budgets.get("max_tokens"), self.budgets.get("max_wall_min")
@@ -183,10 +186,11 @@ class Monitor:
             kind = "cost"
         elif wall and self.worked_min(now) >= wall - min(max(wall * (1 - PAUSE_SHARE), PAUSE_LEAD_MIN), wall / 2):
             kind = "wall"
-        elif self.fresh and ((self.fresh.turns and len(self.turns) >= self.fresh.turns)
-                             or (self.fresh.context_tokens and self.context >= self.fresh.context_tokens)):
+        elif (self.fresh and not self.freshed and ((self.fresh.turns and len(self.turns) >= self.fresh.turns)
+                                                   or (self.fresh.context_tokens and self.context >= self.fresh.context_tokens))):
             kind = "fresh"
-        self.paused = kind is not None
+            self.freshed = True
+        self.paused = kind not in (None, "fresh")
         return kind
 
     def tripped(self, now: float) -> Optional[Trip]:

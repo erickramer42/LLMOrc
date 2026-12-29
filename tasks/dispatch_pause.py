@@ -66,7 +66,7 @@ def told(event: object, calls: Dict[str, str]) -> bool:
 
 
 class Pause:
-    """The one telling of a running job. `arm` adds a rule to the job's deny file that refuses every shell and edit call with
+    """The one telling of a running job (a `fresh` one, which the job may go on past, does not use it up: a budget kind arms again). `arm` adds a rule to the job's deny file that refuses every shell and edit call with
     the text, and `feed` takes the rule out at the first tool result that carries the text, so one call is refused and the
     next runs. `told` is then the budget's kind. A report job, which pushes nothing, is never told."""
 
@@ -105,7 +105,7 @@ class Pause:
         return TOLD.format(kind=kind)
 
     def arm(self, kind: str) -> None:
-        if self.kind or self.rec.get("report"):
+        if self.rec.get("report") or (self.kind and not (self.kind == "fresh" and kind != "fresh")):
             return
         self.kind = kind
         self.armed = self._write([{"id": RULE, "tools": ["shell", "edit"], "match": "(?s)^", "message": self.text(kind)}])
@@ -122,8 +122,9 @@ class Pause:
 
 def fresh_for(cfg: Config, rec: dict, records: List[dict]) -> Optional[object]:
     """The project's `fresh_context` while the item has handovers left (at most `max` rounds of it ended on one), else None: the
-    key absent, or the item's bound spent, is off; a report job, which pushes nothing, has none."""
-    if not cfg.fresh_context or rec.get("report"):
+    key absent, or the item's bound spent, is off; a report job, which pushes nothing, has none, nor has a safety job with a
+    pull request or an adopted one, which the dispatcher would not continue (`dispatch_retry._budget_fix`) and `resume` refuses."""
+    if not cfg.fresh_context or rec.get("report") or (rec.get("pr") and (rec.get("safety") or rec.get("adopted"))):
         return None
     done = {r["round"] for r in records if r["item"] == rec["item"] and r.get("stop") == "fresh" and r.get("paused")}
     return cfg.fresh_context if len(done) < cfg.fresh_context.max else None

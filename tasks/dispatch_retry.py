@@ -257,11 +257,13 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     no commit and no uncommitted file), after a round with a pull request that ended with uncommitted work, or after a tool
     stop or a lost or failed round that left uncommitted work; a job with
     a pull request continues as a fix round on it, disarmed first unless it is a safety one, whose arm is the owner's, and
-    what a paused round said is left goes to the new round. The caller holds the start lock and has passed the start gate."""
+    what a paused round said is left goes to the new round. A fresh-context handover is neither held back for a branch with no
+    commit (its `RESUME:` line and worktree carry the work) nor checked against the trunk (it was not out of budget; the same
+    job goes on). The caller holds the start lock and has passed the start gate."""
     after = AFTER.get(stop, f"its {stop} budget")
-    if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
+    if rec["state"] == "stopped" and stop in PAUSES and stop != FRESH and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
-    moved = [] if rec.get("pr") else dispatch_done.trunk_changed(cfg, rec, run)
+    moved = [] if rec.get("pr") or stop == FRESH else dispatch_done.trunk_changed(cfg, rec, run)
     unread = moved == [dispatch_done.UNREADABLE]
     merged = bool(moved) and not unread and stop == "tool" and dispatch_done.merge_trunk(cfg, rec, run)
     if moved and not merged:
