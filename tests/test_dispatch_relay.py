@@ -67,10 +67,13 @@ class Hub:
 
 class Taken(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        patch = mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.host, self.origin = self.root / "trees" / "host", self.root / "origin.git"
+        self.host,self.origin = self.root / "trees" / "host", self.root / "origin.git"
         self.host.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", "-b", "dev", str(self.host)], check=True)
         for key, value in zip(("user.name", "user.email"), OWNER):
