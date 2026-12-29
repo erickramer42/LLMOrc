@@ -301,6 +301,9 @@ Ship rule: 20 pull requests meet the 15 and 13 serious findings meet the 3. The 
 coordinator made, over the 1 allowed: fails. False findings at 2% meet the 30%. The cost bar cannot be judged. The rule fails on the
 misses alone.
 
-Decision: the headless read is not proposed as the hand check. Both reads stay, since each finds what the other misses: with no
-serious finding in common, either alone leaves the other's serious findings unfound. The coordinator's hand check stays as it is, and
-no headless record arms or holds a pull request.
+Decision: the headless read is not proposed as the hand check. Each read finds what the other misses: with no
+serious finding in common, either alone leaves the other's serious findings unfound. What holds today: the headless read ended at
+its registered stop of 20 pull requests (`stopped()` in `tasks/dispatch_hand_read.py` refuses a new pull request after
+`max_pulls`), so only the coordinator's hand check runs. Keeping the headless read running needs `dispatch.hand_read` raised or
+removed; that is follow-up work, not part of this decision. The coordinator's hand check stays as it is, and no headless record
+arms or holds a pull request.
