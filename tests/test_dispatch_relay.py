@@ -270,7 +270,7 @@ class Taken(unittest.TestCase):
             code, said = self.asked("text", "feat(x): add the job's scripts")
             self.assertEqual(code, 0, said)
             self.rec.update(kind="fix", pr=12)
-            self.assertIsNone(dispatch_prepare.prepare(self.cfg, None, self.rec, self.host))
+            prepared = dispatch_prepare.prepare(self.cfg, None, self.rec, self.host)
             gate = dispatch_rerun.script(self.cfg.rerun, [SimpleNamespace(name="ci", os="", tests=["t1"])], "linux")
             (folder / dispatch_push_guard.GATE).write_text(gate, encoding="utf-8", newline="\n")
             self.commit("fix(x): add c", "c.txt")
@@ -281,6 +281,7 @@ class Taken(unittest.TestCase):
         self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), (tip, tip))
         self.assertEqual((self.host / "b.dat").read_text(encoding="utf-8"), "b\n")
         self.assertEqual(sorted(p.name for p in marks.iterdir()), ["inside-docs_map", "inside-test"])
+        self.assertIsNone(prepared)
 
     def test_a_failing_rerun_gate_in_the_clone_refuses_the_push(self):
         folder = self.root / "guard"
