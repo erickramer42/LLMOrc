@@ -91,6 +91,46 @@ def merged_prs(github: str, base: str, since: datetime, until: datetime, run: Ru
     return kept
 
 
+def watch_lines(project: str, folder: Optional[Path] = None) -> List[str]:
+    """The lines of the project's pr-watch log, oldest first: its rotated files (`<project>.log.5` to `.log.1`), then the live
+    one; raises Unread when the folder holds none of them."""
+    if folder is None:
+        from tasks.board import records_dir
+        folder = records_dir() / "pr_watch"
+    rotated = sorted((int(p.name.rsplit(".", 1)[1]), p) for p in folder.glob(f"{project}.log.*")
+                     if p.name.rsplit(".", 1)[1].isdigit())
+    files = [p for _, p in reversed(rotated)] + [folder / f"{project}.log"]
+    lines: List[str] = []
+    found = False
+    for path in files:
+        try:
+            lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise Unread(f"pr-watch log {path.name} unreadable: {type(exc).__name__}") from None
+        found = True
+    if not found:
+        raise Unread(f"no pr-watch log at {folder / (project + '.log')}")
+    return lines
+
+
+def pr_pushes(github: str, number: int, run: Run = default_run) -> List[float]:
+    """When a pull request's head moved, as epoch seconds from its GitHub timeline: each commit's committer time and each
+    force push; raises Unread when gh cannot read it."""
+    code, out = run(["gh", "api", "--paginate", f"repos/{github}/issues/{number}/timeline?per_page=100", "--jq",
+                     '.[] | select(.event == "committed" or .event == "head_ref_force_pushed") | '
+                     '[.event, (.committer.date // .created_at)] | @tsv'])
+    if code:
+        raise Unread(f"gh api timeline of #{number} failed (exit {code})")
+    pushes = []
+    for line in out.splitlines():
+        when = stamp(line.split("\t")[-1])
+        if when:
+            pushes.append(when.timestamp())
+    return pushes
+
+
 def trunk_ref(repo: str, trunk: str, run: Run = default_run) -> str:
     for name in (f"origin/{trunk}", trunk):
         if run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", name])[0] == 0:
