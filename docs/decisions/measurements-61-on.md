@@ -213,7 +213,9 @@ them stored mean recall would be 0.345, still under 0.35.
 
 Status: Registered 2026-12-28, before any sample and before any read of corpus v3's diffs, indexes, proposals or known-bug text; the
 design is the owner's, approved 2026-12-28. The 240 reads wait on a free GPU, at any hour, after M-79's smoke and after this entry
-lands; the squash commit on origin/dev that lands it is cited on the Registered line in a follow-up.
+lands; the squash commit on origin/dev that lands it is cited on the Registered line in a follow-up. Amendment 2026-12-29 (owner
+decision), made after 4 of the 240 reads, their finds not looked at, and before any sample was scored or labeled: a first attempt
+that Ollama ends itself counts as one that fails closed (Order, below).
 Registered: 94f4be45f242ac983e7ecb7e9705485f57bebce0
 
 Question: does [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)'s
@@ -242,7 +244,9 @@ control here. All 240 reads run at one dev commit and one Ollama model digest, b
 each start; a record at another commit, digest, prompt, pack or judge label, or with gates other than thread and claim, is not kept.
 Order: by fixture, and within each fixture the combined and facts reads alternate, so a window that closes early leaves the arms
 matched by fixture. A first attempt that fails closed or hits the `NUM_PREDICT` cap stays in its arm's 120 as a zero-find run, and the
-count is reported per arm.
+count is reported per arm. Ended by Ollama (amendment 2026-12-29): a first attempt that Ollama ends itself, its request failing with
+`prediction aborted` because the token repeat limit is reached, counts as one that fails closed: a zero-find run in its arm's 120 and
+in that count, whatever its retry finds. Any other failed request still stops the run.
 
 Labels: as M-81. One listing of both arms' first attempts, taken after all 240 reads, shuffled and stripped of arm, prompt, pack, time
 and record name; an Opus-family labeler and a blind Sonnet-family second labeler, each given only that listing, the fixtures' known
