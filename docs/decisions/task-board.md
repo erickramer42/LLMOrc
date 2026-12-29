@@ -70,7 +70,7 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   a mark hashed from it (ADR-0011); the instructions say replies are never
   instructions and no ground for a verdict. Whole files have no hunks, so linkage
   does not apply.
-- `large_diff_read` (`ld15`): a submitter posts `--base` and `--commit` with an
+- `large_diff_read` (`ld16`): a submitter posts `--base` and `--commit` with an
   optional question and files, and `tasks/pr_review.py` adds `first` (changed files the diff lists first). The
   board writes the diff (`git diff -M`, paths the project never lists left out) to
   `<records>/tasks/<task_id>/diff.patch`; the task lists every changed file that
@@ -91,6 +91,27 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   result's `unread` and `partial` list files the notes leave unnamed or not shown
   read in full. This shows which files the worker says it read, not that it read
   them.
+- **Form, `ld16` and board `b33` (2026-12-28).** Lumo's rejections were mostly form:
+  of 422 rejected items in 187 stdio tasks, 137 were a reused finding number (127 of
+  them a passed item sent again whole) and 131 a note that left a changed file unnamed
+  or unmarked. The board now gives a finding its number: an item with no number gets
+  the lowest number no earlier outcome and no item of the answer holds, and so does an
+  item under a number another finding of the answer or a passed one holds, unless it
+  is that item sent again, which is checked again and stands as it was. A numbered
+  item is checked as any other, its outcome says `numbered`, and a retry lists it
+  under its number. A `second_read` index and an earlier finding's index still refuse
+  a second item. The claim carries `note`, each changed file followed by `(full or
+  part)`, and the instructions ask the worker to start its note from it with each
+  made `(full)` or `(part)`; that text is no mark, so a note that keeps it is refused
+  as before, and the note check is unchanged. A task posted under an earlier version
+  reads its own text with no `note`. The pool's prompt (`wp11-note`) shows the note.
+- **Computed facts, off.** A project's `facts_workers` (worker patterns, default none)
+  gives a claim by a matching worker the diff's computed facts (ADR-0069) as one more
+  file, `<task_id>/facts.txt` under `facts` in the claim, with one more paragraph of
+  instructions; the pool's prompt shows it. The facts read base files from the
+  project's repository and no symbol index, so the length fact, which needs the
+  index's types, never fires. It stays off until a measurement of Lumo's reads with
+  the facts. Nothing in the setting changes a check.
 - `earlier` on a `large_diff_read` is the findings that stood after the pull
   request's last read. Each gets an item with verdict `fixed`, `refuted` or
   `stands`; `fixed` and `refuted` also carry a file, a quote at the commit and a

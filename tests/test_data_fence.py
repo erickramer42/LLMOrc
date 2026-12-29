@@ -104,7 +104,7 @@ class PinnedBytes(unittest.TestCase):
     def test_each_prompt_version_is_bumped_for_the_fence(self):
         self.assertEqual((escape_label.LABEL_VERSION, verify_run.VERIFY_VERSION,
                           worker_pool.POOL_PROMPT_VERSION, worker_pool.CACHE_ORDER_PROMPT_VERSION),
-                         ("el2-fence", "vr4-fence", "wp10-fence", "wp10-fence-diff-first"))
+                         ("el2-fence", "vr4-fence", "wp11-note", "wp11-note-diff-first"))
 
 
 if __name__ == "__main__":

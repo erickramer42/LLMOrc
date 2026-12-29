@@ -32,8 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from llmorch import adjudication, anchor, diff_reader
-from llmorch.diff_reader import diff_paths
+from llmorch import adjudication, anchor, diff_reader, pack_facts
 from tasks import board_split, board_worktrees, kinds, pool_live
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
 from tasks.board_records import (
@@ -61,11 +60,13 @@ from tasks.board_records import (
     _spec,
     _stale_read,
     _view,
+    changed_files,
 )
 from tasks.board_split import SPLIT
-from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project
+from tasks.projects import CLAIM_MINUTES, Project, ProjectError, load_project, worker_matches
 
-BOARD_VERSION = "b32"
+BOARD_VERSION = "b33"
+FACTS_FILE = "facts.txt"
 TASK_ID = re.compile(r"task_\d{8}_\d{6}_[0-9a-f]{6}")
 ID_TRIES = 8
 MAX_ATTEMPTS = 2   # the answer, then one retry of its rejected items
@@ -646,9 +647,26 @@ class Board:
                     missing.append(path)
         except ProjectError as exc:
             raise TaskError(str(exc)) from None
+        facts = self._facts(task, proj, worker)
         return {"worker": worker, "claimed_utc": _now(), "code": LOADED_CODE,
                 "checkout": str(checkout), **({"worktree": str(checkout)} if made else {}),
-                "files": files, "working_hashes": hashes, "missing": missing}
+                "files": files, "working_hashes": hashes, "missing": missing,
+                **({"facts": facts} if facts else {})}
+
+    def _facts(self, task: dict, proj: Project, worker: str) -> Optional[dict]:
+        """The computed facts (ADR-0069) of the task's diff, written next to
+        it, when the kind takes them and the project's facts_workers names
+        the worker: the file's path under the board and its count of lines.
+        The facts read base files from the project's repository and no
+        symbol index, so a fact that needs the index's types never fires."""
+        if not (_spec(task).get("facts") and task.get("diff")
+                and any(worker_matches(worker, p) for p in proj.facts_workers)):
+            return None
+        lines = pack_facts.diff_facts(self._diff_text(task), {}, pack_facts.git_reader(str(proj.root)))
+        path = Path(task["diff"]["path"]).parent / FACTS_FILE
+        (self.dir / path).write_text("\n".join([pack_facts.SECTION_TITLE, *lines]) + "\n",
+                                     encoding="utf-8")
+        return {"path": path.as_posix(), "lines": len(lines)}
 
     def claim_worktree(self, task_id: str) -> Optional[str]:
         """The worktree a claim of the task made for its commit, or None."""
@@ -724,22 +742,40 @@ class Board:
                      "why": "the answer must be a non-empty list of items"
                             + (", or no items and a note on what you read" if spec["note"]
                                else "")}]
-        settled = {o["finding"] for a in task["attempts"] for o in a["outcomes"]
-                   if o["outcome"] == "passed"}
+        settled = {}
+        for attempt in task["attempts"]:
+            for o in attempt["outcomes"]:
+                if o["outcome"] == "passed":
+                    settled.setdefault(o["finding"], o["item"])
+        free = _free_numbers(task, items) if spec.get("numbers") else None
         sources = _Sources(self, task)
-        out, seen = [], set()
+        out, seen = [], {}
         for raw in items:
+            numbered = False
+            if (free is not None and isinstance(raw, dict) and raw.get("finding") is None
+                    and "earlier" not in raw):
+                number = next(free, None)
+                if number is not None:
+                    raw, numbered = {**raw, "finding": number}, True
             item, why = spec["item"](raw, task["payload"])
             finding = item["finding"] if item else (raw.get("finding") if isinstance(raw, dict)
                                                      else None)
             if why is None and (finding in seen or finding in settled):
-                why = f"finding {finding} already has an item"
+                earlier = seen[finding] if finding in seen else settled[finding]
+                if free is None or "earlier" in item:
+                    why = f"finding {finding} already has an item"
+                elif not _same_item(item, earlier):
+                    number = next(free, None)
+                    if number is None:
+                        why = f"finding {finding} already has an item"
+                    else:
+                        item, finding, numbered = {**item, "finding": number}, number, True
             for target in spec["checked"](item) if why is None else []:
                 why = why or sources.check(target)
             if item:
-                seen.add(finding)
+                seen.setdefault(finding, item)
             out.append({"finding": finding, "outcome": "rejected" if why else "passed",
-                        "why": why, "item": item})
+                        "why": why, "item": item, **({"numbered": True} if numbered else {})})
         return out
 
     def _finish(self, task: dict) -> None:
@@ -781,8 +817,7 @@ class Board:
 
     def _changed(self, task: dict) -> List[str]:
         """The changed files the claim listed."""
-        listed = {f["path"] for f in task["claim"]["files"]}
-        return [p for p in diff_paths(self._diff_text(task)) if p in listed]
+        return changed_files(task, self.dir)
 
     def _note_rejections(self, task: dict, notes: str) -> List[dict]:
         """The note's rejections: changed files it does not name, then those
@@ -796,6 +831,21 @@ class Board:
                 out.append({"finding": None, "outcome": "rejected", "item": None,
                             "why": "the note " + why.format(", ".join(paths))})
         return out
+
+
+def _free_numbers(task: dict, items: list):
+    """The finding numbers, lowest first, that no earlier attempt's outcome
+    and no item of this answer holds: what the board gives an item that
+    gives no number, or reuses one for another finding."""
+    used = {o["finding"] for a in task["attempts"] for o in a["outcomes"]}
+    used |= {i["finding"] for i in items if isinstance(i, dict) and isinstance(i.get("finding"), int)}
+    return (n for n in range(kinds.MAX_FINDINGS) if n not in used)
+
+
+def _same_item(item: dict, other: dict) -> bool:
+    """Whether two items are one finding sent again: equal but for the number."""
+    return ({k: v for k, v in item.items() if k != "finding"}
+            == {k: v for k, v in (other or {}).items() if k != "finding"})
 
 
 def _withdrawn_claim(task: dict, worker: str) -> Optional[dict]:
