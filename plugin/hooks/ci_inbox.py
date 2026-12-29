@@ -13,7 +13,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
 from plugin.hooks import common  # noqa: E402
-from tasks import pipe_inbox  # noqa: E402
+from tasks import pipe_inbox, profile_pin  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 
@@ -63,15 +63,26 @@ def is_coordinator(rule: CoordinationRule, env: Dict[str, str], cwd: str) -> boo
 def saver_notice(project: str, projects_file: Path, rule: CoordinationRule, env: Dict[str, str], cwd: str) -> str:
     """The one SessionStart line a coordinator gets while the project's token saver is on (ADR-0212): no helper sessions, few turns.
     None of the saver's failures reaches the session: a project with no dispatch block, a file that cannot be read, or a
-    saver that is off says nothing."""
+    saver that is off says nothing. The dispatcher's modules load only for a coordinator of a project that has a dispatch block:
+    every other session start stays on the hook's light imports."""
+    if not is_coordinator(rule, env, cwd) or not has_dispatch(project, projects_file):
+        return ""
     from tasks import dispatch_config, dispatch_saver
 
-    if not is_coordinator(rule, env, cwd):
-        return ""
     try:
         return dispatch_saver.session_line(dispatch_config.load(project, projects_file))
     except (dispatch_config.DispatchError, ProjectError, OSError, ValueError):
         return ""
+
+
+def has_dispatch(project: str, projects_file: Path) -> bool:
+    """Whether the project's entry in the projects file has a dispatch block, read as the dispatcher reads it, with no module of
+    the dispatcher loaded."""
+    try:
+        entry = json.loads(profile_pin.read_path(projects_file).read_text(encoding="utf-8"))["projects"][project]
+        return isinstance(entry, dict) and entry.get("dispatch") is not None
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def export(path: Path, project: str, env: Dict[str, str]) -> None:

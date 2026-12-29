@@ -48,6 +48,7 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Before a Draft Is Made Ready, Its Head Merged With the Current Trunk Passes the Project's Merge Checks (0193)
 - The State Outside Git Is Copied to the Backup Host Every Night and Restores to a New Folder (0194)
 - A Job That Searched the Web Sends Nothing Out by Shell Afterwards, and Its Pull Request Says So (0196)
+- A Token Saver Is a Softer Step Before the Usage Hold and Ends Itself at the Weekly Reset (0212)
 
 ## [Pull Request Reviews](pr-reviews.md)
 
