@@ -291,7 +291,8 @@ class PostArgsTest(unittest.TestCase):
             seen.append(given["commit"])
             return "stopped" if len(seen) == 3 else "waiting"
         with mock.patch("tasks.board.Board", lambda: object()), mock.patch.object(rd, "checkout_commit", lambda: next(commits)), \
-                mock.patch.object(rd, "step", step), mock.patch.object(rd.time, "sleep", lambda s: None):
+                mock.patch.object(rd, "step", step), mock.patch.object(rd.time, "sleep", lambda s: None), \
+                mock.patch.object(rd, "_voids", lambda *a: 0):
             self.assertEqual(rd.main(self.base + ["--log", "L.log", "--watch", "60"], [].append), 0)
         self.assertEqual(seen, ["c1", "c2", "c3"])
 
@@ -301,7 +302,7 @@ class PostArgsTest(unittest.TestCase):
             raise rd.TaskError("the board refused the post")
         said = []
         with mock.patch("tasks.board.Board", lambda: object()), mock.patch.object(rd, "checkout_commit", lambda: "c"), \
-                mock.patch.object(rd, "step", step):
+                mock.patch.object(rd, "step", step), mock.patch.object(rd, "_voids", lambda *a: 0):
             self.assertEqual(rd.main(self.base + ["--log", "L.log"], said.append), 1)
         self.assertIn("refused the post", said[-1])
         self.assertEqual(rd.load_state(self.path)["slots"][0]["tasks"], [{"task_id": "t1", "ended": "withdrawn"}])
