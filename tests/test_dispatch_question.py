@@ -130,7 +130,11 @@ class Pause(unittest.TestCase):
                  ("a report that names the branch with its sha", f"QUESTION: {ASKED}\ndispatch/x@9859defc pushed", "question"),
                  ("two lines after the question with no blank", f"QUESTION: {ASKED}\n{report}\nthanks", "blocked"),
                  ("a report, then a blank line and prose", f"QUESTION: {ASKED}\n{report}\n\nthanks", "blocked"),
-                 ("a word of hex letters is no sha", f"QUESTION: {ASKED}\nfaceted decade", "blocked")]
+                 ("a word of hex letters is no sha", f"QUESTION: {ASKED}\nfaceted decade", "blocked"),
+                 ("a report that names only the branch", f"QUESTION: {ASKED}\nPushed dispatch/x.", "question"),
+                 ("another branch is no report", f"QUESTION: {ASKED}\nPushed dispatch/other.", "blocked"),
+                 ("a date in prose is no sha", f"QUESTION: {ASKED}\nI will wait until 20261229.", "blocked"),
+                 ("a run number in prose is no sha", f"QUESTION: {ASKED}\nSee run 12345678 for the rest.", "blocked")]
         for name, text, want in cases:
             with self.subTest(name):
                 out = self.go([finished(text)], opened=False, area="docs" if name == "a docs job" else None)
