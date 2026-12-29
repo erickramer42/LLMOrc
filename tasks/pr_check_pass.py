@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from tasks import job_guard, post_text, pr_notify
 from tasks.board import Board, TaskError
@@ -138,11 +138,13 @@ def taken(records: Path, proj, gh, pull: dict, check: str) -> Optional[dict]:
     return found
 
 
-def shown(records: Path, project: str, number: int, head: Optional[str], of: str = "") -> str:
-    """The status suffix naming each check passed by hand at this head with its reason, and OWED while its bug report
-    has not reached the LLMOrc coordinator, or "". A caller that read the head from a record, not from the pull request
-    (dispatch status), says so in `of` (RECORD_HEAD), as that head may be behind the pull request's."""
-    found = [e for e in (standing(records, project, number, c, head) for c in PASSABLE) if e]
+def shown(records: Path, project: str, number: int, head: Optional[str], of: str = "",
+          checks: Iterable[str] = PASSABLE) -> str:
+    """The status suffix naming each of `checks` passed by hand at this head with its reason, and OWED while its bug
+    report has not reached the LLMOrc coordinator, or "". A caller that read the head from a record, not from the pull
+    request (dispatch status), says so in `of` (RECORD_HEAD), as that head may be behind the pull request's. pr-watch
+    names only the checks `taken` still takes, so a pass a safety pull request no longer takes is not shown."""
+    found = [e for e in (standing(records, project, number, c, head) for c in checks) if e]
     if not found:
         return ""
     return f"; passed by hand at {head[:SHORT]}{of}: " + "; ".join(
@@ -164,7 +166,7 @@ def _held_text(board: Board, project: str, number: int, head: str) -> None:
     try:
         found = post_text.load(board.dir.parent).get(project, {}).get(str(number)) or {}
         held = pr_watch.holds(board, project).get(number, "")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
         raise PassError(f"#{number}: the held text cannot be released, so nothing passed: {exc}") from None
     if post_text.TEXT not in held or found.get("head") != head:
         raise PassError(f"#{number} has no text the text check held at {head[:12]}, so there is nothing to pass")

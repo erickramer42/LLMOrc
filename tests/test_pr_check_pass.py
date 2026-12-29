@@ -78,9 +78,9 @@ class GrantTest(unittest.TestCase):
         self.hold_text()
         post_text.path(self.records).write_text("{not json", encoding="utf-8")
 
-    def unreadable_holds(self):
+    def unreadable_holds(self, text="{not json"):
         self.hold_text()
-        pr_watch.holds_path(self.board).write_text("{not json", encoding="utf-8")
+        pr_watch.holds_path(self.board).write_text(text, encoding="utf-8")
 
     def test_each_check_passes_or_is_refused_and_only_a_pass_is_logged_sent_and_shown(self):
         cases = [
@@ -91,6 +91,9 @@ class GrantTest(unittest.TestCase):
             ("text-check", lambda: self.hold_text(NEW), "no text the text check held"),
             ("text-check", self.unreadable_texts, "the held text cannot be released, so nothing passed"),
             ("text-check", self.unreadable_holds, "the held text cannot be released, so nothing passed"),
+            ("text-check", lambda: self.unreadable_holds("[]"), "the held text cannot be released, so nothing passed"),
+            ("text-check", lambda: self.unreadable_holds('{"demo": []}'),
+             "the held text cannot be released, so nothing passed"),
             ("review-blocker", None, "never passed: a review blocker is a hand check's"),
             ("ci", None, "never passed: a red required CI check"),
             ("push-guard", None, "never passed: the push guards"),

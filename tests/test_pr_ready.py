@@ -457,6 +457,7 @@ class DraftFlowTests(PullTestCase):
                     line, = self.watch()
                     self.assertEqual(bool(self.fake.readied), ready)
                     self.assertIn("; ready: made ready" if ready else "; not ready: ", line)
+                    self.assertEqual("; passed by hand at" in line, ready)
                     if not ready and name != "unlisted":
                         self.assertIn("; not ready: wrongly refused", line)
 
