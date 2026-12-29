@@ -133,6 +133,8 @@ MOVES: Tuple[Move, ...] = (
          "a cheap check passes, never while the breaker is open (dispatch_wait.resume)"),
     Move(("running",), "held", RUNNER, "dispatch_run._waiting", "a fix round's client ended on such an error: its pull request is "
          "held with the round kept (fix_due) for the start gate, which holds it under the usage hold"),
+    Move(("running",), "failed", RUNNER, "dispatch_run._waiting", "the item's rounds ended on such an error more than "
+         "dispatch_usage.WAITS_MAX times: it fails and report_to is told, so no round waits for good"),
     Move(("running",), "done", RUNNER, "dispatch_run.run_job", "nothing changed and nothing pushed (dispatch_done.no_change)"),
     Move(("running",), "blocked", RUNNER, "dispatch_run.run_job", "the job could not run: a passing cause, a config or environment "
          "fault, a failed prepare"),

@@ -5,10 +5,11 @@ import os
 import re
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_env, dispatch_state
+from tasks import client_adapter, dispatch_env, dispatch_state, dispatch_usage
 from tasks.dispatch_config import Config, DispatchError, PreRead
 from tasks.dispatch_hub import HubError
 
@@ -161,8 +162,9 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)
             if gone:
+                first = dispatch_usage.backoff(0) + datetime.now().astimezone()
                 return {**out, "state": UNAVAILABLE, "outage": gone.kind, "cost": round(cost, 4),
-                        "secs": round(time.monotonic() - started, 1),
+                        "secs": round(time.monotonic() - started, 1), "tries": 0, "next": dispatch_usage._iso(first),
                         "note": f"unavailable: the client's {gone.kind} error ({gone.text}); the read has not run, so the pull "
                                 "request is held and never counts as clean"}
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")

@@ -777,6 +777,11 @@ def outage(log: Path):
     return client_adapter.of().outage(log)
 
 
+def ended(log: Path) -> bool:
+    """Whether the stream closed in a result of the client's own, clean or not."""
+    return bool(client_adapter.of().results(log))
+
+
 def capped(log: Path) -> bool:
     """Whether the stream's result says the client stopped at its own cost cap."""
     ends = client_adapter.of().results(log)

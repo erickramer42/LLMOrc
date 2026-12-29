@@ -524,7 +524,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
         dispatch_job.restore_mutants(tree)
         tokens, cache, cost, done = dispatch_job.usage(log)
-        dispatch_usage.observe(cfg, [log], done=done)
+        outage = dispatch_job.outage(log)
+        dispatch_usage.observe(cfg, [log], done=outage is None and dispatch_job.ended(log))
         changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
         changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
         changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
@@ -537,7 +538,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(_stopped(hub, rec, client.stop, proj))
         elif dispatch_job.capped(log):
             changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
-        elif (outage := dispatch_job.outage(log)) is not None:
+        elif outage is not None:
             changes.update(_waiting(cfg, rec, outage, notify))
         elif client.code != 0 and not done:
             changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
@@ -571,12 +572,19 @@ def _waiting(cfg: Config, rec: dict, found, notify: Notify) -> dict:
     """The change for a round the client's outage ended (an authentication, usage, rate or server error, dispatch_usage): not
     failed, no retry or fix round spent, its worktree kept, and the outage counted toward the breaker, which two in a row across
     jobs open (one line to report_to). A task waits for a fill's resume pass (dispatch_wait); a fix round holds its pull request
-    with the round kept (`fix_due`), which the start gate refuses while the usage hold is on."""
+    with the round kept (`fix_due`), which the start gate refuses while the usage hold is on. An item whose rounds ended so
+    more than dispatch_usage.WAITS_MAX times fails instead, with one line to report_to, so no round waits for good."""
     fields = dispatch_usage.waiting_fields(rec, found, dispatch_state.read_all(cfg.state_dir))
     try:
         dispatch_usage.strike(cfg, rec, found, notify)
     except OSError:
         fields["note"] += "; the usage file could not be written, so this end did not count toward the breaker"
+    if fields["wait"]["ends"] > dispatch_usage.WAITS_MAX:
+        note = (f"failed: its client ended on an outage {fields['wait']['ends']} rounds running, past the cap of "
+                f"{dispatch_usage.WAITS_MAX} waits ({found.kind}: {fields['wait']['why']})")
+        notify(f"dispatch:{rec['item']}:waits:{rec['round']}", f"{cfg.project}: {rec['item']} {note}; it waits no more, "
+               "check the client and its last log, then retry or drop it")
+        return {"state": "failed", "fault": "failed", "note": note}
     if rec["kind"] == "fix":
         return {"state": "held", "fix_due": rec.get("due") or "held: its fix round waits for the client", **fields}
     return {"state": "waiting", **fields}

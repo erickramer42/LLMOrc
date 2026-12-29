@@ -16,6 +16,7 @@ FILE = "usage.json"
 BACKOFF_MIN = 5
 BACKOFF_CAP_MIN = 240
 STRIKES = 2
+WAITS_MAX = 4
 CHECK_MODEL = "haiku"
 CHECK_COST_USD = 0.05
 CHECK_TIMEOUT_S = 120.0
@@ -106,7 +107,8 @@ def recent_logs(records: Sequence[dict], now: Optional[datetime] = None) -> List
 def observe(cfg: Config, logs: Sequence[Path], now: Optional[datetime] = None, done: bool = False) -> None:
     """The newest rate limit event of each window in the logs (through the adapter) kept in the usage file, and the windows
     that reset already dropped; nothing is written when there is nothing new and nothing to drop. `done`: the logs end a
-    round that finished, which clears the streak of outage ends (clear_streak)."""
+    round in a result of the client's own with no outage, clean or not, which clears the streak of outage ends
+    (clear_streak)."""
     if done:
         clear_streak(cfg)
     now, client, seen = now or _now(), client_adapter.of(cfg), {}
@@ -178,13 +180,14 @@ def waiting_fields(rec: dict, found: client_adapter.Outage, records: Sequence[di
     waits the item had before, the next one longer), its note, and the round not counted as one the client ran, so no retry or
     fix round is spent."""
     now = now or _now()
-    tries = max((int((r.get("wait") or {}).get("tries", -1)) + 1 for r in records if r["item"] == rec["item"] and r.get("wait")),
-                default=0)
+    mine = [r["wait"] for r in records if r["item"] == rec["item"] and isinstance(r.get("wait"), dict)]
+    tries = max((int(w.get("tries", -1)) + 1 for w in mine), default=0)
+    ends = max((int(w.get("ends", 1)) for w in mine), default=0) + 1
     reset = found.resets_at if found.resets_at and found.resets_at > now else None
     until = reset or now + backoff(tries)
     why = found.text or found.kind
     return {"wait": {"kind": found.kind, "why": why, "since": dispatch_state.stamp(), "until": _iso(until), "reset": _iso(reset),
-                     "tries": tries},
+                     "tries": tries, "ends": ends},
             "note": f"waiting: the client's {found.kind} error ({why}); no retry is spent, its worktree is kept, and it "
                     f"resumes " + (f"when the window resets at {reset:%a %H:%M}" if reset else
                                    f"at {until:%a %H:%M} if a cheap check passes, with longer waits after"),
@@ -229,7 +232,7 @@ def strike(cfg: Config, rec: dict, found: client_adapter.Outage, notify: Optiona
 
 
 def clear_streak(cfg: Config) -> None:
-    """A job that ended with a result of the client's own, no outage, ends the run of outage ends."""
+    """A round that ended in a result of the client's own with no outage, an error result too, ends the run of outage ends."""
     if not read(cfg)["strikes"]:
         return
     with contextlib.suppress(OSError), _locked(cfg):

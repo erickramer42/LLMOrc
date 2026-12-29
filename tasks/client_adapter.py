@@ -15,14 +15,18 @@ OUTAGES = (AUTH, USAGE_LIMIT, RATE, SERVER)
 REJECTED = "rejected"
 ERROR_FIELD = {"authentication_failed": AUTH, "billing_error": USAGE_LIMIT, "rate_limit": RATE, "server_error": SERVER}
 STATUS_KIND = {401: AUTH, 403: AUTH, 402: USAGE_LIMIT, 429: RATE}
-WORDS = ((USAGE_LIMIT, re.compile(r"usage limit|limit reached|hit your limit|credit balance|out of (?:extra )?usage|billing|"
-                                  r"insufficient (?:credit|funds)|quota", re.I)),
-         (AUTH, re.compile(r"invalid api key|invalid x-api-key|/login|authentication|unauthori[sz]ed|\b401\b|oauth token|"
-                           r"not logged in", re.I)),
-         (RATE, re.compile(r"rate[ _-]?limit|\b429\b|too many requests", re.I)),
-         (SERVER, re.compile(r"overloaded|\b5\d\d\b|internal server error|service unavailable|bad gateway|gateway time-?out|"
-                             r"api_error|timed out|econnreset|connection (?:error|refused|reset)|fetch failed|"
-                             r"unable to connect|network error", re.I)))
+SHAPES = ((USAGE_LIMIT, re.compile(r"(?:\w+ ){0,2}usage limit reached|(?:[\w-]+ )?limit reached\s*[∙·•|]|"
+                                   r"you(?:['’]ve| have) hit your (?:usage )?limit|credit balance is too low|"
+                                   r"(?:you(?:['’]re| are) )?out of extra usage|api error:?\s*402\b|api error\b[^\n]*\bbilling_error\b",
+                                   re.I)),
+          (AUTH, re.compile(r"invalid api key|not logged in|oauth token (?:has expired|is invalid|revoked)|failed to authenticate|"
+                            r"[^\n]{0,200}please run /login|api error:?\s*40[13]\b|"
+                            r"api error\b[^\n]*\b(?:authentication_error|invalid x-api-key)", re.I)),
+          (RATE, re.compile(r"api error:?\s*429\b|api error\b[^\n]*\b(?:rate_limit_error|rate limit|too many requests)", re.I)),
+          (SERVER, re.compile(r"api error\b[^\n]*?(?:\b5\d\d\b|overloaded|api_error|internal server error|service unavailable|"
+                              r"bad gateway|gateway time-?out|timed out|econnreset|econnrefused|connection (?:error|refused|reset)|"
+                              r"fetch failed|socket hang up)", re.I)))
+PERCENT_FROM = 1.5
 EPOCH_TAIL = re.compile(r"\|\s*(\d{9,13})\b")
 TOOLS_OFF = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Read", "Glob", "Grep")
 WORDS_SAID = 200
@@ -196,15 +200,15 @@ class PrintMode:
         return None
 
     def rate_limit(self, event: object) -> Optional[Window]:
-        """The usage window a stream's rate limit event reports; None for any other event. A used share above 1 is read as a
-        percent."""
+        """The usage window a stream's rate limit event reports; None for any other event. A used share over PERCENT_FROM is
+        a clear percent, divided by 100; one over 1 up to it is a share past the window's end, read as the whole window."""
         info = event.get("rate_limit_info") if isinstance(event, dict) and event.get("type") == "rate_limit_event" else None
         if not isinstance(info, dict):
             return None
         used = info.get("utilization")
         used = float(used) if isinstance(used, (int, float)) and not isinstance(used, bool) and used >= 0 else None
         if used is not None and used > 1:
-            used /= 100
+            used = min(used / 100, 1.0) if used > PERCENT_FROM else 1.0
         return Window(str(info.get("rateLimitType") or "window"), used, self._when(info.get("resetsAt")),
                       str(info.get("status") or ""), info.get("isUsingOverage") is True)
 
@@ -214,8 +218,11 @@ class PrintMode:
 
     @staticmethod
     def kind_of(text: str) -> Optional[str]:
-        """The outage a client's error words name (usage before authentication before rate before server), or None."""
-        return next((kind for kind, words in WORDS if words.search(text or "")), None)
+        """The outage a client's error message names (usage before authentication before rate before server), or None: the
+        text must open in one of the client's own shapes (an `API Error:` line, its login or its limit message), so a job's
+        own words naming a 500, a quota or a timeout are none."""
+        start = (text or "").lstrip()
+        return next((kind for kind, shape in SHAPES if shape.match(start)), None)
 
     def _error_kind(self, event: dict) -> Optional[str]:
         """The outage one stream event reports: an assistant message's error field or a retry notice's error or status."""
@@ -243,7 +250,8 @@ class PrintMode:
     def outage(self, log: Path) -> Optional[Outage]:
         """Why the stream's run could not go on, or None when it ended in a result that is no error, or in an error that is
         none of the four. An error result is read by its words, then by the last error the stream reported before it; a
-        stream with no result is read by that last error alone. A rejected window gives the reset time."""
+        stream with no result is read by that last error alone. An assistant message with no error after that error ends
+        it (the client recovered), so a later end is read on its own. A rejected window gives the reset time."""
         last: Optional[Outage] = None
         reset: Optional[datetime] = None
         ended: Optional[dict] = None
@@ -256,6 +264,8 @@ class PrintMode:
             if kind:
                 said = " ".join(str(event.get("error") or event.get("message") or kind).split())[:WORDS_SAID]
                 last = Outage(kind, said, None)
+            elif event.get("type") == "assistant" and not event.get("error"):
+                last = None
             if self.is_result(event):
                 ended = event
         if ended is not None:

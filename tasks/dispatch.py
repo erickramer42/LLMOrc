@@ -169,6 +169,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
     if scheduled and dispatch_hold.fill_paused(cfg):
         return 0
     idle = scheduled and not slot_free(cfg)
+    checked = None if dry else _client_wait(cfg, say, popen, run, free, machine, hub, notify or notifier(cfg))
     with dispatch_state.start_lock(cfg.state_dir):
         records = dispatch_state.read_all(cfg.state_dir)
         if not dry:
@@ -176,7 +177,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             dispatch_runtime.prune(cfg, records, run)
             dispatch_retry.take_lean(cfg, records, notify or notifier(cfg), say)
             dispatch_run.tell_asked(cfg, records, notify or notifier(cfg))
-            _client_wait(cfg, records, say, popen, run, free, machine, hub, notify or notifier(cfg))
+            dispatch_wait.resume(cfg, records, say, popen, run, free, machine, checked)
             if dispatch_retry.start_queued(cfg, records, say, popen, run, free, machine):
                 say("fill starts no new item: a kept answer or resume waits for the start gate")
                 return 0
@@ -235,13 +236,18 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             return _launch(cfg, ready, records, say, popen)
 
 
-def _client_wait(cfg: Config, records: list, say: Say, popen: Callable, run: Callable, free: Callable, machine: Callable,
-                hub: Optional[Hub], notify: Callable) -> None:
-    """The fill's pass over the client's outage: the usage file tended (the breaker closed when its window resets or a cheap
-    check passes), the jobs that ended waiting resumed, and the reads that could not run re-run."""
-    dispatch_usage.tend(cfg, records, notify, say)
-    dispatch_wait.resume(cfg, records, say, popen, run, free, machine)
-    dispatch_wait.reread(cfg, records, say, run, lambda number: handle_pull(cfg, number, say, hub, notify, popen))
+def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Callable, machine: Callable,
+                 hub: Optional[Hub], notify: Callable) -> Optional[bool]:
+    """The fill's pass over the client's outage, made before the start lock is taken, since each part may wait on the client
+    for minutes while every start, end and event waits only 30 s for that lock: the usage file tended (the breaker closed
+    when its window resets or a cheap check passes), the reads that could not run made again (each taking the lock only to
+    claim its read and to write it), the safety reads that could not run started again, and the resume pass's cheap check
+    made. Its answer, None when no waiting job needs one; the resume itself runs under the lock."""
+    dispatch_usage.tend(cfg, dispatch_state.read_all(cfg.state_dir), notify, say)
+    settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
+    dispatch_wait.reread(cfg, say, run, settle)
+    dispatch_wait.safety_again(cfg, say, lambda args, log: dispatch_run.detach(cfg, args, log), settle, hub)
+    return dispatch_wait.look(cfg, free, machine)
 
 
 def _start_gate(cfg: Config, run: Callable, popen: Callable, notify: Callable) -> Optional[str]:

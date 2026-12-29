@@ -26,6 +26,7 @@ RUNNING, DONE, FAILED, SKIPPED, UNAVAILABLE = "running", "done", "failed", "skip
 TORN = "its marker does not parse"
 UNREADABLE = "its marker cannot be read"
 TAKING = "another starter is taking the read over"
+HELD = "held: the safety read"
 LOCK_STALE_S = 60
 FIXED, HOLDS, UNCLEAR = "fixed", "holds", "unclear"
 BRIEF = """\
@@ -337,11 +338,11 @@ def _git(run: Run, where: Path, *args: str) -> Optional[str]:
 
 
 @contextlib.contextmanager
-def tree_at(cfg: Config, pr: int, head: str, run: Run) -> Iterator[Path]:
-    """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the head
-    and the reader's pid, so no read removes the tree of another read still running, of a newer head or of the same one
-    (a stale take-over starts a second read while the first may still live)."""
-    path = cfg.worktree_root / f"{cfg.lane_name}-safety-read.{pr}.{head[:12]}.{os.getpid()}"
+def tree_at(cfg: Config, pr: int, head: str, run: Run, what: str = "safety-read") -> Iterator[Path]:
+    """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the read
+    (`what`), the head and the reader's pid, so no read removes the tree of another read still running, of a newer head or
+    of the same one (a stale take-over starts a second read while the first may still live)."""
+    path = cfg.worktree_root / f"{cfg.lane_name}-{what}.{pr}.{head[:12]}.{os.getpid()}"
     if path.exists():
         _git(run, cfg.repo, "worktree", "remove", "--force", str(path))
     if _git(run, cfg.repo, "fetch", "--quiet", "origin", cfg.trunk, f"refs/pull/{pr}/head") is None:
@@ -499,16 +500,32 @@ def command(cfg: Config, pr: int, head: Optional[str], given: Optional[str], dry
     return 0 if got["state"] == DONE else 1
 
 
+def marker(cfg: Config, pr: int, head: str) -> Optional[dict]:
+    """The head's read marker as it parses, None when there is none or it cannot be read."""
+    try:
+        got = json.loads(findings_path(cfg, pr, head).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def unavailable(cfg: Config, pr: int, head: str) -> Optional[str]:
+    """Why the pull request is held when the safety read at its head could not run (the client's outage, or a push while
+    the client was held): it is never read clean until a later read there has run; None otherwise."""
+    got = marker(cfg, pr, head) if cfg.safety_read and cfg.safety_read.on else None
+    if (got or {}).get("state") != UNAVAILABLE:
+        return None
+    return f"{HELD} at {head[:7]} could not run ({got.get('note')}), so it is held until a read there has run"
+
+
 def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], hub: Optional[Hub] = None,
             now: Optional[datetime] = None) -> str:
     """At a pr-watch pass on a job pull request: starts the safety read of a new head as a detached `dispatch safety-read`
-    once per head, when safety_read is on, the pull request is an open safety one and no round of its job runs. Its line,
-    or "" when nothing starts."""
+    once per head, when safety_read is on, the pull request is an open safety one and no round of its job runs. Under the
+    usage hold none starts: the head's marker says unavailable, which holds the pull request and which the fill's pass
+    (dispatch_wait.safety_again) starts again once the client is back. Its line, or "" when nothing starts."""
     if not (cfg.safety_read and cfg.safety_read.on):
         return ""
-    held = dispatch_usage.hold(cfg)
-    if held:
-        return f"safety read of #{number} not started: {held.why}"
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
     if rec is None or rec["state"] == "running":
         return ""
@@ -519,9 +536,14 @@ def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], h
     head = pull["head"] or ""
     if pull["state"] != "OPEN" or not head or not (rec.get("safety") or dispatch_end.is_safety(cfg, pull)):
         return ""
+    held = dispatch_usage.hold(cfg)
     why = claim(cfg, number, head, now or datetime.now().astimezone())
     if why is not None:
         return f"safety read of {head[:7]} not started: {why}" if why.startswith((TORN, UNREADABLE)) else ""
+    if held:
+        _write(findings_path(cfg, number, head), json.dumps({"pr": number, "head": head, "state": UNAVAILABLE,
+                                                             "at": dispatch_state.stamp(), "note": f"not started: {held.why}"}))
+        return f"safety read of {head[:7]} not started: {held.why}"
     try:
         pid = start(["safety-read", str(number), "--head", head], cfg.state_dir / "logs" / f"safety-read-{number}.log")
     except OSError as exc:
