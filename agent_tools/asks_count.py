@@ -1,4 +1,4 @@
-"""What a project still needs its outside coordinator for, counted with no model: the messages the project's coordinator session sent it and the commands its sessions ran on the project's pull requests, each kind with the self-serve command that answers it, or none (ADR-0159)."""
+"""What a project still needs its outside coordinator for, counted with no model: the messages the project's coordinator session sent it and the commands its sessions ran on the project's pull requests, each kind with the self-serve command that answers it, or none; a message no kind matches is unsorted and left out of the total (ADR-0195)."""
 
 import glob
 import json
@@ -31,7 +31,6 @@ MESSAGES = (
     ("a review or re-read of a pull request", self_serve.ASK, "tasks pr-actions"),
     ("where a pull request or a job stands", re.compile(r"\bstatus\b|\bstuck\b|\borphan|who owns|\bwaiting\b|\bwhose move", re.I), "tasks pr-actions"),
     ("a merge or a land", re.compile(r"\b(?:merge|arm|auto-merge|land)\b", re.I), NONE),
-    (OTHER, re.compile(r"[\s\S]"), NONE),
 )
 
 COMMANDS = (
@@ -88,9 +87,13 @@ def _projects() -> dict:
 
 
 def configured(block: object, floor: datetime, what: str) -> List[Path]:
-    """The transcripts a task_tokens block names that changed since the floor."""
-    if not isinstance(block, dict) or not isinstance(block.get("transcripts"), list):
+    """The transcripts a task_tokens block names that changed since the floor; a block task_tokens refuses is Unread."""
+    if not isinstance(block, dict):
         raise Unread(f"no task_tokens.transcripts for {what}: pass the folder")
+    try:
+        task_tokens.check_config(block)
+    except task_tokens.TaskTokensError as exc:
+        raise Unread(f"the task_tokens block for {what} cannot be read: {exc}") from None
     files = task_tokens.transcript_files(block, floor.timestamp())
     if not files:
         raise Unread(f"no transcript of {what} changed since {floor:%Y-%m-%d}")
@@ -174,14 +177,13 @@ def run_commands(files: List[Path], named: re.Pattern, since: datetime, until: d
             for command in [str(args.get("command", ""))] if named.search(command)]
 
 
-def tally(texts: List[str], table: tuple) -> Dict[str, dict]:
-    """{kind: {"n", "command"}} in the table's order; a text no kind matches is not an ask and is left out."""
+def tally(texts: List[str], table: tuple) -> Tuple[Dict[str, dict], int]:
+    """({kind: {"n", "command"}} in the table's order, how many texts no kind matches); those are not counted as asks."""
     counts: Counter = Counter()
     for text in texts:
         hit = kind_of(text, table)
-        if hit:
-            counts[hit[0]] += 1
-    return {kind: {"n": counts[kind], "command": command} for kind, _, command in table if counts[kind]}
+        counts[hit[0] if hit else None] += 1
+    return {kind: {"n": counts[kind], "command": command} for kind, _, command in table if counts[kind]}, counts[None]
 
 
 def unread(why: str) -> dict:
@@ -213,7 +215,8 @@ def read(proj, since: datetime, until: datetime, from_folders: Optional[List[str
         opener = task_tokens.check_config(block)
         part["coordinator"] = block["coordinator"]
         files = explicit(from_folders, floor) if from_folders else configured(block, floor, f"{proj.name}'s coordinator")
-        part["messages"] = {"ok": True, "kinds": tally(sent_messages(files, opener, to, since, until), MESSAGES)}
+        kinds, unsorted = tally(sent_messages(files, opener, to, since, until), MESSAGES)
+        part["messages"] = {"ok": True, "kinds": kinds, "unsorted": unsorted}
     except (Unread, task_tokens.TaskTokensError, OSError) as exc:
         part["messages"] = unread(str(exc))
     try:
@@ -223,7 +226,7 @@ def read(proj, since: datetime, until: datetime, from_folders: Optional[List[str
             owner = [e["task_tokens"] for e in _projects().values()
                      if isinstance(e, dict) and isinstance(e.get("task_tokens"), dict) and e["task_tokens"].get("coordinator") == to]
             files = configured(owner[0] if owner else None, floor, f"{to}'s sessions")
-        part["commands"] = {"ok": True, "kinds": tally(run_commands(files, markers(proj), since, until), COMMANDS)}
+        part["commands"] = {"ok": True, "kinds": tally(run_commands(files, markers(proj), since, until), COMMANDS)[0]}
     except (Unread, OSError) as exc:
         part["commands"] = unread(str(exc))
     part["ok"] = part["messages"]["ok"] or part["commands"]["ok"]
@@ -242,8 +245,9 @@ def summary_line(part: dict) -> str:
         return f"{heading}: cannot read: messages: {part['messages']['why']}; commands: {part['commands']['why']}"
     shown = [f"{name} {count(part, name)}" if part[name]["ok"] else f"{name} unread ({part[name]['why']})" for name, _ in SOURCES]
     total = part["totals"]
+    unsorted = f"; {part['messages'].get('unsorted', 0)} messages unsorted, not in the total" if part["messages"]["ok"] else ""
     return (f"{heading}: total {total['total']} ({', '.join(shown)}), {total['with_self_serve']} with a self-serve command, "
-            f"{total['without']} with none; `agent_tools asks-count` lists the kinds")
+            f"{total['without']} with none{unsorted}; `agent_tools asks-count` lists the kinds")
 
 
 def describe(part: dict, project: str) -> List[str]:
@@ -257,6 +261,8 @@ def describe(part: dict, project: str) -> List[str]:
         out.append(f"{titles[name]}: {count(part, name)}")
         width = max([len(k) for k in part[name]["kinds"]] or [0])
         out += [f"  {v['n']:>4}  {kind:<{width}}  self-serve: {v['command']}" for kind, v in part[name]["kinds"].items()]
+        if "unsorted" in part[name]:
+            out.append(f"  {part[name]['unsorted']:>4}  unsorted: matched no kind, not in the total")
     total = part["totals"]
     out.append("Total: cannot count, no source was read" if total["total"] is None else
                f"Total: {total['total']} asks, {total['with_self_serve']} with a self-serve command, {total['without']} with none")

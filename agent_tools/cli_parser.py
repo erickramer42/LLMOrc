@@ -466,7 +466,7 @@ def _add_asks_command(sub) -> None:
     ac.add_argument("--project", help="the projects.json project with a coordination.ask_first block (default: the one with github)")
     ac.add_argument("--days", type=float, default=14.0, help="the window's length in days, ending now (default 14)")
     ac.add_argument("--since", metavar="TIME", help="the window's start instead of --days: YYYY-MM-DD, 'YYYY-MM-DD HH:MM' or Nd")
-    ac.add_argument("--from-transcripts", action="append", metavar="DIR", help="the project's coordinator sessions' transcripts, a folder or glob, repeatable (default: its task_tokens block)")
+    ac.add_argument("--from-transcripts", action="append", metavar="DIR", help="the project's coordinator sessions' transcripts, a folder or glob, repeatable (default: its task_tokens block); replaces only the block's transcripts, so the block's opener and coordinator are still needed")
     ac.add_argument("--peer-transcripts", action="append", metavar="DIR", help="the outside coordinator's sessions' transcripts, a folder or glob, repeatable (default: the task_tokens block of the project with that coordinator)")
 
 
