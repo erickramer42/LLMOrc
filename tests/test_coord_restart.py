@@ -1,0 +1,431 @@
+"""ADR-0206's restart from fakes: the never-while rows, idle readers, both triggers, the run, the hold, the sweep and the caps."""
+
+import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from argparse import Namespace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from agent_tools import coord, coord_checks, coord_run, coord_save, lane_open
+from plugin.hooks import common
+from plugin.hooks import coord_restart as hook
+from tasks.coord_restart_config import RestartConfig
+from tasks.projects import load_project
+from tests.coord_support import CoordCase
+
+T0 = datetime(2027, 1, 15, 8, 0, tzinfo=timezone.utc)
+STAMP = "2027-01-15T08:00:00Z"
+CONFIRM = "python -m agent_tools coord saved --project demo"
+
+
+def said(uuid, *blocks, mid=None, stop="end_turn", at=STAMP):
+    return {"type": "assistant", "uuid": uuid, "timestamp": at, "message": {
+        "id": mid or uuid, "role": "assistant", "content": list(blocks), "stop_reason": stop,
+        "usage": {"cache_read_input_tokens": 10}}}
+
+
+def person(uuid, words, at=STAMP):
+    return {"type": "user", "uuid": uuid, "timestamp": at, "message": {"role": "user", "content": words}}
+
+
+def call(cid, name="Bash", **given):
+    return {"type": "tool_use", "id": cid, "name": name, "input": given}
+
+
+def result(uuid, cid, out="ok"):
+    return {"type": "user", "uuid": uuid, "timestamp": STAMP, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": cid, "content": out}]}}
+
+
+def text(words):
+    return {"type": "text", "text": words}
+
+
+def saved(*before):
+    """A session idle after a confirmed save: talk, then the confirm's call, its result and one closing reply."""
+    return [*(said(f"a{i}", text("x")) for i in range(5)), *before, said("c1", call("t1", command=CONFIRM)),
+            result("r1", "t1"), said("z1", text("Saved."))]
+
+
+class RestartCase(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.tmp / "records")}))
+        self.transcript = self.tmp / "t.jsonl"
+        self.markers = self.tmp / "gpu-run"
+        self.markers.mkdir()
+        self.alive = {100, 101}
+        self.table = {1: (0, "init"), 100: (1, "node"), 101: (100, "mcp")}
+        self.idle, self.now = 10_000.0, T0 + timedelta(seconds=5_000)
+        self.record = {"pid": 100, "start": "t100", "session_id": "s1", "transcript_path": str(self.transcript),
+                       "model": "m", "effort": "e", "cwd": str(self.tmp)}
+        self.save = {"session_id": "s1", "confirmed_utc": STAMP, "after_uuid": "a4", "notes_hash": "n1",
+                     "board_hash": "b1", "questions": ["q1: may the release go out? context: tag v2 waits"],
+                     "running": ["job j1: dispatch status", "measurement bench M-80"], "tree": [[101, "t101"]]}
+        self.write(saved())
+
+    def write(self, rows, raw=""):
+        self.transcript.write_text("".join(json.dumps(r) + "\n" for r in rows) + raw, encoding="utf-8")
+        os.utime(self.transcript, (T0.timestamp(), T0.timestamp()))
+
+    def input_idle(self):
+        if isinstance(self.idle, Exception):
+            raise self.idle
+        return self.idle
+
+    def readers(self):
+        return coord_checks.Readers(table=lambda: dict(self.table), start_of=lambda pid: f"t{pid}",
+                                    is_alive=lambda pid: pid in self.alive, input_idle=self.input_idle,
+                                    markers=self.markers, clock=lambda: self.now.timestamp())
+
+    def never(self, save=None, cfg=None):
+        return coord_checks.never_while(cfg or RestartConfig(), self.record, save or self.save, self.readers())
+
+    def mark(self, pid, label, parent=1):
+        self.alive.add(pid)
+        self.table[pid] = (parent, "python")
+        (self.markers / f"{pid}-x.run").write_text(f"{pid} t{pid}\n{label}\n", encoding="utf-8")
+
+
+class NeverWhileTests(RestartCase):
+
+    def test_each_condition_passes_refuses_and_refuses_when_unreadable(self):
+        """A listed open question never refuses; an open AskUserQuestion refuses as an open tool call."""
+        helpers = self.tmp / "s1" / "side"
+        bg = call("b1", command="make", run_in_background=True)
+        rows = {
+            "pass": (saved(), {}, None),
+            "AskUserQuestion open": ([*saved(), said("q", call("t9", "AskUserQuestion"), stop="tool_use")], {},
+                                     "a tool call is open (AskUserQuestion)"),
+            "transcript does not parse": (None, {"raw": "{no\n"}, "a tool call is open cannot be read"),
+            "helper call open": ([*saved(), said("h", call("t8", "Task"), stop="tool_use")], {}, "a helper runs: its call"),
+            "helper wrote lately": (saved(), {"helper": 0}, "a helper runs: a.jsonl"),
+            "helper wrote long ago": (saved(), {"helper": 4_000}, None),
+            "helpers unreadable": (saved(), {"rglob": True}, "a helper runs cannot be read"),
+            "background, no notice": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7")), {},
+                                      "bx7 has no completion notice"),
+            "background, its notice": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
+                                             person("n1", "<task-notification>bx7 done</task-notification>")), {}, None),
+            "background, no id": (saved(said("g", bg), result("g1", "b1", "started")), {},
+                                  "a background command runs cannot be read"),
+            "a process in the tree": (saved(), {"table": {102: (101, "sleep")}}, "pid 102 (sleep)"),
+            "tree not listed": (saved(), {"empty": True}, "a background command runs cannot be read"),
+            "measurement not listed": (saved(), {"marker": (300, "other run")}, "the save does not list"),
+            "measurement listed": (saved(), {"marker": (300, "bench M-80")}, None),
+            "markers unreadable": (saved(), {"markers": True}, "a measurement runs cannot be read"),
+            "user entry lately": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:20:00Z"), saved()[-1]], {},
+                                  "a user entry within 600 s"),
+            "user entry, no time": ([*saved()[:-1], person("p", "hi", at="later"), saved()[-1]], {},
+                                    "a person is typing cannot be read"),
+            "input idle under": (saved(), {"idle": 30.0}, "idle 30 s, under 600 s"),
+            "input idle unreadable": (saved(), {"idle": coord_checks.Unread("Wayland")}, "typing cannot be read: Wayland"),
+            "last entry not a reply": (saved()[:-1], {}, "the session is busy"),
+            "changed lately": (saved(), {"mtime": 100}, "changed within 300 s"),
+        }
+        for name, (rows_, how, want) in rows.items():
+            with self.subTest(name), contextlib.ExitStack() as stack:
+                self.write(rows_ or saved(), how.get("raw", ""))
+                if "mtime" in how:
+                    stamp = self.now.timestamp() - how["mtime"]
+                    os.utime(self.transcript, (stamp, stamp))
+                if "helper" in how:
+                    helpers.mkdir(parents=True, exist_ok=True)
+                    (helpers / "a.jsonl").write_text("{}", encoding="utf-8")
+                    stamp = self.now.timestamp() - how["helper"]
+                    os.utime(helpers / "a.jsonl", (stamp, stamp))
+                if how.get("rglob"):
+                    helpers.mkdir(parents=True, exist_ok=True)
+                    stack.enter_context(mock.patch.object(Path, "rglob", side_effect=OSError("denied")))
+                saved_table, saved_idle = dict(self.table), self.idle
+                self.table.update(how.get("table", {}))
+                if how.get("empty"):
+                    self.table = {}
+                if "marker" in how:
+                    self.mark(*how["marker"])
+                if how.get("markers"):
+                    self.markers.rmdir()
+                    self.markers.write_text("", encoding="utf-8")
+                self.idle = how.get("idle", self.idle)
+                found = self.never()
+                self.assertTrue(found is None if want is None else want in (found or ""), found)
+                self.table, self.idle = saved_table, saved_idle
+                for path in [*self.markers.glob("*.run")] if self.markers.is_dir() else [self.markers]:
+                    path.unlink()
+                if not self.markers.is_dir():
+                    self.markers.mkdir()
+                if helpers.exists():
+                    (helpers / "a.jsonl").unlink(missing_ok=True)
+
+    def test_a_measurement_in_the_clients_tree_refuses_though_the_save_lists_it_and_busy_unreadable(self):
+        self.mark(300, "bench M-80", parent=100)
+        ctx = coord_checks.Context(RestartConfig(), self.record, self.save, self.transcript, self.readers())
+        self.assertIn("in the client's tree", coord_checks.measurement([], ctx))
+        with self.assertRaises(coord_checks.Unread):
+            coord_checks.busy(saved(), ctx._replace(transcript=self.tmp / "gone.jsonl"))
+
+    def test_the_tree_at_the_confirm_leaves_out_the_confirms_own_process(self):
+        self.table.update({102: (101, "x"), 5: (102, "python")})
+        self.assertEqual(coord_checks.tree_now(100, 5, self.readers()), [[101, "t101"], [102, "t102"]])
+        self.assertEqual(coord_checks.tree_now(None, 5, self.readers()), [])
+
+    def test_each_os_idle_reader_and_each_unreadable_reading(self):
+        def ran(out):
+            return lambda argv, **kw: SimpleNamespace(stdout=out)
+
+        found = lambda name: "/bin/" + name  # noqa: E731
+        idle = coord_checks.input_idle
+        self.assertEqual(idle("macos", ran('| "HIDIdleTime" = 42000000000\n'), {}, found), 42.0)
+        self.assertEqual(idle("linux", ran("1500\n"), {"DISPLAY": ":0"}, found), 1.5)
+        for name, os_name, run, env, which in (
+                ("wayland", "linux", ran("1"), {"DISPLAY": ":0", "WAYLAND_DISPLAY": "w"}, found),
+                ("no display", "linux", ran("1"), {}, found),
+                ("no xprintidle", "linux", ran("1"), {"DISPLAY": ":0"}, lambda n: None),
+                ("no ioreg answer", "macos", ran("nothing"), {}, found),
+                ("tool fails", "linux", mock.Mock(side_effect=OSError("x")), {"DISPLAY": ":0"}, found)):
+            with self.subTest(name), self.assertRaises(coord_checks.Unread):
+                idle(os_name, run, env, which)
+        with mock.patch.object(coord_checks, "_windows_idle", return_value=7.0):
+            self.assertEqual(idle("windows"), 7.0)
+
+
+class RunCase(RestartCase):
+
+    def setUp(self):
+        super().setUp()
+        self.start = self.tmp / "start.txt"
+        self.start.write_text("You are {coordinator}. Run agent_tools start; read the notes and the board.",
+                              encoding="utf-8")
+        self.proj = SimpleNamespace(name="demo", root=self.tmp, profile=None)
+        self.rule = SimpleNamespace(coordinator="coord1", restart=RestartConfig(start_file=str(self.start), min_turns=1))
+        self.where = self.tmp / "records" / "lanes" / "demo-coord1.json"
+        coord_save.write_json(self.where, {k: v for k, v in self.record.items() if k not in ("session_id", "transcript_path")})
+        coord_save.write_json(coord_save.session_path(self.where), {"session_id": "s1", "transcript_path": str(self.transcript)})
+        coord_save.write_json(coord_save.save_path("demo", "coord1"), self.save)
+        self.told, self.killed, self.opened, self.slept, self.started = [], [], [], [], []
+        self.fresh, self.fixed, self.stops = 200, 1_000, True
+
+    def kill(self, pid):
+        self.killed.append(pid)
+        if self.stops:
+            self.alive.discard(pid)
+
+    def open(self, proj, lane, model, effort, start_file, cwd=None, coord=False, wait=None):
+        self.opened.append(Path(start_file).read_text(encoding="utf-8"))
+        if isinstance(self.fresh, Exception):
+            raise self.fresh
+        if self.fresh:
+            self.alive.add(self.fresh)
+            lane_open.write_record(self.where, {"pid": self.fresh, "start": f"t{self.fresh}"})
+        else:
+            lane_open.write_record(self.where, {})
+        return ["opened"]
+
+    def fixed_size(self, text):
+        if isinstance(self.fixed, Exception):
+            raise self.fixed
+        return self.fixed
+
+    def env(self):
+        def start(argv, log, cwd, env, flags, fallback):
+            self.started.append((argv, env))
+            return 555
+
+        return coord_run.Env(self.readers(), lambda: ("n1", "b1"), lambda: [],
+                             lambda key, line: self.told.append(line) or True, self.fixed_size, start=start,
+                             kill=self.kill, open=self.open, sleep=self.slept.append, now=lambda: self.now)
+
+    def request(self, **more):
+        coord_save.write_json(coord_run.path_of(self.proj, self.rule, "restart"),
+                              {"confirmed_utc": STAMP, "record": str(self.where), "retries": 0, **more})
+
+    def read(self, kind):
+        return coord_save.read_json(coord_run.path_of(self.proj, self.rule, kind))
+
+    def run(self):
+        return coord_run.run(self.proj, self.rule, self.env())
+
+
+class HandoffAndRunTests(RunCase):
+
+    def test_the_hooks_handoff_starts_the_run_outside_the_tree_once_per_save_and_only_on_a_save_that_holds(self):
+        self.assertEqual(coord_run.handoff(self.proj, self.rule, self.where, self.save, self.env()), 555)
+        argv, env = self.started[0]
+        self.assertEqual(argv[1:], ["-m", "agent_tools", "coord", "restart", "--run", "--project", "demo"])
+        self.assertNotIn(coord_save.RECORD_ENV, env)
+        self.assertEqual((self.read("restart")["run_pid"], self.read("restart")["run_start"]), (555, "t555"))
+        self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, self.save, self.env()))
+        coord_run.path_of(self.proj, self.rule, "restart").unlink()
+        self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, {**self.save, "notes_hash": "n9"}, self.env()))
+        self.assertEqual((len(self.started), self.read("restart")), (1, {}))
+
+    def test_the_run_waits_since_the_confirm_then_stops_only_the_recorded_pid_and_opens_once_it_no_longer_runs(self):
+        """The run is outside the client's tree: the stop ends pid 100's tree and the run still opens the fresh session."""
+        self.now = T0 + timedelta(seconds=100)
+        self.request()
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            lines = self.run()
+        self.assertEqual((self.slept[0], self.killed, len(self.opened)), (500.0, [100], 1), lines)
+        self.assertIn("q1: may the release go out? context: tag v2 waits", self.opened[0])
+        self.assertIn("job j1: dispatch status", self.opened[0])
+        self.assertTrue(self.opened[0].startswith("You are coord1."))
+        self.assertEqual((self.read("restart"), len(self.read("done")["utc"])), ({}, 1))
+        for name, record, killed in (("another start time", {"start": "tOLD"}, []), ("pid gone", {"pid": 999}, [])):
+            with self.subTest(name), mock.patch.object(coord_checks, "never_while", return_value=None):
+                self.killed, self.opened, self.alive = [], [], {100, 101}
+                coord_save.write_json(self.where, {**self.record, **record})
+                self.request()
+                self.run()
+                self.assertEqual((self.killed, len(self.opened)), (killed, 1))
+
+    def test_a_stop_that_does_not_take_holds_and_opens_nothing(self):
+        self.stops = False
+        self.request()
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            self.run()
+        self.assertEqual((self.killed, self.opened), ([100], []))
+        self.assertIn("still runs 60 s after the stop", self.read("hold")["why"])
+        self.assertIn("restart held", self.told[0])
+
+    def test_a_failed_start_holds_with_the_resume_line_and_clear_hold_lifts_it(self):
+        for name, fresh, why in (("launcher fails", lane_open.LaneOpenError("no wt.exe"), "did not start: no wt.exe"),
+                                 ("no pid", 0, "no pid in"), ("exits at once", 201, "exited within 120 s")):
+            with self.subTest(name), mock.patch.object(coord_checks, "never_while", return_value=None):
+                self.fresh, self.alive = fresh, {100, 101}
+                coord_save.write_json(self.where, self.record)
+                self.request()
+                if name == "exits at once":
+                    self.open = lambda *a, **k: lane_open.write_record(self.where, {"pid": 201, "start": "t201"})
+                self.run()
+                held = self.read("hold")
+                self.assertIn(why, held["why"])
+                self.assertEqual((held["session_id"], held["resume"].endswith("--model m --effort e --resume s1")),
+                                 ("s1", True))
+                self.assertIn("--resume s1", self.told[-1])
+                self.assertIn("--resume s1", coord_save.read_json(coord_save.save_path("demo", "coord1"))["resume"])
+                self.request()
+                self.assertIn("held", self.run()[0])
+                coord_run.path_of(self.proj, self.rule, "hold").unlink()
+                del self.open
+
+    def test_each_cap_and_a_stale_save_refuse_and_mark_the_request(self):
+        def recent(n, age):
+            coord_save.write_json(coord_run.path_of(self.proj, self.rule, "done"),
+                                  {"utc": [coord_run._utc(self.now - timedelta(hours=age))] * n})
+
+        for name, change, want in (
+                ("hold", lambda: coord_save.write_json(coord_run.path_of(self.proj, self.rule, "hold"), {"why": "x"}),
+                 "held (x)"),
+                ("max_per_day", lambda: recent(3, 2), "max_per_day"),
+                ("min_turns", lambda: setattr(self, "rule", SimpleNamespace(coordinator="coord1", restart=RestartConfig(
+                    start_file=str(self.start), min_turns=50))), "under min_turns 50"),
+                ("fixed context past the size", lambda: setattr(self, "fixed", 150_000), "already pass 150,000"),
+                ("fixed context unread", lambda: setattr(self, "fixed", coord_checks.Unread("no role")), "no role"),
+                ("a message after the confirm", lambda: self.write([*saved(), person("u9", "wait")]), "does not hold"),
+                ("a condition", lambda: setattr(self, "idle", 5.0), "a person is typing")):
+            with self.subTest(name):
+                change()
+                self.request()
+                self.assertIn(want, self.run()[0])
+                self.assertIn(want, self.read("restart")["refused"])
+                self.assertEqual((self.killed, self.opened), ([], []))
+                for kind in ("hold", "done"):
+                    coord_run.path_of(self.proj, self.rule, kind).unlink(missing_ok=True)
+                self.rule = SimpleNamespace(coordinator="coord1", restart=RestartConfig(start_file=str(self.start), min_turns=1))
+                self.fixed, self.idle = 1_000, 10_000.0
+                self.write(saved())
+        recent(3, 25)
+        self.request()
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            self.assertIn("restarted", self.run()[0])
+
+
+class SweepTests(RunCase):
+
+    def sweep(self):
+        with mock.patch.object(coord_run, "record_path", return_value=self.where):
+            return coord_run.sweep(self.proj, self.rule, self.env())
+
+    def test_the_sweep_carries_out_a_save_whose_handoff_died_or_never_ran_and_leaves_a_live_run(self):
+        self.request(run_pid=555, run_start="t555")
+        self.alive.add(555)
+        self.assertIn("a restart run is on", self.sweep()[0])
+        self.alive.discard(555)
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            self.assertIn("restarted", self.sweep()[0])
+            self.alive, self.opened = {100, 101}, []
+            coord_save.write_json(self.where, self.record)
+            self.now = T0 + timedelta(seconds=60)
+            self.assertIn("waits for its handoff", self.sweep()[0])
+            self.now = T0 + timedelta(seconds=5_000)
+            self.assertIn("restarted", self.sweep()[0])
+        self.assertEqual(len(self.opened), 1)
+
+    def test_a_refused_request_is_retried_at_most_max_retries_times_then_dropped_with_a_notice(self):
+        self.idle = 5.0
+        self.request()
+        self.run()
+        for n in range(1, 7):
+            self.assertIn("a person is typing", self.sweep()[0])
+            self.assertEqual(self.read("restart")["retries"], n)
+        self.assertIn("dropped after 6 retries", self.sweep()[0])
+        self.assertEqual((self.read("restart"), self.killed, len(self.told)), ({}, [], 1))
+        self.assertIn("refused 7 times", self.told[0])
+
+    def test_past_the_size_with_no_save_the_sweep_tells_once_per_crossing_and_stops_nothing(self):
+        coord_save.write_json(coord_save.save_path("demo", "coord1"), {"session_id": "s1", "asks": 2})
+        for size, said_, told in ((200_000, "nothing stopped", 1), (200_000, "nothing stopped", 1),
+                                  (10, "under the size", 1), (200_000, "nothing stopped", 2)):
+            with mock.patch.object(coord_run.context_warn, "advance", return_value=(30, 0, {"size": size})):
+                self.assertIn(said_, self.sweep()[0])
+            self.assertEqual(len(self.told), told)
+        self.assertEqual((self.killed, self.opened), ([], []))
+
+
+class TriggerTests(CoordCase):
+
+    def test_the_stop_hook_hands_off_only_on_a_confirmed_save_and_the_command_line_reaches_restart(self):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "restart": {}})
+        records = self.tmp / "records"
+        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(records)}))
+        record = records / "lanes" / "demo-lane1.json"
+        coord_save.write_json(record, {"pid": 7})
+        coord_save.write_json(coord_save.session_path(record), {"session_id": "s1", "transcript_path": "t"})
+        ns = common.parse(self.argv())
+        for save, reason, calls in (({"confirmed_utc": STAMP}, None, 1), ({"confirmed_utc": STAMP}, "ask", 0),
+                                    ({}, None, 0)):
+            with self.subTest(save=save, reason=reason), \
+                    mock.patch.object(coord_save, "on_stop", return_value=(reason, None)), \
+                    mock.patch.object(coord_run, "handoff") as handoff:
+                coord_save.write_json(coord_save.save_path("demo", "lane1"), save)
+                hook.run(ns, {"hook_event_name": "Stop", "session_id": "s1"}, {coord_save.RECORD_ENV: str(record)},
+                         handoff_env=lambda *a: None)
+                self.assertEqual(handoff.call_count, calls)
+        load = lambda name: load_project(name, self.projects)  # noqa: E731
+        base = dict(action="restart", project="demo", run=False, clear_hold=False, install=False, apply=False, os=None)
+        hold = coord_run.path_of(load("demo"), load("demo").coordination, "hold")
+        coord_save.write_json(hold, {"why": "x"})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(coord.main(Namespace(**{**base, "clear_hold": True}), load=load), 0)
+            self.assertEqual(coord.main(Namespace(**{**base, "install": True, "os": "linux"}), load=load), 0)
+        self.assertFalse(hold.exists())
+        self.assertIn("coord restart --project demo", out.getvalue())
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"})
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(coord.main(Namespace(**base), load=load), 2)
+        self.assertIn("sets no coordination.restart", err.getvalue())
+
+    def test_the_resume_line_takes_launch_resume_with_the_session_filled(self):
+        with mock.patch.object(coord_run.lane_config, "launch", return_value={"resume": ["cl", "-r", "{session}"]}):
+            self.assertEqual(coord_run.resume_line(None, {}, "s9"), "cl -r s9")
+
+
+if __name__ == "__main__":
+    unittest.main()

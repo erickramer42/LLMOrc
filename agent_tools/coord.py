@@ -1,4 +1,4 @@
-"""coord open and coord saved (ADR-0206): the coordinator opened as a lane is, its record named to the session, and the confirm of the save the Stop hook asks for."""
+"""coord open, coord saved and coord restart (ADR-0206): the coordinator opened as a lane is, its record named to the session, the confirm of the save the Stop hook asks for, and the restart (coord_run)."""
 
 import os
 import sys
@@ -49,7 +49,7 @@ def tell_for(proj, projects_file=None):
     return tell
 
 
-def saved(proj, questions: list, running: list, pause=None, environ=os.environ) -> list:
+def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None) -> list:
     """The confirm, run from the coordinator's session: its record is the one LLMORCH_COORD_RECORD names, as the hook
     reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote."""
     rule = rule_of(proj)
@@ -61,13 +61,19 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ) 
     record = coord_save.load_record(Path(named))
     out = coord_save.confirm(proj, rule, record, coord_save.read_json(where), digests_for(proj, rule),
                              pause or pause_for(proj), questions, running)
-    coord_save.write_json(where, out)
+    from agent_tools import coord_checks
+
+    coord_save.write_json(where, {**out, "tree": (tree or coord_checks.tree_now)(record.get("pid"), os.getpid())})
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
             f"{where}; end the turn with this one reply, word for word: {coord_save.closing_reply(rule.restart)}"]
 
 
 def main(args, load=review.project) -> int:
-    """coord open|saved: 0 done, 2 refused or not read, with the reason on stderr."""
+    """coord open|saved|restart: 0 done, 2 refused or not read, with the reason on stderr."""
+    if args.action == "restart":
+        from agent_tools import coord_run
+
+        return coord_run.main(args, load)
     try:
         proj = load(args.project)
         if args.action == "open":
