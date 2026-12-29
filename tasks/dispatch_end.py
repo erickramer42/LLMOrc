@@ -209,7 +209,7 @@ def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
 
 def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
     """The number of a lower-numbered open job pull request that changes one of the same files, or that could not be read.
-    Merge order is kept as pr_ready.overlap_why keeps it: only the lower number holds, so of two overlapping pull
+    Merge order is kept in pr_ready.overlap_why's order: only the lower number holds, so of two overlapping pull
     requests the lower one arms and the higher one waits, and the two never hold each other."""
     mine = set(pull["files"])
     return next((o["number"] for o in sorted(others, key=lambda o: o["number"])

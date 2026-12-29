@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -14,23 +15,29 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import roadmap  # noqa: E402
+from agent_tools import followups, roadmap  # noqa: E402
 from agent_tools import roadmap_intake as ri  # noqa: E402
 from tests.test_agent_roadmap import RoadmapCase, item  # noqa: E402
 
-GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 ADR_FILE = "# Area\n\nScope.\n\n## ADR-0001: Old\n\nStatus: Superseded by ADR-0002\nDate: 2026-01-01\n\nText.\n\n" \
            "## ADR-0002: New\n\nStatus: Accepted\nDate: 2026-02-01\n\nText.\n"
 
 
+# trap: a run-time date, an author from the environment or a CRLF blob moves the sha; a prefix with no letter is no sha to followups.SHA
+DATE = {"GIT_AUTHOR_DATE": "2026-12-01T00:00:00+00:00", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00+00:00",
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
 def sh(root: Path, *args) -> str:
-    return subprocess.run([*GIT, "-C", str(root), *args], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run([*GIT, "-C", str(root), *args], capture_output=True, text=True, check=True,
+                          env={**os.environ, **DATE}).stdout.strip()
 
 
 def commit(root: Path, name: str, text: str = "x\n", subject: str = "") -> str:
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="")
     sh(root, "add", name)
     sh(root, "commit", "-q", "-m", subject or f"chore: {name}")
     return sh(root, "rev-parse", "HEAD")
@@ -40,15 +47,20 @@ def row(title: str, detail: str = "", **more) -> dict:
     return {"id": "x", "rank": 1, "title": title, "tags": [], "size": "S", "state": "open", **({"detail": detail} if detail else {}), **more}
 
 
+def build_repo(root: Path) -> str:
+    sh(root, "init", "-q")
+    first = commit(root, "a.txt", subject="feat(a): add a (#12)")
+    commit(root, "docs/decisions/area.md", ADR_FILE)
+    sh(root, "branch", "-M", "dev")
+    return first
+
+
 class RepoCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        sh(self.root, "init", "-q")
-        self.sha = commit(self.root, "a.txt", subject="feat(a): add a (#12)")
-        commit(self.root, "docs/decisions/area.md", ADR_FILE)
-        sh(self.root, "branch", "-M", "dev")
+        self.sha = build_repo(self.root)
 
     def facts(self, records=None, state_of=None, ref="dev") -> ri.Facts:
         return ri.Facts(self.root, ref, records or [], state_of)
@@ -87,6 +99,10 @@ class StaleRefTests(RepoCase):
         wait = row("t", "Done when: x. Waits for #12.", tags=["havne"])
         self.assertEqual(self.rules(wait, foreign=frozenset({"havne"})), [])
         self.assertEqual(self.rules(wait), [1])
+
+    def test_the_repository_has_the_same_shas_on_each_machine_and_its_prefix_reads_as_a_sha(self):
+        self.assertEqual(self.sha, "0a42ad3fe2635136db75da31963857368c63bcff")
+        self.assertIsNotNone(followups.SHA.fullmatch(self.sha[:10]), self.sha)
 
     def test_a_sha_the_item_waits_on_that_the_trunk_holds_is_named(self):
         found = self.intake().check(row("t", f"Done when: x. Waits for {self.sha[:10]}."))
