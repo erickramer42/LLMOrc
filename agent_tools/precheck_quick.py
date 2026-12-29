@@ -110,12 +110,30 @@ def read(repo: str, run: precheck.Runner = precheck.run_process) -> Tuple[Option
     return Quick(pr, since, branch, tuple(safety), push), ""
 
 
-def default(repo: str, trunk: str, safety: Tuple[str, ...], run: precheck.Runner = precheck.run_process
-            ) -> Tuple[Optional[Quick], str]:
+Labels = Callable[[str], Optional[List[str]]]
+
+
+def pr_labels(gh: Gh, github: str, branch: str) -> Optional[List[str]]:
+    """The label names of the branch's open pull requests (none when it has none); None when gh cannot be asked or its
+    answer does not read, which the offline pre-push hook's gh never can."""
+    if not github:
+        return None
+    code, out = gh(["gh", "pr", "list", "--repo", github, "--head", branch, "--state", "open", "--json", "labels"])
+    try:
+        pulls = json.loads(out) if code == 0 else None
+        return [lab["name"] for p in pulls for lab in p["labels"]] if isinstance(pulls, list) else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def default(repo: str, trunk: str, safety: Tuple[str, ...], run: precheck.Runner = precheck.run_process,
+            label: str = "", labels: Optional[Labels] = None) -> Tuple[Optional[Quick], str]:
     """(the push, "") for a push outside a dispatcher job, whose own diff is the branch's from its merge base with
-    origin/<trunk>; (None, why) when it stays full: no trunk or no safety path to read the safety rule by (a label cannot
-    be read offline), no branch, or no merge base; (None, "") in a dispatcher job's push guard, where the runner decides
-    and a missing mode file is its full."""
+    origin/<trunk>; (None, why) when it stays full: no trunk or no safety path to read the safety rule by, no branch, no
+    merge base, or, when the project names a safety `label`, a branch origin already holds (so it may have a pull request)
+    whose pull request `labels` does not read as free of it, which the offline hook never can; a branch origin does not
+    hold has no pull request and no label; (None, "") in a dispatcher job's push guard, where the runner decides and a
+    missing mode file is its full."""
     hooks = _git(run, repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
     if not hooks:
         return None, "the hooks folder cannot be read"
@@ -133,18 +151,25 @@ def default(repo: str, trunk: str, safety: Tuple[str, ...], run: precheck.Runner
     base = _git(run, repo, "merge-base", "HEAD", f"refs/remotes/origin/{trunk}")
     if not base or not SHA.fullmatch(base):
         return None, f"origin/{trunk} has no merge base with HEAD"
+    if label and _git(run, repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") is not None:
+        held = labels(branch) if labels else None
+        if held is None:
+            return None, (f"{branch} is on origin and its pull request's labels cannot be read, "
+                          f"so the {label} label is not ruled out")
+        if label in held:
+            return None, f"{branch}'s pull request carries the {label} label"
     return Quick(None, base, branch, tuple(safety), DEFAULT), ""
 
 
 def decide(section: dict, repo: str, run: precheck.Runner = precheck.run_process, trunk: str = "",
-           safety: Tuple[str, ...] = ()) -> Tuple[Optional[Quick], str]:
+           safety: Tuple[str, ...] = (), label: str = "", labels: Optional[Labels] = None) -> Tuple[Optional[Quick], str]:
     """The push's quick mode and, when there is none, why: the runner's mode file for the kind its setting makes quick,
     else the project's default push (`default_pushes` quick) outside a dispatcher job."""
     quick, why = read(repo, run)
     if quick is not None and not quick_for(section, quick.push):
         quick, why = None, f"{SETTING[quick.push]} is full, so the runner's quick mode does not count"
     if quick is None and quick_for(section, DEFAULT):
-        quick, said = default(repo, trunk, safety, run)
+        quick, said = default(repo, trunk, safety, run, label, labels)
         why = said or why
     return quick, why
 
@@ -211,14 +236,15 @@ def suites(repo: str, quick: Quick, head: str, section: dict, run: precheck.Runn
 
 def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Runner = precheck.run_process,
           clock: Callable[[], float] = time.monotonic, push: bool = False, trunk: str = "",
-          safety: Tuple[str, ...] = ()) -> Callable[[str, str, List[Result]], List[Result]]:
+          safety: Tuple[str, ...] = (), label: str = "", labels: Optional[Labels] = None
+          ) -> Callable[[str, str, List[Result]], List[Result]]:
     """The extra step of a project with fix_rounds, first_pushes or default_pushes quick: a quick push of that kind runs
     the suites of its own diff and the parity steps no CI job repeats and says what it skipped and which job covers it;
     a push whose own diff touches a safety path (`safety`, the project's globs, for a default push), and any other
     push, runs every parity step as before. Only a pre-push run (`push`) whose results all passed is logged, with its
     kind (first, fix or default), so the report counts only pushes that went, counts the kinds apart and can tell the
     minutes a quick push saved."""
-    quick, why = decide(section, repo, run, trunk, safety)
+    quick, why = decide(section, repo, run, trunk, safety, label, labels)
     steps = list((section.get("parity") or {}).get("steps", list(STEPS))) if section.get("parity") else []
 
     def checked(r: str, spec: str, prior: List[Result]) -> List[Result]:
@@ -290,8 +316,9 @@ def _entries(path: Path) -> List[dict]:
 
 def report(section: dict, github: str, gh: Gh, ci_result: Callable[[Gh, str, str, str], str]) -> List[str]:
     """A line per quick push with each skipped step's CI result, then the count of quick pushes and of the reds a skipped
-    step would have caught (its CI job failed at that sha), each split into first pushes and fix rounds, and the minutes
-    saved against the median full push."""
+    step would have caught (its CI job failed at that sha), each split into first pushes, fix rounds and default pushes,
+    and the minutes saved against the median full push. The trial line counts only first pushes and fix rounds, the
+    pushes that gate default_pushes, and drops its "can be set" once default_pushes is quick."""
     latest = {(e["sha"], e["kind"]): e for e in _entries(log_path(section))}
     quick = [e for (_, kind), e in latest.items() if kind == "quick"]
     full = [e["s"] for (_, kind), e in latest.items() if kind == "full" and isinstance(e.get("s"), (int, float))]
@@ -314,8 +341,8 @@ def report(section: dict, github: str, gh: Gh, ci_result: Callable[[Gh, str, str
             red = red or ci == "fail"
             results.append(ci)
             said.append(f"{step} (CI {job}: {ci})")
-        judged += bool(results) and (red or all(r == "pass" for r in results))
         kind = _push(e)
+        judged += kind != DEFAULT and bool(results) and (red or all(r == "pass" for r in results))
         pushes[kind] += 1
         reds[kind] += red
         what = {FIX: f"#{e.get('pr')}", FIRST: f"{e.get('branch') or 'a branch'} first push"}.get(
@@ -326,12 +353,14 @@ def report(section: dict, github: str, gh: Gh, ci_result: Callable[[Gh, str, str
             cache_path.write_text(json.dumps({**cache, **fresh}), encoding="utf-8")
         except OSError:
             pass
-    met = "; the bar is met, default_pushes can be set" if judged >= TRIAL_JUDGED and not sum(reds.values()) else ""
+    missed = reds[FIRST] + reds[FIX]
+    met = ("; the bar is met, default_pushes can be set"
+           if judged >= TRIAL_JUDGED and not missed and not quick_for(section, DEFAULT) else "")
     return out + [f"{len(quick)} quick pushes ({pushes[FIRST]} first pushes, {pushes[FIX]} fix rounds, "
                   f"{pushes[DEFAULT]} default pushes); {sum(reds.values())} reds a skipped step would have caught "
                   f"({reds[FIRST]} on first pushes, {reds[FIX]} on fix rounds, {reds[DEFAULT]} on default pushes); "
                   f"{_saved(quick, full)}",
-                  f"trial: {judged} of {TRIAL_JUDGED} judged pushes, {sum(reds.values())} misses{met}"]
+                  f"trial: {judged} of {TRIAL_JUDGED} judged pushes, {missed} misses{met}"]
 
 
 def _push(entry: dict) -> str:

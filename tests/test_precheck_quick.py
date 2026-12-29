@@ -333,6 +333,7 @@ class Default(Base):
             git(self.repo, "add", "core/src/b.cpp")
             git(self.repo, "commit", "-q", "-m", "safety")
 
+        pushed = lambda: git(self.repo, "update-ref", "refs/remotes/origin/dispatch/x", self.head)  # noqa: E731
         job = lambda: (self.hooks / "pre-push").write_text(guard, encoding="utf-8")  # noqa: E731
         fix_full = lambda: (job(), self.quick_mode())  # noqa: E731
         cases = [("the key is absent", lambda: None, {"default_pushes": "full"}, {}, "no runner's mode file"),
@@ -343,7 +344,10 @@ class Default(Base):
                  ("origin has no trunk", lambda: git(self.repo, "update-ref", "-d", "refs/remotes/origin/main"), {}, {},
                   "origin/main has no merge base"),
                  ("no branch", lambda: git(self.repo, "checkout", "-q", "--detach"), {}, {}, "on no branch"),
-                 ("a safety file in the branch", safety_file, {}, {}, "core/src/b.cpp, on a safety path")]
+                 ("a safety file in the branch", safety_file, {}, {}, "core/src/b.cpp, on a safety path"),
+                 ("a safety label and a pushed branch, offline", pushed, {}, {"label": "safety"}, "labels cannot be read"),
+                 ("a pull request with the safety label", pushed, {},
+                  {"label": "safety", "labels": lambda b: ["bug", "safety"]}, "carries the safety label")]
         for name, arrange, body, more, why in cases:
             with self.subTest(name):
                 self.setUp()
@@ -355,10 +359,34 @@ class Default(Base):
                 self.assertTrue(got[0].detail[0].startswith("full precheck: "), got[0].detail)
                 self.assertIn(why, got[0].detail[0])
 
+    def test_a_named_safety_label_is_ruled_out_only_by_no_pull_request_or_a_read_without_it(self):
+        cases = [("a branch origin does not hold", False, None), ("a pull request without it", True, lambda b: ["bug"]),
+                 ("a branch with no pull request", True, lambda b: [])]
+        for name, pushed, labels in cases:
+            with self.subTest(name):
+                self.setUp()
+                if pushed:
+                    git(self.repo, "update-ref", "refs/remotes/origin/dispatch/x", self.head)
+                steps = []
+                got, calls = self.run_extra(self.body(), steps, trunk="main", safety=self.SAFETY, label="safety",
+                                            labels=labels)
+                self.assertEqual((steps, len(calls)), ([["mutate"]], 1))
+                self.assertIn("the project's default", got[0].detail[0])
+
+    def test_the_branch_pull_requests_labels_are_read_from_gh_or_unread(self):
+        pulls = json.dumps([{"labels": [{"name": "bug"}]}, {"labels": [{"name": "safety"}]}])
+        cases = [("two pull requests", (0, pulls), "o/r", ["bug", "safety"]), ("none", (0, "[]"), "o/r", []),
+                 ("gh fails", (1, pulls), "o/r", None), ("not json", (0, "x"), "o/r", None),
+                 ("not a list", (0, "{}"), "o/r", None), ("no labels key", (0, '[{"x": 1}]'), "o/r", None),
+                 ("no repository", (0, pulls), "", None)]
+        for name, answer, github, want in cases:
+            with self.subTest(name):
+                self.assertEqual(precheck_quick.pr_labels(lambda argv, a=answer: a, github, "dispatch/x"), want)
+
     def test_the_check_set_names_the_default_push_so_a_stored_pass_serves_only_the_same_choice(self):
         proj = self.lanes(self.body())
         sec = {**lane_config.precheck(proj), "parity": PARITY}
-        with mock.patch.object(cli_precheck, "_trunk_and_safety", return_value=("main", self.SAFETY)):
+        with mock.patch.object(cli_precheck, "_trunk_and_safety", return_value=("main", self.SAFETY, "")):
             on = cli_precheck.plan(proj, sec, str(self.repo), lambda argv: (1, ""))[4]
             off = cli_precheck.plan(proj, {k: v for k, v in sec.items() if k != "default_pushes"}, str(self.repo),
                                     lambda argv: (1, ""))[4]
@@ -397,24 +425,27 @@ class Report(Base):
         self.assertIn("minutes saved unknown", out[-2])
         self.assertEqual(out[-1], "trial: 0 of 10 judged pushes, 0 misses")
 
-    def test_the_trial_line_counts_judged_default_pushes_and_misses_and_says_when_the_bar_is_met(self):
+    def test_the_trial_line_counts_the_judged_first_pushes_and_fix_rounds_and_says_when_the_bar_is_met(self):
         met = "; the bar is met, default_pushes can be set"
-        cases = [("clean", ["pass"] * 10, f"trial: 10 of 10 judged pushes, 0 misses{met}"),
-                 ("pending", ["pass"] * 9 + ["pending"], "trial: 9 of 10 judged pushes, 0 misses"),
-                 ("miss", ["pass"] * 9 + ["fail"], "trial: 10 of 10 judged pushes, 1 misses")]
-        for name, results, line in cases:
+        cases = [("clean", "first", {}, ["pass"] * 10, f"trial: 10 of 10 judged pushes, 0 misses{met}"),
+                 ("set already", "first", {"default_pushes": "quick"}, ["pass"] * 10,
+                  "trial: 10 of 10 judged pushes, 0 misses"),
+                 ("pending", "fix", {}, ["pass"] * 9 + ["pending"], "trial: 9 of 10 judged pushes, 0 misses"),
+                 ("miss", "first", {}, ["pass"] * 9 + ["fail"], "trial: 10 of 10 judged pushes, 1 misses"),
+                 ("default pushes only", "default", {}, ["pass"] * 9 + ["fail"], "trial: 0 of 10 judged pushes, 0 misses")]
+        for name, kind, more, results, line in cases:
             with self.subTest(name):
-                log = self.log.with_name(f"{name}.jsonl")
+                log = self.log.with_name(f"{name}.jsonl".replace(" ", "-"))
                 log.parent.mkdir(parents=True, exist_ok=True)
-                lines = [{"sha": f"{i:040x}", "kind": "quick", "push": "default", "pr": None, "branch": "dispatch/x",
+                lines = [{"sha": f"{i:040x}", "kind": "quick", "push": kind, "pr": None, "branch": "dispatch/x",
                           "skipped": {"coverage": "diff-coverage"}, "s": 60} for i in range(10)]
                 log.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
                 answers = {f"{i:040x}": r for i, r in enumerate(results)}
-                out = precheck_quick.report(section(log, on=False), "o/r", None,
+                out = precheck_quick.report(section(log, on=False, **more), "o/r", None,
                                             lambda gh, g, sha, job, seen=answers: seen[sha])
-                self.assertEqual(out[0], f"{0:010x} dispatch/x push quick: skipped coverage (CI diff-coverage: pass)")
-                self.assertIn("(0 first pushes, 0 fix rounds, 10 default pushes)", out[-2])
                 self.assertEqual(out[-1], line)
+                self.assertIn(f"{10 if kind == 'default' else 0} default pushes)", out[-2])
+        self.assertIn("1 on default pushes)", out[-2])
 
 
 class FirstPush(Base):
