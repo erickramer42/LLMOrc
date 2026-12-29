@@ -567,6 +567,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                      cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub, files.hooks) if cfg.run_in else None
+        rec["start_head"] = dispatch_strand.tree_head(tree, run)
+        dispatch_state.write(cfg.state_dir, rec)
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))

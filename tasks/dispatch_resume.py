@@ -111,17 +111,31 @@ def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: di
     return line
 
 
+def _pulled(hub: Hub, rec: dict) -> bool:
+    """Whether the lost round's branch has the open pull request its end reads: the record's own, which `refusal` read
+    open, or one GitHub lists for the branch; false when it lists none or cannot be read."""
+    if rec.get("pr"):
+        return True
+    try:
+        return bool(hub.for_branch(rec["branch"]))
+    except HubError:
+        return False
+
+
 def end_one(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, run: Callable) -> str:
-    """The lost round ended with no client start when its worktree is clean and the round made a HEAD precheck passed
-    after its start (dispatch_strand.kept_pass): the head pushed to origin when origin lacks it, then the end a client's
-    exit gives (dispatch_run.pushed_end), the record leaving lost. Empty when it holds no such pass, so it resumes as
-    before; the failure when the push fails, the record staying lost with `pass_end_failed`, so the next pass resumes it
-    as before (and resume_max, the one retry and the block bound it). No batch member or report job ends so."""
+    """The lost round ended with no client start when its worktree is clean, the round moved HEAD off the head it started
+    at and precheck passed that HEAD after its start (dispatch_strand.kept_pass), and its branch has an open pull request
+    (_pulled): the head pushed to origin when origin lacks it, then the end a client's exit gives
+    (dispatch_run.pushed_end), the record leaving lost. Empty when it holds no such pass, its start is unread or the
+    branch has no open pull request or GitHub cannot be read (a first task round that died in its push, before the job
+    opened its pull request), so it resumes as before; the failure when the push fails, the record staying lost with
+    `pass_end_failed`, so the next pass resumes it as before (and resume_max, the one retry and the block bound it). No
+    batch member or report job ends so."""
     if rec.get("batch") or rec.get("report") or not rec.get("worktree") or rec.get("pass_end_failed"):
         return ""
     tree = Path(rec["worktree"])
     head = dispatch_strand.kept_pass(cfg, tree, rec, run)
-    if not head:
+    if not head or not _pulled(hub, rec):
         return ""
     sent = dispatch_strand.push(cfg, hub, rec, tree, run)
     if sent.get("rescue_failed"):

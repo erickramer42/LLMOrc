@@ -157,7 +157,10 @@ class Resume(Base):
 class PassEnd(Base):
     """A lost job whose clean HEAD precheck keeps a pass ends at the end check with no client; any other resumes as before."""
 
-    HEAD = "a" * 40
+    HEAD, START = "a" * 40, "b" * 40
+
+    def lost(self, **kw):
+        return super().lost(**{"start_head": self.START, **kw})
 
     def hooks(self, ours=True):
         hooks = self.root / "hooks"
@@ -166,7 +169,7 @@ class PassEnd(Base):
         (hooks / "pre-push").write_text(hook, encoding="utf-8")
         return hooks
 
-    def end_run(self, status="", subject="feat(x): do x", passed=True, ours=True, origin_has=True, push_code=0, made="2"):
+    def end_run(self, status="", subject="feat(x): do x", passed=True, ours=True, origin_has=True, push_code=0):
         hooks = self.hooks(ours)
         self.calls = []
 
@@ -187,7 +190,7 @@ class PassEnd(Base):
             if "push" in cmd:
                 return completed("", push_code)
             if "rev-list" in cmd:
-                return completed(f"{made}\n")
+                return completed("2\n")
             return completed(f"{self.HEAD}\n" if "rev-parse" in cmd else "")
         return run
 
@@ -215,12 +218,15 @@ class PassEnd(Base):
                 self.assertEqual(any("push" in c and "--no-verify" in c for c in self.calls), pushes)
                 self.assertEqual(self.sent[-1], "x #7 draft")
 
-    def test_no_pass_a_dirty_tree_a_wip_head_or_an_unmoved_head_resumes_as_before(self):
+    def test_no_pass_a_dirty_tree_a_wip_head_or_a_head_at_or_with_no_recorded_start_resumes_as_before(self):
         cases = [("no kept pass", {"passed": False}, {}), ("a changed file", {"status": " M a.py\n"}, {}),
                  ("a wip stop commit at head", {"subject": "wip(x): stopped at wall"}, {}),
                  ("a pre-push hook that is not precheck's", {"ours": False}, {}),
-                 ("a fix round lost at its start head", {}, {"kind": "fix", "round": 1, "pr": 7, "head": self.HEAD}),
-                 ("a task round with no commit past its base", {"made": "0"}, {})]
+                 ("a fix round that died with no commit and a kept pass of its start head", {},
+                  {"kind": "fix", "round": 1, "pr": 7, "head": self.HEAD, "start_head": self.HEAD}),
+                 ("a resumed fix round still at the head the round before it left", {},
+                  {"kind": "fix", "round": 2, "pr": 7, "head": "c" * 40, "start_head": self.HEAD}),
+                 ("a round whose start head is not on its record", {}, {"start_head": None})]
         for name, how, fields in cases:
             with self.subTest(name):
                 self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-").replace("'", ""))
@@ -228,6 +234,20 @@ class PassEnd(Base):
                 self.lost(**fields)
                 old, new = self.resume(self.end_run(**how))
                 self.assertEqual((old["state"], new["state"], new["resumes"]), ("lost", "running", 1))
+                self.popen.assert_called_once()
+
+    def test_a_lost_task_whose_branch_has_no_pull_request_or_unread_github_resumes_and_does_not_end_blocked(self):
+        for name, down in (("no pull request", False), ("github unread", True)):
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.popen.reset_mock()
+                self.lost()
+                hub = FakeHub()
+                hub.down = down
+                old, new = self.resume(self.end_run(origin_has=False), hub)
+                self.assertEqual((old["state"], new["state"], new["resumes"]), ("lost", "running", 1))
+                self.assertNotIn("pass_end", old)
+                self.assertFalse(any("push" in c for c in self.calls), self.calls)
                 self.popen.assert_called_once()
 
     def test_a_fix_round_that_moved_its_head_ends_with_no_client(self):

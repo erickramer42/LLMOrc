@@ -77,13 +77,18 @@ def _origin(cfg: Config, hub: Optional[Hub], rec: dict, tree: Path, run: Callabl
     return out
 
 
-def _made(cfg: Config, tree: Path, rec: dict, head: str, run: Callable) -> bool:
-    """Whether the round moved its worktree's HEAD: off the head it started on (`head`, set for a fix, resumed or continued
-    round), or, for a round with none, past the base its branch was made from; false when git cannot say."""
-    if rec.get("head"):
-        return head != rec["head"]
-    count = _out(tree, run, "rev-list", "--count", f"origin/{rec.get('base') or cfg.trunk}..HEAD")
-    return count.isdigit() and int(count) > 0
+def tree_head(tree: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """The worktree's HEAD sha, None when git cannot say."""
+    return _out(tree, run, "rev-parse", "HEAD") or None
+
+
+def _made(rec: dict, head: str) -> bool:
+    """Whether the round moved its worktree's HEAD off the head it started at, `start_head`, which the runner records just
+    before the client starts (a fix round's pull request head, the earlier round's head for a retry, answer or resume, the
+    base for a new task); false when the record holds no start, as when the runner died before the client started or a
+    runner older than the field ran the round."""
+    start = rec.get("start_head")
+    return bool(start) and head != start
 
 
 @contextlib.contextmanager
@@ -112,33 +117,35 @@ def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
 
 def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
     """The worktree's HEAD when the lost round `rec` made it and precheck checked it: its tree is clean (no change, no WIP
-    stop commit at HEAD; the runner's untracked body file set aside for the read), the round moved HEAD (_made), and the
-    repository's own pre-push hook is precheck's (precheck_hook.installed) whose `--reuse-only --kept` step, with no remote
-    and `--since` the round's start, finds a pass of this HEAD and base under the hook's check set stamped since then, or
-    a sha the project records as passed. None otherwise, also when the hook or git cannot be read; origin holding the head
-    never counts, since the sweep's push of it checks nothing."""
+    stop commit at HEAD; the runner's untracked body file set aside for the read), the round moved HEAD off its recorded
+    start (_made), and the repository's own pre-push hook is precheck's (precheck_hook.installed) whose `--reuse-only
+    --kept` step, with no remote and `--since` the round's start, finds a pass of this HEAD and base under the hook's
+    check set stamped since then, or a sha the project records as passed. None otherwise, also when the hook or git
+    cannot be read; origin holding the head never counts, since the sweep's push of it checks nothing."""
     if dispatch_unpushed.dirty(tree, run):
         return None
-    head = _out(tree, run, "rev-parse", "HEAD")
+    tip = tree_head(tree, run)
+    if not tip or not _made(rec, tip):
+        return None
     try:
         since = datetime.fromisoformat(str(rec["started"])).timestamp()
         hook = dispatch_push_guard.own_hooks(cfg.repo, run) / "pre-push"
         found = precheck_hook.installed(hook.read_text(encoding="utf-8", errors="replace"))
     except (KeyError, ValueError, dispatch_push_guard.GuardError, OSError):
         return None
-    if not head or found is None or not _made(cfg, tree, rec, head, run):
+    if found is None:
         return None
     root, project = os.environ.get("LLMORC_DIR") or found[0], found[1]
     argv = [sys.executable, "-m", "agent_tools", "precheck", "--pre-push", "--reuse-only", "--kept", "--since",
             str(int(since)), "--project", project, "--repo", str(tree)]
     try:
         with _body_aside(tree, run) as aside:
-            out = aside and run(argv, input=f"HEAD {head} refs/heads/{rec['branch']} {precheck_hook.ZERO}\n",
+            out = aside and run(argv, input=f"HEAD {tip} refs/heads/{rec['branch']} {precheck_hook.ZERO}\n",
                                 capture_output=True, text=True, encoding="utf-8", check=False, timeout=READ_S,
                                 cwd=str(tree), env={**os.environ, "PYTHONPATH": root})
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return head if out and out.returncode == 0 else None
+    return tip if out and out.returncode == 0 else None
 
 
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[str], object], run: Callable = subprocess.run) -> List[dict]:

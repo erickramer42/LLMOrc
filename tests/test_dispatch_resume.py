@@ -91,6 +91,17 @@ class Runs(unittest.TestCase):
         done = self.go(make_config(self.root / "b", prices=PRICES), [message("m1", output_tokens=10), result_event(cost=0.4)])
         self.assertEqual((done["cost"], done["cost_est"]), (0.4, False))
 
+    def test_the_round_records_its_worktree_head_as_its_start_before_the_client_starts(self):
+        cfg = make_config(self.root)
+        real, seen = dispatch_job.run_client, []
+
+        def client(*args, **kw):
+            seen.append(dispatch_state.read_all(cfg.state_dir)[-1].get("start_head"))
+            return real(*args, **kw)
+        with mock.patch("tasks.dispatch_job.run_client", client):
+            out = self.go(cfg, [message("m1", output_tokens=10), result_event()])
+        self.assertEqual((seen, out["start_head"]), ([HEAD], HEAD))
+
     def test_a_cost_trip_stops_the_job_on_the_estimate(self):
         cfg = make_config(self.root, budgets=(("max_cost_usd", 0.1),), prices=PRICES)
         out = self.go(cfg, [message("m1", cache_read_input_tokens=1_000_000)])
