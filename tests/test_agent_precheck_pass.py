@@ -101,6 +101,8 @@ class Store(Repo):
                  ("another compile database", precheck_pass.scope("havne", checks, "b/compile_commands.json",
                                                                   str(REPO_ROOT)), False),
                  ("another tool root", precheck_pass.scope("havne", checks, "", self.dir.name), False),
+                 ("another parity mode", precheck_pass.scope("havne", checks, "", str(REPO_ROOT),
+                                                             {"parity": "block", "quick": None, "skip": False}), False),
                  ("no checker named", None, False)]
         for name, stored, want in cases:
             with self.subTest(name):
