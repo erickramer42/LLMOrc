@@ -5,10 +5,10 @@ item, runs a coding agent on it in its own worktree, and carries the pull
 request through checks, review and fix rounds to a merge. Models write and
 critique; Python enforces the checks, routes the work and decides, and a
 failure goes to a person, never to an approval. The hand check of a pull
-request is the maintainer's, and a safety pull request's merge is the
-owner's. One coding client is supported today: the headless print mode of
+request is the maintainer's, or a headless read's where the project turns
+that on, and a safety pull request's hand check and merge are the owner's. One coding client is supported today: the headless print mode of
 a single CLI, the one adapter in [tasks/client_adapter.py](tasks/client_adapter.py)
-([ADR-0143](docs/decisions/dispatch.md#adr-0143-a-dispatcher-runs-queued-roadmap-items-as-headless-jobs-each-ending-merge-ready)). It develops
+([ADR-0197](docs/decisions/task-board-workers.md#adr-0197-one-adapter-module-owns-the-headless-clients-command-lines-stream-events-and-result-fields)). It develops
 this repository and [Havne](https://github.com/erickramer42/havne), a
 C++/Qt OBD-II scan tool.
 
