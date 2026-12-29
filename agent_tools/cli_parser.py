@@ -484,13 +484,15 @@ def _add_project_commands(sub) -> None:
     """The roadmap to features: roadmap, measurements, docs and features."""
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
-                                        "or a duplicate id or rank); stale (exit 1 on an open line or board row a merge left behind); add, intake, rank, ready and snapshot are the "
-                                        "coordinator's")
-    rp.add_argument("action", choices=("list", "take", "done", "check", "stale", "add", "intake", "rank", "ready", "snapshot"))
-    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready; intake: default from the title)")
+                                        "or a duplicate id or rank); stale (exit 1 on an open line or board row a merge left behind); add, intake, rank, ready, gate and snapshot are the "
+                                        "coordinator's; list shows an item gated by a date, another item or a person's decision apart from open work")
+    rp.add_argument("action", choices=("list", "take", "done", "check", "stale", "add", "intake", "rank", "ready", "gate", "snapshot"))
+    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready, gate; intake: default from the title)")
+    rp.add_argument("--gate", help="add, intake, gate: hold the item back from open work until a date (date:YYYY-MM-DD), another item is done "
+                                   "(item:<id>) or a person decides (person:<name>, opened by gate --clear)")
     rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
                                            "[slug=..] [after=..] [size=..]")
-    rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue (needs --why)")
+    rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue (needs --why); gate: drop the item's gate")
     rp.add_argument("--why", help="ready --clear: the reason the item leaves the queue; a drop with no reason is refused")
     rp.add_argument("--source", help="add, intake, ready: where the ask came from, with the names and decisions the text rules "
                                      "refuse in a commit; the brief a job gets leaves it out")
@@ -505,7 +507,7 @@ def _add_project_commands(sub) -> None:
     rp.add_argument("--size", help="add, intake: S, S-M, M, M-L or L")
     rp.add_argument("--tags", default="", help="add, intake: comma-separated tags")
     rp.add_argument("--detail", help="add, intake: the item's longer text")
-    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, ready, snapshot)")
+    rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, ready, gate, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
     ms = sub.add_parser("measure", help="The measurement playbook: next names the next M-NN, the file with room for its "
                                          "entry and the index section to add to; check M-NN verifies the registration "
