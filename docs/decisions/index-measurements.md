@@ -18,6 +18,7 @@ The review pipeline's measurements M-01 to M-12: each prediction as registered, 
 - Arm G3: Post-Change Quotes (M-10)
 - Transcript Protocol v10 (M-11)
 - Feedback Section v11 (M-12)
+- A Planted-Bug Pilot, One Plant per Kind per Project, Read by Every Stage (M-88)
 
 ## [Measurements 13 to 24, and 89](measurements-13-24.md)
 
