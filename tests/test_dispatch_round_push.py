@@ -87,24 +87,34 @@ class RoundEnd(Repos):
                     self.commit(other, "o.txt", message="fix(x): someone else's")
                     git(other, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
                     why = "rejected"
+                before = self.holds(self.origin)
                 head = self.commit(self.wt, "v.txt")
-                rec, _ = self.end(hub, fields)
+                rec, pushes = self.end(hub, fields)
+                self.assertEqual(self.holds(self.origin), before)
+                self.assertFalse(any("--no-verify" in c for c in pushes), pushes)
+                self.assertNotIn("rescued", rec)
                 self.assertEqual((rec["state"], rec.get("round_push_failed")), ("blocked", head))
                 self.assertTrue(rec["note"].startswith(f"unpushed: the round's commit {head[:7]}"), rec["note"])
                 self.assertIn(why, rec["note"])
                 self.assertIn("blocked: unpushed", self.sent[-1])
 
-    def test_a_round_with_nothing_new_or_a_wip_stop_commit_keeps_its_end(self):
-        for name in ("nothing new", "a wip stop commit"):
+    def test_a_round_with_nothing_new_a_wip_stop_commit_or_a_head_off_its_branch_keeps_its_end(self):
+        for name, state in (("nothing new", "draft"), ("a wip stop commit", "stopped"), ("a detached head", "draft"),
+                            ("another branch", "draft")):
             with self.subTest(name):
                 self.setUp()
                 hub, fields = self.fix_round()
                 if name == "a wip stop commit":
                     self.commit(self.wt, "v.txt", message="wip(x): stopped at wall")
+                elif name != "nothing new":
+                    git(self.wt, "checkout", "-q", *(("--detach",) if name == "a detached head" else ("-b", "other")))
+                    self.commit(self.wt, "v.txt")
                 rec, pushes = self.end(hub, fields)
                 self.assertNotIn("round_pushed", rec)
                 self.assertFalse(any("--no-verify" not in c for c in pushes), pushes)
-                self.assertEqual(rec["state"], "draft" if name == "nothing new" else "stopped")
+                self.assertEqual(rec["state"], state)
+                if name != "a wip stop commit":
+                    self.assertEqual(self.holds(self.origin), fields["head"])
 
 
 if __name__ == "__main__":

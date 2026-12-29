@@ -405,7 +405,9 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     its worktree locked, and a reused or taken worktree left clean is unlocked; a job the stop-writes switch stopped keeps
     its worktree locked, clean or not. A round its client's outage ended (a waiting task, or a fix round held with its round
     kept in `fix_due`) keeps its worktree locked and its state, dirty or not: it is never stopped on its work, so nothing is
-    disarmed and no continued round is opened (ADR-0201)."""
+    disarmed and no continued round is opened (ADR-0201). A round whose hook-on push of its own commit failed
+    (`round_push_failed`, dispatch_round_push) keeps its worktree locked and gets no rescue push: the rescue's
+    --no-verify would put the commit the hook refused on origin's branch."""
     if changes.get("wait"):
         dispatch_job.keep_worktree(cfg, tree, run)
         return {}
@@ -426,7 +428,9 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     if out and not wip and dispatch_unpushed.changed(tree, run):
         wip = dispatch_wip.save(cfg, rec, {**changes, **out}, tree, run)
         changes.update(wip)
-    if mine and out.get("state", changes["state"]) in dispatch_strand.STRAND:
+    if changes.get("round_push_failed"):
+        dispatch_job.keep_worktree(cfg, tree, run)
+    elif mine and out.get("state", changes["state"]) in dispatch_strand.STRAND:
         wip = {**wip, **dispatch_strand.push(cfg, hub, rec, tree, run)}
     if out:
         dispatch_job.keep_worktree(cfg, tree, run)

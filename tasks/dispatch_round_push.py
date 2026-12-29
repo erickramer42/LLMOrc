@@ -10,6 +10,18 @@ from tasks.dispatch_config import Config
 SHOWN = 300
 
 
+def _on_branch(tree: Path, rec: dict, run: Callable) -> bool:
+    """Whether the worktree's HEAD is the job's branch checked out (not detached, not another branch) and holds the
+    round's `start_head`, so the commit pushed is one the round made on top of where it started."""
+    def code(*args: str) -> subprocess.CompletedProcess:
+        return run(["git", "-C", str(tree), *args], capture_output=True, text=True, encoding="utf-8", check=False)
+
+    ref = code("symbolic-ref", "--quiet", "--short", "HEAD")
+    if ref.returncode != 0 or (ref.stdout or "").strip() != rec["branch"]:
+        return False
+    return code("merge-base", "--is-ancestor", str(rec["start_head"]), "HEAD").returncode == 0
+
+
 def push(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> dict:
     """The record's change for a round whose worktree's HEAD is a commit the round made (dispatch_strand.made: off its
     recorded `start_head`) and origin's branch lacks (dispatch_strand.ahead), in whatever state the round ended: HEAD pushed
@@ -19,11 +31,14 @@ def push(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> 
     fast-forward of origin's branch) or that does not finish is blocked with git's reason and `round_push_failed` (the
     sha), never a draft. Nothing for a report job or a batch member, whose ends keep their own push rules; a tree with
     changed paths or a WIP stop commit at HEAD, whose WIP save and rescue push keep that end; a HEAD the round did not
-    move, or origin holds, or git cannot read; and while the stop-writes switch is on, whose stop keeps its end."""
+    move, or origin holds, or git cannot read; a HEAD off the job's branch (_on_branch: a detached or other checkout, whose
+    commit the round did not make on its branch); and while the stop-writes switch is on, whose stop keeps its end."""
     if rec.get("report") or rec.get("batch") or not tree.is_dir() or dispatch_unpushed.dirty(tree, run):
         return {}
     head = dispatch_strand.tree_head(tree, run)
-    if not head or not dispatch_strand.made(rec, head) or not dispatch_strand.ahead(cfg, tree, rec["branch"], run):
+    if not head or not dispatch_strand.made(rec, head) or not _on_branch(tree, rec, run):
+        return {}
+    if not dispatch_strand.ahead(cfg, tree, rec["branch"], run):
         return {}
     if stop_writes.reason(project=cfg.project, repo=cfg.github):
         return {}

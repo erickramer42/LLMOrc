@@ -253,7 +253,8 @@ def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[str], object], run: Callable = subprocess.run) -> List[dict]:
     """No model: each item's latest record that ended with its process dead (not running, no live record of the item) and a
     worktree whose commits origin lacks is pushed as a job's end pushes; a lost job's tree with changes is committed first.
-    Each rescue is recorded on the record and said; a worktree seen at the same head is not read again."""
+    Each rescue is recorded on the record and said; a worktree seen at the same head is not read again, and a head whose
+    hook-on push at the round's end failed (`round_push_failed`, dispatch_round_push) is never pushed past its hook."""
     saved = []
     for rec in dispatch_state.latest_per_item(records):
         tree = Path(rec["worktree"]) if rec.get("worktree") else None
@@ -262,7 +263,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
         if any(r["item"] == rec["item"] and dispatch_state.live(r) for r in records):
             continue
         head = _out(tree, run, "rev-parse", "HEAD")
-        if not head or rec.get("rescue_seen") == head:
+        if not head or rec.get("rescue_seen") == head or rec.get("round_push_failed") == head:
             continue
         changes = {}
         if rec["state"] == "lost":
