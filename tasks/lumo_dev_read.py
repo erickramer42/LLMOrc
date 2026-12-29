@@ -1,0 +1,368 @@
+"""M-90's Lumo reads of corpus v2 through the board: the nine throwaway repositories, their project entries, and the 27 slots posted in the entry's order, one open at a time; no model is called."""
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+from tasks.board_records import TaskError
+
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = ROOT / "docs" / "fixtures" / "corpus_v2.json"
+TAG, CALLER, KIND = "M-90", "m90", "large_diff_read"
+ROUNDS, WORKERS, LEASE = 3, ["stdio*"], 60
+MAX_CLAIMS, DAYS, VOID_STOP, FIRST_ROUND_STOP = 4, 7, 2, 5
+REGISTERED = {"kind_version": "ld16", "board_version": "b33", "judge_version": "j36-hosted-refuted-demotes"}
+NAME = "repo-{n}"
+IDENTITY = ("-c", "user.name=reader", "-c", "user.email=reader@localhost")
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+OPEN, ANSWERED, LOST = "open", "answered", "lost"
+FINISHED = ("done", "failed", "withdrawn")
+Say = Callable[[str], None]
+
+
+class ReadError(Exception):
+    pass
+
+
+def load_manifest(path: Path = MANIFEST) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def round_order(ids: List[str], rnd: int) -> List[str]:
+    """One round's fixtures in ascending SHA-256 of `M-90:<round>:<fixture id>`."""
+    return sorted(ids, key=lambda i: hashlib.sha256(f"{TAG}:{rnd}:{i}".encode()).hexdigest())
+
+
+def numbers(ids: List[str]) -> Dict[str, int]:
+    """Each fixture's folder and project number: its place in the first round's order, from 1."""
+    return {i: n for n, i in enumerate(round_order(ids, 1), 1)}
+
+
+def plan(manifest: dict) -> List[dict]:
+    """The 27 slots: three rounds, each the 9 fixtures once in that round's order."""
+    ids = [f["id"] for f in manifest["fixtures"]]
+    at = numbers(ids)
+    return [{"slot": len(ids) * (r - 1) + k, "round": r, "fixture": i, "number": at[i]}
+            for r in range(1, ROUNDS + 1) for k, i in enumerate(round_order(ids, r), 1)]
+
+
+def _git(run: Callable, where: Path, *args: str, data: Optional[bytes] = None) -> bytes:
+    out = run(["git", "-C", str(where), *args], capture_output=True, check=False, input=data)
+    if out.returncode != 0:
+        err = out.stderr.decode("utf-8", "replace") if isinstance(out.stderr, bytes) else str(out.stderr or "")
+        raise ReadError(f"git {' '.join(args[:2])} in {where}: {err.strip() or 'failed'}")
+    return out.stdout if isinstance(out.stdout, bytes) else (out.stdout or "").encode("utf-8")
+
+
+def _text(run: Callable, where: Path, *args: str) -> str:
+    return _git(run, where, *args).decode("utf-8", "replace").strip()
+
+
+def _inside_clone(run: Callable, folder: Path) -> bool:
+    out = run(["git", "-C", str(folder), "rev-parse", "--is-inside-work-tree"], capture_output=True, check=False)
+    got = out.stdout.decode() if isinstance(out.stdout, bytes) else str(out.stdout or "")
+    return out.returncode == 0 and got.strip() == "true"
+
+
+def _built(run: Callable, repo: Path, proposal: str) -> Optional[dict]:
+    """A repository an earlier build left: two commits, the second under the proposal, nothing uncommitted; else None."""
+    try:
+        count = _text(run, repo, "rev-list", "--count", "--all")
+        message = _text(run, repo, "log", "-1", "--format=%B")
+        dirty = _text(run, repo, "status", "--porcelain")
+        remotes = _text(run, repo, "remote")
+    except ReadError:
+        return None
+    if count != "2" or message != proposal.strip() or dirty or remotes:
+        return None
+    return {"base": _text(run, repo, "rev-parse", "HEAD~1"), "commit": _text(run, repo, "rev-parse", "HEAD")}
+
+
+def _unpack(tar: bytes, repo: Path) -> None:
+    with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
+        if hasattr(tarfile, "data_filter"):
+            archive.extractall(repo, filter="data")
+        else:  # pragma: no cover - Python before 3.12
+            archive.extractall(repo)
+
+
+def build_one(fixture: dict, repo: Path, source: Path, run: Callable = subprocess.run, root: Path = ROOT) -> dict:
+    """Step (a): `git init`, the base tree from `git archive <base_rev>` committed as base, the fixture's diff applied and
+    committed under its proposal. The repository has no remote and no other branch."""
+    found = _built(run, repo, fixture["proposal"]) if repo.is_dir() and any(repo.iterdir()) else None
+    if found:
+        return found
+    if repo.exists() and any(repo.iterdir()):
+        raise ReadError(f"{repo} holds files but is not a finished two-commit repository: empty it and build again")
+    repo.mkdir(parents=True, exist_ok=True)
+    _git(run, repo, "init", "-q")
+    _git(run, repo, "config", "core.autocrlf", "false")
+    _unpack(_git(run, source, "-c", "core.autocrlf=false", "archive", "--format=tar", fixture["base_rev"]), repo)
+    _git(run, repo, "add", "-A")
+    _git(run, repo, *IDENTITY, "commit", "-q", "-m", "base")
+    _git(run, repo, "apply", str((root / fixture["diff"]).resolve()))
+    _git(run, repo, "add", "-A")
+    _git(run, repo, *IDENTITY, "commit", "-q", "-F", "-", data=fixture["proposal"].encode("utf-8"))
+    return {"base": _text(run, repo, "rev-parse", "HEAD~1"), "commit": _text(run, repo, "rev-parse", "HEAD")}
+
+
+def build(folder: Path, source: Path, manifest: dict, run: Callable = subprocess.run, root: Path = ROOT) -> Dict[str, dict]:
+    """The nine repositories under folder, numbered in the first round's order; folder must be in no clone."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if _inside_clone(run, folder):
+        raise ReadError(f"{folder} is inside a git clone: the repositories go in a folder outside every clone")
+    ids = [f["id"] for f in manifest["fixtures"]]
+    by_id, at, out = {f["id"]: f for f in manifest["fixtures"]}, numbers(ids), {}
+    for i in round_order(ids, 1):
+        name = NAME.format(n=at[i])
+        repo = (folder / name).resolve()
+        out[str(at[i])] = {"project": name, "root": str(repo), **build_one(by_id[i], repo, source, run, root)}
+    return out
+
+
+def project_entries(repos: Dict[str, dict]) -> dict:
+    """Step (b)'s entries, for a person to add to projects.json: this script never edits it."""
+    return {r["project"]: {"root": r["root"], "facts_workers": list(WORKERS), "claim_minutes": LEASE}
+            for _, r in sorted(repos.items(), key=lambda kv: int(kv[0]))}
+
+
+def default_state() -> Path:
+    from tasks.board import records_dir
+    return records_dir() / "m90_reads" / "slots.json"
+
+
+def load_state(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def save_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _utc(stamp: str) -> datetime:
+    return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc)
+
+
+def raw_task(board, task_id: str) -> dict:
+    return json.loads((Path(board.dir) / f"{task_id}.json").read_text(encoding="utf-8"))
+
+
+def no_answer_claims(task: dict) -> List[dict]:
+    """The claims of a task that ended with no answer: lapsed, released, or replaced under newer code."""
+    return [*(task.get("claims") or []), *(task.get("withdrawn_claims") or []), *(task.get("superseded_claims") or [])]
+
+
+def slot_claims(board, slot: dict) -> List[dict]:
+    """The slot's no-answer claims on every task posted for it, but the tasks posted again for a claim under another code
+    hash, which count apart."""
+    out = []
+    for t in slot.get("tasks") or []:
+        if t.get("ended") != "code":
+            out += no_answer_claims(raw_task(board, t["task_id"]))
+    return out
+
+
+def stop_reason(state: dict, now: datetime, voids: int = 0) -> Optional[str]:
+    """The entry's stop rules, earliest first: every slot over, 7 days from the first post, 2 void reads, or 5 of the first
+    round's 9 slots lost or failed."""
+    slots = state.get("slots") or []
+    if slots and all(s["state"] != OPEN for s in slots):
+        return "every slot is answered or lost"
+    if state.get("first_post") and now - _utc(state["first_post"]) > timedelta(days=DAYS):
+        return f"{DAYS} days have passed since the first post"
+    if voids >= VOID_STOP:
+        return f"{voids} reads are void: the blinding is redesigned in an amendment first"
+    first = [s for s in slots if s["round"] == 1 and (s["state"] == LOST or s.get("task_state") == "failed")]
+    if len(first) >= FIRST_ROUND_STOP:
+        return f"{len(first)} of the first round's slots are lost or failed"
+    return None
+
+
+def versions_wrong() -> List[str]:
+    from llmorch import adjudication
+    from tasks import board, kinds
+    got = {"kind_version": kinds.LARGE_DIFF_READ_VERSION, "board_version": board.BOARD_VERSION,
+           "judge_version": adjudication.JUDGE_VERSION}
+    return [f"{k} is {got[k]} where the entry registers {v}" for k, v in REGISTERED.items() if got[k] != v]
+
+
+def _pins(state: dict) -> dict:
+    return state.get("pins") or {}
+
+
+def _end(slot: dict, why: str, now: datetime) -> None:
+    slot["tasks"][-1].update(ended=why, ended_utc=now.strftime(STAMP))
+
+
+def _answer(slot: dict, task: dict, given: dict, now: datetime) -> dict:
+    claim = task.get("claim") or {}
+    rec = {"task_state": task["state"], "answered_utc": task.get("finished_utc") or now.strftime(STAMP),
+           "claimed_utc": claim.get("claimed_utc"), "worker": claim.get("worker"), "code": claim.get("code"),
+           "kind_version": task.get("kind_version"), "board_version": task.get("board_version"),
+           "judge_version": task.get("judge_version"), "facts": bool(claim.get("facts")), **given}
+    slot.update(state=ANSWERED, **rec)
+    return rec
+
+
+PINNED = ("commit", "code", "kind_version", "board_version", "judge_version", "app_version", "model")
+
+
+def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = None, voids: int = 0,
+         code_on_disk: Optional[Callable[[], str]] = None) -> str:
+    """One step of the posting: record the open slot's answer or end, post again or the next slot, or stop. given holds
+    the main checkout's commit and the app version and model name given by hand. Returns stopped, waiting or posted."""
+    now = now or datetime.now(timezone.utc)
+    why = stop_reason(state, now, voids)
+    slot = next((s for s in state["slots"] if s["state"] == OPEN), None)
+    live = slot["tasks"][-1] if slot and slot.get("tasks") and not slot["tasks"][-1].get("ended") else None
+    if why:
+        if live and board.peek(live["task_id"])["state"] not in FINISHED:
+            board.withdraw(live["task_id"], f"{TAG} stopped: {why}")
+            _end(slot, "stopped", now)
+        state["stopped"] = why
+        say(f"stopped: {why}")
+        return "stopped"
+    pins = _pins(state)
+    if live:
+        state_now = board.peek(live["task_id"])["state"]
+        task = raw_task(board, live["task_id"])
+        claim = task.get("claim") or {}
+        other = pins.get("code") and claim.get("code") and claim["code"] != pins["code"]
+        if state_now in ("claimed", "done", "failed") and other:
+            if state_now == "claimed":
+                board.withdraw(live["task_id"], f"claimed under board code {claim['code']}; {TAG} reads under {pins['code']}")
+            _end(slot, "code", now)
+            say(f"slot {slot['slot']}: {live['task_id']} was claimed under code {claim['code']}, not {pins['code']}: "
+                "posted again")
+        elif state_now in ("done", "failed"):
+            rec = _answer(slot, task, given, now)
+            if not pins:
+                state["pins"] = {k: rec.get(k) for k in PINNED}
+            changed = [f"{k} {state['pins'][k]} -> {rec.get(k)}" for k in PINNED if rec.get(k) != state["pins"][k]]
+            if changed:
+                slot["changed"] = changed
+            say(f"slot {slot['slot']}: {state_now}" + (f"; changed since the pin: {', '.join(changed)}" if changed else ""))
+            return step(state, board, given, say, now, voids, code_on_disk)
+        elif state_now == "withdrawn":
+            _end(slot, "withdrawn", now)
+            say(f"slot {slot['slot']}: {live['task_id']} was withdrawn by another hand: posted again")
+        else:
+            claims = len(slot_claims(board, slot))
+            if claims >= MAX_CLAIMS and state_now == "open":
+                board.withdraw(live["task_id"], f"{TAG}: no answer after {MAX_CLAIMS} claims")
+                _end(slot, "lost", now)
+                slot["state"] = LOST
+                say(f"slot {slot['slot']}: lost after {claims} claims with no answer")
+                return step(state, board, given, say, now, voids, code_on_disk)
+            say(f"slot {slot['slot']}: {state_now}, {claims} claim(s) ended with no answer")
+            return "waiting"
+    if slot is None:  # pragma: no cover - stop_reason catches it
+        return "stopped"
+    wrong = versions_wrong()
+    if wrong:
+        raise ReadError("; ".join(wrong))
+    disk = (code_on_disk or _disk_code)()
+    if pins.get("code") and disk != pins["code"]:
+        raise ReadError(f"the board's code on disk is {disk}, not the pinned {pins['code']}: a claim under it would be "
+                        "posted again without end, so nothing is posted")
+    repo = state["repos"][str(slot["number"])]
+    got = board.submit(KIND, repo["project"], repo["commit"], {"base": repo["base"]}, caller=CALLER, workers=list(WORKERS))
+    slot.setdefault("tasks", []).append({"task_id": got["task_id"], "posted_utc": now.strftime(STAMP)})
+    state.setdefault("first_post", now.strftime(STAMP))
+    say(f"slot {slot['slot']} (round {slot['round']}, {repo['project']}): posted {got['task_id']}")
+    return "posted"
+
+
+def _disk_code() -> str:
+    from tasks import board
+    return board._code_hash()
+
+
+def checkout_commit(run: Callable = subprocess.run) -> str:
+    return _text(run, ROOT, "rev-parse", "HEAD")
+
+
+def status(state: dict, say: Say) -> int:
+    for s in state.get("slots") or []:
+        tasks = ", ".join(t["task_id"] + (f" ({t['ended']})" if t.get("ended") else "") for t in s.get("tasks") or [])
+        say(f"{s['slot']:2}. round {s['round']} repo-{s['number']}: {s['state']}"
+            + (f" {s.get('task_state')}" if s["state"] == ANSWERED else "") + (f"; {tasks}" if tasks else ""))
+    if state.get("pins"):
+        say("pins: " + ", ".join(f"{k} {v}" for k, v in state["pins"].items()))
+    if state.get("stopped"):
+        say(f"stopped: {state['stopped']}")
+    return 0
+
+
+def _voids(state: dict, board, log: Optional[str]) -> int:
+    if not log:
+        return 0
+    from tasks import lumo_dev_score as sc
+    return sum(1 for v in sc.void_check(state, Path(board.dir), Path(log)).values() if v)
+
+
+def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
+    p = argparse.ArgumentParser(prog="python -m tasks.lumo_dev_read", description=__doc__.splitlines()[0])
+    p.add_argument("action", choices=("build", "post", "status"),
+                   help="build: the nine two-commit repositories under --folder, printing the project entries to add to "
+                        "projects.json by hand; post: one step of the 27 slots (record an answer, post again a claim "
+                        "under another code hash, end a slot lost after 4 claims, post the next), or every step with "
+                        "--watch, until a stop rule; status: each slot and the pins")
+    p.add_argument("--folder", help="build: a folder outside every clone for the nine repositories")
+    p.add_argument("--source", help="build: the Havne clone the base trees are archived from")
+    p.add_argument("--state", help="the slots file (default mcp_records/m90_reads/slots.json)")
+    p.add_argument("--app-version", help="post: the Lumo desktop version, as the app shows it")
+    p.add_argument("--model", help="post: the model name the app shows")
+    p.add_argument("--log", help="post: Lumo's log, for the stop at 2 void reads")
+    p.add_argument("--watch", type=float, metavar="SECONDS", help="post: step every SECONDS until a stop rule")
+    a = p.parse_args(argv)
+    path = Path(a.state) if a.state else default_state()
+    state, manifest = load_state(path), load_manifest()
+    try:
+        if a.action == "build":
+            if not (a.folder and a.source):
+                raise ReadError("build takes --folder and --source")
+            repos = build(Path(a.folder), Path(a.source), manifest)
+            state.update(repos=repos)
+            state.setdefault("slots", [{**s, "state": OPEN, "tasks": []} for s in plan(manifest)])
+            save_state(path, state)
+            say("add these entries under \"projects\" in the main checkout's projects.json (nothing here edits it):")
+            say(json.dumps(project_entries(repos), indent=2))
+            return 0
+        if not state.get("repos"):
+            raise ReadError(f"{path} holds no repositories: run build first")
+        if a.action == "status":
+            return status(state, say)
+        if not (a.app_version and a.model):
+            raise ReadError("post takes --app-version and --model, as the app shows them")
+        from tasks.board import Board
+        board = Board()
+        given = {"commit": checkout_commit(), "app_version": a.app_version, "model": a.model}
+        while True:
+            got = step(state, board, given, say, voids=_voids(state, board, a.log))
+            save_state(path, state)
+            if a.watch is None or got == "stopped":
+                return 0
+            time.sleep(a.watch)
+    except (ReadError, TaskError, OSError, ValueError) as exc:
+        say(f"error: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
