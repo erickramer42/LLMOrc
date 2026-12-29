@@ -585,8 +585,8 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
         elif rec.get("report"):
             changes.update(_reported(cfg, rec, tree, log, run))
-        elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
-            changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
+        elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to, rec["branch"]) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
+            changes.update(_question(dispatch_job.asked(log, cfg.report_to, rec["branch"]),_pushed(tree, rec["branch"], run), tree))
         else:
             pushed = _pushed(tree, rec["branch"], run)
             changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"]))

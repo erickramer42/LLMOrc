@@ -129,6 +129,7 @@ LEANED = ("No one answered your question ({question}) in time, so go on with you
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
 QUESTION_TAIL = 1
+PUSH_REPORT = re.compile(r"^reported to\b|\S@[0-9a-f]{7,40}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", re.I)
 QUESTION_TEMPLATE = "X or Y? lean X"
 LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
@@ -745,23 +746,26 @@ def final(log: Path) -> List[str]:
     return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
-def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
-    """The `QUESTION:` line that closes the client's final message (see _closing), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
-    last = _closing(final(log))
+def asked(log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
+    """The `QUESTION:` line that closes the client's final message (see _closing, with the job's `branch`), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
+    last = _closing(final(log), branch)
     if last:
         return last
     return _sent_question(log, report_to) if report_to and _clean_end(log) else None
 
 
-def _closing(message: List[str]) -> Optional[str]:
-    """The last `QUESTION:` line of the message when it is the message's last line, or ends its paragraph with at most
-    QUESTION_TAIL lines after the blank line, as a report of the push does; None when the message goes on past it."""
+def _closing(message: List[str], branch: str = "") -> Optional[str]:
+    """The last `QUESTION:` line of the message when it is the message's last line, or at most QUESTION_TAIL lines
+    follow it: after a blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the
+    job's `branch`); None when the message goes on past it."""
     for i in range(len(message) - 1, -1, -1):
         hit = QUESTION_LINE.match(message[i].strip())
         if hit:
             rest = [line.strip() for line in message[i + 1:]]
             said = [line for line in rest if line]
-            return _real(hit.group(1)) if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
+            if said and (len(said) > QUESTION_TAIL or (rest[0] and not (PUSH_REPORT.search(said[0]) or (branch and branch in said[0])))):
+                return None
+            return _real(hit.group(1))
     return None
 
 
