@@ -208,6 +208,12 @@ class ConfigTests(NotesSweepCase):
         self.configure(None)
         self.assertIsNone(notes_sweep.for_project("demo", self.projects, apply=True, now=NOW, facts=facts(pulls={1: "MERGED"})))
 
+    def test_the_command_line_reads_project_apply_and_json(self):
+        from agent_tools import cli_parser
+        got = cli_parser.build_parser()[0].parse_args(["notes-sweep", "--project", "demo", "--apply", "--json"])
+        self.assertEqual((got.project, got.apply, got.json), ("demo", True, True))
+        self.assertEqual(vars(cli_parser.build_parser()[0].parse_args(["notes-sweep"]))["apply"], False)
+
     def test_the_command_exits_0_clean_1_on_findings_and_2_on_a_bad_config(self):
         def run(**kw):
             out = io.StringIO()

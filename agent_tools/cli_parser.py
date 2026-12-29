@@ -479,7 +479,6 @@ def _add_notes_sweep_command(sub) -> None:
                                             "its limit. A dry run unless --apply; exits 1 on findings, 2 on a bad config")
     ns.add_argument("--project", help="the projects.json project with a coordination block (default: the one with github)")
     ns.add_argument("--apply", action="store_true", help="make the moves (default: only say them)")
-    ns.add_argument("--json", action="store_true", help="print the result as JSON")
 
 
 def _add_gpu_command(sub) -> None:
