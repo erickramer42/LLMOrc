@@ -1,10 +1,12 @@
 """A job that ends with work in its worktree keeps it as a commit on its job branch, mirrored to the project's backup remote; dispatch_strand pushes it to origin (ADR-0143)."""
 
+import shlex
+import stat
 import subprocess
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
-from tasks import dispatch_job, dispatch_unpushed, stop_writes
+from tasks import dispatch_job, dispatch_push_guard, dispatch_unpushed, stop_writes
 from tasks.dispatch_config import Config
 
 KINDS = ("cost", "tokens", "wall", "tool", "repeat", "stall")
@@ -13,6 +15,15 @@ MIRROR_KEY = "precheck.mirror"
 SUBJECT = "wip({item}): stopped at {kind}"
 SHOWN = 300
 SCRATCH_GLOB = ".dispatch-*"
+HOOKS = "wip-hooks"
+LINT_ENV = "LLMORCH_WIP_COMMIT"
+SUBJECT_ERE = r"^wip\([A-Za-z0-9._/-]+\): stopped at [a-z]+$"
+SUBJECT_HOOK = "\n".join([
+    "#!/bin/sh", ": dispatch wip commit hook", "OWN={own}", "BODY=$(grep -v '^#' \"$1\")",
+    "if [ \"$(printf '%s\\n' \"$BODY\" | grep -c .)\" = 1 ] && printf '%s\\n' \"$BODY\" | grep -Eq '" + SUBJECT_ERE + "'; then exit 0; fi",
+    "[ -x \"$OWN\" ] || exit 0", "exec \"$OWN\" \"$@\"", ""])
+LINT_HOOK = "\n".join(["#!/bin/sh", ": dispatch wip commit hook", "OWN={own}", "[ -x \"$OWN\" ] || exit 0",
+                       f"export {LINT_ENV}=1", "exec \"$OWN\" \"$@\"", ""])
 
 
 def _git(tree: Path, run: Callable, *args: str):
@@ -21,6 +32,35 @@ def _git(tree: Path, run: Callable, *args: str):
 
 def _said(out) -> str:
     return " ".join(((out.stderr or "") + " " + (out.stdout or "")).split())[:SHOWN] or f"git exited {out.returncode}"
+
+
+def commit_hooks(tree: Path, run: Callable) -> Optional[Path]:
+    """The hooks folder of the runner's own WIP commit, written beside the tree's hooks folder: each hook the tree has is
+    forwarded to it, except that commit-msg passes the one-line WIP subject without running it and pre-commit runs with
+    LINT_ENV set, which the project's comment and lint checks read as a request to skip (its secret and personal-data
+    checks do not). Only `git -c core.hooksPath=<it> commit` of the runner reaches it: a job's own git keeps the tree's
+    folder, and its deny rules refuse a hooks path. None when git does not name the tree's hooks folder."""
+    got = _git(tree, run, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    said = got.stdout.strip() if got.returncode == 0 and isinstance(got.stdout, str) else ""
+    if not said:
+        return None
+    own = Path(said)
+    folder = own.parent / HOOKS
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.iterdir():
+            if old.is_file():
+                old.unlink()
+        for name in dispatch_push_guard.HOOK_NAMES:
+            if name == "pre-push" or not (own / name).is_file():
+                continue
+            text = {"commit-msg": SUBJECT_HOOK, "pre-commit": LINT_HOOK}.get(name)
+            text = text.replace("{own}", shlex.quote((own / name).as_posix())) if text else dispatch_push_guard.forward_text(name, own)
+            (folder / name).write_text(text, encoding="utf-8", newline="\n")
+            (folder / name).chmod((folder / name).stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    except OSError:
+        return None
+    return folder
 
 
 def mirror(cfg: Config, tree: Path, branch: str, run: Callable) -> str:
@@ -50,7 +90,9 @@ def save(cfg: Config, rec: dict, changes: dict, tree: Path, run: Callable = subp
     added = _git(tree, run, "add", "-A", "--", ".", f":(exclude,glob){SCRATCH_GLOB}")
     if added.returncode == 0:
         added = _git(tree, run, "add", "-u", "--", ".", f":(exclude){dispatch_job.BODY_FILE}")
-    done = added if added.returncode != 0 else _git(tree, run, "commit", "--quiet", "-m", SUBJECT.format(item=rec["item"], kind=kind))
+    hooks = commit_hooks(tree, run) if added.returncode == 0 else None
+    via = ["-c", f"core.hooksPath={hooks.as_posix()}"] if hooks else []
+    done = added if added.returncode != 0 else _git(tree, run, *via, "commit", "--quiet", "-m", SUBJECT.format(item=rec["item"], kind=kind))
     if done.returncode != 0:
         why = _said(done)
         _git(tree, run, "reset", "--quiet")

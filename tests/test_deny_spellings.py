@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from plugin.hooks import deny_rules, shell_text
-from tasks import dispatch_deny
+from tasks import dispatch_deny, dispatch_wip
 from tests.coord_support import EXAMPLE_DENY
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -304,6 +304,42 @@ class JobSpellingTests(unittest.TestCase):
             for command, rule in cases:
                 with self.subTest(command, tool=tool):
                     self.assertIn(rule, self.hit(tool, command))
+
+    def test_a_whole_suite_run_is_refused_in_each_spelling_and_a_named_test_file_passes(self):
+        agent = "python X:/runtime/agent_tools run"
+        for command in [
+            "python -m unittest discover -s tests", "python3 -m unittest discover -s tests/", "py -3 -m unittest discover -s tests",
+            "python.exe -m unittest discover -s tests -v", "python -m unittest -v discover -s tests", "python -m unittest discover tests",
+            "python -m unittest discover --start-directory tests", "python -m unittest discover -s=tests", "python -m unittest discover",
+            "python -m unittest discover -s tests_mcp", "python -m unittest discover -s tests -k name", "python -W error -m unittest discover -s tests",
+            "python -munittest discover -s tests", "python -m 'unittest' discover -s tests", "python -m unittest", "python -m unittest -v",
+            "python -m unittest 2>&1 | tail -5", "python -m unittest > out.txt", "cd tests && python -m unittest", "python -m unittest;echo",
+            "PYTHONPATH=. python -m unittest discover -s tests", "env X=1 python -m unittest discover -s tests",
+            "python -m coverage run -m unittest discover -s tests", "bash -c 'python -m unittest discover -s tests'",
+            f"{agent} -- python -m unittest discover -s tests", f"{agent} --timeout 3000 --cwd . -- python -m unittest",
+            "python -m agent_tools run -- python -m unittest discover -s tests -v 2>&1",
+        ]:
+            with self.subTest(command):
+                self.assertIn("job-no-whole-suite", self.hit("Bash", command))
+        for command in [
+            "python -m unittest discover -s tests -p test_dispatch_wip.py", "python -m unittest discover -s tests -p 'test_a*.py'",
+            "python -m unittest discover -p test_x.py -s tests", "python -m unittest discover -s tests --pattern test_x.py",
+            "python -m unittest discover -s tests -ptest_x.py", "python -m unittest discover -v -s tests -p test_x.py",
+            "python -m unittest tests.test_dispatch_wip", "python -m unittest -v tests.test_a tests.test_b",
+            "python -m unittest tests.test_a.Case.test_one", "python -m unittest tests.test_a 2>&1 | tail -5",
+            f"{agent} -- python -m unittest tests.test_dispatch_wip", f"{agent} -- python -m unittest discover -s tests -p test_x.py",
+            "python -m unittest.mock", "python -m pytest tests/test_x.py", "python scripts/test_run.py", "git diff --stat",
+        ]:
+            with self.subTest(command):
+                self.assertNotIn("job-no-whole-suite", self.hit("Bash", command))
+
+    def test_the_wip_lint_variable_is_named_by_no_job_command_but_a_grep(self):
+        self.assertEqual(dispatch_deny.WIP_LINT_ENV, dispatch_wip.LINT_ENV)
+        for command in ["LLMORCH_WIP_COMMIT=1 git commit -m x", "export LLMORCH_WIP_COMMIT=1\ngit commit -m x",
+                        "env llmorch_wip_commit=1 git commit -m x"]:
+            with self.subTest(command):
+                self.assertIn("job-no-wip-lint-env", self.hit("Bash", command))
+        self.assertNotIn("job-no-wip-lint-env", self.hit("Bash", "grep -rn LLMORCH_WIP_COMMIT scripts"))
 
     def test_ordinary_commands_pass_every_job_rule(self):
         for tool, commands in (("Bash", ALLOWED), ("PowerShell", ALLOWED_POWERSHELL)):

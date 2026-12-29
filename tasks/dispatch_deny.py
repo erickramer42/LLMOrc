@@ -186,6 +186,7 @@ GUARD_NAMES = (r"\bjob-files\b|\bpush-guard\b|\bprecheck-mode\b|\bconfig\.worktr
 GUARD_FILES = "(?i)" + GUARD_NAMES
 WORKTREE_CONFIG = (r"""(?i)extensions\.worktreeconfig\b|(?<![^\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bconfig\b)[^\n;&|]*\s--worktree\b"""
                    r"""|(?<![^\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?\bconfig\b)[^\n;&|]*\s(?:--)?(?:remove|rename)-section\s+["']?(?:core|extensions)\b""")
+WIP_LINT_ENV = "LLMORCH_WIP_COMMIT"
 REF_PATHS = r"(?:git/(?:refs|tags)\b|/releases\b|/merges\b|/merge-upstream\b|/rename\b)"
 GUARD = ("the push guard hook, set by the job worktree's config.worktree, refuses any pushed ref but the job's own "
          "branch, so nothing may skip or move it")
@@ -205,6 +206,9 @@ def guard_rules() -> List[dict]:
         {"id": "job-no-raw-push", "tools": ["shell"], "match": RAW_PUSH,
          "message": f"no git send-pack, http-push, receive-pack or remote helper call: each pushes with no hook; push "
                     f"with git push ({GUARD})"},
+        {"id": "job-no-wip-lint-env", "tools": ["shell"], "match": "(?i)" + WIP_LINT_ENV, "unless_whole": GREP_ONLY,
+         "message": f"never name {WIP_LINT_ENV} but in one grep: the project's lint checks skip when the runner sets it for its "
+                    f"own WIP stop commit, so a job's commit never carries it; fix what the hook refused ({GUARD})"},
         {"id": "job-no-guard-files-shell", "tools": ["shell"], "match": r"(?s)\S",
          "unless_whole": r"(?is)(?!.*(?:" + GUARD_NAMES + r")).*",
          "message": "never name the job's own files (job-files, push-guard, precheck-mode), a config.worktree or the shared "
