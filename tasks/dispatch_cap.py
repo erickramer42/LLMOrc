@@ -1,5 +1,6 @@
 """The round cap: a job lineage runs at most round_cap fix rounds, whatever path starts them, then ends blocked on an owner decision; `dispatch fix <pr> --extra` runs one more round (ADR-0143)."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -34,10 +35,12 @@ def red_ran(records: List[dict], rec: dict) -> bool:
                for r in records)
 
 
-def red_brief(cfg: Config, rep: "ci.Report") -> str:
+def red_brief(cfg: Config, rep: "ci.Report", head: str) -> str:
     """The brief of the automatic round: why it runs, then the red jobs of CI at the head and the log lines naming each
-    failure, cut to RED_LINES lines; empty when no red job is read."""
-    if not any(job for flow in rep.flows if flow.red_now for job in flow.jobs):
+    failure, cut to RED_LINES lines; empty when no workflow is red now at that head with a job read. A workflow whose newest
+    red run is at another commit (path-filtered, or not yet started at the head) is neither counted nor described."""
+    rep = replace(rep, flows=[flow for flow in rep.flows if flow.red_now and flow.red.get("head_sha") == head])
+    if not any(flow.jobs for flow in rep.flows):
         return ""
     lines = ci.describe(rep)[1:]
     lines = [*lines[:RED_LINES - 1], f"... {len(lines) - RED_LINES + 1} more lines cut"] if len(lines) > RED_LINES else lines
@@ -64,7 +67,7 @@ def red_round(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: st
                                   pull={"number": rec["pr"], "head": {"ref": pull["branch"], "sha": pull["head"]}})
     except (HubError, dispatch_end.ReviewUnread, *brief_pr.FAILS):
         return {}
-    brief = red_brief(cfg, rep) if rep.head == pull["head"] else ""
+    brief = red_brief(cfg, rep, pull["head"])
     return {"cap_extra": True, "cap_auto": True, "only": [], "owner_note": brief, "started_by": RED_BY} if brief else {}
 
 

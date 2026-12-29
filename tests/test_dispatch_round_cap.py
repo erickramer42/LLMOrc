@@ -242,11 +242,12 @@ class ExtraRound(Base):
         self.assertTrue(args.extra_round)
 
 
-def red_report(head: str = HEAD, jobs: tuple = ("build / linux",)) -> ci.Report:
-    run = {"id": 5, "status": "completed", "conclusion": "failure", "head_sha": head}
-    found = [ci.Job(name, 90 + i, "failure", "Run tests", "test", "FAIL: test_footer (tests.test_x.X)", found=["AssertionError: 3 != 4"])
-             for i, name in enumerate(jobs)]
-    return ci.Report(7, "?", "dispatch/x", head, [ci.Flow("ci", run, run, False, found)])
+def red_report(run_head: str = HEAD, jobs: tuple = ("build / linux",), name: str = "ci") -> ci.Report:
+    """CI of the pull request at HEAD whose newest red run of the workflow is at run_head (as `ci.report` lists runs by branch)."""
+    run = {"id": 5, "status": "completed", "conclusion": "failure", "head_sha": run_head}
+    found = [ci.Job(job, 90 + i, "failure", "Run tests", "test", "FAIL: test_footer (tests.test_x.X)", found=["AssertionError: 3 != 4"])
+             for i, job in enumerate(jobs)]
+    return ci.Report(7, "?", "dispatch/x", HEAD, [ci.Flow(name, run, run, False, found)])
 
 
 class RedPastCap(Base):
@@ -277,19 +278,29 @@ class RedPastCap(Base):
             self.assertIn(want, new["owner_note"])
         self.assertEqual(self.sent, [])
 
+    def test_a_workflow_red_at_an_earlier_commit_is_left_out_of_the_brief(self):
+        both = red_report(jobs=("build / linux",), name="ci")
+        old = red_report(run_head="b" * 40, jobs=("docs / lint",), name="docs").flows[0]
+        brief = dispatch_cap.red_brief(self.cfg, ci.Report(7, "?", "dispatch/x", HEAD, both.flows + [old]), HEAD)
+        self.assertIn("build / linux", brief)
+        self.assertNotIn("docs / lint", brief)
+
     def test_the_second_red_tells_the_coordinator_and_starts_nothing(self):
-        self.assertIn("started", self.red())
-        new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
-        new.update(state="draft", client_started=True, ended="2026-12-24T06:00:00-06:00")
-        dispatch_state.write(self.cfg.state_dir, new)
-        self.popen.reset_mock()
-        with mock.patch("tasks.dispatch_end.held_items", return_value=[]):
-            said = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull(draft=True)), new, dispatch_state.read_all(self.cfg.state_dir), "red",
-                                          self.notify, self.popen)
-        self.assertIn("round cap reached", said)
-        self.popen.assert_not_called()
-        self.assertEqual([k for k, _ in self.sent], ["dispatch:x:round-cap"])
-        self.assertIn("ran and CI is red again", self.sent[0][1])
+        for problem, says_again in (("red", True), ("conflict", False)):
+            with self.subTest(problem):
+                self.setUp()
+                self.assertIn("started", self.red())
+                new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                new.update(state="draft", client_started=True, ended="2026-12-24T06:00:00-06:00")
+                dispatch_state.write(self.cfg.state_dir, new)
+                self.popen.reset_mock()
+                with mock.patch("tasks.dispatch_end.held_items", return_value=[]):
+                    said = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull(draft=True)), new, dispatch_state.read_all(self.cfg.state_dir),
+                                                  problem, self.notify, self.popen)
+                self.assertIn("round cap reached", said)
+                self.popen.assert_not_called()
+                self.assertEqual([k for k, _ in self.sent], ["dispatch:x:round-cap"])
+                self.assertEqual("ran and CI is red again" in self.sent[0][1], says_again)
 
     def test_a_round_is_refused_unless_the_red_is_alone_on_a_non_safety_draft_and_the_setting_is_on(self):
         red = [{"status": "COMPLETED", "conclusion": "FAILURE"}]
@@ -300,7 +311,7 @@ class RedPastCap(Base):
                  ("a safety file", {"pull": raw_pull(draft=True, files=("src/safe/a.py",), rollup=red)}, False, {}),
                  ("a safety job", {"safety": True}, False, {}),
                  ("not a draft", {"pull": raw_pull(draft=False, rollup=red)}, False, {}),
-                 ("CI at another head", {}, False, {"report": red_report(head="b" * 40)}),
+                 ("the red run is at an earlier commit", {}, False, {"report": red_report(run_head="b" * 40)}),
                  ("no red job read", {}, False, {"report": ci.Report(7, "?", "dispatch/x", HEAD, [])}),
                  ("the clean case", {}, True, {}))
         for name, how, starts, setup in cases:
