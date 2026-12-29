@@ -55,7 +55,7 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
     the earlier one landed on the base's current head brings in a conflict with the draft
     (pr_ready_merge.pair_conflicts: a file the draft conflicts in with the base alone is left to the
     ready check) or when that merge cannot be read (an earlier head the clone lacks is fetched once
-    first, so one the remote does not give, and git or the scratch repo failing too); and for one
+    first, as is the draft's own head, so one the remote does not give, and git or the scratch repo failing too); and for one
     whose files cannot be listed. A clean overlap holds nothing. The ready check
     (ADR-0193), when on, reads only a draft, on the trunk as it stands then; once the earlier one lands,
     the later one is covered only by GitHub's mergeability and whatever CI runs again. The rule is earlier_why's,
@@ -72,7 +72,8 @@ def earlier_why(pull: dict, mine: Optional[List[str]], others: List[dict],
     other are dicts with number, base_ref and head; mine is pull's changed files and files_of(other) the other's, None
     when they cannot be listed, which holds. A shared file holds when an order_bound glob names it, when the two
     conflict on the base's current head or when that merge cannot be read, the project (proj_of, read once the first
-    file is shared) included; a clean overlap and one into another base hold nothing."""
+    file is shared) included; either head the clone lacks is fetched from the remote first, since a job's head may be
+    one a person pushed or one made in another clone. A clean overlap and one into another base hold nothing."""
     number, base_ref = pull["number"], pull.get("base_ref")
     base = base_ref or "main"
     trunk_of = trunk_of or pr_ready_merge.trunk_sha
@@ -94,12 +95,14 @@ def earlier_why(pull: dict, mine: Optional[List[str]], others: List[dict],
             bound = proj.order_bound_of(shared)
             if bound:
                 return waits + f"{_more(bound)}, which the project lists as order-bound"
-            if not other.get("head"):
-                raise ProjectError(f"the head of #{other['number']} is not known")
+            for which in (other, pull):
+                if not which.get("head"):
+                    raise ProjectError(f"the head of #{which['number']} is not known")
             trunk = trunk or trunk_of(proj, base)
             if not trunk:
                 raise ProjectError(f"{base}'s head could not be read")
             pr_ready_merge.fetched(proj, other["head"])
+            pr_ready_merge.fetched(proj, pull["head"])
             conflicts = pr_ready_merge.pair_conflicts(proj, trunk, other["head"], pull["head"])
         except (ProjectError, OSError, ValueError) as exc:
             return waits + (f"{_more(shared)}, and the merge of the two on {base} could not be read: "

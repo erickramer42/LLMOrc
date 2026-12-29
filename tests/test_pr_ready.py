@@ -158,6 +158,8 @@ class OverlapTests(unittest.TestCase):
         git(tmp.name, "clone", "-q", str(self.root), str(self.origin))
         git(self.origin, "checkout", "-q", "-b", "remote-only", fork)
         self.heads["remote-only"] = self.commit(self.origin, {"a.cpp": SEVEN[:-2] + "VII\n"})
+        git(self.origin, "checkout", "-q", "-b", "mine-remote-only", fork)
+        self.heads["mine-remote-only"] = self.commit(self.origin, {"a.cpp": "first\n" + SEVEN[2:]})
         self.proj = Project(name="demo", root=self.root, order_bound=("gen/**",))
 
     def commit(self, root, files):
@@ -243,8 +245,11 @@ class OverlapTests(unittest.TestCase):
             ("a merge that cannot be read holds", ["a.cpp"], "f" * 40, "dev",
              ("held", f"{waits}a.cpp, and the merge of the two on dev could not be read: fffffff is not in the clone")),
             ("a conflict into another base arms", ["a.cpp"], "conflict", "release-1", ("armed", "auto-merge armed")),
+            ("a clean overlap arms when the job's own head is fetched from the remote", ["a.cpp"], "clean", "dev",
+             ("armed", "auto-merge armed"), "mine-remote-only"),
         ]
-        for name, theirs, head, base, (state, note) in cases:
+        for name, theirs, head, base, (state, note), *own in cases:
+            mine = self.heads[own[0] if own else "mine"]
             with self.subTest(name), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
                     mock.patch.object(main_precheck, "remote_url", return_value=str(self.origin)), \
                     mock.patch.object(pr_ready_merge, "trunk_sha", return_value=self.trunk), \
@@ -253,9 +258,9 @@ class OverlapTests(unittest.TestCase):
                     mock.patch.object(dispatch_end.dispatch_preread, "unavailable", return_value=None), \
                     mock.patch("tasks.dispatch_safety_read.unavailable", return_value=None), \
                     mock.patch.object(dispatch_end.dispatch_hold, "arm_held", return_value=None):
-                hub = FakeHub(raw_pull(5, head=self.heads["mine"], files=["a.cpp", "gen/list.json"], base="dev"),
+                hub = FakeHub(raw_pull(5, head=mine, files=["a.cpp", "gen/list.json"], base="dev"),
                               raw_pull(3, head=self.heads.get(head, head), files=theirs, base=base))
-                rec = {"head": self.heads["mine"], "safety": False, "state": "ready", "item": "x"}
+                rec = {"head": mine, "safety": False, "state": "ready", "item": "x"}
                 out = dispatch_end.settle(make_config(Path(tmp)), hub, rec, hub.view(5), [hub.view(3)])
                 self.assertEqual((out["state"], out["note"][:len(note)]), (state, note))
 
