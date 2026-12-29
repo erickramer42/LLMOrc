@@ -150,6 +150,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - A Claim Makes the Worktree a Moved Checkout Left Behind (0075)
 - A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
 - The Reader Queue Moves With No Session Online (0096)
+- Each Job Reserves Its Own ADR Number Before It Writes One (0203)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
