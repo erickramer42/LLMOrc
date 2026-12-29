@@ -163,6 +163,8 @@ MOVES: Tuple[Move, ...] = (
     Move(("running", "unverified"), "draft", RUNNER, "dispatch_end.end_check", "a draft pull request for the branch's head"),
     Move(("running", "unverified"), "blocked", RUNNER, "dispatch_end.base_check", "a task's draft pull request targets a base other than "
          "the job's own, the trunk or its batch branch, and the set-back failed", (), (STOP_WRITES,)),
+    Move(("running", "unverified"), "unverified", RUNNER, "dispatch_end.base_check", "a task's draft pull request whose base GitHub "
+         "would not show, read again at the next check"),
     Move(("running", "blocked"), "blocked", RUNNER, "dispatch_batch_run.finish", "a batch member whose push to the batch branch "
          "did not land, or that pushed nothing of its own", (PUSH,), (STOP_WRITES,)),
     Move(("running", "blocked"), "batched", RUNNER, "dispatch_batch_run.finish", "a batch member's head on the batch branch, read "

@@ -198,7 +198,7 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
                     "note": f"moved: the branch head {found['head'][:7]} is not the job's last push {pushed[:7]}"}
         wrong_base = dispatch_end.base_check(cfg, hub, rec, found)
         if wrong_base:
-            return wrong_base
+            return {**wrong_base, "head": pushed or wrong_base.get("head")}
         if found["state"] == "unverified" and pushed:
             found["head"] = pushed
         return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found
@@ -668,6 +668,7 @@ def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list,
     if changes.get("head") and rec.get("head") and changes["head"] != rec["head"] and rec["kind"] == "task":
         changes = {"state": "blocked", "note": f"moved: the branch head {changes['head'][:7]} is not the job's last "
                                                f"push {rec['head'][:7]}"}
+    changes = (dispatch_end.base_check(cfg, hub, rec, changes) if rec["kind"] == "task" else None) or changes
     if changes.get("trouble"):
         rec["state"] = "held"
         dispatch_state.write(cfg.state_dir, rec)

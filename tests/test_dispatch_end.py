@@ -211,7 +211,10 @@ class EndCheck(unittest.TestCase):
         trunk, batch = "dev", "dispatch/batch-3"
         cases = (
             ("on the trunk", {}, "dev", {}, {}, None, "dev", None),
-            ("the base unread", {}, None, {}, {}, None, None, None),
+            ("the base empty", {}, None, {}, {}, "unverified", None,
+             "#7 shows no base: it is read again at the next check"),
+            ("the view fails", {}, "main", {}, {"down": True}, "unverified", "main",
+             "#7's base could not be read: network down"),
             ("on the release branch", {}, "main", {}, {}, None, "dev", "base set back from main to dev"),
             ("a batch member on its batch branch", {"batch": "3", "base": batch}, batch, {}, {}, None, batch, None),
             ("a batch member on the trunk", {"batch": "3", "base": batch}, "dev", {}, {}, None, "dev", None),
@@ -668,6 +671,17 @@ class Events(unittest.TestCase):
         hub = FakeHub(raw_pull(draft=True))
         self.handle(7, hub)
         self.assertEqual((self.stored()["state"], self.stored()["pr"], self.stored()["rechecks"]), ("draft", 7, 1))
+
+    def test_an_unverified_task_job_whose_pull_request_targets_main_is_set_back_or_blocked_at_its_recheck_and_never_kept_as_a_draft(self):
+        self.cfg = make_config(Path(self.tmp.name), trunk="dev")
+        for error, state, base in (("", "draft", "dev"), ("denied", "blocked", "main")):
+            with self.subTest(error):
+                hub = FakeHub(raw_pull(draft=True, base="main"))
+                hub.base_error = error
+                self.handle(7, hub, job(state="unverified", pr=None, head=None))
+                self.assertEqual(self.stored()["state"], state)
+                self.assertEqual(hub.pulls[7]["baseRefName"], base)
+                self.assertFalse([c for c in hub.calls if c.startswith("arm")])
 
     def test_an_unverified_fix_job_turns_merge_ready_on_a_later_event_and_counts_each_recheck(self):
         down = FakeHub(raw_pull(armed=True))

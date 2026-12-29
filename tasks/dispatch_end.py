@@ -362,15 +362,20 @@ def base_check(cfg: Config, hub: Hub, rec: dict, found: dict) -> Optional[dict]:
     """The round end's second line behind pr-create's base check: a task's draft pull request (as end_check found it) whose
     base is not the job's own, its project's trunk or its batch branch is set back to the job's own base (the right one),
     and when GitHub will not take that, or still shows another base, the round ends blocked with the reason and nothing
-    arms it. None when the base is allowed or unread, and when the set-back worked (found then gets a note)."""
+    arms it. A base GitHub would not show (the view failed, or it names none) ends the round unverified, so the recheck reads
+    it again. None when the base is allowed, and when the set-back worked (found then gets a note)."""
     if rec["kind"] != "task" or found.get("state") != "draft" or not found.get("pr"):
         return None
     allowed = dispatch_env.bases_value(cfg, rec).split()
     try:
         base = hub.view(found["pr"]).get("base")
-    except HubError:
-        return None
-    if not base or base in allowed:
+    except HubError as exc:
+        return {"state": "unverified", "pr": found["pr"], "head": found.get("head"),
+                "note": f"#{found['pr']}'s base could not be read: {exc}"}
+    if not base:
+        return {"state": "unverified", "pr": found["pr"], "head": found.get("head"),
+                "note": f"#{found['pr']} shows no base: it is read again at the next check"}
+    if base in allowed:
         return None
     where = f"#{found['pr']} targets {base}, not {allowed[0]}"
     try:

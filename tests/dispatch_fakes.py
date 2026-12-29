@@ -27,7 +27,7 @@ BEGUN, ARMED_AT, PERSON_AT = "2026-12-23T00:00:00Z", "2026-12-24T00:00:00Z", "20
 
 
 def raw_pull(number=7, head="a" * 40, draft=False, armed=False, files=("src/a.py",), labels=(), body="",
-             state="OPEN", mergeable="MERGEABLE", review="", rollup=None, branch="dispatch/x", author="job", base=None) -> dict:
+             state="OPEN", mergeable="MERGEABLE", review="", rollup=None, branch="dispatch/x", author="job", base="main") -> dict:
     ok = [{"status": "COMPLETED", "conclusion": "SUCCESS"}] if rollup is None else rollup
     return {"number": number, "state": state, "isDraft": draft, "headRefOid": head, "headRefName": branch,
             "files": [{"path": f} for f in files], "labels": [{"name": n} for n in labels], "body": body,
