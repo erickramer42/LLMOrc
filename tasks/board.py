@@ -750,14 +750,16 @@ class Board:
         free = _free_numbers(task, items) if spec.get("numbers") else None
         sources = _Sources(self, task)
         out, seen = [], {}
-        for raw in items:
-            numbered = False
+        for sent in items:
+            raw, numbered = sent, False
             if (free is not None and isinstance(raw, dict) and raw.get("finding") is None
                     and "earlier" not in raw):
                 number = next(free, None)
                 if number is not None:
                     raw, numbered = {**raw, "finding": number}, True
             item, why = spec["item"](raw, task["payload"])
+            if item is None and numbered:
+                raw, numbered = sent, False
             finding = item["finding"] if item else (raw.get("finding") if isinstance(raw, dict)
                                                      else None)
             if why is None and (finding in seen or finding in settled):

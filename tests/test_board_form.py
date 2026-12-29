@@ -70,9 +70,9 @@ class NumberTests(LargeDiffTestCase):
         self.assertEqual([r["why"] for r in retry["rejected"]], ["finding 0 already has an item"])
         earlier = [{"severity": "concern", "file": "core/a.cpp", "quote": "int count = 0;", "claim": "x."}]
         task_id = self.post_diff(earlier=earlier)["task_id"]
-        self.board.claim(task_id, "lumo")
+        self.board.claim(task_id, "other")
         stands = {"earlier": 0, "verdict": "stands", "reason": "Nothing changed it."}
-        retry = self.board.submit_result(task_id, "lumo", [stands, dict(stands, reason="Again.")], note=READ)
+        retry = self.board.submit_result(task_id, "other", [stands, dict(stands, reason="Again.")], note=READ)
         self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
                          [(kinds.MAX_FINDINGS, f"finding {kinds.MAX_FINDINGS} already has an item")])
 
