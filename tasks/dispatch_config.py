@@ -48,6 +48,14 @@ class SafetyRead(NamedTuple):
     timeout_min: int = 30
 
 
+class Fresh(NamedTuple):
+    """dispatch.fresh_context: a job past `turns` assistant turns or `context_tokens` of context hands over to a fresh round
+    (tasks/dispatch_pause.py), at most `max` times per item; 0 turns or tokens is that trigger off."""
+    turns: int = 0
+    context_tokens: int = 0
+    max: int = 3
+
+
 class Pool(NamedTuple):
     size: int
     build_dirs: Tuple[str, ...]
@@ -154,6 +162,7 @@ class Config(NamedTuple):
     red_past_cap: bool = False
     premise_check: bool = False
     cost_pause: bool = False
+    fresh_context: Optional[Fresh] = None
     tools: Tuple[str, ...] = ()
     usage_hold: float = 0.90
     usage_holds: Tuple[Tuple[str, float], ...] = ()
@@ -401,6 +410,21 @@ def _cost_pause(entry: dict, name: str) -> bool:
     return value
 
 
+def _fresh(value: object, name: str) -> Optional[Fresh]:
+    """dispatch.fresh_context: absent is off; else `turns` and/or `context_tokens` (whole numbers above 0) and `max` (a whole
+    number above 0, default 3), at least one of the first two."""
+    if value is None:
+        return None
+    whole = (lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0)
+    if (not isinstance(value, dict) or set(value) - set(Fresh._fields) or not ({"turns", "context_tokens"} & set(value))
+            or any(not whole(v) for v in value.values())):
+        raise DispatchError(f"project {name!r}: dispatch.fresh_context takes \"turns\" (a job past that many assistant turns) and/or "
+                            "\"context_tokens\" (past that context size), whole numbers above 0, and optionally \"max\" (a whole number "
+                            "above 0, default 3: the fresh rounds one item gets); such a job commits, pushes, says what is done and left "
+                            "and goes on in a fresh round that is no fix round. Absent, the key is off")
+    return Fresh(value.get("turns", 0), value.get("context_tokens", 0), value.get("max", 3))
+
+
 def _stale(entry: dict, name: str) -> bool:
     value = entry.get("fix_stale", False)
     if not isinstance(value, bool):
@@ -636,7 +660,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "fix_stale", "red_past_cap", "premise_check", "cost_pause")
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "fix_stale", "red_past_cap", "premise_check", "cost_pause", "fresh_context")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -683,7 +707,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name),
         tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,

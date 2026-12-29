@@ -113,7 +113,7 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
     (a runner that reads its record at start finds the path); a pin or spawn that fails ends the record
     blocked, and False; so does a fix round of a lineage at its round cap, whatever path built it. Called under the start
     lock, which every snapshot's make and prune runs under."""
-    if rec["kind"] == "fix" and not rec.get("cap_extra") and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
+    if rec["kind"] == "fix" and not rec.get("cap_extra") and rec.get("continued") != "fresh" and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
         rec.update(state="blocked", stop=dispatch_state.ROUND_CAP, note=f"{dispatch_cap.reason(cfg)}: {dispatch_cap.hand(cfg, rec)}",
                    ended=dispatch_state.stamp(), client_started=False)
         dispatch_state.write(cfg.state_dir, rec)
@@ -592,7 +592,8 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
         dispatch_state.write(cfg.state_dir, rec)
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
-                                         pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
+                                         pause=pause, switch=switch_of(cfg),
+                                         fresh=dispatch_pause.fresh_for(cfg, rec, dispatch_state.read_all(cfg.state_dir)), **(iso.client_args() if iso else {"popen": popen}))
     except UNRUN as exc:
         return _close(cfg, rec, _ending(cfg, hub, rec, _unrun(cfg, exc, tree, run), tree, run), started, notify, fill, hub, popen)
     return _end_round(cfg, proj, hub, rec, tree, log, client, notify, run, popen, fill, started, pause, iso)
@@ -668,8 +669,9 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
         changes.update(own)
     elif client.code != 0 and not done:
         changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
-    elif pause is not None and pause.told and dispatch_pause.left(log):
-        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run), cfg, run))
+    elif pause is not None and pause.told and dispatch_pause.left(log, pause.told):
+        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log, pause.told), _pushed(tree, rec["branch"], run),
+                                            cfg, run))
     elif rec.get("report"):
         changes.update(_reported(cfg, rec, tree, log, run))
     elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to, rec["branch"]) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:

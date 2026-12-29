@@ -29,9 +29,11 @@ from tasks.dispatch_notify import UNSENT
 
 Say = Callable[[str], None]
 CAUSE_CHARS = 200
-PAUSES = ("wall", "tokens")
+FRESH = "fresh"
+PAUSES = ("wall", "tokens", FRESH)
 ENDS = ("lost", "failed")
-AFTER = {"lost": "its runner died", "failed": "its client failed", dispatch_job.KEPT_STOP: "its round ended with uncommitted work"}
+AFTER = {"lost": "its runner died", "failed": "its client failed", dispatch_job.KEPT_STOP: "its round ended with uncommitted work",
+         FRESH: "its fresh-context handover"}
 AGAIN = re.compile(r"^(\w+ again after one retry: )+")
 
 
@@ -63,8 +65,9 @@ def pause(rec: dict) -> Optional[str]:
 
 
 def continued(records: List[dict], item: str) -> bool:
-    """Whether a round of the item was continued by the dispatcher before: an item gets one such round."""
-    return any(r["item"] == item and r.get("continued") for r in records)
+    """Whether a round of the item was continued by the dispatcher before: an item gets one such round. A fresh-context round
+    (a handover, bounded by dispatch.fresh_context's `max`) is not that one."""
+    return any(r["item"] == item and r.get("continued") and r["continued"] != FRESH for r in records)
 
 
 def _budget_fix(rec: dict) -> bool:
@@ -84,7 +87,8 @@ def paused(records: List[dict]) -> List[dict]:
         if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
             latest[rec["item"]] = rec
     return [r for r in latest.values()
-            if pause(r) and (_budget_fix(r) or (r["kind"] == "task" and not r.get("pr"))) and not continued(records, r["item"])
+            if pause(r) and (_budget_fix(r) or (r["kind"] == "task" and not r.get("pr")))
+            and (r.get("stop") == FRESH or not continued(records, r["item"]))
             and r.get("worktree") and Path(r["worktree"]).is_dir()]
 
 
@@ -151,7 +155,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     read); a lost or failed safety job with a pull request and a clean kept tree gets its one fix round there instead
     (`_safety_round`); a job with a pull request whose lineage is at its round cap is blocked instead of any of these;
     what happened, said in a line."""
-    if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
+    if rec.get("pr") and rec.get("stop") != FRESH and dispatch_cap.reached(cfg, records, rec["item"]):
         return dispatch_cap.block(cfg, rec, notify, hub)
     if dispatch_batch_run.push_only(rec):
         return _repush(cfg, rec, notify, run)
