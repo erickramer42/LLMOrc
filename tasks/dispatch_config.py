@@ -63,6 +63,20 @@ class PreRead(NamedTuple):
     timeout_min: int = 15
 
 
+class HandRead(NamedTuple):
+    """The dispatch block's hand_read: a headless read beside the coordinator's hand check, sealed until the coordinator's
+    findings are recorded (tasks/dispatch_hand_read.py, M-86). The stop numbers are the entry's: 20 pull requests, 21 days,
+    60 USD in all."""
+    on: bool = False
+    model: str = "opus"
+    effort: str = "high"
+    max_cost_usd: float = 4.0
+    total_cap_usd: float = 60.0
+    max_pulls: int = 20
+    days: int = 21
+    timeout_min: int = 20
+
+
 class FoldAreas(NamedTuple):
     """dispatch.fold_areas: batches of different areas close as one pull request, at most `parts` batches and `files`
     changed files, each ready to close within `window_min` minutes of the first (ADR-0189)."""
@@ -135,6 +149,7 @@ class Config(NamedTuple):
     web_guard: bool = False
     fix_stale: bool = False
     tools: Tuple[str, ...] = ()
+    hand_read: Optional[HandRead] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -457,6 +472,26 @@ def _pre_read(value, name: str) -> Optional[PreRead]:
     return got._replace(max_cost_usd=float(cost))
 
 
+def _hand_read(value, name: str) -> Optional[HandRead]:
+    """The hand_read block, checked; None when it is absent (no read, and the commands refuse)."""
+    problem = (f"project {name!r}: dispatch.hand_read takes {{\"on\": true or false (default false), \"model\": <the client's model "
+               "name, default opus>, \"effort\": <default high>, \"max_cost_usd\": <a number over 0 one read may spend, default 4>, "
+               "\"total_cap_usd\": <a number over 0 all reads may spend, default 60>, \"max_pulls\": <whole number over 0, default 20>, "
+               "\"days\": <whole number over 0, default 21>, \"timeout_min\": <whole minutes, default 20>}")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - set(HandRead._fields):
+        raise DispatchError(problem)
+    got = HandRead(**value)
+    number = (lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0)
+    whole = (lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0)
+    word = (lambda v: isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9.-]*", v))
+    if (not isinstance(got.on, bool) or not word(got.model) or not word(got.effort) or not number(got.max_cost_usd)
+            or not number(got.total_cap_usd) or not whole(got.max_pulls) or not whole(got.days) or not whole(got.timeout_min)):
+        raise DispatchError(problem)
+    return got._replace(max_cost_usd=float(got.max_cost_usd), total_cap_usd=float(got.total_cap_usd))
+
+
 def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
     """(command, cwd) of the rerun gate: a fix round's push gate runs the command with the failed tests CI named appended,
     each as one argument, from the folder cwd names under the worktree's root (the root itself when empty). The value is
@@ -520,7 +555,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "fix_stale")
+            "pre_read", "web_guard", "tools", "hand_read", "fix_stale")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -548,6 +583,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
+        hand_read=_hand_read(entry.get("hand_read"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),

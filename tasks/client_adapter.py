@@ -59,11 +59,12 @@ class PrintMode:
         return {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
     def read_argv(self, client: str, model: str, allowed: Sequence[str], disallowed: Sequence[str], cost: float,
-                  settings: Tuple[str, Path]) -> List[str]:
+                  settings: Tuple[str, Path], effort: str = "") -> List[str]:
         """A read's command line: one JSON object out, only the allowed tools and the rest denied, the spend cap and the
-        settings file whose hook confines the read."""
+        settings file whose hook confines the read; with `effort`, that reasoning effort after the permission mode."""
         self.require(NEEDS, "a pull request read")
         return [client, "-p", "--model", model, "--output-format", "json", "--permission-mode", "dontAsk",
+                *(["--effort", effort] if effort else []),
                 "--allowed-tools", *allowed, "--disallowed-tools", *disallowed, "--max-budget-usd", f"{cost:g}",
                 settings[0], str(settings[1])]
 

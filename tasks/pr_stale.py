@@ -76,8 +76,7 @@ def _told(board: Board, project: str, actions: Optional[dict], now: datetime,
             return []
     except ProjectError as exc:
         return [f"stale: no pull request told: {exc}"]
-    waiting = [i for i in due(actions, now) if not all(pr_notify.told(board, project, key(i, to)) for to, _, _ in sends)
-               and not pr_stale_fix.handled(board, project, i)]
+    waiting = [i for i in due(actions, now) if not all(pr_notify.told(board, project, key(i, to)) for to, _, _ in sends)]
     if not waiting:
         return []
     try:

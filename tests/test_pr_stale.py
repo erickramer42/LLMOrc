@@ -121,6 +121,13 @@ class StepTests(PullTestCase):
         self.assertEqual(self.step(item()), [])
         self.assertEqual(len(self.sent), 2)
 
+    def test_a_stale_fix_round_or_note_at_the_head_does_not_keep_the_owner_s_note_back(self):
+        from tasks import pr_stale_fix
+        waiting = item()
+        pr_notify.tell(self.board, "demo", pr_stale_fix.key(waiting, pr_stale_fix.cause(waiting)[0]))
+        self.assertEqual(len(self.step(waiting)), 2)
+        self.assertEqual(len(self.told("owner-session")), 1)
+
     def test_a_held_draft_is_told_and_a_draft_with_no_hold_is_not(self):
         idle = item(1, draft=True, state="skipped: a draft", need="mark it ready for review")
         self.assertEqual(self.step(idle), [])

@@ -5,9 +5,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import (
     dispatch,
+    dispatch_end,
     dispatch_event,
     dispatch_hold,
-    dispatch_late,
     dispatch_orphan,
     dispatch_state,
     post_text,
@@ -26,8 +26,10 @@ BY = dispatch_orphan.STALE_BY
 NOTE_LIMIT = 2500
 UNREAD = (*dispatch_orphan.LANES_UNREAD, DispatchError, KeyError, HubError)
 HOLD, RED, REVIEW = "hold", "red", "review"
-OWNER_HOLD, TEXT, ORDER, OTHER = "owner-hold", "text", "merge-order", "other"
+OWNER_HOLD, TEXT, REFUSED, ORDER, OTHER = "owner-hold", "text", "refused-text", "merge-order", "other"
+PERSON = "for-a-person"
 FIXABLE = (HOLD, RED, REVIEW)
+LASTING = ("round cap reached", "is not a dispatcher job's pull request", "has had its extra round")
 Busy = Callable[[int, str], bool]
 
 
@@ -62,7 +64,7 @@ def cause(item: dict) -> Tuple[str, str]:
     if item["need"].startswith(pr_actions.MERGE_WAIT):
         return ORDER, item["need"]
     if state.startswith("blocked: refused text"):
-        return TEXT, state
+        return REFUSED, state
     if pr_actions.EVENT.match(state):
         return REVIEW, f"{item['need']}; {state[:NOTE_LIMIT]}"
     return OTHER, state
@@ -73,33 +75,31 @@ def key(item: dict, kind: str) -> str:
     return f"#{item['pr']} {item['head']} stale-fix {kind}"
 
 
-def handled(board: Board, project: str, item: dict) -> bool:
-    """Whether a fix round was started for this pull request's cause at its head, or the coordinator told why none was."""
-    return pr_notify.told(board, project, key(item, cause(item)[0]))
-
-
 def _who(cfg: Config, item: dict, kind: str) -> str:
-    if kind in (OWNER_HOLD, TEXT):
+    if kind in (OWNER_HOLD, TEXT, PERSON):
         return cfg.owner or "the owner"
     if kind == ORDER:
         return "the author of the earlier pull request it waits for"
     return "its author"
 
 
-def _command(cfg: Config, item: dict, kind: str) -> str:
-    number, project = item["pr"], cfg.project
+def _act(cfg: Config, item: dict, kind: str) -> str:
+    """Who acts and what they do: the command for a step with one, the pr-actions need for refused text (its author removes
+    it and pushes: no hold exists to release)."""
+    who, number, project = _who(cfg, item, kind), item["pr"], cfg.project
+    if kind == REFUSED:
+        return f"{who}: {item['need']} and push"
     if kind in (OWNER_HOLD, TEXT):
-        return f"python -m tasks pr-hold --project {project} --pr {number} --release"
+        return f"{who}: run `python -m tasks pr-hold --project {project} --pr {number} --release`"
     if kind == ORDER:
-        return f"python -m tasks pr-actions --project {project}"
-    return f'python -m tasks dispatch fix {number} --project {project} --note "<what to fix>"'
+        return f"{who}: run `python -m tasks pr-actions --project {project}`"
+    return f'{who}: run `python -m tasks dispatch fix {number} --project {project} --note "<what to fix>"`'
 
 
 def _tell(board: Board, cfg: Config, item: dict, kind: str, now: datetime, why: str, mark: str) -> str:
-    who, command = _who(cfg, item, kind), _command(cfg, item, kind)
     text = (f"pr-watch {cfg.project}: #{item['pr']} {item['head'][:8]} has waited {pr_actions.age(item, now)} on "
             f"{'a hold' if _state(item).startswith('held:') else 'its author'} with no job, lane or running check and "
-            f"no fix round starts: {why}; {who}: run `{command}`")
+            f"no fix round starts: {why}; {_act(cfg, item, kind)}")
     return pr_notify.note(board, cfg.project, mark, text)
 
 
@@ -108,9 +108,19 @@ def _refusal(cfg: Config) -> Optional[str]:
     return stop_writes.reason(project=cfg.project, repo=cfg.github) or dispatch_hold.fill_paused(cfg)
 
 
-def _safety(cfg: Config, pull: dict) -> bool:
-    rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), pull["number"])
-    return cfg.safety_label in (pull["labels"] or ()) or bool(rec and rec.get("safety"))
+def _safety(cfg: Config, pull: dict, rec: Optional[dict]) -> bool:
+    """A safety pull request: the label or a safety glob over its files (as the dispatcher reads one), or a job record of safety."""
+    return dispatch_end.is_safety(cfg, pull) or bool(rec and rec.get("safety"))
+
+
+def _left(cfg: Config, rec: Optional[dict]) -> Optional[str]:
+    """Why the job record that holds the pull request is a person's to decide (a round started on it would take what the
+    record left for them): one a person stopped, or one blocked at fix_rounds."""
+    if rec and rec["state"] == "stopped":
+        return f"its job {rec['item']} was stopped and stays stopped until a person takes it"
+    if rec and rec["state"] == "blocked" and rec.get("stop") == "fix_rounds":
+        return f"its job {rec['item']} is blocked after {cfg.fix_rounds} fix rounds, which a person decides"
+    return None
 
 
 def _round(board: Board, cfg: Config, item: dict, kind: str, note: str, pull: dict, now: datetime, hub: Hub) -> List[str]:
@@ -124,11 +134,13 @@ def _round(board: Board, cfg: Config, item: dict, kind: str, note: str, pull: di
     try:
         said = dispatch.pre_fix(cfg, number, note, hub, by=BY)
     except DispatchError as exc:
-        pr_notify.tell(board, cfg.project, mark)
-        line = _tell(board, cfg, item, kind, now, " ".join(str(exc).split())[:400], mark + " refused")
+        text = " ".join(str(exc).split())
+        if not any(words in text for words in LASTING):
+            return [f"stale fix: #{number} no round yet, tried again next pass: {text}"]
+        line = _tell(board, cfg, item, kind, now, text[:400], mark)
         return [f"stale fix: #{number} no round: {exc}"] + ([line] if line else [])
     pr_notify.tell(board, cfg.project, mark)
-    return [f"stale fix: #{number} {said}" + ("" if dispatch_late.taken(said) else " (no round)")]
+    return [f"stale fix: #{number} {said}"]
 
 
 def step(board: Board, project: str, actions: Optional[dict], now: datetime, branches: Optional[Dict[int, str]],
@@ -154,9 +166,14 @@ def step(board: Board, project: str, actions: Optional[dict], now: datetime, bra
                 continue
             hub = hub or Hub(cfg.github, acts=cfg.state_dir)
             pull = hub.view(number)
-            if pull["state"] != "OPEN" or pull["head"] != item["head"] or pull.running or _safety(cfg, pull):
+            rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
+            if pull["state"] != "OPEN" or pull["head"] != item["head"] or pull.running or _safety(cfg, pull, rec):
                 continue
-            if kind in FIXABLE:
+            left = _left(cfg, rec) if kind in FIXABLE else None
+            if left:
+                if line := _tell(board, cfg, item, PERSON, now, left, key(item, kind)):
+                    out.append(line)
+            elif kind in FIXABLE:
                 out += _round(board, cfg, item, kind, note, pull, now, hub)
             elif line := _tell(board, cfg, item, kind, now, note, key(item, kind)):
                 out.append(line)

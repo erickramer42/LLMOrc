@@ -117,7 +117,7 @@ class Cases(PullTestCase):
         cases = [("a hold for the owner", OWNER_HOLD, "owner",
                   "ana: run `python -m tasks pr-hold --project demo --pr 595 --release`"),
                  ("refused text", "blocked: refused text (the review's)", "author",
-                  "ana: run `python -m tasks pr-hold --project demo --pr 595 --release`"),
+                  "its author: remove the refused text the review names and push"),
                  ("a held text", "held: text check: the review's; the text is in x.json", "reviewer",
                   "ana: run `python -m tasks pr-hold --project demo --pr 595 --release`")]
         for n, (why, state, move, tail) in enumerate(cases):
@@ -128,21 +128,55 @@ class Cases(PullTestCase):
                 self.step(item(595, state, move, head=head))
                 self.assertEqual(len(self.told()), before + 1)
                 self.assertIn(tail, self.told()[-1])
+                if why == "refused text":
+                    self.assertNotIn("pr-hold", self.told()[-1])
                 self.step(item(595, state, move, head=head))
                 self.assertEqual(len(self.told()), before + 1)
         self.assertEqual(self.started, [])
 
+    def record(self, safety=False, **fields):
+        rec = dispatch_state.new_record("pr-595", "task", "t", "sonnet", "high", safety, None)
+        rec.update({"pr": 595, "branch": "feat/595", "head": HEAD, "state": "ended", **fields})
+        dispatch_state.write(self.cfg.state_dir, rec)
+
     def test_a_safety_pull_request_is_never_given_a_job_or_a_note(self):
-        for why, kw in (("the label", {"labels": ("safety",)}), ("a safety job's record", {})):
+        for why, kw, record in (("the label", {"labels": ("safety",)}, False), ("a safety glob over its files, no label, no record", {"files": ("src/safe/x.py",)}, False),
+                                ("a safety job's record", {}, True)):
             with self.subTest(why):
                 self.pulls(595, **kw)
-                if not kw:
-                    rec = dispatch_state.new_record("pr-595", "task", "t", "sonnet", "high", True, None)
-                    rec.update(pr=595, branch="feat/595", head=HEAD, state="ended")
-                    dispatch_state.write(self.cfg.state_dir, rec)
+                if record:
+                    self.record(safety=True)
                 for state, move in (("held: " + STEPS, "reviewer"), (RED, "author"), (OWNER_HOLD, "owner")):
                     self.assertEqual(self.step(item(595, state, move)), [])
         self.assertEqual((self.started, self.told()), ([], []))
+
+    def test_a_job_a_person_stopped_or_blocked_at_fix_rounds_is_told_to_the_owner_and_gets_no_round(self):
+        cases = [("stopped by a person", {"state": "stopped", "stop": "stop"}, "was stopped"),
+                 ("blocked at fix_rounds", {"state": "blocked", "stop": "fix_rounds", "note": "red after 2 fix rounds"}, "blocked after")]
+        for n, (why, fields, words) in enumerate(cases):
+            with self.subTest(why):
+                head = f"{n:02d}" + "f" * 38
+                self.pulls(595, head=head)
+                self.record(head=head, **fields)
+                self.step(item(595, RED, "author", head=head))
+                text = self.told()[-1]
+                self.assertIn(words, text)
+                self.assertIn("ana: run `python -m tasks dispatch fix 595 --project demo", text)
+                self.assertEqual((self.started, len(self.told())), ([], n + 1))
+
+    def test_a_read_that_failed_or_a_note_not_kept_spends_no_round_and_the_next_pass_tries_again(self):
+        self.pulls(595)
+        real = pr_stale_fix.dispatch.pre_fix
+        for why in ("#595: not adopted, the pull request could not be read: boom",
+                    "#595: the note was not kept: its job ended as the note came; run the command again"):
+            with self.subTest(why):
+                with mock.patch.object(pr_stale_fix.dispatch, "pre_fix", side_effect=DispatchError(why)):
+                    lines = self.step(item())
+                self.assertTrue(any(why in line for line in lines), lines)
+                self.assertEqual((self.started, self.told()), ([], []))
+        self.step(item())
+        self.assertEqual(len(self.started), 1)
+        self.assertIs(pr_stale_fix.dispatch.pre_fix, real)
 
     def test_a_pull_request_with_a_live_lane_or_job_a_running_check_or_a_new_head_is_left_alone(self):
         self.pulls(595)
@@ -215,12 +249,6 @@ class WiringTests(PullTestCase):
                 mock.patch.object(pr_stale, "_job", return_value=True):
             self.assertTrue(busy(1, "feat/x"))
 
-    def test_the_two_hour_note_skips_a_pull_request_the_fix_pass_already_dealt_with(self):
-        waiting = item(595, RED, "author", since=300)
-        self.assertFalse(pr_stale_fix.handled(self.board, "demo", waiting))
-        pr_notify.tell(self.board, "demo", pr_stale_fix.key(waiting, pr_stale_fix.RED))
-        self.assertTrue(pr_stale_fix.handled(self.board, "demo", waiting))
-
 
 class ConfigTests(unittest.TestCase):
 
@@ -251,7 +279,7 @@ class CandidateTests(unittest.TestCase):
         cases = [("held: " + STEPS, pr_stale_fix.HOLD), (OWNER_HOLD, pr_stale_fix.OWNER_HOLD),
                  ("held: text check: x; the text is in y.json", pr_stale_fix.TEXT), ("held: ", pr_stale_fix.TEXT),
                  (RED, pr_stale_fix.RED), (REQUESTED, pr_stale_fix.REVIEW), (REQUESTED + " (withdrew x)", pr_stale_fix.REVIEW),
-                 ("blocked: refused text (x)", pr_stale_fix.TEXT), (MERGE_ORDER, pr_stale_fix.ORDER),
+                 ("blocked: refused text (x)", pr_stale_fix.REFUSED), (MERGE_ORDER, pr_stale_fix.ORDER),
                  ("skipped: no pool read", pr_stale_fix.OTHER)]
         for state, kind in cases:
             with self.subTest(state):
