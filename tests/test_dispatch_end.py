@@ -25,6 +25,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
 )
+from tasks.projects import ProjectError  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
@@ -44,6 +45,9 @@ class Settle(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.cfg = make_config(Path(self.tmp.name))
         self.addCleanup(self.tmp.cleanup)
+        unloaded = mock.patch.object(dispatch_end, "load_project", side_effect=ProjectError("no project in this test"))
+        unloaded.start()
+        self.addCleanup(unloaded.stop)
 
     def run_settle(self, hub, rec=None, others=()):
         rec = rec or job()
@@ -93,7 +97,8 @@ class Settle(unittest.TestCase):
 
     def test_a_lower_overlapping_or_unread_pull_request_holds_it_unarmed(self):
         hub = FakeHub(raw_pull(number=9), raw_pull(number=8, files=("src/a.py",)))
-        cases = (("shared files", hub.view(8), "shares files with #8"),
+        unmerged = "waits for #8, open before it and changing src/a.py, and the merge of the two on main could not be read"
+        cases = (("a shared file whose merge cannot be read", hub.view(8), unmerged),
                  ("unread", dispatch_hub.Pull(number=8, state="OPEN", files=[], unread=True), "#8 could not be read"))
         for name, other, note in cases:
             with self.subTest(name):
@@ -110,7 +115,7 @@ class Settle(unittest.TestCase):
         held = dispatch_end.settle(self.cfg, hub, job(pr=8), high, [low])
         self.assertEqual(arms["state"], "armed")
         self.assertEqual(held["state"], "held")
-        self.assertIn("shares files with #7", held["note"])
+        self.assertIn("waits for #7", held["note"])
         self.assertIn("arm 7", hub.calls)
         self.assertNotIn("arm 8", hub.calls)
 

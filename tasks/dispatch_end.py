@@ -26,7 +26,7 @@ from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import FAILING, Hub, HubError, Pull, latest_checks
 from tasks.dispatch_job import BODY_FILE
-from tasks.projects import _glob
+from tasks.projects import _glob, load_project
 from tasks.stop_writes import WritesStopped
 
 DESIGN = re.compile(r"(?m)^\s*(?:\*\*)?Design intent:(?:\*\*)?\s*\S")
@@ -209,13 +209,22 @@ def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
     return f"held: a person's review at the head asks for changes: {person_review.first_words(found, CLAIM_CHARS)}"
 
 
-def overlapping(pull: Pull, others: List[Pull]) -> Optional[int]:
-    """The number of a lower-numbered open job pull request that changes one of the same files, or that could not be read.
-    Merge order is kept in pr_ready.overlap_why's order: only the lower number holds, so of two overlapping pull
-    requests the lower one arms and the higher one waits, and the two never hold each other."""
-    mine = set(pull["files"])
-    return next((o["number"] for o in sorted(others, key=lambda o: o["number"])
-                 if o["number"] < pull["number"] and (o.get("unread") or mine & set(o["files"]))), None)
+def overlap_why(cfg: Config, pull: Pull, others: List[Pull]) -> Optional[str]:
+    """Why a lower-numbered open job pull request holds the arm, or None. One GitHub could not read holds until it can,
+    since neither its files nor its base are known; the rest go through pr_ready.earlier_why, the rule pr-watch's ready
+    reads: a shared file holds when an order_bound glob names it, the two conflict on the base's current head or that
+    merge (the project included) cannot be read, and a clean overlap or one into another base holds nothing. Only the
+    lower number holds, so of two overlapping pull requests the lower one arms and the two never hold each other."""
+    unread = next((o["number"] for o in sorted(others, key=lambda o: o["number"])
+                   if o["number"] < pull["number"] and o.get("unread")), None)
+    if unread:
+        return f"#{unread} could not be read, held until it can"
+    # trap: pr_ready's imports reach dispatch_run, which imports this module, so a top-level import is a cycle
+    from tasks import pr_ready
+    seen = [{"number": o["number"], "base_ref": o.get("base"), "head": o.get("head"), "files": o["files"]} for o in others]
+    return pr_ready.earlier_why({"number": pull["number"], "base_ref": pull.get("base"), "head": pull["head"]},
+                                pull["files"], seen, lambda o: o["files"],
+                                lambda: load_project(cfg.project, cfg.projects_file))
 
 
 def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
@@ -479,8 +488,8 @@ def _draft(cfg: Config, hub: Hub, rec: dict, pull: Pull) -> dict:
 
 
 def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> dict:
-    """The state of a ready or armed job pull request: armed only after the head, safety, overlap and body checks; a
-    coordinator's pass of the overlap at this head (pr_check_pass, ADR-0204) skips that hold and is named in the note."""
+    """The state of a ready or armed job pull request: armed only after the head, safety, overlap (overlap_why) and body
+    checks; a coordinator's pass of the overlap at this head (pr_check_pass, ADR-0204) skips that hold and is named in the note."""
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
@@ -498,11 +507,9 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             out["hand_armed"] = True
         return out
     passed = pr_check_pass.standing(records_dir(), cfg.project, pull["number"], "overlap", pull["head"])
-    other = None if passed else overlapping(pull, others)
-    if other and any(o["number"] == other and o.get("unread") for o in others):
-        return {"state": "held", "note": f"overlap: #{other} could not be read, held until it can"}
-    if other:
-        return {"state": "held", "note": f"overlap: shares files with #{other}, held until it merges"}
+    why = None if passed else overlap_why(cfg, pull, others)
+    if why:
+        return {"state": "held", "note": f"overlap: {why}"}
     held = dispatch_hold.arm_held(cfg)
     if held:
         return {"state": "ready", "note": _held_note(held)}
