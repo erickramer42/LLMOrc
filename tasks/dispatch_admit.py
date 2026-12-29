@@ -50,6 +50,7 @@ class Admission:
         self._trunk: list = []
         self.premise = cfg.premise_check and hub is not None
         self.held: Dict[str, str] = {}
+        self.asked: set = set()
 
     def limits(self) -> dict:
         """The project's follow-ups config (the files too ordinary to count, the window); empty when it cannot be read."""
@@ -63,7 +64,9 @@ class Admission:
     def hold(self, item: Item, peers: Sequence[Tuple[str, str]] = ()) -> Optional[str]:
         """Why the item waits: what its line lacks, or the open pull request or peer job that changes a file the line names. With
         `dispatch.premise_check` (and the reads fill makes, so a GitHub client) the trunk is asked too, an unreadable trunk
-        holds the item, and each such hold is kept in `held` by item id for fill to put in `dispatch status`."""
+        holds the item, and each such hold is kept in `held` by item id for fill to put in `dispatch status`; `asked` names
+        each item the plan asked, which it does only for an item with nothing else in its way."""
+        self.asked.add(item.id)
         lacks = shape(self.cfg, item)
         if lacks:
             return lacks

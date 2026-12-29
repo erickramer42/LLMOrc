@@ -349,7 +349,7 @@ class Premise(Base):
         self.assertEqual(self.fill(held), 1)
         self.assertEqual(self.states(), {"cache": "running"})
         self.assertTrue(any(s.startswith(f"bound: sonnet low -> blocked: {self.LANDED}") for s in self.said), self.said)
-        self.assertEqual(self.sent, [f"demo: fills start no job for bound: its premise check holds it, and it waits for the line or the trunk to change: "
+        self.assertEqual(self.sent, [f"demo: fills start no job for bound: its premise check holds it: "
                                      f"{held.held['bound']}"])
         shown = dispatch_fill_holds.lines(self.cfg)
         self.assertEqual(len(shown), 1)
@@ -361,6 +361,26 @@ class Premise(Base):
             self.assertEqual(len(self.sent), 1)
             self.assertEqual(self.fill(clear), 1)
         self.assertEqual((dispatch_fill_holds.read(self.cfg), self.states()), ({}, {"cache": "running", "bound": "running"}))
+
+    def test_a_fill_the_job_slots_stop_before_the_premise_is_asked_keeps_the_hold_and_tells_nothing_again(self):
+        landed = lambda cfg, since: ([commit(date(2026, 12, 21))], "f" * 40)  # noqa: E731
+        self.cfg = make_config(Path(self.tmp.name), premise_check=True, max_jobs=1)
+        self.assertEqual(self.fill(dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS)), 1)
+        self.assertEqual((list(dispatch_fill_holds.read(self.cfg)), len(self.sent)), (["premise:bound"], 1))
+        with mock.patch("agent_tools.lane_status.alive", return_value=True):
+            full = dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS)
+            self.assertEqual(self.fill(full), 0)
+            self.assertIn("all 1 job slots are in use", " ".join(self.said))
+            self.assertEqual(full.asked, set())
+            self.assertEqual(list(dispatch_fill_holds.read(self.cfg)), ["premise:bound"])
+            self.fill(dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS))
+        self.assertEqual((list(dispatch_fill_holds.read(self.cfg)), len(self.sent)), (["premise:bound"], 1))
+
+    def test_a_premise_hold_of_an_item_that_left_the_queue_ends(self):
+        self.cfg = make_config(Path(self.tmp.name), premise_check=True)
+        dispatch_fill_holds.premise(self.cfg, {"bound": "why", "gone": "why"}, lambda key, text: text)
+        dispatch_fill_holds.premise(self.cfg, {}, lambda key, text: text, frozenset({"bound"}))
+        self.assertEqual(list(dispatch_fill_holds.read(self.cfg)), ["premise:bound"])
 
     def test_the_config_takes_premise_check_as_true_or_false_and_an_absent_key_is_off(self):
         proj = mock.Mock(github="o/r", coordination=None, owner=None)
