@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import io
+import json
 import os
 import subprocess
 import sys
@@ -104,6 +105,7 @@ class Repo(unittest.TestCase):
         git(self.repo, "checkout", "-q", "-b", "dispatch/x")
         (self.repo / "calc.py").write_text("def limit(n):\n    return n < 10\n", encoding="utf-8")
         (self.repo / "test_calc.py").write_text("from calc import limit\nassert not limit(10)\nassert limit(9)\n", encoding="utf-8")
+        (self.repo / "keep.py").write_text(CODE_LINES.replace("v5 = 5\n", "v5 = 5\nv5b = 5\n"), encoding="utf-8")
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-q", "-m", "add the limit", "-m", "its body")
         (self.repo / "calc.py").write_text("def limit(n):\n    # the cap\n    return n < 10\n", encoding="utf-8")
@@ -133,21 +135,29 @@ class Build(Repo):
         self.assertEqual(git(self.repo, "for-each-ref"), refs, "no branch or ref is made")
 
     def test_a_plant_is_one_to_three_lines_inside_the_lines_the_diff_adds(self):
-        for name, patch, why in (
-                ("one line the diff adds", self.patch(), ""),
-                ("a line the diff does not touch", self.patch("v1 = 1\n", "v1 = 2\n", "keep.py", 1), "does not add or change"),
+        def insert(after: int) -> str:
+            """A -U0 insert into keep.py, whose head holds v1 to v5, then v5b (line 6, the one line the diff adds), then v6."""
+            return f"--- a/keep.py\n+++ b/keep.py\n@@ -{after},0 +{after + 1},1 @@\n+w = 0\n"
+        kept = CODE_LINES.replace("v5 = 5\n", "v5 = 5\nw = 0\nv5b = 5\n").rstrip("\n")
+        for name, patch, why, want in (
+                ("one line the diff adds", self.patch(), "", ("calc.py", "def limit(n):\n    # the cap\n    return n <= 10")),
+                ("-U0, an insert after line 5, directly before the added line 6", insert(5), "", ("keep.py", kept)),
+                ("a line the diff does not touch", self.patch("v1 = 1\n", "v1 = 2\n", "keep.py", 1), "does not add or change", None),
+                ("-U0, an insert after line 7, beside untouched lines 7 and 8", insert(7), "adds lines away", None),
                 ("four lines", self.patch("def limit(n):\n    # the cap\n    return n < 10\n",
                                           "def limit(n):\n    a = 1\n    b = 2\n    c = 3\n    return n <= 10\n", start=1),
-                 "changes 5 line(s)"),
-                ("nothing", "", "changes 0 line(s)")):
+                 "changes 5 line(s)", None),
+                ("nothing", "", "changes 0 line(s)", None)):
             with self.subTest(name):
                 if why:
                     with self.assertRaises(DispatchError) as got:
                         pt.build(self.cfg, self.head, patch, self.work)
                     self.assertIn(why, str(got.exception))
+                    for secret in ("keep.py", "calc.py", "v1 = 2", "w = 0"):
+                        self.assertNotIn(secret, str(got.exception), "plant prints the reason: it names nothing of the key")
                     continue
                 _, commit = pt.build(self.cfg, self.head, patch, self.work)
-                self.assertEqual(git(self.repo, "show", f"{commit}:calc.py"), "def limit(n):\n    # the cap\n    return n <= 10")
+                self.assertEqual(git(self.repo, "show", f"{commit}:{want[0]}"), want[1])
                 self.assertEqual(list(self.work.iterdir()), [], "the temporary index is removed")
 
 
@@ -209,6 +219,18 @@ class Copy(unittest.TestCase):
             with self.assertRaises(DispatchError) as got:
                 pt.load_key(str(path))
             self.assertNotIn("secret", str(got.exception))
+
+    def test_each_projects_kept_check_is_merged_into_one_recheck_file(self):
+        key = {"tries": [{"project": "llmorch", "carrier": 1, "kept": True}, {"project": "havne", "carrier": 2, "kept": True},
+                         {"project": "havne", "carrier": 3, "kept": True}]}
+        holds = {1: True, 2: True, 3: False}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pt, "_carrier_of", lambda src, pr: {"head": str(pr)}), \
+                mock.patch.object(pt, "check_try", lambda src, t, head, work, run: (holds[int(head)], "")):
+            path, said = Path(tmp) / "recheck.json", []
+            for project, which in (("llmorch", [0]), ("havne", [1, 2])):
+                pt.check(make_config(Path(tmp)), project, key, which, Path(tmp), said.append, str(path))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"0": True, "1": True, "2": False})
 
     def test_each_command_says_what_it_does(self):
         for args, words in ((["--help"], "planting script"), (["carriers", "--help"], "order"),

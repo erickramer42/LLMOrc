@@ -152,7 +152,9 @@ def plan(prs: List[int], key: dict, project: str) -> Tuple[Dict[object, Optional
 
 
 def _diff_lines(patch: str) -> List[Tuple[str, List[int], List[int], int]]:
-    """Each hunk of a unified diff as (file, the old lines it removes, the old line an insertion follows, lines added)."""
+    """Each hunk of a unified diff as (file, the old lines it removes, the old line an insertion follows, lines added). A
+    hunk with an old count of 0 (`@@ -N,0 ...`, as `git apply --unidiff-zero` takes) inserts after line N itself; in any
+    other hunk N is the hunk's first old line, so a line added before it follows N - 1."""
     out, name = [], ""
     lines = patch.splitlines()
     i = 0
@@ -164,6 +166,7 @@ def _diff_lines(patch: str) -> List[Tuple[str, List[int], List[int], int]]:
         m = HUNK.match(line)
         if m:
             old, removed, after, added = int(m.group(1)), [], [], 0
+            before = 0 if m.group(2) == "0" else 1
             i += 1
             while i < len(lines) and not lines[i].startswith(("@@", "diff ", "--- ")):
                 body = lines[i]
@@ -173,7 +176,7 @@ def _diff_lines(patch: str) -> List[Tuple[str, List[int], List[int], int]]:
                 elif body.startswith("+"):
                     added += 1
                     if not removed:
-                        after.append(old - 1)
+                        after.append(old - before)
                 elif not body.startswith("\\"):
                     old += 1
                 i += 1
@@ -200,7 +203,8 @@ def added_lines(cfg: Config, base: str, head: str, name: str, run: Callable) -> 
 
 
 def site_wrong(cfg: Config, base: str, head: str, patch: str, run: Callable) -> str:
-    """Why a plant is not a change of one to three lines inside lines the carrier's diff adds or changes; empty when it is."""
+    """Why a plant is not a change of one to three lines inside lines the carrier's diff adds or changes; empty when it is.
+    The reason names no file or line: `plant` prints it, and no command prints the key's content."""
     hunks = _diff_lines(patch)
     n = changed(patch)
     if not hunks or not 1 <= n <= MOST_LINES:
@@ -208,9 +212,9 @@ def site_wrong(cfg: Config, base: str, head: str, patch: str, run: Callable) -> 
     for name, removed, after, _ in hunks:
         mine = added_lines(cfg, base, head, name, run)
         if any(r not in mine for r in removed):
-            return f"the plant changes a line of {name} the carrier's diff does not add or change"
+            return "the plant changes a line the carrier's diff does not add or change"
         if not removed and not any(a in mine or a + 1 in mine for a in after):
-            return f"the plant adds lines to {name} away from the lines the carrier's diff adds or changes"
+            return "the plant adds lines away from the lines the carrier's diff adds or changes"
     return ""
 
 
@@ -380,8 +384,17 @@ def plant(src: Config, copy: Config, project: str, key: dict, index: Optional[in
 
 def check(src: Config, project: str, key: dict, which: List[int], work: Path, say: Say, write: Optional[str] = None,
           run: Callable = subprocess.run) -> int:
-    """Each named try's check, said by its index alone; with `write`, {index: holds} kept for the score."""
+    """Each named try's check, said by its index alone; with `write`, {index: holds} kept for the score, merged into what
+    the file holds: the indexes are the key's, so each project's `--kept` run adds its own to one file."""
     tries, out = key.get("tries") or [], {}
+    before: Dict[str, object] = {}
+    if write and Path(write).is_file():
+        try:
+            before = json.loads(Path(write).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise DispatchError(f"the --write file cannot be read as JSON ({type(exc).__name__})") from None
+        if not isinstance(before, dict):
+            raise DispatchError("the --write file holds an object, {try index: holds}")
     for i in which:
         if not 0 <= i < len(tries) or tries[i].get("project") != project:
             raise DispatchError(f"try {i} is not a try of {project} in the key")
@@ -389,7 +402,7 @@ def check(src: Config, project: str, key: dict, which: List[int], work: Path, sa
         out[str(i)] = holds
         say(f"try {i}: {'holds' if holds else 'does not hold'} ({said})")
     if write:
-        Path(write).write_text(json.dumps(out, indent=1, sort_keys=True), encoding="utf-8")
+        Path(write).write_text(json.dumps({**before, **out}, indent=1, sort_keys=True), encoding="utf-8")
     return 0 if all(out.values()) else 1
 
 
@@ -418,7 +431,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     pl.add_argument("--copy", required=True, help="the copy's project name")
     pl.add_argument("--push", action="store_true")
     ck.add_argument("--kept", action="store_true", help="every kept try, as at scoring")
-    ck.add_argument("--write", help="keep {try index: holds} in this file, for the score's --recheck")
+    ck.add_argument("--write", help="keep {try index: holds} in this file, merged into what it holds (run --kept for each "
+                                    "project into one file), for the score's --recheck")
     h = cmd("key-hash", "print the key file's SHA-256, for the entry's commit; nothing of its content")
     h.add_argument("--key", required=True)
     a = p.parse_args(argv)

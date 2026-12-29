@@ -92,9 +92,10 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_copy(self, client, other=0.0, run=None, now=None):
+    def run_copy(self, client, other=0.0, run=None, now=None, began=WHEN):
         kw = {"now": now} if now else {}
-        return rd.run_copy(self.cfg, self.src, self.entry, self.out, other, self.said.append, run or copy_git(), client, **kw)
+        return rd.run_copy(self.cfg, self.src, self.entry, self.out, other, datetime.fromisoformat(began), self.said.append,
+                           run or copy_git(), client, **kw)
 
 
 class Runner(Base):
@@ -153,11 +154,39 @@ class Runner(Base):
                 self.assertEqual(rd.spent(self.out), cost, "a failure whose cost is not read counts the cap")
                 self.assertTrue(rd.final(rec))
 
-    def test_reads_stop_14_days_after_the_first_plant(self):
+    def test_a_headless_read_that_meets_the_clients_outage_stays_open_and_counts_no_cap(self):
+        gone = answer([], cost=0.0, is_error=True, result="API Error: 529 overloaded")
+        with self.assertRaises(rd.Stop) as got:
+            rd.read_one(self.cfg, self.out, rd.HEADLESS, self.entry["heads"][0], {"branch": "b", "text": "t"},
+                        lambda: 100.0, copy_git(), Seq(gone))
+        self.assertIn("the read stays open", str(got.exception))
+        rec = rd.records(self.out)[0]
+        self.assertEqual([a["state"] for a in rec["attempts"]], [rd.UNAVAILABLE])
+        self.assertFalse(rd.final(rec))
+        self.assertEqual(rd.spent(self.out), 0.0)
+
+    def test_reads_stop_14_days_after_the_pilots_first_plant_over_every_copy(self):
+        times = {H1: WHEN, H2: WHEN, "3" * 40: "2026-12-20T12:00:00-06:00"}
+
+        def run(argv, **kw):
+            if argv[3] == "show":
+                when = times.get(argv[-1])
+                return subprocess.CompletedProcess(argv, 0 if when else 128, (when or "") + "\n", "")
+            return copy_git()(argv, **kw)
+        other = make_config(self.root / "w", project="w", github="o/w", arm="hold", trunk="main")
+        pilot = {"copies": [self.entry, {"project": "llmorch", "copy": "w", "heads": [{"carrier": 9, "pr": 3, "head": "3" * 40,
+                                                                                         "base": "base-1"}]}]}
+        load = {"z": self.cfg, "w": other}.get
+        began = rd.pilot_began(pilot, load, run)
+        self.assertEqual(began, datetime.fromisoformat(times["3" * 40]), "the other copy's head is the first plant")
         client = Seq(answer([]))
-        late = lambda: datetime.fromisoformat(WHEN) + timedelta(days=14, seconds=1)  # noqa: E731
-        self.assertEqual(self.run_copy(client, now=late), 1)
+        late = lambda: began + timedelta(days=14, seconds=1)  # noqa: E731
+        self.assertEqual(self.run_copy(client, now=late, began=times["3" * 40]), 1)
         self.assertEqual((client.calls, self.said[-1]), ([], "stopped: 14 days have passed since the first plant"))
+        del times["3" * 40]
+        with self.assertRaises(DispatchError) as no_time:
+            rd.pilot_began(pilot, load, run)
+        self.assertIn("cannot be counted", str(no_time.exception))
 
     def test_the_runner_refuses_a_copy_that_is_a_source_or_is_not_on_hold(self):
         for kw, why in (({"project": "havne"}, "is not a copy"), ({"github": "o/havne"}, "is not a copy"), ({"arm": "auto"}, "not hold")):

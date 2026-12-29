@@ -13,9 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Dict, List, Optional, Tuple
 
+from tasks import client_adapter, dispatch_preread, dispatch_safety_read, dispatch_state, stop_writes
 from tasks import dispatch_hand_read as hr
 from tasks import dispatch_plant as pt
-from tasks import dispatch_preread, dispatch_safety_read, dispatch_state, stop_writes
 from tasks.dispatch_config import Config, DispatchError, HandRead, PreRead
 
 PRE, HEADLESS, COORD, POOL, SHADOW = "pre-read", "headless", "coordinator", "pool", "shadow"
@@ -143,11 +143,31 @@ def spent(out: Path) -> float:
     return sum(float(a.get("cost") or 0.0) for r in records(out) for a in r.get("attempts") or [])
 
 
-def _counting(client: Optional[hr.Client], called: List[bool]) -> hr.Client:
+def _counting(client: Optional[hr.Client], called: List[Optional[dict]]) -> hr.Client:
+    """The client, each call marked in `called` and its answer kept there."""
     def call(*args):
-        called.append(True)
-        return (client or dispatch_preread.run_client)(*args)
+        called.append(None)
+        called[-1] = got = (client or dispatch_preread.run_client)(*args)
+        return got
     return call
+
+
+def _outage(cfg: Config, stage: str, got: dict, called: List[Optional[dict]]) -> dict:
+    """A headless read that failed on the client's outage, as the pre-read says it: unavailable, the cost the answer gives,
+    so the read stays open and no cap is counted (dispatch_hand_read.at_head says an outage is a failure)."""
+    answer = called[-1] if called else None
+    if stage != HEADLESS or got.get("state") != FAILED or not isinstance(answer, dict):
+        return got
+    adapter = client_adapter.of(cfg)
+    gone = adapter.result_outage(answer)
+    if not gone:
+        return got
+    try:
+        cost = float(adapter.cost(answer) or 0.0)
+    except (TypeError, ValueError):
+        cost = 0.0
+    return {**got, "state": UNAVAILABLE, "outage": gone.kind, "cost": round(cost, 4),
+            "note": f"unavailable: the client's {gone.kind} error ({gone.text})"}
 
 
 def attempt(cfg: Config, stage: str, h: dict, rec: dict, start: dict, run: Callable, client: hr.Client) -> dict:
@@ -177,11 +197,12 @@ def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Calla
         start = {"pr": h["pr"], "head": h["head"], "at": dispatch_state.stamp(), "findings": [], "cost": 0.0}
         kept["attempts"] = kept["attempts"] + [{**start, "state": hr.RUNNING, "pid": os.getpid()}]
         hr._write(path, kept)
-        called: List[bool] = []
+        called: List[Optional[dict]] = []
         try:
             got = attempt(reading, stage, h, rec, start, run, _counting(client, called))
         except (DispatchError, OSError) as exc:
             got = {**start, "state": FAILED, "note": f"failed: {hr._words(exc)}"}
+        got = _outage(reading, stage, got, called)
         if called and got.get("state") == FAILED and not float(got.get("cost") or 0.0):
             got = {**got, "cost": CAPS[stage], "note": f"{got.get('note')} (cost not read: the cap ${CAPS[stage]:.2f} is counted)"}
         kept["attempts"] = kept["attempts"][:-1] + ([got] if called else [])
@@ -191,31 +212,49 @@ def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Calla
     return kept
 
 
-def first_plant(cfg: Config, heads: List[dict], run: Callable) -> Optional[datetime]:
-    """The earliest commit time of the copy's heads, each made by the planting script when it planted."""
-    got = [(_git(run, cfg.repo, "show", "-s", "--format=%cI", h["head"]) or "").strip() for h in heads]
-    try:
-        times = [datetime.fromisoformat(t) for t in got if t]
-    except ValueError:
-        return None
-    return min(times) if times else None
+def first_plant(copies: List[Tuple[Config, List[dict]]], run: Callable) -> datetime:
+    """The pilot's first plant: the earliest commit time over every copy's heads, each made by the planting script when it
+    planted; DispatchError when a head's time cannot be read, so the 14 days are never skipped."""
+    times = []
+    for cfg, heads in copies:
+        for h in heads:
+            raw = (_git(run, cfg.repo, "show", "-s", "--format=%cI", h["head"]) or "").strip()
+            try:
+                times.append(datetime.fromisoformat(raw))
+            except ValueError:
+                raise DispatchError(f"{cfg.project} #{h['pr']}: the commit time of {h['head'][:7]} cannot be read, so the "
+                                    f"{DAYS} days from the first plant cannot be counted") from None
+    if not times:
+        raise DispatchError(f"the pilot file lists no head, so the {DAYS} days from the first plant cannot be counted")
+    return min(times)
 
 
-def run_copy(cfg: Config, src: Config, entry: dict, out: Path, other_usd: float, say: Say, run: Callable = subprocess.run,
-             client: Optional[hr.Client] = None, now: Callable[[], datetime] = lambda: datetime.now().astimezone()) -> int:
+def pilot_began(pilot: dict, load: Callable[[str], Config], run: Callable = subprocess.run) -> datetime:
+    """The first plant over every copy in the pilot file, each copy's heads fetched into its own clone first."""
+    copies = []
+    for e in pilot["copies"]:
+        cfg = load(e["copy"])
+        fetch(cfg, e["heads"], run)
+        copies.append((cfg, e["heads"]))
+    return first_plant(copies, run)
+
+
+def run_copy(cfg: Config, src: Config, entry: dict, out: Path, other_usd: float, began: datetime, say: Say,
+             run: Callable = subprocess.run, client: Optional[hr.Client] = None,
+             now: Callable[[], datetime] = lambda: datetime.now().astimezone()) -> int:
     """Each head of the copy read by the pre-read, then the headless hand read, in the pilot file's order; a head whose diff
-    is not its diff against its base branch is refused; the run stops at the cap or 14 days from the first plant."""
+    is not its diff against its base branch is refused; the run stops at the cap or 14 days from `began`, the pilot's first
+    plant over every copy (pilot_began)."""
     heads = entry["heads"]
     fetch(cfg, heads, run)
     want = newest_base(cfg, heads, run)
     if (_git(run, cfg.repo, "rev-parse", f"origin/{cfg.trunk}") or "").strip() != want:
         raise DispatchError(f"{cfg.project}: {cfg.trunk} is not the newest merge base {want[:7]}: set it with `trunk --push`")
-    began = first_plant(cfg, heads, run)
     found = {pr: pt.carrier(rs) for pr, rs in pt.rounds(pt.jobs(src)).items()}
     refused = 0
     try:
         for h in heads:
-            if began and now() - began > timedelta(days=DAYS):
+            if now() - began > timedelta(days=DAYS):
                 raise Stop(f"{DAYS} days have passed since the first plant")
             why = diff_wrong(cfg, h, run)
             if why:
@@ -569,7 +608,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
             if a.action == "trunk":
                 set_trunk(cfg, entry["heads"], say, a.push)
                 return 0
-            return run_copy(cfg, src, entry, out, a.spent_usd, say)
+            began = pilot_began(pilot, lambda name: cfg if name == a.copy else dispatch_config.load(name))
+            return run_copy(cfg, src, entry, out, a.spent_usd, began, say)
         cfgs = {e["copy"]: dispatch_config.load(e["copy"]) for e in pilot["copies"]}
         stage_files = {}
         for path in a.stage_file:
