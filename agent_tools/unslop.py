@@ -64,6 +64,21 @@ def ui_hits(repo: str, head: str, added: Dict[str, Set[int]], sources: List[dict
     return ui_copy.hits(ui_copy.by_file(texts, sources), added, extra)
 
 
+def refused_doc_hits(repo: str, base: str, head: str, extra: prose_tells.Extra) -> List[Hit]:
+    """The findings of the rules the project's prose_rules.json `refuse_docs` names on the Markdown lines the range adds."""
+    if not extra.refuse_docs:
+        return []
+    added = added_lines(repo, base, head)
+    paths = sorted(p for p in added if PurePosixPath(p).suffix.lower() in PROSE_EXT
+                   and prose_tells.doc_rules(p) is not None)
+    try:
+        texts = where._blobs(repo, head, paths) if paths else {}
+    except where.WhereError as exc:
+        raise UnslopError(str(exc)) from None
+    return [Hit(path, f.line, f.rule, f.text, f.fix) for path in paths
+            for f in prose_tells.check_markdown(texts[path], path, extra, added[path], refused=True)]
+
+
 def find(repo: str, spec: str, messages: bool = True, ui_sources: Optional[List[dict]] = None) -> Answer:
     """The prose findings on the lines the range adds, files in path order, then the strings of `ui_sources` files,
     then commit messages when `messages`."""

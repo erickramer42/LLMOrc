@@ -33,6 +33,8 @@ def havne_main_ci() -> str:
 BASE, HEAD, FRESH = "b" * 40, "a" * 40, "d" * 40
 SURROGATE = "docs/surrogate.md"
 PIN = "clang-tidy==22.1.8 \\\n    --hash=sha256:00\n"
+ADR_JOB = ("\n  comments:\n    steps:\n      - run: |\n          python scripts/adr_check.py ${TRUNK:+--trunk \"$TRUNK\"} || "
+           "{ echo \"::error::fix each line above\"; exit 1; }\n")
 
 
 def fixture(name: str) -> str:
@@ -163,6 +165,20 @@ class CiLines(unittest.TestCase):
         with self.assertRaisesRegex(precheck.PrecheckError, r"\$other"):
             precheck.ci_commands(text, BASE, HEAD)
 
+    def test_the_adr_check_runs_when_a_doc_changed_and_takes_the_trunk_only_for_its_base(self):
+        text = fixture("ci_excerpt.yml") + ADR_JOB
+        cases = [("a doc changed, the trunk is set", text, ["docs/decisions/x.md"], "origin/dev",
+                  [sys.executable, "scripts/adr_check.py", "--trunk", "origin/dev"]),
+                 ("a doc changed, no trunk", text, ["README.md"], "", [sys.executable, "scripts/adr_check.py"]),
+                 ("no doc changed", text, ["tasks/x.py"], "origin/dev", None),
+                 ("a ci.yml with no ADR line", fixture("ci_excerpt.yml"), ["docs/x.md"], "origin/dev", None)]
+        for name, ci, changed, trunk, argv in cases:
+            with self.subTest(name):
+                found, lost = precheck.ci_commands(ci, BASE, HEAD, changed=changed, trunk=trunk)
+                self.assertEqual(lost, [])
+                adr = [a for n, a in found if n.startswith("adr_check")]
+                self.assertEqual(adr, [argv] if argv else [])
+
     @unittest.skipUnless(havne_main_ci(), "no Havne clone beside this one")
     def test_every_selected_script_is_still_in_havne_ci(self):
         found, lost = precheck.ci_commands(havne_main_ci(), BASE, HEAD)
@@ -181,6 +197,21 @@ class Scripts(unittest.TestCase):
         self.assertFalse(precheck.failed(results))
         self.assertIn("clang-tidy: skipped (no changed C or C++ under core/, surrogate/, cli/, app/)",
                       precheck.describe(results))
+
+    def test_a_doc_form_slip_in_a_docs_change_fails_the_precheck_and_a_code_change_skips_the_adr_check(self):
+        self.repo.write("scripts/adr_check.py", "")
+        self.repo.write(".github/workflows/ci.yml", fixture("ci_excerpt.yml") + ADR_JOB)
+        cases = [("label-agreement-1: a doc past the size cap", "docs_size check", "docs_size.py check",
+                  "docs/usage.md: 306 lines, limit 300"),
+                 ("a duplicate ADR number", "adr_check", "adr_check.py", "ADR-0178 is taken on dev")]
+        for name, check, needle, line in cases:
+            with self.subTest(name):
+                results = self.repo.check(FakeRun(changed=["docs/usage.md"], scripts={needle: (1, line)}))
+                bad = [r for r in results if r.status == "fail"]
+                self.assertEqual([(r.name, r.detail) for r in bad], [(check, [line])])
+                self.assertTrue(precheck.failed(results))
+        quiet = self.repo.check(FakeRun(changed=["tasks/x.py"], scripts={"adr_check.py": (1, "never run")}))
+        self.assertFalse(any(r.name.startswith("adr_check") for r in quiet))
 
     def test_a_failing_script_shows_its_first_lines_and_fails_the_run(self):
         noisy = "\n".join(f"line {i}" for i in range(9))

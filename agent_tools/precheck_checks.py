@@ -82,8 +82,10 @@ def ui_copy_check(repo: str, base: str, head: str, sources: Optional[List[dict]]
 
 
 def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable) -> Optional[object]:
-    """A warning, never a failure, listing the prose-rule findings in the range's commit messages and in the current
-    branch's pull request title and body; None when there are none or an input cannot be read."""
+    """The prose-rule findings in the range's commit messages, in the current branch's pull request title and body and,
+    for the rules its `refuse_docs` names, on the Markdown lines the range adds: a failure when a rule the project's
+    prose_rules.json refuses has a finding (those first, each with its fix), else a warning; None when there are none
+    or an input cannot be read."""
     try:
         extra = prose_tells.load_extra(repo)
     except prose_tells.ProseError as exc:
@@ -92,6 +94,17 @@ def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Cal
     hits = prose_check.commit_hits(out, extra) if code == 0 else []
     pull = prose_check.pull_text(run, repo)
     hits += prose_check.pull_hits(pull[0], pull[1], extra) if pull else []
-    if not hits:
+    refused = [h for h in hits if h.rule in extra.refuse]
+    soft = [h for h in hits if h.rule not in extra.refuse]
+    try:
+        refused += unslop.refused_doc_hits(repo, base, head, extra)
+    except unslop.UnslopError:
+        pass
+    if not refused and not soft:
         return None
-    return _warn("prose", *prose_check.describe(hits, f"{base[:12]}..{head[:12]}"), make)
+    what = f"{base[:12]}..{head[:12]}"
+    if not refused:
+        return _warn("prose", *prose_check.describe(soft, what), make)
+    heads, body = prose_check.describe(refused + soft, what, f"{len(refused)} refused, {len(soft)} warned")
+    return make("prose", "fail", heads + body[:2 * len(refused)] + body[2 * len(refused):][:12]
+                + ["fix: edit each refused line above (a commit message through a new commit or a rebase, the pull request through its text), then rerun"])

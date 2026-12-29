@@ -31,6 +31,9 @@ DATABASE = "compile_commands.json"
 VENV_TIDY = ("build-tidy-venv/Scripts/clang-tidy.exe", "build-tidy-venv/bin/clang-tidy")
 SELECT = (("scope", "docs_size.py"), ("scope", "filelength_check.py"), ("cited-tests", "docs_lint.py"),
           ("cited-tests", "docs_only.py"), ("cited-tests", "docs_map.py"), ("workflow-check", "comment_check.py"))
+DOC_SELECT = (("comments", "adr_check.py"),)
+TRUNK_WORD = '${TRUNK:+--trunk "$TRUNK"}'
+TRUNK_REF = "origin/dev"
 SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
 HEADER_EXT = (".h", ".hh", ".hpp", ".hxx")
 MAX_PER_HEADER = 12
@@ -176,21 +179,30 @@ def _job_lines(text: str, job: str) -> List[str]:
     return lines
 
 
-def ci_commands(text: str, base: str, head: str, present: Callable[[str], bool] = lambda script: True
+def is_doc(path: str) -> bool:
+    return path.startswith("docs/") or path.endswith(".md")
+
+
+def ci_commands(text: str, base: str, head: str, present: Callable[[str], bool] = lambda script: True,
+                changed: Optional[List[str]] = None, trunk: str = ""
                 ) -> Tuple[List[Tuple[str, List[str]]], List[Result]]:
-    """(name, argv) of each selected script's lines in ci.yml (its named job first, any job else); a script the repo has with no line is a failure."""
+    """(name, argv) of each selected script's lines in ci.yml (its named job first, any job else); a script the repo has with no line is a failure.
+    The DOC_SELECT scripts (the ADR check) run when `changed` holds a doc, and a project whose ci.yml has no line for one does without it;
+    the line's `--trunk` option reads `trunk` (none when empty)."""
     found: List[Tuple[str, List[str]]] = []
     lost: List[Result] = []
-    for job, script in SELECT:
+    docs = any(is_doc(p) for p in changed or [])
+    for job, script in SELECT + (DOC_SELECT if docs else ()):
         if not present(script):
             continue
         hits = [m for line in _job_lines(text, job) for m in CI_LINE.finditer(line) if m.group(2) == f"scripts/{script}"]
         hits = hits or [m for m in CI_LINE.finditer(text) if m.group(2) == f"scripts/{script}" and m.group(3).count('"') % 2 == 0]
-        if not hits:
+        if not hits and (job, script) not in DOC_SELECT:
             lost.append(Result(script, "fail", [f"{WORKFLOW} job {job} has no python3 line for "
                                                 f"scripts/{script}: update SELECT in agent_tools/precheck.py"]))
         for m in hits:
-            args = [_substitute(a, base, head) for a in shlex.split(m.group(3))]
+            words = m.group(3).replace(TRUNK_WORD, f"--trunk {trunk}" if trunk else "")
+            args = [_substitute(a, base, head) for a in shlex.split(words)]
             found.append((f"{script[:-3]} {' '.join(args[:1])}".strip(),
                           [sys.executable, *([m.group(1)] if m.group(1) else []), m.group(2), *args]))
     return found, lost
@@ -551,7 +563,8 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     workflow = _read(repo, WORKFLOW)
     results = [Result("range", "note", [n]) for n in notes]
     if workflow:
-        commands, lost = ci_commands(workflow, base, head, lambda script: (Path(repo) / "scripts" / script).is_file())
+        commands, lost = ci_commands(workflow, base, head, lambda script: (Path(repo) / "scripts" / script).is_file(),
+                                     changed_files(run, repo, base, head), TRUNK_REF if spec.startswith(f"{TRUNK_REF}..") else "")
         results += lost
         for name, argv in commands:
             code, out = run(argv, repo, None)

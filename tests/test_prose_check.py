@@ -105,13 +105,17 @@ class CommandTest(unittest.TestCase):
 class PrecheckTest(unittest.TestCase):
     LOG = "a" * 40 + "\x1f" + "Add a step\n\x1e"
 
+    def setUp(self):
+        self.repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+
     def run_check(self, log, pull):
         def run(argv, cwd, env):
             if argv[0] == "git":
                 return 0, log
             return pull
 
-        return precheck_checks.prose_check_result(".", "base", "head", run, precheck.Result)
+        return precheck_checks.prose_check_result(self.repo, "base", "head", run, precheck.Result)
 
     def test_a_message_or_pull_request_finding_is_a_warning_never_a_failure(self):
         found = self.run_check(self.LOG, (0, json.dumps({"title": "fix(x): add a step", "body": "It is robust."})))
@@ -128,6 +132,95 @@ class PrecheckTest(unittest.TestCase):
         log = "".join("a" * 40 + "\x1f" + "Add a step\n\x1e" for _ in range(8))
         found = self.run_check(log, (1, ""))
         self.assertEqual((len(found.detail), found.detail[-1]), (14, "... 4 more lines"))
+
+
+class RefuseTest(unittest.TestCase):
+    """A project's prose_rules.json `refuse` turns a finding of a kind that is never right into a failure; the cases are
+    fix rounds of the 12-23 to 12-29 report."""
+    CONFIG = {"refuse": [prose_tells.MODEL_NAME, prose_tells.OWNER_NAME, prose_tells.BRITISH_NAME],
+              "refuse_docs": [prose_tells.BRITISH_NAME]}
+    OK = "feat(x): add a step"
+    CASES = [
+        ("concerns-never-hold-2: a commit message credits a person with the rule", "commit",
+         "fix(dispatch): hold only a blocker\n\nThe owner (12-26, Havne #486 review) set the rule.\n", prose_tells.OWNER_NAME),
+        ("safety-retry-round-1: a pull request body credits a decision to a person", "body",
+         "_safety_round follows the owner's 12-26 decision.\n", prose_tells.OWNER_NAME),
+        ("fix-round-depth-1: a pull request body spells behaviour the British way", "body",
+         "Reruns keep the behaviour of the first round.\n", prose_tells.BRITISH_NAME),
+        ("fable-pre-read-2: a pull request body names a model", "body",
+         "The pre-read is made by Fable.\n", prose_tells.MODEL_NAME),
+    ]
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        git(self.root, "init", "-q", "-b", "main")
+        self.base = commit(self.root, {"a.txt": "a\n"}, "feat(x): start")
+        (self.root / prose_tells.EXTRA_FILE).write_text(json.dumps(self.CONFIG), encoding="utf-8")
+
+    def check(self, message=OK, body="", files=None):
+        self.base = git(self.root, "rev-parse", "HEAD")
+        head = commit(self.root, files or {f"{self.base[:8]}.txt": "b\n"}, message)
+
+        def run(argv, cwd, env):
+            if argv[0] == "git":
+                return precheck.run_process(argv, cwd, env)
+            return 0, json.dumps({"title": self.OK, "body": body})
+
+        return precheck_checks.prose_check_result(str(self.root), self.base, head, run, precheck.Result)
+
+    def test_each_kind_that_is_never_right_fails_with_its_fix(self):
+        for name, place, text, rule in self.CASES:
+            with self.subTest(name):
+                found = self.check(message=text if place == "commit" else self.OK, body=text if place == "body" else "")
+                self.assertEqual(found.status, "fail")
+                self.assertIn(f": {rule}: {prose_tells.FIX[rule]}", "\n".join(found.detail))
+                self.assertIn("1 refused, 0 warned", found.detail[0])
+                self.assertTrue(precheck.failed([found]))
+
+    def test_a_kind_the_project_does_not_name_and_a_soft_tell_stay_warnings(self):
+        (self.root / prose_tells.EXTRA_FILE).write_text(json.dumps({"refuse": [prose_tells.BRITISH_NAME]}), encoding="utf-8")
+        cases = [("a person credited with a decision, not named", "The owner (12-26) set the rule.\n", "warn"),
+                 ("a soft tell alone", "It is robust.\n", "warn"),
+                 ("a refused kind and a soft tell", "It is robust, and it keeps the behaviour.\n", "fail")]
+        for name, body, status in cases:
+            with self.subTest(name):
+                found = self.check(body=body)
+                self.assertEqual(found.status, status)
+        self.assertIn("1 refused, 1 warned", found.detail[0])
+        self.assertIn(prose_tells.SLOP_FIX, "\n".join(found.detail))
+
+    def test_a_model_in_a_code_span_that_crosses_a_line_break_is_not_a_finding(self):
+        text = 'feat(x): add a step\n\n- `pre_read`: `{"on": true, "model": "fable",\n"max_cost_usd": 2}` is read.\n'
+        self.assertIsNone(self.check(message=text))
+        self.assertEqual(self.check(message=text + "Then Fable reads it.\n").status, "fail")
+
+    def test_an_added_doc_line_is_refused_only_for_the_kinds_refuse_docs_names(self):
+        cases = [("British spelling", "The colour of the cell.\n", "fail"),
+                 ("a person credited in a record", "Amended 2026-12-28 (owner decision): a change.\n", None),
+                 ("a measured model named", "Opus read each pull request.\n", None)]
+        for name, line, status in cases:
+            with self.subTest(name):
+                found = self.check(files={"docs/decisions/x.md": line})
+                self.assertEqual(found.status if found else None, status)
+                if found:
+                    self.assertIn("docs/decisions/x.md:1: British spelling: use the US spelling", found.detail[1])
+
+
+class ConfigTest(unittest.TestCase):
+    def test_refuse_names_a_rule_the_project_has(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        path = root / prose_tells.EXTRA_FILE
+        path.write_text(json.dumps({"rules": [{"pattern": "x", "name": "house", "fix": "f"}],
+                                    "refuse": ["house"], "refuse_docs": [prose_tells.BRITISH_NAME]}), encoding="utf-8")
+        extra = prose_tells.load_extra(str(root))
+        self.assertEqual((extra.refuse, extra.refuse_docs), (frozenset({"house"}), frozenset({prose_tells.BRITISH_NAME})))
+        for bad in ({"refuse": ["no such rule"]}, {"refuse_docs": "British spelling"}, {"refuse": [1]}):
+            with self.subTest(bad):
+                path.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(prose_tells.ProseError, "prose_rules.json"):
+                    prose_tells.load_extra(str(root))
 
 
 class PrecheckRunTest(unittest.TestCase):
