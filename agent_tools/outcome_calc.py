@@ -157,8 +157,10 @@ def session_part(sessions: object, merged_total: int) -> dict:
 
 
 def cause_of(rec: dict) -> str:
-    """What started a fix round: its starter when it was not a person's note, else red CI, a conflict, a person's note, or the
-    recorded problem's first word."""
+    """What started a fix round: the cause its record names (`start_cause`, dispatch_cause); for a record from before that, its
+    starter when it was not a person's note, else red CI, a conflict, a person's note, or the recorded problem's first word."""
+    if rec.get("start_cause"):
+        return str(rec["start_cause"])
     by = rec.get("started_by")
     if by:
         return CAUSES.get(by, str(by))
