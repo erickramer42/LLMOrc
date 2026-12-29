@@ -92,7 +92,7 @@ def problems(report: Report) -> list:
     """Every WARN and FAIL, FAIL first."""
     out = [p for row in report.rows for p in _row_problems(report, row)]
     down = {r.service for r in report.rows if r.state in (health.STATE_STALE, health.STATE_STOPPED)}
-    out += _read_problems(report, down, frozenset(r.service for r in report.rows if r.state == health.STATE_OFF) - down)
+    out += _read_problems(report, down, frozenset(r.service for r in report.rows if r.detail == health.TASK_DISABLED) - down)
     stop = report.keeper_stop
     if stop:
         out.append(Problem(WARN, "lumo-keeper", f"STOP file takes out reader route {stop['route']} (Lumo)"

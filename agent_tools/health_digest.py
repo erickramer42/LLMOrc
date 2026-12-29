@@ -54,7 +54,7 @@ def fingerprint(problem: Problem) -> str:
 
 def task_states(run: Callable = subprocess.run) -> Optional[Dict[str, bool]]:
     """Each registered scheduled job's lower-cased name with whether it is disabled (Windows tasks, named by schtasks
-    and read as disabled from PowerShell's Get-ScheduledTask State, which schtasks' localised status column is not;
+    and read as disabled from PowerShell's Get-ScheduledTask State, which schtasks' localized status column is not;
     elsewhere systemd user timers, crontab lines and launch agents through schedule_os, which list no disabled
     ones), or None when they cannot be listed here. When PowerShell cannot list the states, none reads disabled."""
     if os.name != "nt":
@@ -74,13 +74,14 @@ def task_states(run: Callable = subprocess.run) -> Optional[Dict[str, bool]]:
 
 
 def _disabled_on_windows(run: Callable) -> set:
-    """The lower-cased names of the tasks whose State is Disabled: the enum's own name, the same in every language."""
-    script = "Get-ScheduledTask | Where-Object { $_.State -eq 'Disabled' } | ForEach-Object { $_.TaskName }"
+    """The full paths of the tasks whose State is Disabled (the enum's own name, the same in every language), with the
+    leading backslash stripped and lower-cased as the schtasks names are, so a task in a subfolder matches its own row."""
+    script = "Get-ScheduledTask | Where-Object { $_.State -eq 'Disabled' } | ForEach-Object { $_.TaskPath + $_.TaskName }"
     try:
         got = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return set()
-    return set() if got.returncode else {line.strip().lower() for line in got.stdout.splitlines() if line.strip()}
+    return set() if got.returncode else {line.strip().lstrip("\\").lower() for line in got.stdout.splitlines() if line.strip()}
 
 
 def registered_tasks(run: Callable = subprocess.run) -> Optional[set]:

@@ -252,7 +252,7 @@ class DisabledTasks(DigestCase):
         def run(argv, **_):
             if argv[0] == "schtasks":
                 return mock.Mock(returncode=1 if how == "unreadable" else 0, stdout=text)
-            return mock.Mock(returncode=0, stdout=own + "\n" if how == "disabled" else "")
+            return mock.Mock(returncode=0, stdout="\\" + own + "\n" if how == "disabled" else "")
         return mock.Mock(side_effect=run)
 
     def test_a_disabled_task_reads_as_off_with_no_warn_and_no_digest_line_whatever_else_is_listed(self):
@@ -289,6 +289,32 @@ class DisabledTasks(DigestCase):
             disabled = health_digest.disabled_tasks(self.listing("mcp-http", "disabled"))
         rows = {r.service: r.state for r in base.health.build("demo", self.records, self.projects, base.NOW, lambda url: False, disabled).rows}
         self.assertEqual((rows["mcp-http"], rows["tribunal-worker"]), ("off", "stale"))
+
+    def test_a_disabled_task_is_matched_by_its_folder_path_not_its_leaf_name(self):
+        """PowerShell prints what the script asks for: a disabled task in a subfolder reads disabled, and a disabled
+        one in another folder with the root task's leaf name leaves the root task enabled."""
+        tasks = [("\\", "llmorch mcp-http", "Ready"), ("\\Other\\", "llmorch mcp-http", "Disabled"), ("\\Sub\\", "Thing", "Disabled")]
+        listing = "".join(f'"{path}{name}","N/A","Prêt"\n' for path, name, _ in tasks)
+
+        def run(argv, **_):
+            if argv[0] == "schtasks":
+                return mock.Mock(returncode=0, stdout=listing)
+            full = "$_.TaskPath + $_.TaskName" in argv[-1]
+            return mock.Mock(returncode=0, stdout="".join(f"{path + name if full else name}\n" for path, name, state in tasks if state == "Disabled"))
+        with mock.patch.object(health_digest.os, "name", "nt"):
+            self.assertEqual(health_digest.task_states(run),
+                             {"llmorch mcp-http": False, "other\\llmorch mcp-http": True, "sub\\thing": True})
+
+    def test_a_read_held_for_a_pr_watch_off_for_want_of_a_watch_task_does_not_say_its_task_is_disabled(self):
+        del self.entry["watch_task"]
+        self.entry["health"]["routes"] = {"other": "pr-watch"}
+        self.write_projects()
+        (self.records / "pr_watch" / "demo.health.json").unlink()
+        self.task("task_20261216_085500_cccccc", 10, ["other*"])
+        report = base.health_report.analyze(base.health.build("demo", self.records, self.projects, base.NOW, lambda url: True, set()))
+        self.assertEqual({r.service: r.state for r in report.rows}["pr-watch"], "off")
+        self.assertEqual([r["services"] for r in report.reads if r["task_id"].endswith("cccccc")], [["pr-watch"]])
+        self.assertEqual([p.text for p in report.problems if p.where == "reads" and "pr-watch" in p.text], [])
 
     def test_the_health_command_reads_the_task_states_and_prints_both_as_off(self):
         env = {"LLMORCH_RECORDS_DIR": str(self.records), "LLMORCH_PROJECTS_FILE": str(self.projects)}
