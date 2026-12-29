@@ -183,11 +183,12 @@ class StepTest(unittest.TestCase):
 
     def test_four_ended_claims_lose_a_slot_whatever_its_task_state_but_those_on_a_repost_under_another_code(self):
         four = [claim(expired_utc=stamp(T0))] * 4
-        cases = [("claimed a fifth time", "claimed", False, rd.LOST, True),
-                 ("done on a fifth claim", "done", False, rd.LOST, False),
-                 ("failed on a fifth claim", "failed", False, rd.LOST, False),
-                 ("the four on a repost under another code hash", "done", True, rd.ANSWERED, False)]
-        for name, now_state, on_code, want, withdrawn in cases:
+        cases = [("claimed a fifth time", "claimed", False, 4, rd.LOST, True),
+                 ("done on a fifth claim", "done", False, 4, rd.LOST, False),
+                 ("failed on a fifth claim", "failed", False, 4, rd.LOST, False),
+                 ("withdrawn by another hand while a fourth claim is held", "withdrawn", False, 3, rd.LOST, False),
+                 ("the four on a repost under another code hash", "done", True, 0, rd.ANSWERED, False)]
+        for name, now_state, on_code, lapsed, want, withdrawn in cases:
             with self.subTest(name):
                 self.setUp()
                 self.step()
@@ -195,9 +196,9 @@ class StepTest(unittest.TestCase):
                     self.board.set(self.live(), state="withdrawn", claims=four)
                     self.state["slots"][0]["tasks"][0]["ended"] = "code"
                     self.step()
-                over = {} if now_state == "claimed" else {"finished_utc": stamp(T0 + timedelta(minutes=5))}
+                over = {} if now_state in ("claimed", "withdrawn") else {"finished_utc": stamp(T0 + timedelta(minutes=5))}
                 self.board.set(self.live(), state=now_state, claim=claim(at=T0 + timedelta(minutes=1)),
-                               **({} if on_code else {"claims": four}), **over)
+                               claims=four[:lapsed], **over)
                 self.assertEqual(self.step(), "posted")
                 first = self.state["slots"][0]
                 self.assertEqual((first["state"], "task_state" in first), (want, want == rd.ANSWERED))
@@ -329,7 +330,7 @@ class PostArgsTest(unittest.TestCase):
         self.assertIn("refused the post", said[-1])
         self.assertEqual(rd.load_state(self.path)["slots"][0]["tasks"], [{"task_id": "t1", "ended": "withdrawn"}])
 
-    def test_post_refuses_a_read_whose_window_logs_no_board_call(self):
+    def test_post_checks_each_read_once_saves_its_verdict_and_refuses_one_never_checked_whose_window_logs_no_board_call(self):
         board, state = FakeBoard(self.folder), fresh_state()
         tid = "task_20261230_000000_000001"
         board.write({"task_id": tid, "state": "done", "claim": claim(), "result": {"blockers": [], "concerns": [], "note": ""},
@@ -338,14 +339,22 @@ class PostArgsTest(unittest.TestCase):
                                  claimed_utc=stamp(T0), answered_utc=stamp(T0 + timedelta(minutes=10)))
         rd.save_state(self.path, state)
         log = self.folder / "Lumo.log"
-        log.write_text("[2026-12-30][12:05:00][lumo_lib::tools::commands][INFO] invoke_tool connector=filesystem "
-                       "tool=fs_read\n", encoding="utf-8")
-        said = []
-        with mock.patch("tasks.board.Board", lambda: board), mock.patch.object(rd, "checkout_commit", lambda: "c"):
-            self.assertEqual(rd.main(self.base + ["--log", str(log)], said.append), 1)
-        self.assertIn("slot 1 (", said[-1])
-        self.assertIn("logs no call of mcp-llm-orchestrator", said[-1])
-        self.assertEqual(board.posted, [])
+        line = "[2026-12-30][12:05:00][lumo_lib::tools::commands][INFO] invoke_tool connector={} tool=x\n"
+        rotated, covered = line.format("filesystem"), line.format("mcp-llm-orchestrator")
+        for name, text, code, posted in (("never checked, the log rotated", rotated, 1, 0), ("checked", covered, 0, 1),
+                                         ("checked once, the log rotated since", rotated, 0, 1)):
+            with self.subTest(name), mock.patch("tasks.board.Board", lambda: board), \
+                    mock.patch.object(rd, "checkout_commit", lambda: "c"):
+                log.write_text(text, encoding="utf-8")
+                said = []
+                self.assertEqual(rd.main(self.base + ["--log", str(log)], said.append), code)
+                self.assertEqual(len(board.posted), posted)
+                if code:
+                    self.assertIn("slot 1 (", said[-1])
+                    self.assertIn("logs no call of mcp-llm-orchestrator", said[-1])
+                else:
+                    self.assertEqual(rd.load_state(self.path)["slots"][0]["void_verdict"],
+                                     {"reasons": [], "board_call": True})
 
 
 class HelpTest(unittest.TestCase):

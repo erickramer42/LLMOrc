@@ -195,11 +195,13 @@ class KeyTest(Records):
         self.add(CLEAN, 2, [item(1)])
         rd.save_state(state, self.state)
         labels.write_text(json.dumps({"digest": d, "labels": {r["id"]: ["other-fp"] for r in rows}}), encoding="utf-8")
-        said.clear()
-        self.assertEqual(sc.main(["score", *base, "--labels", str(labels)], said.append), 0)
-        self.assertEqual(said[0], f"listing {d}, from {key}")
-        self.assertIn("undecided: 1 Lumo item(s) carry no label", said[-1])
-        cases = [("labels of another listing", ["score", "--labels"], {"digest": "0" * 16, "labels": {}}, "not the key's"),
+        for action in ("score", "union"):
+            said.clear()
+            self.assertEqual(sc.main([action, *base, "--labels", str(labels)], said.append), 0)
+            self.assertEqual(said[0], f"listing {d}, from {key}")
+            self.assertIn("undecided: 1 Lumo item(s) carry no label", said[-1])
+        self.assertFalse(any("mean recall" in s for s in said), said)
+        cases =[("labels of another listing", ["score", "--labels"], {"digest": "0" * 16, "labels": {}}, "not the key's"),
                  ("a listing over a key of another digest", ["listing"], None, "holds the key of listing")]
         for name, args, content, why in cases:
             with self.subTest(name):
@@ -210,6 +212,47 @@ class KeyTest(Records):
                                          said.append), 1)
                 self.assertIn(why, said[-1])
         self.assertEqual(sc.load_key(key), (rows, d))
+
+    def test_a_key_whose_rows_were_edited_outside_the_labelers_view_is_refused(self):
+        self.add(CO, 4, [item(1), item(2, "concern")])
+        state, key = self.tasks / "slots.json", self.tasks / "key.json"
+        rd.save_state(state, self.state)
+        self.assertEqual(sc.main(["listing", "--state", str(state), "--tasks", str(self.tasks), "--key", str(key),
+                                  "--m76-records", "m76/*.json", "--write", str(self.tasks / "listing.json")], [].append), 0)
+        got = json.loads(key.read_text(encoding="utf-8"))
+        lumo, m76_at = (next(n for n, r in enumerate(got["rows"]) if r["source"] == s) for s in (sc.LUMO, sc.M76))
+        for name, at, field, value in (("a source", lumo, "source", sc.M76), ("a task id", lumo, "task_id", "task_x"),
+                                       ("a finding", lumo, "finding", 9), ("a record", m76_at, "record", "r9")):
+            with self.subTest(name):
+                rows = [dict(r) for r in got["rows"]]
+                rows[at][field] = value
+                key.write_text(json.dumps({**got, "rows": rows}), encoding="utf-8")
+                with self.assertRaisesRegex(rd.ReadError, "the key was edited"):
+                    sc.load_key(key)
+
+    def test_a_read_the_log_no_longer_covers_takes_the_verdict_post_saved_and_void_score_and_union_say_so(self):
+        void = self.add(CLEAN, 2, [item(1)])
+        self.add(CO, 4, [item(1)])
+        self.state["slots"][0]["void_verdict"] = {"reasons": ["a call of web_search.x at 2026-12-30T12:07:00Z"],
+                                                  "board_call": True}
+        self.state["slots"][1]["void_verdict"] = {"reasons": [], "board_call": True}
+        state, key, labels = self.tasks / "slots.json", self.tasks / "key.json", self.tasks / "labels.json"
+        rd.save_state(state, self.state)
+        base = ["--state", str(state), "--tasks", str(self.tasks), "--key", str(key), "--log", str(self.log),
+                "--m76-records", "m76/*.json"]
+        self.assertEqual(sc.main(["listing", *base, "--write", str(self.tasks / "listing.json")], [].append), 0)
+        rows, d = sc.load_key(key)
+        labels.write_text(json.dumps({"digest": d, "labels": {r["id"]: ["other-fp"] for r in rows}}), encoding="utf-8")
+        self.log.write_text(LINE.format("12:20:00", "mcp-llm-orchestrator") + "\n", encoding="utf-8")
+        wants = {"void": f"{void}: void: a call of web_search.x at 2026-12-30T12:07:00Z",
+                 "score": "slots: 2 answered, 1 void", "union": "m44: over 1 fixture(s)"}
+        for action, want in wants.items():
+            with self.subTest(action):
+                said = []
+                self.assertEqual(sc.main([action, *base, "--labels", str(labels)], said.append), 0)
+                self.assertIn(f"2 read(s) whose window {self.log} no longer covers take the void verdict post saved when "
+                              "it first checked them: slot(s) 1, 2", said)
+                self.assertTrue(any(s.startswith(want) for s in said), (want, said))
 
     def test_a_listing_with_no_m76_item_is_refused_and_a_short_draw_is_said(self):
         self.add(CO, 4, [item(1), item(2, "concern")])

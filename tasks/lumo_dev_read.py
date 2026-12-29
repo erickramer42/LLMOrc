@@ -179,12 +179,16 @@ def no_answer_claims(task: dict) -> List[dict]:
 
 
 def slot_claims(board, slot: dict) -> List[dict]:
-    """The slot's no-answer claims on every task posted for it, but the tasks posted again for a claim under another code
+    """The slot's no-answer claims on every task posted for it, a claim held when another hand withdrew the task included
+    (the board leaves it in claim, ended at the withdrawal), but the tasks posted again for a claim under another code
     hash, which count apart."""
     out = []
     for t in slot.get("tasks") or []:
         if t.get("ended") != "code":
-            out += no_answer_claims(raw_task(board, t["task_id"]))
+            task = raw_task(board, t["task_id"])
+            out += no_answer_claims(task)
+            if task.get("state") == "withdrawn" and task.get("claim"):
+                out.append({**task["claim"], **(task.get("withdrawn") or {})})
     return out
 
 
@@ -379,8 +383,10 @@ def status(state: dict, say: Say) -> int:
 
 
 def _voids(state: dict, board, log: str, zone: str, allowed: List[str]) -> int:
+    """The void reads: a read is checked against the log once, its verdict saved in its slot, so a log rotated past an
+    early read's window stops no later step."""
     from tasks import lumo_dev_score as sc
-    return sum(1 for v in sc.void_check(state, Path(board.dir), Path(log), zone, tuple(allowed)).values() if v)
+    return sum(1 for v in sc.void_check(state, Path(board.dir), Path(log), zone, tuple(allowed), keep=True).values() if v)
 
 
 def default_keeper_actions() -> Path:
@@ -405,14 +411,16 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
                    help="build: the nine two-commit repositories under --folder, printing the project entries to add to "
                         "projects.json by hand; post: one step of the 27 slots (record an answer, and whether the "
                         "keeper opened a new chat before its claim, post again a claim under another code hash, end a "
-                        "slot lost after 4 claims, post the next), or every step with --watch, until a stop rule; "
+                        "slot lost after 4 claims ended with no answer, the claims on a task posted again under another "
+                        "code hash outside the 4, post the next), or every step with --watch, until a stop rule; "
                         "status: each slot and the pins")
     p.add_argument("--folder", help="build: a folder outside every clone for the nine repositories")
     p.add_argument("--source", help="build: the Havne clone the base trees are archived from")
     p.add_argument("--state", help="the slots file (default mcp_records/m90_reads/slots.json)")
     p.add_argument("--app-version", help="post: the Lumo desktop version, as the app shows it")
     p.add_argument("--model", help="post: the model name the app shows")
-    p.add_argument("--log", help="post (required): Lumo's log, for the stop at 2 void reads, which no post runs without")
+    p.add_argument("--log", help="post (required): Lumo's log, for the stop at 2 void reads, which no post runs without; "
+                                 "each read is checked once, its verdict saved in its slot")
     p.add_argument("--log-timezone", default="utc", choices=keeper_log.TIMEZONES, help="post: the zone the log is stamped in")
     p.add_argument("--allow", nargs="*", default=list(sc.ALLOWED),
                    help=f"post: connectors a read may call (default {' '.join(sc.ALLOWED)})")

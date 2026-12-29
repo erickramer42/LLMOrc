@@ -87,16 +87,22 @@ def _texts(sent) -> List[str]:
 
 
 def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=ALLOWED, words: Optional[List[str]] = None,
-               run: Callable = subprocess.run) -> Dict[str, List[str]]:
+               run: Callable = subprocess.run, keep: bool = False, saved: Optional[List[int]] = None) -> Dict[str, List[str]]:
     """Each answered read's reasons to be void: a call of a tool outside the board's and the file tools' in its window from
     claim to answer, or a fixture id, a known_bugs id or a label phrase in its items or note, or in any attempt's items
     (the rejected ones included) or note, that no file of its tree holds as a whole word. A read with no reason maps to
     an empty list. A window with no logged call of the board's connector, where the read made its own board calls, is
-    unknown (a wrong zone, a rotated or wrong log, a changed format) and refused."""
+    unknown (a wrong zone, a rotated or wrong log, a changed format): the read takes the verdict post saved in its slot
+    when it first checked it (its slot number added to saved), and with none it is refused. keep (post's): a read with a
+    saved verdict takes it unchecked, and each other read's verdict is saved in its slot."""
     events = keeper_log.parse(log.read_text(encoding="utf-8", errors="replace"), zone=zone)
     words = words if words is not None else phrases(rd.load_manifest())
-    out = {}
+    slots, out = {s["slot"]: s for s in state.get("slots") or []}, {}
     for r in reads(state, tasks):
+        kept = r.get("void_verdict") or {}
+        if keep and kept.get("board_call"):
+            out[r["task_id"]] = list(kept["reasons"])
+            continue
         why = []
         claimed = r.get("claimed_utc") or r.get("task_claimed_utc")
         if not claimed:
@@ -106,6 +112,11 @@ def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=A
         start = rd._utc(claimed)
         end = rd._utc(r["attempts"][-1]["submitted_utc"]) if r["attempts"] else rd._utc(r["answered_utc"])
         calls = [e for e in events if e.kind in (keeper_log.TOOL, keeper_log.TOOL_FAILED) and start <= e.ts <= end]
+        if not any(e.connector == BOARD for e in calls) and kept.get("board_call"):
+            out[r["task_id"]] = list(kept["reasons"])
+            if saved is not None:
+                saved.append(r["slot"])
+            continue
         if not any(e.connector == BOARD for e in calls):
             raise rd.ReadError(f"slot {r['slot']} ({r['task_id']}): {log} logs no call of {BOARD} from its claim at "
                                f"{claimed} to its answer at {end.strftime(rd.STAMP)}, though the read made its board "
@@ -117,6 +128,8 @@ def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=A
         root = state["repos"][str(r["number"])]["root"]
         why += [f"names {w}, which no file of its tree holds" for w in words if _holds(text, w) and not tree_holds(root, w, run)]
         out[r["task_id"]] = why
+        if keep:
+            slots[r["slot"]]["void_verdict"] = {"reasons": why, "board_call": True}
     return out
 
 
@@ -155,24 +168,31 @@ def digest(rows: List[dict]) -> str:
     return hashlib.sha256(json.dumps(shown(rows), sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
+def rows_digest(rows: List[dict]) -> str:
+    """The hash of the whole rows, the source, task, finding, record and number the labelers' view drops included."""
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
 def write_key(path: Path, rows: List[dict]) -> str:
-    """The listing's key, each item id to its source, task and finding or record and number, under the digest; score and
-    union number the items by it, never by a listing built again from what they are given. A key of another digest is
-    kept: labels may already be made against it."""
+    """The listing's key, each item id to its source, task and finding or record and number, under the digest and the
+    whole rows' hash; score and union number the items by it, never by a listing built again from what they are given. A
+    key of another digest is kept: labels may already be made against it."""
     d = digest(rows)
     if path.exists() and _load(path).get("digest") != d:
         raise rd.ReadError(f"{path} holds the key of listing {_load(path).get('digest')}, not {d}: labels made against it "
                            "would go to other items; move it aside by hand if none were")
-    rd.save_state(path, {"digest": d, "rows": rows})
+    rd.save_state(path, {"digest": d, "rows_digest": rows_digest(rows), "rows": rows})
     return d
 
 
 def load_key(path: Path) -> Tuple[List[dict], str]:
+    """The key's rows and digest; a key whose rows do not give both its digest and its whole rows' hash was edited."""
     if not path.exists():
         raise rd.ReadError(f"{path} holds no listing key: run listing first, and score and union with the key it wrote")
     got = _load(path)
-    if digest(got["rows"]) != got.get("digest"):
-        raise rd.ReadError(f"{path}: its rows do not give its digest {got.get('digest')}: the key was edited")
+    if digest(got["rows"]) != got.get("digest") or rows_digest(got["rows"]) != got.get("rows_digest"):
+        raise rd.ReadError(f"{path}: its rows do not give its digest {got.get('digest')} and its rows_digest "
+                           f"{got.get('rows_digest')}: the key was edited")
     return got["rows"], got["digest"]
 
 
@@ -477,7 +497,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p.add_argument("--state", help="the slots file (default mcp_records/m90_reads/slots.json)")
     p.add_argument("--tasks", help="the board's task folder (default mcp_records/tasks)")
     p.add_argument("--log", help="Lumo's log (void, score and union take it); a read whose window from claim to answer "
-                                 f"logs no {BOARD} call is refused")
+                                 f"logs no {BOARD} call takes the void verdict post saved for it, and with none is "
+                                 "refused")
     p.add_argument("--log-timezone", default="utc", choices=keeper_log.TIMEZONES)
     p.add_argument("--allow", nargs="*", default=list(ALLOWED), help=f"connectors a read may call (default {' '.join(ALLOWED)})")
     p.add_argument("--m76-records", nargs="*", default=[],
@@ -504,7 +525,11 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
         if not a.log:
             raise rd.ReadError(f"{a.action} takes --log, Lumo's log: with none, no read's window is checked and every "
                                "read would count as clean")
-        voids = void_check(state, tasks, Path(a.log), a.log_timezone, tuple(a.allow))
+        saved: List[int] = []
+        voids = void_check(state, tasks, Path(a.log), a.log_timezone, tuple(a.allow), saved=saved)
+        if saved:
+            say(f"{len(saved)} read(s) whose window {a.log} no longer covers take the void verdict post saved when it "
+                f"first checked them: slot(s) {', '.join(map(str, saved))}")
         if a.action == "void":
             chats = {r["task_id"]: r.get("no_new_chat") for r in reads(state, tasks)}
             for tid, why in voids.items():
@@ -521,7 +546,11 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
                   rd.keeper_rows(actions), _load(M76_LABELS), d, actions)
             return 0
         labels, valid = read_labels(Path(a.labels), d)
-        counted = [r for r in tagged(reads(state, tasks), rows, labels)[0] if not voids.get(r["task_id"])]
+        rs, missing = tagged(reads(state, tasks), rows, labels)
+        if missing:
+            say(f"undecided: {missing} Lumo item(s) carry no label, so no union is counted")
+            return 0
+        counted = [r for r in rs if not voids.get(r["task_id"])]
         pools = {M76: _load(M76_LABELS), "m44": _load(M44_LABELS)}
         union_report(counted, valid, pools, say)
         same = [r for r in counted if r.get("no_new_chat")]
