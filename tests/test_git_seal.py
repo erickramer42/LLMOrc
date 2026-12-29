@@ -55,6 +55,8 @@ class Fixture:
         for name, text in files.items():
             (other / name).parent.mkdir(parents=True, exist_ok=True)
             (other / name).write_text(text, encoding="utf-8", newline="\n")
+            if name.startswith("githooks/"):
+                (other / name).chmod(0o755)
         git(other, "add", "-A")
         for name in dispatch_push_guard.HOOK_NAMES:
             git(other, "update-index", "--chmod=+x", f"githooks/{name}")

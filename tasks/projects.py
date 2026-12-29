@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import git_seal, profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks import lane_docs as lane_docs_rule
+from tasks import profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -132,6 +132,13 @@ class SplitRule(NamedTuple):
         return (any(worker_matches(worker, p) for p in self.workers)
                 and (self.files is not None and files > self.files
                      or self.lines is not None and lines > self.lines))
+
+
+def _named(args: Tuple[str, ...]) -> str:
+    """A failed git call's subcommand and first word after it, past any -c option (git_seal.command), loaded only then."""
+    from tasks import git_seal
+
+    return " ".join(git_seal.command(args)[:2])
 
 
 def _main_checkout(root: Path) -> Optional[Path]:
@@ -251,21 +258,20 @@ class Project:
             timeout: float = GIT_TIMEOUT_S, stdin: Optional[bytes] = None) -> str:
         """git's output, stdin given as its input; an exit status other than 0 and ok's, or a run past
         timeout seconds (the process is killed), is a ProjectError naming the subcommand."""
-        named = " ".join(git_seal.command(args)[:2])
         try:
             # --no-optional-locks: status never rewrites the index of a tree others build in
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(cwd or self.root), *args],
                                  capture_output=True, check=True, timeout=timeout, input=stdin)
         except subprocess.TimeoutExpired:
-            raise ProjectError(f"git {named} timed out after {timeout:g} s") from None
+            raise ProjectError(f"git {_named(args)} timed out after {timeout:g} s") from None
         except subprocess.CalledProcessError as exc:
             if exc.returncode in ok:
                 return exc.stdout.decode("utf-8", "replace")
             detail = exc.stderr or b""
-            raise ProjectError(f"git {named} failed: "
+            raise ProjectError(f"git {_named(args)} failed: "
                                f"{detail.decode('utf-8', 'replace').strip() or exc}") from None
         except OSError as exc:
-            raise ProjectError(f"git {named} failed: {exc}") from None
+            raise ProjectError(f"git {_named(args)} failed: {exc}") from None
         return out.stdout.decode("utf-8", "replace")
 
     def resolve(self, commit: str) -> str:
@@ -286,10 +292,13 @@ class Project:
         """A detached worktree at the commit in the project's worktree folder. For a project whose dispatch block sets
         run_in, whose pull requests hold its jobs' commits, it is checked out sealed (git_seal, ADR-0184): no hook of a
         core.hooksPath the tree names and no filter its .gitattributes names runs as the owner. Another project's tree is
-        checked out with its attributes, since a repro command or a cleanup commit there needs their eol and text rules."""
+        checked out with its attributes, since a repro command or a cleanup commit there needs their eol and text rules.
+        git_seal is loaded here, so the plugin hooks that read this module load no more modules."""
         if self.worktrees is None:
             raise ProjectError(f"no checkout of {self.name} is at {commit[:12]} and projects.json "
                                "names no worktrees folder to make one in")
+        from tasks import git_seal
+
         path = (self.root / self.worktrees / name).resolve()
         git_seal.add_worktree(lambda cwd, *args: self.git(*args, cwd=cwd), self.root, path, commit, "--detach",
                               on=self.run_in)
