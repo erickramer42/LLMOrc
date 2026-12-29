@@ -575,6 +575,48 @@ class KeeperPassTest(unittest.TestCase):
         self.assertIn(tid, after["abandoned"])
         self.assertNotIn(tid, after["nudges"])
 
+    def test_the_setting_opens_a_new_chat_before_each_start_line_and_a_failed_one_types_none(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+        k, store = self.make(FakeBoard(self.folder), rows, new_chat_before_start=True)
+        got = []
+        for _ in range(4):
+            got.append((k.run_once().action, list(self.calls)))
+            self.calls.clear()
+            self.now += timedelta(minutes=2)
+            state = store.load()
+            state.setdefault("nudges", {}).pop(pol.IDLE, None)
+            store.save(state)
+        self.assertEqual(got, [(pol.NEW_CHAT, [("new_chat",)]), (pol.START_WORKER, [("type", "/task-board-worker", 1)]),
+                               (pol.NEW_CHAT, [("new_chat",)]), (pol.START_WORKER, [("type", "/task-board-worker", 1)])])
+        broken, store2 = self.make(FakeBoard(self.folder), rows, new_chat_before_start=True)
+
+        class NoChat(FakeDriver):
+            def new_chat(self):
+                raise keeper_cdp.CdpError("no new chat control")
+        broken.deps.driver = lambda c, port: NoChat(self.calls)
+        self.now += timedelta(minutes=2)
+        self.assertEqual(broken.run_once().reason, pol.FRESH_CHAT)
+        self.now += timedelta(minutes=2)
+        self.assertEqual(broken.run_once().reason, pol.FRESH_CHAT)
+        self.assertEqual(self.calls, [])
+
+    def test_a_failed_fresh_chat_counts_toward_the_gap_and_the_hourly_cap(self):
+        rows = [(30, "invoke_tool connector=filesystem tool=fs_read"), (29, "notify")]
+
+        class NoChat(FakeDriver):
+            def new_chat(self):
+                raise keeper_cdp.CdpError("no new chat control")
+        for name, wait, cfg, want in (("the minimum gap", timedelta(seconds=30), {}, "min-gap"),
+                                      ("the hourly cap", timedelta(minutes=2), {"max_per_hour": 1}, "hourly-cap")):
+            with self.subTest(name):
+                self.setUp()
+                k, store = self.make(FakeBoard(self.folder), rows, new_chat_before_start=True, **cfg)
+                k.deps.driver = lambda c, port: NoChat(self.calls)
+                self.assertEqual(k.run_once().reason, pol.FRESH_CHAT)
+                self.assertNotIn("last_action", store.load())
+                self.now += wait
+                self.assertEqual(k.run_once().reason, want)
+
     def test_app_gone_relaunches_with_a_fresh_port_and_no_debug_port_is_left_alone(self):
         self.app.update(alive=False, process=False)
         k, store = self.make(FakeBoard(self.folder), [])

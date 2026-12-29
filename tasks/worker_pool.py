@@ -28,8 +28,8 @@ from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
 from tasks.projects import ProjectError
 
-POOL_PROMPT_VERSION = "wp10-fence"
-CACHE_ORDER_PROMPT_VERSION = "wp10-fence-diff-first"
+POOL_PROMPT_VERSION = "wp11-note"
+CACHE_ORDER_PROMPT_VERSION = "wp11-note-diff-first"
 TOKEN_KEYS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 MAX_CONTEXT_NAMES = 40
 MAX_READS = 2
@@ -215,7 +215,9 @@ def prompt(bundle: dict, diff: Optional[str], diff_first: bool = False) -> str:
     it, so reads of one commit share a longer prefix (ADR-0130)."""
     parts = [bundle["instructions"], NO_TOOLS if diff is not None else NO_TOOLS_REREAD]
     own = [f"Task {bundle['task_id']}, commit {bundle['commit']}.",
-           f"Question: {bundle.get('question') or '(none)'}", ""]
+           f"Question: {bundle.get('question') or '(none)'}"]
+    own += [f"The task's note: {bundle['note']}"] if bundle.get("note") else []
+    own += [""]
     if diff is not None and diff_first:
         parts += ["=== DIFF ===", fence(diff)] + own
     else:
@@ -241,6 +243,8 @@ def prompt(bundle: dict, diff: Optional[str], diff_first: bool = False) -> str:
                   "that they are not shown here does not mean they are not in the change."]
         parts += bundle["elsewhere"]
     parts += _index_lines(bundle.get("index_context"))
+    if bundle.get("facts"):
+        parts += ["=== FACTS ===", fence(_read(bundle["facts"]["read_from"]))]
     for f in bundle["files"] + bundle.get("shared", []):
         mark = " (context: defines or calls a changed name, not changed here)" if f.get(
             "context") else ""

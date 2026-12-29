@@ -14,7 +14,7 @@ from agent_tools import person_review, prose_tells
 from tasks import dispatch_acts, dispatch_env, stop_writes
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
-          "reviewDecision,statusCheckRollup,author,mergeStateStatus")
+          "reviewDecision,statusCheckRollup,author,mergeStateStatus,baseRefName")
 FAILING = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR", "ACTION_REQUIRED")
 PASSING = ("SUCCESS", "SKIPPED", "NEUTRAL")
 STANDING = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
@@ -129,7 +129,7 @@ def _pull(raw: dict) -> Pull:
                 armed=bool(raw.get("autoMergeRequest")), armed_by=_armed_by(raw.get("autoMergeRequest")),
                 armed_at=(raw.get("autoMergeRequest") or {}).get("enabledAt"), mergeable=raw.get("mergeable"),
                 review=raw.get("reviewDecision") or "", rollup=raw.get("statusCheckRollup") or [], author=_login(raw.get("author")),
-                merge_state=raw.get("mergeStateStatus") or "UNKNOWN")
+                merge_state=raw.get("mergeStateStatus") or "UNKNOWN", base=raw.get("baseRefName"))
 
 
 class Hub:
@@ -421,6 +421,13 @@ class Hub:
         stop_writes.check("dispatch edit text", repo=self.repo)
         self._can_note(dispatch_acts.EDIT)
         self._with_body(body, "pr", "edit", str(number), "--repo", self.repo, "--title", title)
+        self._note(number, dispatch_acts.EDIT)
+
+    def set_base(self, number: int, base: str) -> None:
+        """Retargets the pull request at `base`."""
+        stop_writes.check("dispatch set base", repo=self.repo)
+        self._can_note(dispatch_acts.EDIT)
+        self._gh("pr", "edit", str(number), "--repo", self.repo, "--base", base)
         self._note(number, dispatch_acts.EDIT)
 
     def edit_body(self, number: int, body: str) -> None:

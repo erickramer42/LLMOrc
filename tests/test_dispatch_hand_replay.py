@@ -98,11 +98,13 @@ class Order(Base):
     def test_the_control_order_is_the_sha256_of_the_entry_and_number(self):
         self.assertEqual(rp.control_order([229, 247, 329, 368, 489]), [368, 229, 489, 247, 329])
 
-    def test_the_projection_reproduces_the_entrys_pair_counts(self):
-        for cost, want in ((2.3, (59, 133.4)), (6.0, (23, 132.0)), (16.0, (9, 128.0))):
-            with self.subTest(cost=cost):
-                n, last = rp.fits(cost, 86)
-                self.assertEqual((n, round(last, 2)), want)
+    def test_the_dry_run_projects_all_86_registered_pairs_at_each_pair_cost(self):
+        rp.dry_run(rp.load(), self.said.append, [])
+        said = "\n".join(self.said)
+        for line in ("at $2.30 a pair: 86 pairs, $197.80 in all", "at $6.00 a pair: 86 pairs, $516.00 in all",
+                     "at $16.00 a pair: 86 pairs, $1376.00 in all", "no total cap"):
+            with self.subTest(line=line):
+                self.assertIn(line, said)
 
     def test_the_registered_data_file_holds_the_entrys_counts(self):
         self.assertEqual(rp.counts_wrong(rp.load()), [])
@@ -116,33 +118,19 @@ class Order(Base):
         self.assertEqual(calls, [])
         self.assertIn("2 reference heads with 3 defects", self.said[0])
         self.assertTrue(self.said[1].strip().startswith("1. non-safety #1"))
-        self.assertIn("at $16.00 a pair: 3 pair(s) start", "\n".join(self.said))
+        self.assertIn("at $16.00 a pair: 3 pairs, $48.00 in all", "\n".join(self.said))
         self.assertFalse(self.out.exists())
 
 
 class Caps(Base):
-    def test_a_pair_starts_only_while_the_spend_plus_16_stays_within_150(self):
-        d = data()
-        first = rp.sample(d)[0]
-        for spent, reads in ((134.0, 6), (134.01, 0)):
-            with self.subTest(spent=spent):
-                self._tmp.cleanup()
-                self.setUp()
-                self.put({"pr": 9, "head": "9" * 40}, "opus", [{"state": hr.DONE, "cost": spent, "at": HEAD_AT}])
-                calls, patch = self.stub(*[(hr.DONE, 0.0, [])] * 6)
-                with patch:
-                    self.run_all(d, now=lambda: datetime.fromisoformat(HEAD_AT))
-                self.assertEqual(len(calls), reads)
-                if not reads:
-                    self.assertIn(f"stopped at #{first['pr']}", self.said[-1])
-
-    def test_a_started_pair_is_finished_past_the_cap(self):
-        h = rp.sample(data())[0]
-        self.put(h, "opus", [{"state": hr.DONE, "cost": 149.0, "at": HEAD_AT}])
-        calls, patch = self.stub(*[(hr.DONE, 1.0, [])] * 5)
+    def test_a_run_whose_spend_is_past_150_still_starts_the_next_pair(self):
+        self.put({"pr": 9, "head": "9" * 40}, "opus", [{"state": hr.DONE, "cost": 151.0, "at": HEAD_AT}])
+        calls, patch = self.stub(*[(hr.DONE, 1.0, [])] * 6)
         with patch:
             self.run_all(data(), now=lambda: datetime.fromisoformat(HEAD_AT))
-        self.assertEqual(calls, [("fable", 1, H1)])
+        self.assertEqual([(m, pr) for m, pr, _ in calls],
+                         [("opus", 1), ("fable", 1), ("opus", 2), ("fable", 2), ("opus", 3), ("fable", 3)])
+        self.assertEqual(self.said[-1], "every head read: $157.00 spent")
 
     def test_reads_stop_14_days_after_the_first(self):
         self.put({"pr": 9, "head": "9" * 40}, "opus", [{"state": hr.DONE, "cost": 1.0, "at": HEAD_AT}])

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from agent_tools import prose_check, prose_tells
-from tasks import stop_writes
+from tasks import job_guard, stop_writes
 
 DOCS_SCRIPT = "scripts/docs_map.py"
 ERROR_MARK = re.compile(r"^::error[^:]*::")
@@ -40,16 +40,47 @@ def own_text_flag(gh_args: List[str]) -> Optional[str]:
     return None
 
 
-def base_of(gh_args: List[str]) -> Optional[str]:
-    """The branch the extra flags name as the base (--base X, --base=X, -B X, -BX), or None."""
+def bases_of(gh_args: List[str]) -> List[str]:
+    """Every branch the extra flags name as the base, in order: --base X, --base=X, -B X, -BX, -B=X, and -B inside a
+    short-flag group as gh reads it (`-dBX` is -d -B X); empty when none."""
+    out, skip = [], False
     for i, arg in enumerate(gh_args):
-        if arg in ("--base", "-B") and i + 1 < len(gh_args):
-            return gh_args[i + 1]
-        if arg.startswith("--base="):
-            return arg.split("=", 1)[1]
-        if arg.startswith("-B") and len(arg) > 2 and not arg.startswith("--"):
-            return arg[2:]
-    return None
+        if skip:
+            skip = False
+        elif arg == "--base" and i + 1 < len(gh_args):
+            out.append(gh_args[i + 1])
+            skip = True
+        elif arg.startswith("--base="):
+            out.append(arg.split("=", 1)[1])
+        elif arg.startswith("-") and not arg.startswith("--"):
+            for j, c in enumerate(arg[1:], 1):
+                if c == "B":
+                    rest = arg[j + 1:].removeprefix("=")
+                    if rest:
+                        out.append(rest)
+                    elif i + 1 < len(gh_args):
+                        out.append(gh_args[i + 1])
+                        skip = True
+                    break
+                if c in VALUE_SHORTS or not c.isalpha():
+                    break
+    return out
+
+
+def base_of(gh_args: List[str]) -> Optional[str]:
+    """The branch the extra flags name as the base (--base X, --base=X, -B X, -BX), the first one; None when none."""
+    return next(iter(bases_of(gh_args)), None)
+
+
+def base_lines(gh_args: List[str], allowed: List[str]) -> List[str]:
+    """The refusal lines for a job's pull request whose --base is not one of `allowed` (the right one first), empty when every
+    base given is allowed or none is."""
+    bad = next((b for b in bases_of(gh_args) if b not in allowed), None)
+    if bad is None:
+        return []
+    return [f"--base {bad}: a dispatcher job's pull request targets {allowed[0]}"
+            + (f" (or {', '.join(allowed[1:])})" if len(allowed) > 1 else "") + f", never {bad}",
+            f"fix: pass --base {allowed[0]}, or leave --base out"]
 
 
 def _git(repo: str, args: List[str], run) -> Optional[str]:
@@ -103,13 +134,20 @@ def _pr_base(repo: str, edit: str, run) -> Optional[str]:
 
 def create(repo: str, title: str, body: str, gh_args: List[str], run=subprocess.run, edit: Optional[str] = None) -> int:
     """0 and gh's output when the pull request posted (or, with edit, was edited: edit is its number or "" for the current
-    branch's); 1 with the findings or gh's error and nothing posted."""
+    branch's); 1 with the findings or gh's error and nothing posted. In a dispatcher job whose runner named its bases
+    (job_guard.own_bases), a --base outside them is refused, naming the right one, a create with no --base gets the right one
+    (gh's default is the repository's default branch), and an edit that names a base outside them is refused too."""
     extra = prose_tells.load_extra(repo)
     lines = prose_check.refusal(title, body, extra)
     bad = own_text_flag(gh_args)
     if bad:
         lines += [f"{bad}: gh would set the text outside the rules", f"fix: {FLAG_FIX}"]
-    if (Path(repo) / DOCS_SCRIPT).is_file():
+    allowed = job_guard.own_bases()
+    wrong = base_lines(gh_args, allowed) if allowed else []
+    lines += wrong
+    if allowed and edit is None and not bases_of(gh_args):
+        gh_args = [*gh_args, "--base", allowed[0]]
+    if (Path(repo) / DOCS_SCRIPT).is_file() and not wrong:
         base = base_of(gh_args)
         if edit is not None and not base:
             base = _pr_base(repo, edit, run)

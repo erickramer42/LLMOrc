@@ -119,12 +119,22 @@ class Pause(unittest.TestCase):
         log.write_text(json.dumps({"type": "assistant", "message": {"content": [block]}}) + "\n" + json.dumps(finished("done")), encoding="utf-8")
         self.assertIsNone(dispatch_job.asked(log, "lane1"))
 
-    def test_a_question_that_ends_its_paragraph_before_one_closing_line_is_the_question(self):
+    def test_a_question_followed_by_one_closing_line_is_the_question_when_that_line_is_a_blank_gapped_line_or_a_report_of_the_push(self):
         report = "Reported to havne1: dispatch/x@9859defc."
         cases = [("a report line after the question", f"Notes.\n\nQUESTION: {ASKED}\n\n{report}", "question"),
                  ("a docs job", f"QUESTION: {ASKED}\n\n{report}", "question"),
                  ("two lines after the question", f"QUESTION: {ASKED}\n\n{report}\nand more", "blocked"),
-                 ("text in the question's paragraph", f"QUESTION: {ASKED}\n{report}", "blocked")]
+                 ("prose in the question's paragraph", f"QUESTION: {ASKED}\nI will wait for the answer.", "blocked"),
+                 ("a report on the next line", f"QUESTION: {ASKED}\nReported to llmorc: dispatch/m80-m82-retries-order@9859defc.", "question"),
+                 ("a report that names the sha", f"Notes.\nQUESTION: {ASKED}\nPushed at 9859defc1234.", "question"),
+                 ("a report that names the branch with its sha", f"QUESTION: {ASKED}\ndispatch/x@9859defc pushed", "question"),
+                 ("two lines after the question with no blank", f"QUESTION: {ASKED}\n{report}\nthanks", "blocked"),
+                 ("a report, then a blank line and prose", f"QUESTION: {ASKED}\n{report}\n\nthanks", "blocked"),
+                 ("a word of hex letters is no sha", f"QUESTION: {ASKED}\nfaceted decade", "blocked"),
+                 ("a report that names only the branch", f"QUESTION: {ASKED}\nPushed dispatch/x.", "question"),
+                 ("another branch is no report", f"QUESTION: {ASKED}\nPushed dispatch/other.", "blocked"),
+                 ("a date in prose is no sha", f"QUESTION: {ASKED}\nI will wait until 20261229.", "blocked"),
+                 ("a run number in prose is no sha", f"QUESTION: {ASKED}\nSee run 12345678 for the rest.", "blocked")]
         for name, text, want in cases:
             with self.subTest(name):
                 out = self.go([finished(text)], opened=False, area="docs" if name == "a docs job" else None)

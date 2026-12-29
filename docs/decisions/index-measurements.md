@@ -2,9 +2,9 @@
 
 One section per measurements file: its scope line and one bullet `- <title> (M-NN)` per entry, read by `scripts/adr_check.py` with this folder's README.
 
-## [Measurements 1 to 12](measurements-01-12.md)
+## [Measurements 1 to 12, and 88](measurements-01-12.md)
 
-The review pipeline's measurements M-01 to M-12: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-01 to M-12 and M-88: each prediction as registered, the result and the decision.
 
 - Blocker Triage (M-01)
 - Re-Measurement After v1 (M-02)
@@ -18,6 +18,7 @@ The review pipeline's measurements M-01 to M-12: each prediction as registered, 
 - Arm G3: Post-Change Quotes (M-10)
 - Transcript Protocol v10 (M-11)
 - Feedback Section v11 (M-12)
+- A Planted-Bug Pilot, One Plant per Kind per Project, Read by Every Stage (M-88)
 
 ## [Measurements 13 to 24, and 89](measurements-13-24.md)
 
@@ -81,9 +82,9 @@ The review pipeline's measurements M-48 to M-54: each prediction as registered, 
 - Deterministic Gates on Stored Blockers, Held Out (M-53)
 - The Hosted Blocker Check on Pull Request Reads, Live (M-54)
 
-## [Measurements 55 to 60](measurements-55-60.md)
+## [Measurements 55 to 60, and 90](measurements-55-60.md)
 
-The review pipeline's measurements M-55 to M-60: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-55 to M-60 and M-90: each prediction as registered, the result and the decision.
 
 - A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)
 - Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
@@ -91,6 +92,7 @@ The review pipeline's measurements M-55 to M-60: each prediction as registered, 
 - An Executable Verifier on This Repository's Own Bugs, Pilot (M-58)
 - Unslop's Code Patterns on Merged Commits, False-Hit Rate (M-59)
 - Replaying Stored Heads With a Cheaper Reader, Recall of the Valid Blockers (M-60)
+- Lumo's Development Reads of Corpus v2 Through the Board, Three per Fixture (M-90)
 
 ## [Measurements 61 to 64, and 75](measurements-61-64.md)
 

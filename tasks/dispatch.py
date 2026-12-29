@@ -58,8 +58,10 @@ from tasks import (
     dispatch_suggest,
     dispatch_usage,
     dispatch_wait,
+    pr_check_pass,
     stop_writes,
 )
+from tasks.board import records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
@@ -457,6 +459,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             + dispatch_late.pending(r)
             + (f"; {r['note']}" if r["state"] in ("unreadable", "waiting") else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
+            + (pr_check_pass.shown(records_dir(), cfg.project, r["pr"], r.get("head"), pr_check_pass.RECORD_HEAD)
+               if r.get("pr") else "")
             + (f"; {r['cap_skip']}: max_open does not count it" if r.get("cap_skip") and r.get("pr") else "")
             + (f"; orphan folder {r['orphan']}: check it, then delete it" if id(r) in orphans else "")
             + (f"; {dispatch_retry.reason(cfg, r)}" if id(r) in stuck and dispatch_retry.reason(cfg, r) else "")

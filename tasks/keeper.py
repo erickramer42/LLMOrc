@@ -56,6 +56,7 @@ class Config:
     backoff_start_minutes: float = Policy.backoff_start_minutes
     backoff_cap_minutes: float = Policy.backoff_cap_minutes
     backoff_starts: int = Policy.backoff_starts
+    new_chat_before_start: bool = Policy.new_chat_before_start
     default_line: str = Policy.default_line
     classes: List[List[str]] = field(default_factory=lambda: [list(c) for c in Policy.classes])
 
@@ -65,7 +66,8 @@ class Config:
                       settle_seconds=self.settle_seconds, max_per_hour=self.max_per_hour, start_line=self.start_line,
                       default_line=self.default_line, classes=tuple(tuple(c) for c in self.classes),
                       limit_pattern=self.limit_pattern, backoff_start_minutes=self.backoff_start_minutes,
-                      backoff_cap_minutes=self.backoff_cap_minutes, backoff_starts=self.backoff_starts)
+                      backoff_cap_minutes=self.backoff_cap_minutes, backoff_starts=self.backoff_starts,
+                      new_chat_before_start=bool(self.new_chat_before_start))
 
 
 def load_config(path: Optional[Path] = None) -> Config:
@@ -340,8 +342,12 @@ class Keeper:
         self.store.log({"utc": now.strftime(STAMP), "action": d.action, "reason": d.reason, "key": d.key,
                         "line": d.line, "class": d.reply_class, "release": d.release,
                         "dry_run": self.dry_run, **({"error": error} if error else {})})
+        no_fresh_chat = bool(error) and d.reason == keeper_policy.FRESH_CHAT
         if not self.dry_run and not (error or "").startswith("WritesStopped"):
-            self._record(state, d, now)
+            if no_fresh_chat:
+                self._stamp(state, now)
+            else:
+                self._record(state, d, now)
         state["last_reason"] = d.reason
         self.store.save(state)
         return d
@@ -367,11 +373,17 @@ class Keeper:
             state["limit"] = new
         return True
 
-    def _record(self, state: dict, d: Decision, now: datetime) -> None:
-        state.pop("quiet_since", None)
+    @staticmethod
+    def _stamp(state: dict, now: datetime) -> None:
+        """The action's time, for the hourly cap and the minimum gap; a failed fresh chat takes this alone, so the next
+        pass still opens a new chat before its start line."""
         cutoff = now - timedelta(hours=1)
         state["actions"] = [a for a in state.get("actions", []) if datetime.fromisoformat(a) > cutoff][-KEEP_ACTIONS:]
         state["actions"].append(now.isoformat())
+
+    def _record(self, state: dict, d: Decision, now: datetime) -> None:
+        state.pop("quiet_since", None)
+        self._stamp(state, now)
         state["last_action"] = d.action
         nudges = state.setdefault("nudges", {})
         if d.action in (keeper_policy.START_WORKER, keeper_policy.CONTINUE, keeper_policy.RETRY) and state.get("limit"):

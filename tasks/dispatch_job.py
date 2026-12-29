@@ -27,6 +27,7 @@ from tasks import (
     dispatch_state,
     dispatch_state_table,
     git_seal,
+    job_guard,
     scratch_run,
 )
 from tasks.dispatch_config import Config
@@ -128,6 +129,7 @@ LEANED = ("No one answered your question ({question}) in time, so go on with you
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
 QUESTION_TAIL = 1
+PUSH_REPORT = re.compile(r"^reported to\b|\S@[0-9a-f]{7,40}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", re.I)
 QUESTION_TEMPLATE = "X or Y? lean X"
 LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
@@ -211,8 +213,10 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
                                            cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
-def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
+def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "") -> dict:
     out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
+    if bases:
+        out[job_guard.BASES_ENV] = bases
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
@@ -742,23 +746,26 @@ def final(log: Path) -> List[str]:
     return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
-def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
-    """The `QUESTION:` line that closes the client's final message (see _closing), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
-    last = _closing(final(log))
+def asked(log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
+    """The `QUESTION:` line that closes the client's final message (see _closing, with the job's `branch`), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
+    last = _closing(final(log), branch)
     if last:
         return last
     return _sent_question(log, report_to) if report_to and clean_end(log) else None
 
 
-def _closing(message: List[str]) -> Optional[str]:
-    """The last `QUESTION:` line of the message when it is the message's last line, or ends its paragraph with at most
-    QUESTION_TAIL lines after the blank line, as a report of the push does; None when the message goes on past it."""
+def _closing(message: List[str], branch: str = "") -> Optional[str]:
+    """The last `QUESTION:` line of the message when it is the message's last line, or at most QUESTION_TAIL lines
+    follow it: after a blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the
+    job's `branch`); None when the message goes on past it."""
     for i in range(len(message) - 1, -1, -1):
         hit = QUESTION_LINE.match(message[i].strip())
         if hit:
             rest = [line.strip() for line in message[i + 1:]]
             said = [line for line in rest if line]
-            return _real(hit.group(1)) if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
+            if said and (len(said) > QUESTION_TAIL or (rest[0] and not (PUSH_REPORT.search(said[0]) or (branch and branch in said[0])))):
+                return None
+            return _real(hit.group(1))
     return None
 
 
@@ -925,7 +932,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
     with log.open("wb") as out:
-        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
             contain(proc)

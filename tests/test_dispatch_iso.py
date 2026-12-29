@@ -406,7 +406,7 @@ class JobScript(unittest.TestCase):
         return out.stdout.decode("utf-8")
 
     def test_prepare_from_a_bundle_the_bundle_out_the_refusals_and_the_requests(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             seed, clone = root / "seed", (root / "clones" / "dispatch-pool.0").as_posix()
             subprocess.run(["git", "init", "-q", "-b", "dev", str(seed)], check=True)
@@ -454,10 +454,10 @@ class JobScript(unittest.TestCase):
                 self.assertEqual(self.step("prepare", clone, "dispatch/w", head, TRUNK, trunk, "Owner", "owner@example.com").returncode, 4)
 
     def test_ask_waits_for_the_runner_answer_and_ends_with_its_verdict(self):
-        env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "60"}
-        with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, **clean_env.GIT_WITHOUT_BACKGROUND_WORK, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "60"}
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             clone = Path(tmp) / "c"
-            subprocess.run(["git", "init", "-q", str(clone)], check=True)
+            subprocess.run(["git", "init", "-q", str(clone)], check=True, env=env)
             script = str(REPO_ROOT / "deploy" / "llmorc-job.sh")
             for verdict, code in (("ok", 0), ("refused", 1)):
                 with self.subTest(verdict=verdict):

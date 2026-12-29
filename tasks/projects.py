@@ -200,6 +200,7 @@ class Project:
     test_paths: Tuple[str, ...] = TEST_PATHS
     carry_paths: Tuple[str, ...] = CARRY_PATHS
     index_reads: bool = False
+    facts_workers: Tuple[str, ...] = ()
     tribunal_shadow: bool = False
     shadow_readers: Tuple[str, ...] = ()
     shadow_minutes: int = SHADOW_MINUTES
@@ -564,6 +565,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    carry_paths=_texts(entry.get("carry_paths", list(CARRY_PATHS)), "carry_paths",
                                       name),
                    index_reads=_flag(entry.get("index_reads", False), "index_reads", name),
+                   facts_workers=_texts(entry.get("facts_workers", []), "facts_workers", name),
                    tribunal_shadow=_flag(entry.get("tribunal_shadow", False), "tribunal_shadow",
                                          name),
                    shadow_readers=_shadow_readers(entry, name),

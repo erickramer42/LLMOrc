@@ -63,7 +63,7 @@ and refute it only with code that shows it is wrong.
 """
 
 LARGE_DIFF_READ = "large_diff_read"
-LARGE_DIFF_READ_VERSION = "ld15"
+LARGE_DIFF_READ_VERSION = "ld16"
 NO_COMMENTS = (
     "\nThis project forbids code comments. Never ask for a comment to be added: evidence\n"
     "goes in the pull request body or an ADR, never a code comment.\n")
@@ -194,7 +194,23 @@ the code shows, report that as at most one concern, whose claim starts
 "Design intent:", quoting the code that shows it; send no more than one item
 about the intent.
 """
-LARGE_DIFF_READ_INSTRUCTIONS = LD12_INSTRUCTIONS + MARKED_INTENT + ELSEWHERE_PARAGRAPH
+LD15_INSTRUCTIONS = LD12_INSTRUCTIONS + MARKED_INTENT + ELSEWHERE_PARAGRAPH
+NOTE_END = """\
+you read only some of it. If you read the whole diff and found nothing,
+send no items and the note.
+"""
+UNMARKED = "(full or part)"
+PREFILL_LINES = f"""\
+The task's note lists each changed file followed by {UNMARKED}: start your
+note from it, with each {UNMARKED} made (full) or (part).
+"""
+LARGE_DIFF_READ_INSTRUCTIONS = LD15_INSTRUCTIONS.replace(NOTE_END, NOTE_END + PREFILL_LINES, 1)
+FACTS_PARAGRAPH = """
+The task's facts, at the read_from path under facts, are lines a script
+computed from the diff and its base files, not a reviewer: each names a
+site and a number or a condition. Read them with the diff. A fact is not a
+finding, and a quote still comes from a listed file.
+"""
 
 LD6_INSTRUCTIONS = """\
 Large diff read. Review the change from this task's base commit to its
@@ -362,6 +378,12 @@ def unnamed(note: str, paths: List[str]) -> List[str]:
 def unmarked(note: str, paths: List[str]) -> List[str]:
     """The paths a note names with neither (full) nor (part) after any mention."""
     return [p for p, marks in _mentions(note, paths).items() if marks and not any(marks)]
+
+
+def prefill(paths: List[str]) -> str:
+    """The note a task comes with: each changed file followed by UNMARKED,
+    which is no mark, so a note that keeps it leaves the file unmarked."""
+    return "; ".join(f"{p} {UNMARKED}" for p in paths)
 
 
 def partial(note: str, paths: List[str]) -> List[str]:
@@ -663,8 +685,10 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
                            "item": large_diff_item, "checked": large_diff_checked,
                            "result": large_diff_result,
                            "row": lambda task: {"changed_lines": task["diff"]["changed_lines"]},
-                           "diff": True, "note": True,
-                           "kept": {"ld14": {"instructions": LD14_INSTRUCTIONS},
+                           "diff": True, "note": True, "numbers": True, "prefill": True,
+                           "facts": True,
+                           "kept": {"ld15": {"instructions": LD15_INSTRUCTIONS},
+                                    "ld14": {"instructions": LD14_INSTRUCTIONS},
                                     "ld13": {"instructions": LD13_INSTRUCTIONS},
                                     "ld12": {"instructions": LD12_INSTRUCTIONS},
                                     "ld11": {"instructions": LD11_INSTRUCTIONS},
@@ -679,7 +703,10 @@ KINDS = {SECOND_READ: {"version": SECOND_READ_VERSION,
 
 def spec(kind: str, version: Optional[str] = None) -> dict:
     """The kind as a task posted under version reads and is checked: an
-    earlier version the kind keeps, else the current one."""
+    earlier version the kind keeps, else the current one. An earlier
+    version's task gets no prefilled note and no facts, which its
+    instructions never name; the board numbers its findings all the same."""
     current = KINDS[kind]
     kept = current.get("kept", {}).get(version)
-    return {**current, "version": version, **kept} if kept else current
+    return {**current, "version": version, "prefill": False, "facts": False, **kept} if kept \
+        else current

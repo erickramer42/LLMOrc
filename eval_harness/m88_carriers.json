@@ -1,0 +1,950 @@
+{
+ "entry": "M-88",
+ "doc": "docs/decisions/measurements-01-12.md#m-88",
+ "projects": {
+  "llmorch": {
+   "counted_at": "2026-12-28T23:20:51-06:00",
+   "carriers": 129,
+   "merged": 223,
+   "list": [
+    {
+     "pr": 131,
+     "head": "4e228196c7eb09fa0a82042c2e00865e45cfac09",
+     "item": "f4-dispatch-board",
+     "branch": "dispatch/f4-dispatch-board"
+    },
+    {
+     "pr": 110,
+     "head": "2c4037dfcf7a2104041ec99abd44e2a23d34048b",
+     "item": "r2-board-records",
+     "branch": "dispatch/r2-board-records"
+    },
+    {
+     "pr": 407,
+     "head": "d788a6adc786895c891f896111de454517f9bb84",
+     "item": "m83-prompt-runner",
+     "branch": "dispatch/m83-prompt-runner"
+    },
+    {
+     "pr": 452,
+     "head": "e7910b035802f7828989d2f7d34ec7e21e13551b",
+     "item": "recover-under-fill-hold",
+     "branch": "dispatch/recover-under-fill-hold"
+    },
+    {
+     "pr": 464,
+     "head": "ab623ee73b31b87c7c51e5236b88006bbb0e0ed3",
+     "item": "adr-number-per-job",
+     "branch": "dispatch/adr-number-per-job"
+    },
+    {
+     "pr": 287,
+     "head": "4ce29030922b99469992153e1be112549f62ac26",
+     "item": "fix-adopts-orphan",
+     "branch": "dispatch/fix-adopts-orphan"
+    },
+    {
+     "pr": 310,
+     "head": "20102a90366622f653aa8f8dc14f58626f8b58f7",
+     "item": "cr-dispatch-reads",
+     "branch": "dispatch/cr-dispatch-reads"
+    },
+    {
+     "pr": 402,
+     "head": "255d353c988c7e8ecdaffaabd8845c9d4e902e50",
+     "item": "job-pr-text-gate",
+     "branch": "dispatch/job-pr-text-gate"
+    },
+    {
+     "pr": 121,
+     "head": "52bb5f49b651f38851b375ccf3b8408a1f609cdf",
+     "item": "review-followup-bullets",
+     "branch": "dispatch/review-followup-bullets"
+    },
+    {
+     "pr": 404,
+     "head": "f0683ae0a4ba0fbe6b61dcb805c2faa3ed9c6711",
+     "item": "safety-read-fail-closed",
+     "branch": "dispatch/safety-read-fail-closed"
+    },
+    {
+     "pr": 271,
+     "head": "0b8840315bfc0a87a65731def223ef5d664b0f4c",
+     "item": "remote-build-slot",
+     "branch": "dispatch/remote-build-slot"
+    },
+    {
+     "pr": 106,
+     "head": "ad192fe72238e7284207e2c415b5501aa6cf1015",
+     "item": "r2-measure-checks",
+     "branch": "dispatch/r2-measure-checks"
+    },
+    {
+     "pr": 129,
+     "head": "08f1ba9decea42c17de8e9928285e24f94541432",
+     "item": "r3-tests-agent-tools",
+     "branch": "dispatch/r3-tests-agent-tools"
+    },
+    {
+     "pr": 386,
+     "head": "67f04ddd0292b07c9a2e0ed610ea31da649146bf",
+     "item": "oversize-standing-blocker",
+     "branch": "dispatch/oversize-standing-blocker"
+    },
+    {
+     "pr": 382,
+     "head": "681d7caa5cb0241495965b778281248473a275ee",
+     "item": "stale-scan-other-repo",
+     "branch": "dispatch/stale-scan-other-repo"
+    },
+    {
+     "pr": 142,
+     "head": "751e4cea9b8628549a45f8a45a2071dcf39b201e",
+     "item": "r2-llmorch-split",
+     "branch": "dispatch/r2-llmorch-split"
+    },
+    {
+     "pr": 433,
+     "head": "6eee9df89ca79ff508a7f54f8d107313ed8ff0bc",
+     "item": "first-push-quick",
+     "branch": "dispatch/first-push-quick"
+    },
+    {
+     "pr": 437,
+     "head": "94fe5b77c538d1682d202f2cbbc3f47a6ec5af71",
+     "item": "tool-usage-failures",
+     "branch": "dispatch/tool-usage-failures"
+    },
+    {
+     "pr": 125,
+     "head": "3c74729169c3b18faa8356245ff8f00298e34eb4",
+     "item": "job-brief-denials",
+     "branch": "dispatch/job-brief-denials"
+    },
+    {
+     "pr": 426,
+     "head": "f7691fda9e3923e0235cff58f5fc4333b9346854",
+     "item": "notice-filter",
+     "branch": "dispatch/notice-filter"
+    },
+    {
+     "pr": 372,
+     "head": "76c1309209814ff6d8d3b4153aa0dad88a41704b",
+     "item": "canary-links-leftover",
+     "branch": "dispatch/canary-links-leftover"
+    },
+    {
+     "pr": 412,
+     "head": "85dbde480ef7b1e2b3341b81f878cabd3591eb36",
+     "item": "m82-replay",
+     "branch": "dispatch/m82-replay"
+    },
+    {
+     "pr": 242,
+     "head": "e06d9a492d8fe42b358cfaf1f2246cd3a727cb27",
+     "item": "webhook-one-task",
+     "branch": "dispatch/webhook-one-task"
+    },
+    {
+     "pr": 456,
+     "head": "b694d40bb256d0ccd0a04bfe30435cc50eec3679",
+     "item": "job-context-cut",
+     "branch": "dispatch/job-context-cut"
+    },
+    {
+     "pr": 466,
+     "head": "2cf9a61cfb69eee5b70adaa0039eb57f0b779b66",
+     "item": "ready-order-by-conflict",
+     "branch": "dispatch/ready-order-by-conflict"
+    },
+    {
+     "pr": 304,
+     "head": "ee9e72b6cc8e534bf1547899651b179da9854099",
+     "item": "backlog-snapshot-guards",
+     "branch": "dispatch/backlog-snapshot-guards"
+    },
+    {
+     "pr": 376,
+     "head": "1ce829dabd9b03a830a8f6eb4da5aa0832b758a3",
+     "item": "batch-landed-detect",
+     "branch": "dispatch/batch-landed-detect"
+    },
+    {
+     "pr": 476,
+     "head": "1b244c3be3e594b03bf699923a4a14b1d3c7d6d4",
+     "item": "sandbox-host-gaps",
+     "branch": "dispatch/sandbox-host-gaps"
+    },
+    {
+     "pr": 274,
+     "head": "c615ce2f099ebdc302d4f1ef32db175ed1b23365",
+     "item": "webhook-restart-gap",
+     "branch": "dispatch/webhook-restart-gap"
+    },
+    {
+     "pr": 321,
+     "head": "c5482fde6e4d1eff18f984331fa517a50a619a36",
+     "item": "backlog-standing-full-read",
+     "branch": "dispatch/backlog-standing-full-read"
+    },
+    {
+     "pr": 284,
+     "head": "437b0c60330efee0393f6e88d462e06406c574c8",
+     "item": "md-roadmap-settle",
+     "branch": "dispatch/md-roadmap-settle"
+    },
+    {
+     "pr": 401,
+     "head": "64ea649d4cff7fbb68ef2bbc80bec4a51e42797e",
+     "item": "batch-fold-areas",
+     "branch": "dispatch/batch-fold-areas"
+    },
+    {
+     "pr": 421,
+     "head": "a68f4fcfda283f8e1d2988ae680b2e0efaf67a6c",
+     "item": "m83-ui-copy-read",
+     "branch": "dispatch/m83-ui-copy-read"
+    },
+    {
+     "pr": 113,
+     "head": "9d8c4ed234e22e611ab49df6ac87492488bcccdd",
+     "item": "r2-tools-b",
+     "branch": "dispatch/r2-tools-b"
+    },
+    {
+     "pr": 277,
+     "head": "f6bbc7984b4bfbca4301823ce90a03bd351f242d",
+     "item": "blocked-resume",
+     "branch": "dispatch/blocked-resume"
+    },
+    {
+     "pr": 279,
+     "head": "201989b2b59d8c2744e45533ca5428e35e4ddbfe",
+     "item": "safety-retry-round",
+     "branch": "dispatch/safety-retry-round"
+    },
+    {
+     "pr": 256,
+     "head": "293e1518089c5b0c94f6735e0baa345a82e0b83b",
+     "item": "fair-fill",
+     "branch": "dispatch/fair-fill"
+    },
+    {
+     "pr": 260,
+     "head": "617a07c324aa5f0e035efc016ab9c7bafa0ea0a8",
+     "item": "stale-pin-fixer",
+     "branch": "dispatch/stale-pin-fixer"
+    },
+    {
+     "pr": 374,
+     "head": "d2aa1725d3e63ebf472f058535934f096f3322d8",
+     "item": "batch-member-landed",
+     "branch": "dispatch/batch-member-landed"
+    },
+    {
+     "pr": 416,
+     "head": "08518c523e33d0abe89721ca989eee2cc055ffc6",
+     "item": "ui-run-tree-env",
+     "branch": "dispatch/ui-run-tree-env"
+    },
+    {
+     "pr": 366,
+     "head": "83d0494eb73cf5c4a786b50f307ac52c4be08b2d",
+     "item": "batch-close-startable",
+     "branch": "dispatch/batch-close-startable"
+    },
+    {
+     "pr": 160,
+     "head": "a078023145406b5a1a6d0395f856916ff7726297",
+     "item": "dispatch-requeue",
+     "branch": "dispatch/dispatch-requeue"
+    },
+    {
+     "pr": 281,
+     "head": "27e1c978d338b6ac5117b2bd756c74b26ecd8836",
+     "item": "ui-copy-flag-metric",
+     "branch": "dispatch/ui-copy-flag-metric"
+    },
+    {
+     "pr": 165,
+     "head": "1e7fb1fb02ad11f2cd153d5371222ce8a9acee2e",
+     "item": "shadow-copy-health",
+     "branch": "dispatch/shadow-copy-health"
+    },
+    {
+     "pr": 302,
+     "head": "f50697e0a996af285d063fa54c62ef132678da34",
+     "item": "v2-arm-removal-quotes",
+     "branch": "dispatch/v2-arm-removal-quotes"
+    },
+    {
+     "pr": 440,
+     "head": "1986679879506dc202e602f9c9b1e7d6fdd917c8",
+     "item": "stop-reaches-jobs",
+     "branch": "dispatch/stop-reaches-jobs"
+    },
+    {
+     "pr": 425,
+     "head": "db247bad3721c496ac291bd514d90fec3be85506",
+     "item": "gpu-aware-load",
+     "branch": "dispatch/gpu-aware-load"
+    },
+    {
+     "pr": 276,
+     "head": "fb2aff37a7ceb110ce3680f8cc064d1f00ac2c60",
+     "item": "safety-read-pool-only",
+     "branch": "dispatch/safety-read-pool-only"
+    },
+    {
+     "pr": 137,
+     "head": "ce78606f9924b170feded5f613a21c7173bf3dc9",
+     "item": "dispatch-area-tree-reuse",
+     "branch": "dispatch/dispatch-area-tree-reuse"
+    },
+    {
+     "pr": 270,
+     "head": "2c8adf618e5238b99539a06211463f32793b80a4",
+     "item": "portable-services-rest",
+     "branch": "dispatch/portable-services-rest"
+    },
+    {
+     "pr": 451,
+     "head": "9149973025ee8bac395a9ba40bfcae77689f7a6a",
+     "item": "dispatch-job-one-runner",
+     "branch": "dispatch/dispatch-job-one-runner"
+    },
+    {
+     "pr": 371,
+     "head": "1e4e6caa22d587aa1961d07848fbdfb9a8b67560",
+     "item": "safety-delta-read-auto",
+     "branch": "dispatch/safety-delta-read-auto"
+    },
+    {
+     "pr": 474,
+     "head": "88c464a7a50a93733aa06aa04f470cdb66629cc3",
+     "item": "unreadable-record-told",
+     "branch": "dispatch/unreadable-record-told"
+    },
+    {
+     "pr": 257,
+     "head": "f47a992cb5f7b947c544aef0a5ad7358f7e65b85",
+     "item": "arm-on-approval-owner-arm",
+     "branch": "dispatch/arm-on-approval-owner-arm"
+    },
+    {
+     "pr": 340,
+     "head": "578e2dba722661b165e06de031b4fb174fbdf6e5",
+     "item": "port-processes",
+     "branch": "dispatch/port-processes"
+    },
+    {
+     "pr": 368,
+     "head": "4d629ffb4ac64627c52403c19479e1f53ffc357d",
+     "item": "answer-running-queues",
+     "branch": "dispatch/answer-running-queues"
+    },
+    {
+     "pr": 266,
+     "head": "b3b2c694f8ca0b8484cb55c71e53bfaced247304",
+     "item": "lane-open-close",
+     "branch": "dispatch/lane-open-close"
+    },
+    {
+     "pr": 118,
+     "head": "f00ae7c9c71be885ffd14dbb94c6fa759e7c8289",
+     "item": "runtime-checkout",
+     "branch": "dispatch/runtime-checkout"
+    },
+    {
+     "pr": 444,
+     "head": "f516eae289ba8b354be4ed7110645106ce1acd7d",
+     "item": "main-pull-back",
+     "branch": "dispatch/main-pull-back"
+    },
+    {
+     "pr": 418,
+     "head": "d50043cb6be7c3ec24b88843727d5da99c75b8a7",
+     "item": "ci-line-no-runner",
+     "branch": "dispatch/ci-line-no-runner"
+    },
+    {
+     "pr": 362,
+     "head": "529df2087b8f7ebce85fadb32a65d01941680a3e",
+     "item": "denials-2",
+     "branch": "dispatch/denials-2"
+    },
+    {
+     "pr": 428,
+     "head": "4cff2051be78ac27ecbf73715a56616224f0dec6",
+     "item": "context-size-warn",
+     "branch": "dispatch/context-size-warn"
+    },
+    {
+     "pr": 301,
+     "head": "e7bb07f94b69f934c7410d6885685755be2e489b",
+     "item": "batch-member-amend-guard",
+     "branch": "dispatch/batch-member-amend-guard"
+    },
+    {
+     "pr": 305,
+     "head": "6a77fd353af404c20cc55d7601775c569e5fb50b",
+     "item": "backlog-text-holds",
+     "branch": "dispatch/backlog-text-holds"
+    },
+    {
+     "pr": 135,
+     "head": "7a9bbb53061c25166014f55a721f1a6f8fd20302",
+     "item": "f4-tools-eval",
+     "branch": "dispatch/f4-tools-eval"
+    },
+    {
+     "pr": 409,
+     "head": "ca08131b59516755beaec6fbefe8e31fb483d314",
+     "item": "preread-record-races",
+     "branch": "dispatch/preread-record-races"
+    },
+    {
+     "pr": 105,
+     "head": "4a4409e81ea9ab5a1a02ea7c968ab394c7f927da",
+     "item": "mcp-http-end-orphan",
+     "branch": "dispatch/mcp-http-end-orphan"
+    },
+    {
+     "pr": 261,
+     "head": "ed38b5462a5acec708f033f10e39a9b644eef68b",
+     "item": "lane-gates-havne1",
+     "branch": "dispatch/lane-gates-havne1"
+    },
+    {
+     "pr": 364,
+     "head": "52828fa1d1062fce038e9f12fbbb54a756d30654",
+     "item": "fill-holds-surface",
+     "branch": "dispatch/fill-holds-surface"
+    },
+    {
+     "pr": 400,
+     "head": "5f9a663fcf4a5be6ad95226915f47e8d50f3942b",
+     "item": "report-no-prepare",
+     "branch": "dispatch/report-no-prepare"
+    },
+    {
+     "pr": 450,
+     "head": "da241f888dde86d2fb5f588e24c26c721923fcdc",
+     "item": "job-transitions-table",
+     "branch": "dispatch/job-transitions-table"
+    },
+    {
+     "pr": 107,
+     "head": "4a498b44b43bcd26117f92da0204e8465a39a23a",
+     "item": "r2-eval-scorers",
+     "branch": "dispatch/r2-eval-scorers"
+    },
+    {
+     "pr": 367,
+     "head": "c0e058c6afeca37d141398867c49420ab36f91b9",
+     "item": "long-context-warn",
+     "branch": "dispatch/long-context-warn"
+    },
+    {
+     "pr": 250,
+     "head": "c61add3d4a1fa34ede3dc2b05c590d163d192824",
+     "item": "commit-freeze",
+     "branch": "dispatch/commit-freeze"
+    },
+    {
+     "pr": 388,
+     "head": "0ff9b7eccb89ce8e78d6231e9302fb34f99a68d8",
+     "item": "busy-check-fail-closed",
+     "branch": "dispatch/busy-check-fail-closed"
+    },
+    {
+     "pr": 373,
+     "head": "b7acac24cd30a7136cb503700fbae5c566ecc029",
+     "item": "restart-files-anchor",
+     "branch": "dispatch/restart-files-anchor"
+    },
+    {
+     "pr": 365,
+     "head": "11539a8af851548f4461f67050d821a2b42b2b25",
+     "item": "pool-hold-during-fix",
+     "branch": "dispatch/pool-hold-during-fix"
+    },
+    {
+     "pr": 273,
+     "head": "50f3589e04a8b5cf7a341fa859db0fc9621cc4f4",
+     "item": "deny-hook-self-break",
+     "branch": "dispatch/deny-hook-self-break"
+    },
+    {
+     "pr": 360,
+     "head": "94b2679ddf4e5043152c3c8ac13f54d1532d06ed",
+     "item": "fix-round-depth",
+     "branch": "dispatch/fix-round-depth"
+    },
+    {
+     "pr": 306,
+     "head": "14cb20281593d893f5efe997282516f94ae547e3",
+     "item": "v2-arm-quote-ablation",
+     "branch": "dispatch/v2-arm-quote-ablation"
+    },
+    {
+     "pr": 299,
+     "head": "7d475ecf15d4e098e7ca5c9bf6a0248f5c47e229",
+     "item": "lane-merge-narrow",
+     "branch": "dispatch/lane-merge-narrow"
+    },
+    {
+     "pr": 358,
+     "head": "9b2b615906da88054cad8262f23934a528dd9bdf",
+     "item": "suggest-applies",
+     "branch": "dispatch/suggest-applies"
+    },
+    {
+     "pr": 475,
+     "head": "9756870988edaaff708a315207f0df649839ba76",
+     "item": "usage-hold-weekly",
+     "branch": "dispatch/usage-hold-weekly"
+    },
+    {
+     "pr": 375,
+     "head": "7036f40dad1198f3f07a4a2246123ce338fbd1be",
+     "item": "hold-text-body",
+     "branch": "dispatch/hold-text-body"
+    },
+    {
+     "pr": 312,
+     "head": "14eaeeefbddc236ad08f4339c33ca9ee70a683cf",
+     "item": "cr-failopen",
+     "branch": "dispatch/cr-failopen"
+    },
+    {
+     "pr": 98,
+     "head": "75cab7fcc8be6d971211ee6c21a3198f7aed9ea8",
+     "item": "dispatch-gate-hub-fail-closed",
+     "branch": "dispatch/dispatch-gate-hub-fail-closed"
+    },
+    {
+     "pr": 316,
+     "head": "21ea790c4f010089a5f92e9261dec83c577eecf0",
+     "item": "cr-record-races",
+     "branch": "dispatch/cr-record-races"
+    },
+    {
+     "pr": 479,
+     "head": "b522fb1fc6e4ced39fd09d21a60c93a42313aaaa",
+     "item": "health-disabled-task",
+     "branch": "dispatch/health-disabled-task"
+    },
+    {
+     "pr": 463,
+     "head": "9d5eefeb68e65b59e6744b485823bce2daa2ae61",
+     "item": "havne-wait-by-cause",
+     "branch": "dispatch/havne-wait-by-cause"
+    },
+    {
+     "pr": 395,
+     "head": "77bef49d4efc52b410726d58bd11de2540d6cf41",
+     "item": "rollup-latest-run",
+     "branch": "dispatch/rollup-latest-run"
+    },
+    {
+     "pr": 184,
+     "head": "5b93ea356bd7c5e4e6a394d16887c2ab628ba271",
+     "item": "f4-thread-starts-gui",
+     "branch": "dispatch/f4-thread-starts-gui"
+    },
+    {
+     "pr": 265,
+     "head": "668804084ae4190687e004743f2ff30b455470d7",
+     "item": "runner-dies-after-pull",
+     "branch": "dispatch/runner-dies-after-pull"
+    },
+    {
+     "pr": 453,
+     "head": "f346b07f69468d4882b8a3a7c09797cf8dabcb7e",
+     "item": "client-adapter",
+     "branch": "dispatch/client-adapter"
+    },
+    {
+     "pr": 429,
+     "head": "c9d9bc0397713a3d00b658859afa9cc54448b41a",
+     "item": "denial-false-positives",
+     "branch": "dispatch/denial-false-positives"
+    },
+    {
+     "pr": 254,
+     "head": "044caf6344a236a2b687dd4efb2fcd4bec581056",
+     "item": "capacity-line",
+     "branch": "dispatch/capacity-line"
+    },
+    {
+     "pr": 264,
+     "head": "2dd07c959c590c4c079d564f10cb594abcc3de03",
+     "item": "ram-admission",
+     "branch": "dispatch/ram-admission"
+    },
+    {
+     "pr": 313,
+     "head": "8fa49e8999d4aefbbbf698504669f8dc69a7783c",
+     "item": "concerns-never-hold-2",
+     "branch": "dispatch/concerns-never-hold-2"
+    },
+    {
+     "pr": 363,
+     "head": "3b51be2d57c3e4b9471a93e1bc8afb0e679703cd",
+     "item": "fable-pre-read",
+     "branch": "dispatch/fable-pre-read"
+    },
+    {
+     "pr": 320,
+     "head": "8d1af5963ebe7eacd9e3532f7f65852cf2df0b76",
+     "item": "backlog-standins",
+     "branch": "dispatch/backlog-standins"
+    },
+    {
+     "pr": 392,
+     "head": "72a4fa77175906a5ca748cca7ebc8ac224b7d317",
+     "item": "arm-clean-status",
+     "branch": "dispatch/arm-clean-status"
+    },
+    {
+     "pr": 290,
+     "head": "20f1dd56d7be366426be1212329f5a1979edc9b2",
+     "item": "lane-pr-main-merge",
+     "branch": "dispatch/lane-pr-main-merge"
+    },
+    {
+     "pr": 465,
+     "head": "6855320c93a9b0736d24bd4827ba15216ee551c5",
+     "item": "sandbox-host-checks-inside",
+     "branch": "dispatch/sandbox-host-checks-inside"
+    },
+    {
+     "pr": 143,
+     "head": "5c10e15004b79e0f3c760c5a5bd04db781849ebe",
+     "item": "f4-watchers",
+     "branch": "dispatch/f4-watchers"
+    },
+    {
+     "pr": 268,
+     "head": "64fb99b87f904ed9bc0601624ba72f3ce2953e3e",
+     "item": "precheck-no-project",
+     "branch": "dispatch/precheck-no-project"
+    },
+    {
+     "pr": 259,
+     "head": "8654499857b66a49a5d57e1a1ead54f0b8bba14e",
+     "item": "fix-dry-run",
+     "branch": "dispatch/fix-dry-run"
+    },
+    {
+     "pr": 385,
+     "head": "e512fc93ac369f7587c83d0eddba58fd6c3fc350",
+     "item": "runner-outside-job",
+     "branch": "dispatch/runner-outside-job"
+    },
+    {
+     "pr": 282,
+     "head": "c40992747d8d0c0b291c69ba0ff2610eae9a8f8b",
+     "item": "m54-refuted-only-run",
+     "branch": "dispatch/m54-refuted-only-run"
+    },
+    {
+     "pr": 430,
+     "head": "35c3515d91525e66376bbd5cd2a6cafe4e361b92",
+     "item": "fix-round-quick-precheck",
+     "branch": "dispatch/fix-round-quick-precheck"
+    },
+    {
+     "pr": 262,
+     "head": "bcc29e4a4299c4ba5f6581dc14d73a8f96e628cf",
+     "item": "adr-next-layout",
+     "branch": "dispatch/adr-next-layout"
+    },
+    {
+     "pr": 311,
+     "head": "f49b888127be9b9fa6d3a2106fce396c63ff38fd",
+     "item": "cr-locks",
+     "branch": "dispatch/cr-locks"
+    },
+    {
+     "pr": 155,
+     "head": "1881066b94614f97d76f3fbc2a9381dad5f0537f",
+     "item": "pr-decide-off-board",
+     "branch": "dispatch/pr-decide-off-board"
+    },
+    {
+     "pr": 448,
+     "head": "654c3da2564827541a1268091a78c2cce1a06cbd",
+     "item": "board-pr-valid-line",
+     "branch": "dispatch/board-pr-valid-line"
+    },
+    {
+     "pr": 136,
+     "head": "679cf65dbaaf3c510892645e001882e1c90833a8",
+     "item": "dispatch-docs-job-no-build",
+     "branch": "dispatch/dispatch-docs-job-no-build"
+    },
+    {
+     "pr": 252,
+     "head": "409b481e57bea60c138007929f3ae460909c4e22",
+     "item": "discard-guard-shell-vars",
+     "branch": "dispatch/discard-guard-shell-vars"
+    },
+    {
+     "pr": 275,
+     "head": "dec2c9ba9ea91bcb17dc42fbf89209371322034d",
+     "item": "batch-guards",
+     "branch": "dispatch/batch-guards"
+    },
+    {
+     "pr": 470,
+     "head": "48f59b01abca1871e11616bc89fd3425ab3f5e60",
+     "item": "havne-asks-count",
+     "branch": "dispatch/havne-asks-count"
+    },
+    {
+     "pr": 369,
+     "head": "a4e03f260e4a139bf81da96ad9091579e29c960a",
+     "item": "safety-state-table",
+     "branch": "dispatch/safety-state-table"
+    },
+    {
+     "pr": 163,
+     "head": "9b9d073b2f4abe34eb058b2a8ca4a6556067715f",
+     "item": "dispatch-fill-per-job-prepare",
+     "branch": "dispatch/dispatch-fill-per-job-prepare"
+    },
+    {
+     "pr": 434,
+     "head": "fc6fb28870b5e2f0253d98a379cfe10907f1816f",
+     "item": "ready-merge-check",
+     "branch": "dispatch/ready-merge-check"
+    },
+    {
+     "pr": 469,
+     "head": "4836d84d40e70137237db333701662481e85e6b5",
+     "item": "stuck-pr-fix-start",
+     "branch": "dispatch/stuck-pr-fix-start"
+    },
+    {
+     "pr": 443,
+     "head": "e8ded809ad31207035fe9562dcce975fa0905daf",
+     "item": "facts-default-on",
+     "branch": "dispatch/facts-default-on"
+    },
+    {
+     "pr": 381,
+     "head": "bd583145a24780d12f3aacad4eb922fb92f11ea8",
+     "item": "precheck-clang-syntax",
+     "branch": "dispatch/precheck-clang-syntax"
+    },
+    {
+     "pr": 144,
+     "head": "50db8177fbf1d955897b8638306f89e7f7ff9df2",
+     "item": "dispatch-prepare-selftest",
+     "branch": "dispatch/dispatch-prepare-selftest"
+    },
+    {
+     "pr": 103,
+     "head": "9b69ea3c30b1f54cd4a982f15e4e9b46c6515a6b",
+     "item": "main-rerun-head-only",
+     "branch": "dispatch/main-rerun-head-only"
+    },
+    {
+     "pr": 447,
+     "head": "f28a59cfd99f53888dc5e43a2ed077ff97c921dd",
+     "item": "task-intake-check",
+     "branch": "dispatch/task-intake-check"
+    },
+    {
+     "pr": 405,
+     "head": "10ae338bb00797c37ee5fff40159864d094d3329",
+     "item": "posted-reason-inert",
+     "branch": "dispatch/posted-reason-inert"
+    },
+    {
+     "pr": 359,
+     "head": "8a31dc6453598b3e8c4acb38a3856f5d2e0874e0",
+     "item": "measure-cite-check",
+     "branch": "dispatch/measure-cite-check"
+    },
+    {
+     "pr": 417,
+     "head": "36bb909f5b009e3b9e6133fee4c3f6f0f35001a8",
+     "item": "gated-note-waits",
+     "branch": "dispatch/gated-note-waits"
+    },
+    {
+     "pr": 288,
+     "head": "120c649c27b530666d8d8793887ac7c0b913637c",
+     "item": "stale-pr-escalate",
+     "branch": "dispatch/stale-pr-escalate"
+    }
+   ]
+  },
+  "havne": {
+   "counted_at": "2026-12-28T23:20:51-06:00",
+   "carriers": 26,
+   "merged": 55,
+   "list": [
+    {
+     "pr": 577,
+     "head": "f2beebaa19680f4ae6d2295a12e4a7cc12a76e28",
+     "item": "private-bytes-scrub-1225",
+     "branch": "dispatch/batch-core-1"
+    },
+    {
+     "pr": 576,
+     "head": "cdbddfa96a195b28998a35a1106f50b9801aed4d",
+     "item": "clang-syntax-changed",
+     "branch": "dispatch/batch-scripts-2"
+    },
+    {
+     "pr": 545,
+     "head": "e43858316280492ce9b5b3fd3f061d3d446ce77d",
+     "item": "app-write-flow-1223-r2",
+     "branch": "dispatch/app-write-flow-1223-r2"
+    },
+    {
+     "pr": 419,
+     "head": "0ad1d90038ff003c3da0528b9f33d8206fecf54e",
+     "item": "live-view-panes-r1",
+     "branch": "dispatch/live-view-panes-r1"
+    },
+    {
+     "pr": 421,
+     "head": "4726dd0cc43b60cb41130828edbf4c57a147a536",
+     "item": "dvi-leave-cut-short",
+     "branch": "dispatch/dvi-leave-cut-short"
+    },
+    {
+     "pr": 509,
+     "head": "5fb43342da8ae8c2b6b120e2841587236ccd5556",
+     "item": "uds-response-id-detect-r3",
+     "branch": "dispatch/uds-response-id-detect-r3"
+    },
+    {
+     "pr": 540,
+     "head": "ea9a414ad6a06e3eb142c650bbb0ad6361ce5960",
+     "item": "elm-socketcan-1223-r2",
+     "branch": "dispatch/elm-socketcan-1223-r2-2"
+    },
+    {
+     "pr": 596,
+     "head": "09824f1928900fe457315da41739f4abb5f80213",
+     "item": "panes-drag-and-count",
+     "branch": "dispatch/batch-app-5"
+    },
+    {
+     "pr": 597,
+     "head": "cd14134483be406b35774c63274692d4f4f24d3a",
+     "item": "cli-audit-1224",
+     "branch": "dispatch/batch-cli-2"
+    },
+    {
+     "pr": 434,
+     "head": "0323a55f076cd5de15a213e725a686eb1379de02",
+     "item": "phone-slice",
+     "branch": "dispatch/phone-slice"
+    },
+    {
+     "pr": 558,
+     "head": "57ecf9cf1ba7cc2d33b533650f656c11becb772f",
+     "item": "transport-audit-fixes-1225",
+     "branch": "dispatch/transport-audit-fixes-1225"
+    },
+    {
+     "pr": 435,
+     "head": "408912db7a3bb2e1f70f9ce6d365b314c2f22557",
+     "item": "public-roadmap",
+     "branch": "dispatch/public-roadmap"
+    },
+    {
+     "pr": 600,
+     "head": "6d7ccdb176cb9f28a4d42ed2551d2fe4ec9464ef",
+     "item": "core-helpers-knobs",
+     "branch": "dispatch/batch-transport-1"
+    },
+    {
+     "pr": 584,
+     "head": "00dd891c6ddd6108f89a091758e759f241fa087c",
+     "item": "qml-case-cost",
+     "branch": "dispatch/batch-app-3"
+    },
+    {
+     "pr": 502,
+     "head": "493a851dc06ffda0967b60e581960cf19a39a1a2",
+     "item": "framelist-batch-insert-r3",
+     "branch": "dispatch/framelist-batch-insert-r3"
+    },
+    {
+     "pr": 523,
+     "head": "03eeaa57de7b4bdf2798366b215552383e676569",
+     "item": "connect-lists-reconnect-r3",
+     "branch": "dispatch/connect-lists-reconnect-r3-2"
+    },
+    {
+     "pr": 593,
+     "head": "6b55639c40e6ac5bdfcb7f59f4bfb67d6123d51e",
+     "item": "mobile-fixes-2",
+     "branch": "dispatch/batch-app-4"
+    },
+    {
+     "pr": 568,
+     "head": "7d3790eb765857eb3596959fc2cefef537e51c08",
+     "item": "python-audit-1226",
+     "branch": "dispatch/batch-python-1"
+    },
+    {
+     "pr": 416,
+     "head": "b15f453173995f67e406355c74ef57204645142f",
+     "item": "review-ci-v092",
+     "branch": "dispatch/review-ci-v092"
+    },
+    {
+     "pr": 591,
+     "head": "3b8878179f1c415e8ffa70a486c4d48192bb24e7",
+     "item": "signals-audit-1226",
+     "branch": "dispatch/batch-signal-2"
+    },
+    {
+     "pr": 580,
+     "head": "d914b45f67631cec89f73cc2fec77d9c5f21c83d",
+     "item": "signals-decode-1224",
+     "branch": "dispatch/batch-signal-1"
+    },
+    {
+     "pr": 420,
+     "head": "d6dbca86cfa4b7f4884af16a7cd0bd8c44ea6e67",
+     "item": "review-core-v092",
+     "branch": "dispatch/review-core-v092"
+    },
+    {
+     "pr": 514,
+     "head": "2eb3651dd71fefc851d56b20ba38374ff627b871",
+     "item": "elm327-pty-emulator-r3",
+     "branch": "dispatch/elm327-pty-emulator-r3-2"
+    },
+    {
+     "pr": 506,
+     "head": "0adb04c9a81e183c788c088754c1a5b13df654c2",
+     "item": "live-check-terms-design",
+     "branch": "dispatch/live-check-terms-design"
+    },
+    {
+     "pr": 598,
+     "head": "e2deab6ee67f126cf0f51f4236bc65f358c17101",
+     "item": "hostile-plugin-1223",
+     "branch": "dispatch/batch-plugin-2"
+    },
+    {
+     "pr": 510,
+     "head": "670401e820523aab97733e493273e4dbb9cd818e",
+     "item": "release-ci-hardening-r2",
+     "branch": "dispatch/release-ci-hardening-r2-2"
+    }
+   ]
+  }
+ }
+}
