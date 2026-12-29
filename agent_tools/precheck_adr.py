@@ -31,16 +31,28 @@ def trunk_ref(run: Runner, repo: str, left: str) -> str:
     return left
 
 
-def results(repo: str, spec: str, run: Runner = run_process) -> List[Result]:
-    """A failure naming each new ADR number the trunk holds, or a note when the range cannot be read; nothing otherwise."""
+def fork_point(run: Runner, repo: str, ref: str, head: str) -> str:
+    """Where `head` left the trunk `ref` (empty when git cannot say): the headings after it are the branch's own, and
+    not those the trunk holds that a main-based range would count as added."""
+    code, out = run(["git", "--no-optional-locks", "-C", repo, "merge-base", ref, head], repo, None)
+    return out.strip() if code == 0 else ""
+
+
+def results(repo: str, spec: str, run: Runner = run_process, trunk: str = "") -> List[Result]:
+    """A failure naming each new ADR number the trunk holds, or a note when the range or the trunk cannot be read;
+    nothing otherwise. The trunk is `trunk` (the project's dispatch trunk branch) when given, else the range's left side:
+    a pushed range is built on main, so its left side is not the trunk a dev project's numbers are taken on; with `trunk`
+    the headings added are those since the branch left it, not since the range's base."""
     try:
         base, head, _ = precheck.resolve_range(run, repo, spec)
+        ref = trunk_ref(run, repo, trunk or spec.split("..")[0])
+        if trunk:
+            base = fork_point(run, repo, ref, head) or base
         added = added_numbers(run, repo, base, head)
         if not added:
             return []
-        ref = trunk_ref(run, repo, spec.split("..")[0])
-        taken = sorted(added & adr_reserve.numbers_at(run, repo, ref))
-    except PrecheckError as exc:
+        taken = sorted(added & adr_reserve.trunk_numbers(run, repo, ref))
+    except (PrecheckError, adr_reserve.ReserveError) as exc:
         return [Result("adr-number", "note", [f"not read: {exc}"])]
     if not taken:
         return []

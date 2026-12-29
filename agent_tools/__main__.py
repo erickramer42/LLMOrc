@@ -90,7 +90,7 @@ from agent_tools.cli_lanes import (  # noqa: E402
     ui_run_command,
 )
 from agent_tools.cli_parser import build_parser  # noqa: E402
-from agent_tools.cli_precheck import precheck_command  # noqa: E402
+from agent_tools.cli_precheck import precheck_command, trunk_branch  # noqa: E402
 from agent_tools.cli_prose import pr_create_command, prose_check_command, unslop_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
@@ -812,14 +812,6 @@ def followups_command(args) -> int:
         return _json(followups.as_json(answer) | {"digest": followups.describe(answer)}, 0)
     print("\n".join(followups.describe(answer)))
     return 0
-
-
-def trunk_branch(proj) -> str:
-    """The project's trunk from its dispatch config, else main."""
-    try:
-        return dispatch_config.load(proj.name).trunk
-    except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
-        return "main"
 
 
 def adr_next_command(args) -> int:

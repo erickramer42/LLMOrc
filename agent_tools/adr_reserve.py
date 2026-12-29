@@ -32,9 +32,20 @@ def _git(run: Runner, repo: str, args: List[str]) -> Tuple[int, str]:
 
 
 def numbers_at(run: Runner, repo: str, ref: str, adr_dir=open_claims.ADR_DIR) -> Set[int]:
-    """The ADR numbers whose heading `ref` holds (empty when it holds none or cannot be read)."""
+    """The ADR numbers whose heading `ref` holds (empty when it holds none or cannot be read: a branch that is gone
+    holds nothing; the trunk is read with `trunk_numbers`)."""
     code, out = _git(run, repo, ["grep", "-h", "-E", r"^## ADR-[0-9]{4}", ref, "--", *open_claims.as_dirs(adr_dir)])
     return {int(n) for n in open_claims.MAIN_HEADING.findall(out)} if code == 0 else set()
+
+
+def trunk_numbers(run: Runner, repo: str, ref: str, adr_dir=open_claims.ADR_DIR) -> Set[int]:
+    """The ADR numbers the trunk `ref` holds; ReserveError when it holds none or cannot be read, as no number can be
+    chosen or compared against what is not seen."""
+    code, out = _git(run, repo, ["grep", "-h", "-E", r"^## ADR-[0-9]{4}", ref, "--", *open_claims.as_dirs(adr_dir)])
+    found = {int(n) for n in open_claims.MAIN_HEADING.findall(out)} if code == 0 else set()
+    if not found:
+        raise ReserveError(f"no '## ADR-NNNN' heading on {ref} in {repo}: git -C {repo} fetch origin to refresh it")
+    return found
 
 
 def branch_refs(run: Runner, repo: str) -> List[str]:
@@ -70,8 +81,9 @@ def read_book(path: Path) -> Dict[str, int]:
 
 def reserve(repo: str, item: str, trunk_ref: str, state_dir: Path, run: Runner = run_process,
             adr_dir=open_claims.ADR_DIR) -> Reservation:
-    """The item's number: the one it holds, else one past the highest on the trunk, on any dispatch branch and in any
-    reservation, written to the state folder before the lock is let go."""
+    """The item's number: the one it holds while neither the trunk nor another dispatch branch has it, else one past the
+    highest on the trunk, on any dispatch branch and in any reservation, written to the state folder before the lock
+    is let go. The trunk and the branches are read before the lock, which covers only the book's read and write."""
     if not item.strip():
         raise ReserveError("no item to reserve for: pass --item <name>, or run it on the job's branch")
     try:
@@ -80,20 +92,24 @@ def reserve(repo: str, item: str, trunk_ref: str, state_dir: Path, run: Runner =
         raise ReserveError(f"cannot use the dispatch state folder {state_dir}: {exc}") from None
     path = state_dir / FILE
     try:
+        on_trunk = trunk_numbers(run, repo, trunk_ref, adr_dir)
+    except ReserveError as exc:
+        raise ReserveError(f"{exc}, or pass the trunk with --branch and the clone with --repo") from None
+    own = {f"refs/heads/{item}", f"refs/remotes/origin/{item}"}
+    on_branch: Dict[int, List[str]] = {}
+    for ref in branch_refs(run, repo):
+        for number in numbers_at(run, repo, ref, adr_dir) - on_trunk:
+            on_branch.setdefault(number, []).append(ref)
+    elsewhere = {n for n, refs in on_branch.items() if not own.issuperset(refs)}
+    try:
         with board_edit.locked(path):
             book = read_book(path)
-            on_trunk = numbers_at(run, repo, trunk_ref, adr_dir)
-            if not on_trunk:
-                raise ReserveError(f"no '## ADR-NNNN' heading on {trunk_ref} in {repo}: git -C {repo} fetch origin, or "
-                                   "pass the trunk with --branch and the clone with --repo")
-            if item in book:
+            if item in book and book[item] not in on_trunk and book[item] not in elsewhere:
                 return Reservation(item, book[item], True, trunk_ref, max(on_trunk), {})
-            held: Dict[int, str] = {}
-            for ref in branch_refs(run, repo):
-                for number in numbers_at(run, repo, ref, adr_dir) - on_trunk:
-                    held.setdefault(number, ref.split("refs/", 1)[-1])
+            held = {n: refs[0].split("refs/", 1)[-1] for n, refs in on_branch.items()}
             for who, number in book.items():
-                held.setdefault(number, f"reserved for {who}")
+                if who != item:
+                    held.setdefault(number, f"reserved for {who}")
             number = max(on_trunk | set(held)) + 1
             board_edit.write(path, json.dumps({**book, item: number}, indent=2, sort_keys=True) + "\n", "\n")
     except BlockingIOError as exc:
