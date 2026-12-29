@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import lumo_dev_read as rd  # noqa: E402
+from tasks import lumo_dev_score as sc  # noqa: E402
 
 T0 = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
 GIVEN = {"commit": "c" * 40, "app_version": "1.4.0", "model": "Lumo 2.0"}
@@ -49,7 +51,7 @@ class FakeBoard:
         return {"state": json.loads((self.dir / f"{tid}.json").read_text(encoding="utf-8"))["state"]}
 
     def withdraw(self, tid, reason):
-        self.set(tid, state="withdrawn")
+        self.set(tid, state="withdrawn", withdrawn={"withdrawn_utc": stamp(T0 + timedelta(hours=1)), "reason": reason})
         self.withdrawn.append((tid, reason))
 
 
@@ -119,6 +121,34 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(entries, {"repo-1": {"root": str(repo), "facts_workers": ["stdio*"], "claim_minutes": 60}})
         self.assertNotIn("x_1234567", json.dumps(entries))
 
+    def test_an_executable_and_a_symlink_keep_base_revs_modes_where_git_tracks_neither(self):
+        def raw(*args, data=None):
+            return subprocess.run(["git", "-C", str(self.src), *args], input=data, capture_output=True, check=True).stdout
+
+        def staged(path, data, mode):
+            blob = raw("hash-object", "-w", "--stdin", data=data).decode().strip()
+            git(self.src, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+        staged("run.sh", b"#!/bin/sh\n", "100755")
+        staged("core/link.cpp", b"a.cpp", "120000")
+        git(self.src, "commit", "-q", "-m", "two")
+        base = git(self.src, "rev-parse", "HEAD")
+        staged("core/a.cpp", b"int a = 2;\n", "100644")
+        staged("tool.sh", b"#!/bin/sh\necho\n", "100755")
+        git(self.src, "commit", "-q", "-m", "three")
+        (self.tmp / "change.diff").write_bytes(raw("diff", base, "HEAD"))
+        manifest = {"fixtures": [{**self.manifest["fixtures"][0], "base_rev": base}]}
+        env = {**os.environ, "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.filemode", "GIT_CONFIG_VALUE_0": "false",
+               "GIT_CONFIG_KEY_1": "core.symlinks", "GIT_CONFIG_VALUE_1": "false"}
+
+        def as_on_windows(argv, **kw):
+            return subprocess.run(argv, env=env, **kw)
+        out = self.tmp / "reads"
+        got = rd.build(out, self.src, manifest, run=as_on_windows, root=self.tmp)
+        repo = Path(got["1"]["root"])
+        self.assertEqual([git(repo, "rev-parse", f"HEAD{at}^{{tree}}") for at in ("~1", "")],
+                         [git(self.src, "rev-parse", f"{rev}^{{tree}}") for rev in (base, "HEAD")])
+        self.assertEqual(rd.build(out, self.src, manifest, run=as_on_windows, root=self.tmp), got)
+
     def test_a_folder_inside_a_clone_or_a_half_built_one_is_refused(self):
         with self.assertRaisesRegex(rd.ReadError, "inside a git clone"):
             rd.build(self.src / "inner", self.src, self.manifest, root=self.tmp)
@@ -183,12 +213,13 @@ class StepTest(unittest.TestCase):
 
     def test_four_ended_claims_lose_a_slot_whatever_its_task_state_but_those_on_a_repost_under_another_code(self):
         four = [claim(expired_utc=stamp(T0))] * 4
-        cases = [("claimed a fifth time", "claimed", False, 4, rd.LOST, True),
-                 ("done on a fifth claim", "done", False, 4, rd.LOST, False),
-                 ("failed on a fifth claim", "failed", False, 4, rd.LOST, False),
-                 ("withdrawn by another hand while a fourth claim is held", "withdrawn", False, 3, rd.LOST, False),
-                 ("the four on a repost under another code hash", "done", True, 0, rd.ANSWERED, False)]
-        for name, now_state, on_code, lapsed, want, withdrawn in cases:
+        cases = [("claimed a fifth time", "claimed", False, 4, rd.LOST, True, ["the lease"] * 4 + ["the 4-claim rule"]),
+                 ("done on a fifth claim", "done", False, 4, rd.LOST, False, ["the lease"] * 4),
+                 ("failed on a fifth claim", "failed", False, 4, rd.LOST, False, ["the lease"] * 4),
+                 ("withdrawn by another hand while a fourth claim is held", "withdrawn", False, 3, rd.LOST, False,
+                  ["the lease"] * 3 + ["released by hand"]),
+                 ("the four on a repost under another code hash", "done", True, 0, rd.ANSWERED, False, [])]
+        for name, now_state, on_code, lapsed, want, withdrawn, causes in cases:
             with self.subTest(name):
                 self.setUp()
                 self.step()
@@ -203,6 +234,7 @@ class StepTest(unittest.TestCase):
                 first = self.state["slots"][0]
                 self.assertEqual((first["state"], "task_state" in first), (want, want == rd.ANSWERED))
                 self.assertEqual([w[0] for w in self.board.withdrawn], [self.board.posted[0][0]] if withdrawn else [])
+                self.assertEqual([sc.cause(c, []) for c in rd.slot_claims(self.board, first)], causes)
 
     def test_nothing_is_posted_under_board_code_other_than_the_pin(self):
         self.state["pins"] = {"code": "abc"}

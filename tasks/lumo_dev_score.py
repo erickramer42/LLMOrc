@@ -269,8 +269,11 @@ def rejected(rs: List[dict]) -> Counter:
 
 
 def cause(claim: dict, keeper: List[dict]) -> str:
-    """Why a claim ended with no answer: the app closed or a rate-limit hold in its window by the keeper's actions, the
-    keeper's release after max_nudges, the lease, newer board code, or another hand's release."""
+    """Why a claim ended with no answer: held when post withdrew its slot's task at the 4-claim rule, the app closed or a
+    rate-limit hold in its window by the keeper's actions, the keeper's release after max_nudges, the lease, newer board
+    code, or another hand's release."""
+    if claim.get("reason") == rd.LOST_WHY:
+        return "the 4-claim rule"
     end = claim.get("expired_utc") or claim.get("withdrawn_utc") or claim.get("superseded_utc") or claim["claimed_utc"]
     near = [k for k in keeper if claim["claimed_utc"] <= str(k.get("utc")) <= end]
     if any(k.get("action") == "relaunch" for k in near):
@@ -465,6 +468,21 @@ def union_report(counted: List[dict], valid: set, pools: Dict[str, dict], say: S
     return out
 
 
+def _unions(rs: List[dict], voids: Dict[str, List[str]], valid: set, say: Say) -> None:
+    """Each pool's union over the counted reads, again with the void reads when a read is void, as the entry asks of
+    each rate, and again without the reads that had no new chat."""
+    counted = [r for r in rs if not voids.get(r["task_id"])]
+    pools = {M76: _load(M76_LABELS), "m44": _load(M44_LABELS)}
+    union_report(counted, valid, pools, say)
+    if len(counted) < len(rs):
+        union_report(rs, valid, pools, say, " (with the void reads)")
+    same = [r for r in counted if r.get("no_new_chat")]
+    say(f"counted reads with no new chat before their claim (reported, not void): {len(same)}"
+        + (f", slot(s) {', '.join(str(r['slot']) for r in same)}" if same else ""))
+    if same:
+        union_report([r for r in counted if not r.get("no_new_chat")], valid, pools, say, " (no new chat reads left out)")
+
+
 def _write_listing(state: dict, tasks: Path, key: Path, m76_records: List[str], write: Optional[str], say: Say) -> int:
     if not m76_records:
         raise rd.ReadError("listing takes --m76-records, the globs of M-76's records whose stored blockers are "
@@ -550,15 +568,7 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
         if missing:
             say(f"undecided: {missing} Lumo item(s) carry no label, so no union is counted")
             return 0
-        counted = [r for r in rs if not voids.get(r["task_id"])]
-        pools = {M76: _load(M76_LABELS), "m44": _load(M44_LABELS)}
-        union_report(counted, valid, pools, say)
-        same = [r for r in counted if r.get("no_new_chat")]
-        say(f"counted reads with no new chat before their claim (reported, not void): {len(same)}"
-            + (f", slot(s) {', '.join(str(r['slot']) for r in same)}" if same else ""))
-        if same:
-            union_report([r for r in counted if not r.get("no_new_chat")], valid, pools, say,
-                         " (no new chat reads left out)")
+        _unions(rs, voids, valid, say)
         return 0
     except (rd.ReadError, OSError, ValueError, KeyError) as exc:
         say(f"error: {exc}")

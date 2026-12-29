@@ -254,6 +254,25 @@ class KeyTest(Records):
                               "it first checked them: slot(s) 1, 2", said)
                 self.assertTrue(any(s.startswith(want) for s in said), (want, said))
 
+    def test_union_is_given_again_with_the_void_reads_only_when_a_read_is_void(self):
+        self.add(CLEAN, 2, [item(1)])
+        self.add(CO, 4, [item(1)])
+        state, key, labels = self.tasks / "slots.json", self.tasks / "key.json", self.tasks / "labels.json"
+        base = ["--state", str(state), "--tasks", str(self.tasks), "--key", str(key), "--log", str(self.log),
+                "--m76-records", "m76/*.json"]
+        rd.save_state(state, self.state)
+        self.assertEqual(sc.main(["listing", *base, "--write", str(self.tasks / "listing.json")], [].append), 0)
+        rows, d = sc.load_key(key)
+        labels.write_text(json.dumps({"digest": d, "labels": {r["id"]: ["other-fp"] for r in rows}}), encoding="utf-8")
+        for name, call, want in (("a void read", "web_search", True), ("none void", "filesystem", False)):
+            with self.subTest(name):
+                self.log.write_text(LINE.format("12:05:00", "mcp-llm-orchestrator") + "\n" + LINE.format("12:06:00", call)
+                                    + "\n", encoding="utf-8")
+                said = []
+                self.assertEqual(sc.main(["union", *base, "--labels", str(labels)], said.append), 0)
+                self.assertTrue(any(s.startswith("m44: over ") for s in said), said)
+                self.assertEqual(any(s.startswith("m44 (with the void reads): over 2 fixture(s)") for s in said), want, said)
+
     def test_a_listing_with_no_m76_item_is_refused_and_a_short_draw_is_said(self):
         self.add(CO, 4, [item(1), item(2, "concern")])
         state, key = self.tasks / "slots.json", self.tasks / "key.json"

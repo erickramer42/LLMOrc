@@ -20,6 +20,7 @@ MANIFEST = ROOT / "docs" / "fixtures" / "corpus_v2.json"
 TAG, CALLER, KIND = "M-90", "m90", "large_diff_read"
 ROUNDS, WORKERS, LEASE = 3, ["stdio*"], 60
 MAX_CLAIMS, DAYS, VOID_STOP, FIRST_ROUND_STOP = 4, 7, 2, 5
+LOST_WHY = f"{TAG}: no answer after {MAX_CLAIMS} claims"
 REGISTERED = {"kind_version": "ld16", "board_version": "b33", "judge_version": "j36-hosted-refuted-demotes"}
 NAME = "repo-{n}"
 IDENTITY = ("-c", "user.name=reader", "-c", "user.email=reader@localhost")
@@ -87,18 +88,52 @@ def _built(run: Callable, repo: Path, proposal: str) -> Optional[dict]:
     return {"base": _text(run, repo, "rev-parse", "HEAD~1"), "commit": _text(run, repo, "rev-parse", "HEAD")}
 
 
-def _unpack(tar: bytes, repo: Path) -> None:
+def _unpack(tar: bytes, repo: Path) -> List[str]:
+    """The archive's files and folders under repo. Its symlinks are left to git, which writes each as the platform can
+    (a plain file holding the target where core.symlinks is false); their paths are returned."""
     with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
+        members = archive.getmembers()
+        kept = [m for m in members if not m.issym()]
         if hasattr(tarfile, "data_filter"):
-            archive.extractall(repo, filter="data")
+            archive.extractall(repo, members=kept, filter="data")
         else:  # pragma: no cover - Python before 3.12
-            archive.extractall(repo)
+            archive.extractall(repo, members=kept)
+    return [m.name for m in members if m.issym()]
+
+
+def _entries(listing: bytes, sha_at: int) -> Dict[str, Tuple[str, str]]:
+    """Path to (mode, object) from `ls-tree -r -z` output (the object third) or `ls-files -s -z` output (second)."""
+    out = {}
+    for row in filter(None, listing.split(b"\0")):
+        meta, path = row.split(b"\t", 1)
+        words = meta.decode("ascii").split(" ")
+        out[path.decode("utf-8", "surrogateescape")] = (words[0], words[sha_at])
+    return out
+
+
+def _base_modes(run: Callable, repo: Path, source: Path, base_rev: str, links: List[str]) -> None:
+    """Each staged entry takes base_rev's mode whatever the platform's core.filemode and core.symlinks: a file's
+    executable bit set or cleared, and each symlink the archive held staged as 120000 with base_rev's blob and written to
+    the work tree by git."""
+    want = _entries(_git(run, source, "ls-tree", "-r", "-z", base_rev), 2)
+    have = _entries(_git(run, repo, "ls-files", "-s", "-z"), 1)
+    for flag, mode in (("+x", "100755"), ("-x", "100644")):
+        paths = [p for p, (m, _) in have.items() if p in want and want[p][0] == mode and m != mode]
+        for at in range(0, len(paths), 100):
+            _git(run, repo, "update-index", f"--chmod={flag}", "--", *paths[at:at + 100])
+    for path in links:
+        mode, sha = want.get(path, ("", ""))
+        if mode == "120000":
+            _git(run, repo, "hash-object", "-w", "--stdin", data=_git(run, source, "cat-file", "blob", sha))
+            _git(run, repo, "update-index", "--add", "--cacheinfo", f"120000,{sha},{path}")
+            _git(run, repo, "checkout-index", "-f", "-u", "--", path)
 
 
 def build_one(fixture: dict, repo: Path, source: Path, run: Callable = subprocess.run, root: Path = ROOT) -> dict:
     """Step (a): `git init`, the base tree from `git archive <base_rev>` committed as base, the fixture's diff applied and
-    committed under its proposal. The repository has no remote and no other branch. Both commits add with -f, so a file
-    base_rev tracks stays though an ignore file matches it."""
+    committed under its proposal. The repository has no remote and no other branch. The base adds with -f, so a file
+    base_rev tracks stays though an ignore file matches it, and takes base_rev's modes; the diff is applied to the index,
+    so the second commit keeps them and changes only what the diff changes."""
     found = _built(run, repo, fixture["proposal"]) if repo.is_dir() and any(repo.iterdir()) else None
     if found:
         return found
@@ -107,12 +142,12 @@ def build_one(fixture: dict, repo: Path, source: Path, run: Callable = subproces
     repo.mkdir(parents=True, exist_ok=True)
     _git(run, repo, "init", "-q")
     _git(run, repo, "config", "core.autocrlf", "false")
-    _unpack(_git(run, source, "-c", "core.autocrlf=false", "archive", "--format=tar", fixture["base_rev"]), repo)
+    links = _unpack(_git(run, source, "-c", "core.autocrlf=false", "archive", "--format=tar", fixture["base_rev"]), repo)
     _git(run, repo, "add", "-A", "-f")
+    _base_modes(run, repo, source, fixture["base_rev"], links)
     _git(run, repo, *IDENTITY, "commit", "-q", "-m", "base")
     _same_base(run, repo, source, fixture["base_rev"])
-    _git(run, repo, "apply", str((root / fixture["diff"]).resolve()))
-    _git(run, repo, "add", "-A", "-f")
+    _git(run, repo, "apply", "--index", str((root / fixture["diff"]).resolve()))
     _git(run, repo, *IDENTITY, "commit", "-q", "-F", "-", data=fixture["proposal"].encode("utf-8"))
     return {"base": _text(run, repo, "rev-parse", "HEAD~1"), "commit": _text(run, repo, "rev-parse", "HEAD")}
 
@@ -179,9 +214,9 @@ def no_answer_claims(task: dict) -> List[dict]:
 
 
 def slot_claims(board, slot: dict) -> List[dict]:
-    """The slot's no-answer claims on every task posted for it, a claim held when another hand withdrew the task included
-    (the board leaves it in claim, ended at the withdrawal), but the tasks posted again for a claim under another code
-    hash, which count apart."""
+    """The slot's no-answer claims on every task posted for it, a claim held when the task was withdrawn included (the
+    board leaves it in claim, ended at the withdrawal and under its reason, so one this script withdrew at the 4-claim
+    rule keeps LOST_WHY), but the tasks posted again for a claim under another code hash, which count apart."""
     out = []
     for t in slot.get("tasks") or []:
         if t.get("ended") != "code":
@@ -280,7 +315,7 @@ def _lose(board, slot: dict, state_now: str, claims: int, say: Say, now: datetim
     """A slot whose claims ended 4 times with no answer is lost whatever its task's state: an open or claimed task is
     withdrawn, and the answer of a later claim is never recorded."""
     if state_now in ("open", "claimed"):
-        board.withdraw(slot["tasks"][-1]["task_id"], f"{TAG}: no answer after {MAX_CLAIMS} claims")
+        board.withdraw(slot["tasks"][-1]["task_id"], LOST_WHY)
     _end(slot, "lost", now)
     slot["state"] = LOST
     say(f"slot {slot['slot']}: lost after {claims} claims with no answer"
