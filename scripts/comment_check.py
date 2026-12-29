@@ -23,6 +23,8 @@ KINDS = {".py": "py", ".sh": "hash", ".ts": "c", ".tsx": "c", ".ps1": "ps", ".ym
 CONTROL_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
 CONTROL_ADVICE = "remove the control character (only tab, LF and CR are allowed)"
 HERE_OPEN = re.compile(r"@(['\"])[ \t]*\r?\n")
+SPACING_ADVICE = ("an assignment = outside brackets has one space on each side and a comma has a space "
+                  "or a closing bracket after it; a keyword = inside brackets is left alone")
 BLOCK_HEADER = re.compile(r"(?:^|\s)[|>][-+0-9]*$")
 
 
@@ -277,6 +279,52 @@ def long_doc(path, text, before=None):
     return doc[0], len(doc[1].strip().splitlines())
 
 
+def spacing(path, text, wanted=None):
+    if kind(path) != "py":
+        return []
+    rows = text.split("\n")
+    fstart, fend = getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "FSTRING_END", None)
+    out, depth, fdepth, lam = [], 0, 0, 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == fstart:
+                fdepth += 1
+            elif tok.type == fend:
+                fdepth -= 1
+            if fdepth or tok.type != tokenize.OP and tok.type not in (tokenize.NAME, tokenize.NEWLINE):
+                continue
+            no, col = tok.start
+            if tok.type == tokenize.NEWLINE:
+                lam = 0
+            elif tok.type == tokenize.NAME:
+                lam += tok.string == "lambda" and depth == 0
+            elif tok.string in "([{":
+                depth += 1
+            elif tok.string in ")]}":
+                depth = max(0, depth - 1)
+            elif tok.string == ":" and depth == 0:
+                lam = max(0, lam - 1)
+            elif tok.string in ("=", ",") and (wanted is None or no in wanted):
+                row = rows[no - 1].rstrip("\r")
+                before, after = row[col - 1:col], row[col + 1:col + 2]
+                if tok.string == ",":
+                    gaps = (False, after != "" and not after.isspace() and after not in ")]}\\")
+                elif depth == 0 and lam == 0:
+                    gaps = (before != "" and not before.isspace(), after not in ("", "\\") and not after.isspace())
+                else:
+                    gaps = (False, False)
+                if any(gaps):
+                    lead = " " if gaps[0] else ""
+                    tail = " " if gaps[1] else ""
+                    lo = max(0, col - 20)
+                    old = row[lo:col + 21].strip()
+                    new = (row[lo:col] + lead + tok.string + tail + row[col + 1:col + 21]).strip()
+                    out.append((no, old, new))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        pass
+    return out
+
+
 def added_lines(base, head):
     args = ["diff", "--unified=0", "--find-renames", "--break-rewrites", "--diff-filter=AMRC"]
     args += ["--cached", base] if head is None else [base, head]
@@ -309,7 +357,7 @@ def show(t):
 
 
 def cmd_check(base, head):
-    bad = {"comment": 0, "ascii": 0, "doc": 0, "control": 0}
+    bad = {"comment": 0, "ascii": 0, "doc": 0, "control": 0, "spacing": 0}
     moved = renamed(base, head)
     for path, wanted in sorted(added_lines(base, head).items()):
         if not wanted:
@@ -326,6 +374,9 @@ def cmd_check(base, head):
         for no, t in non_ascii(path, text, wanted):
             print(f"{path}:{no}: non-ASCII character in a comment: {show(t)}")
             bad["ascii"] += 1
+        for no, old, new in spacing(path, text, wanted):
+            print(f"{path}:{no}: spacing: write `{show(new)}`, not `{show(old)}`")
+            bad["spacing"] += 1
         try:
             before = content(moved.get(path, path), base)
         except subprocess.CalledProcessError:
@@ -342,15 +393,17 @@ def cmd_check(base, head):
         print(f"{bad['doc']} changed module docstring(s) over one line: {DOC_ADVICE}")
     if bad["control"]:
         print(f"{bad['control']} added control character(s): {CONTROL_ADVICE}")
+    if bad["spacing"]:
+        print(f"{bad['spacing']} added Python line(s) with a spacing slip: {SPACING_ADVICE}")
     if any(bad.values()):
         return 1
     print("comments: no added comment line beyond directives and trap: lines, all ASCII, "
-          "no changed module docstring over one line, no control character")
+          "no changed module docstring over one line, no control character, no spacing slip")
     return 0
 
 
 def cmd_count():
-    total = traps = ascii_bad = docs = 0
+    total = traps = ascii_bad = docs = slips = 0
     for name in git("ls-files", "-z").decode().split("\0"):
         if name and kind(name):
             with open(name, encoding="utf-8", errors="replace") as f:
@@ -360,6 +413,8 @@ def cmd_count():
             traps += sum(1 for _, t in found if t.startswith("trap:"))
             ascii_bad += len(non_ascii(name, text))
             docs += long_doc(name, text) is not None
+            slips += len(spacing(name, text))
+    print(f"spacing_slips: {slips}")
     print(f"comment_lines: {total}")
     print(f"non_ascii_comment_lines: {ascii_bad}")
     print(f"multi_line_module_docstrings: {docs}")
@@ -401,6 +456,40 @@ ASCII_CASES = [
      [(1, "café"), (3, "trap: café")]),
     ("web/a.ts", "// a — b\nconst s = '—';\n", [(1, "a — b")]),
 ]
+SPACING_CASES = [
+    ("STOP_LOG =Path(x)\n", None, [(1, "STOP_LOG = Path(x)")]),
+    ("    pull =pull if p else q\n", None, [(1, "pull = pull if p else q")]),
+    ("pull= pull\n", None, [(1, "pull = pull")]),
+    ("pull=pull\n", None, [(1, "pull = pull")]),
+    ("x: int=1\n", None, [(1, "x: int = 1")]),
+    ("def f():\n    return self.host,self.origin\n", None, [(2, "return self.host, self.origin")]),
+    ("check([a]),_pushed(b)\n", None, [(1, "check([a]), _pushed(b)")]),
+    ("a,b = c\n", None, [(1, "a, b = c")]),
+    ("f(a,\n  b,c)\n", None, [(2, "b, c)")]),
+    ("x = {1:2,3:4}\n", None, [(1, "x = {1:2, 3:4}")]),
+    ("x = [1,\n     2,\n]\nt = (1,)\nu = [(1,2)]\n", None, [(5, "u = [(1, 2)]")]),
+    ("x = 1\ny = x == 2\nz = x != 3\nx += 1\nif (n := 2) > 1:\n    pass\n", None, []),
+    ("f(a=1, b = 2)\nclass A(metaclass=M):\n    pass\n@d(a=1)\ndef g(a, b=1, *, c: int=2):\n    pass\n",
+     None, []),
+    ("x = [dict(a=1) for k in v]\ny = {**d, 'k': dict(a=1)}\n", None, []),
+    ("f = lambda a=1, b=2: a\n", None, []),
+    ("f = lambda a=lambda: 1, b=2: a\n", None, []),
+    ("f = lambda a,b: a\n", None, [(1, "f = lambda a, b: a")]),
+    ("from a import b,\\\n    c\n", None, []),
+    ("s = 'a=b,c'\nt = \"x =y,z\"\nu = '''a=b,c\nd=e,f'''\n", None, []),
+    ("s = f'{a=},{b}'\nt = f'{x,y}={z}'\nu = f'{f(a=1)}'\n", None, []),
+    ("s = f'{n:,}{x:=^9}'\n", None, []),
+    ("x = 1  # a=b,c\n", None, []),
+    ("x = \\\n    1\ny = (1 +\n     2)\n", None, []),
+    ("a =1\nb =2\nc = 3\nd =4\n", {2, 4}, [(2, "b = 2"), (4, "d = 4")]),
+    ("x =\n", None, []),
+]
+
+
+def spacing_fixes(text, wanted=None):
+    return [(no, new) for no, _, new in spacing("a.py", text, wanted)]
+
+
 DOC_CASES = [
     ("a.py", '"""one\ntwo"""\nx = 1\n', None, (1, 2)),
     ("a.py", '"""\nbody\n"""\n', None, None),
@@ -495,6 +584,14 @@ def selftest():
         if got != want:
             print(f"selftest ascii {path}: {got} != {want}")
             bad += 1
+    for text, wanted, want in SPACING_CASES:
+        got = spacing_fixes(text, wanted)
+        if got != want:
+            print(f"selftest spacing {text!r}: {got} != {want}")
+            bad += 1
+    if spacing("a.ts", "x =1\n") or spacing("docs/fixtures/a.py", "x =1\n"):
+        print("selftest spacing: a non-Python or exempt file was read")
+        bad += 1
     for path, text, before, want in DOC_CASES:
         got = long_doc(path, text, before)
         if got != want:

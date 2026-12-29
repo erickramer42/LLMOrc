@@ -5,7 +5,7 @@ from typing import Iterable, List, Sequence
 
 from tasks import dispatch_moves as dm
 
-NEEDS_ON_THE_PATH ={dm.START: (dm.STOP_WRITES, dm.START_LOCK), dm.ARM: (dm.STOP_WRITES, dm.ARM_HOLD), dm.PUSH: (dm.STOP_WRITES,),
+NEEDS_ON_THE_PATH = {dm.START: (dm.STOP_WRITES, dm.START_LOCK), dm.ARM: (dm.STOP_WRITES, dm.ARM_HOLD), dm.PUSH: (dm.STOP_WRITES,),
          dm.OPEN: (dm.STOP_WRITES,)}
 
 

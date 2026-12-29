@@ -127,7 +127,7 @@ def project(name: str | None, github: bool = True):
                 raise ReviewError(f"no {path.name}: copy examples/projects.example.json and name "
                                   "your projects")
             entries = json.loads(profile_pin.read_path(path).read_text(encoding="utf-8")).get("projects", {})
-            names =[n for n, e in entries.items() if isinstance(e, dict) and e.get("github")]
+            names = [n for n, e in entries.items() if isinstance(e, dict) and e.get("github")]
             here = _from_cwd(entries)
             names = [here] if here else names
             if len(names) != 1:

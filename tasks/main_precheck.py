@@ -19,7 +19,7 @@ FIXES = (("docs_size", "cut the file named or merge it into another doc"),
          ("filelength", "split the file named by purpose"),
          ("docs_lint", "fix the line named"),
          ("docs_only", "fix the line named"),
-         ("comment_check", "remove the comment named or make it a trap line"))
+         ("comment_check", "fix the line named: remove the comment or make it a trap line, or space the = or comma as the message shows"))
 FALLBACK = "merge main into the branch and rerun python -m agent_tools precheck origin/main..HEAD"
 Checker = Callable[[str, str], List[precheck.Result]]
 
