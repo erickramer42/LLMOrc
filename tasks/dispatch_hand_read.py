@@ -224,6 +224,13 @@ def read(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
     if now != head:
         return {**out, "state": SKIPPED, "note": f"skipped: {head[:7]} is not the pushed head of {rec.get('branch')} "
                                                  f"({now[:7] or 'not read'})"}
+    return at_head(cfg, rec, pr, head, out, run, client, packet)
+
+
+def at_head(cfg: Config, rec: dict, pr: int, head: str, out: dict, run: Callable = subprocess.run,
+            client: Optional[Client] = None, packet: Optional[Packet] = None) -> dict:
+    """The read itself at `head`, pushed or not: the confining settings, the detached tree at the head, the client. `out` is
+    the record's start; M-89's replay (tasks/dispatch_hand_replay.py) calls it for a past head with its own task and packet."""
     try:
         settings = settings_of(cfg, pr, head, run)
         with dispatch_safety_read.tree_at(cfg, pr, head, run, "hand-read") as tree:
