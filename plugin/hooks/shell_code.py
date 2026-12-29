@@ -22,7 +22,7 @@ RUNS_FILE = re.compile(r"(?i)(?:" + SHELL_NAME + "|" + EVAL_NAME + "|" + INTERPR
                        r"|start-process|saps|invoke-item|ii|&)")
 SHELL_RUNNER = re.compile("(?:" + SHELL_NAME + "|" + EVAL_NAME + "|source)", re.I)
 PIPED_TO_RUNNER = re.compile(r"[^;&|\n]*\|[ \t]*(?:[\w.:~-]*[/\\])?(?:" + SHELL_NAME + "|" + EVAL_NAME + r"|source)(?![\w.-])", re.I)
-FILE_FLAG_RUNNERS =re.compile(r"(?i)(?:g?sed|[gmn]?awk|g?make)(?:\.exe)?")
+FILE_FLAG_RUNNERS = re.compile(r"(?i)(?:g?sed|[gmn]?awk|g?make)(?:\.exe)?")
 
 
 def _words(text: str, pos: int) -> List[Tuple[str, bool]]:
