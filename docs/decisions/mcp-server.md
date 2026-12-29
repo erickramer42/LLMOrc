@@ -1,6 +1,6 @@
 # MCP Server
 
-The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics and tenancy.
+The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics, tenancy, and its image and probes.
 
 ## ADR-0003: MCP Server
 
@@ -253,3 +253,37 @@ Several teams need their reviews kept apart and the one GPU shared fairly.
 - **Not per tenant:** the task board's projects and the index directory.
 - **Tests.** Cross-tenant reads, lists, cancels and resource reads are refused
   and audited; quota, interleaving and `admin` reading across are pinned.
+
+## ADR-0014: Containers, Probes and Example Deployment
+
+Status: Accepted
+Date: 2026-12-02
+
+Running the server for several teams needs an image, probes and a model server
+reached by name. Nothing here is run on a cluster.
+
+- **One image** (`deploy/Dockerfile`): a pinned Python base, git for the task board,
+  the server with the tracing extra, an unprivileged user (uid 10001).
+  Records, indexes and the token file live in the `/data` volume. It serves
+  HTTP on all interfaces with `--insecure-http`: TLS ends at the ingress or
+  the compose host, and `deploy/compose.yaml` publishes the port on loopback only.
+- **Model server by name.** `LLMORCH_OLLAMA_URL` points the Ollama provider
+  at another host (`http://ollama:11434/api/chat` in compose); the default is
+  unchanged.
+- **Probes without a token.** `GET /healthz` answers while the process
+  serves. `GET /readyz` answers 503, one line per problem, when the job store
+  cannot be read or a role's provider does not answer its model listing
+  (`agent_client.provider_ready`, so the network rule holds); 200 otherwise.
+  Neither reveals review data, and both sit outside the Host check so an
+  orchestrator can call them by pod address. A deployment that must hide its
+  provider's reachability puts them behind the ingress.
+- **Compose** (`deploy/compose.yaml`): the server, Ollama with the GPU, and Jaeger
+  under the `tracing` profile. **Kubernetes** (`deploy/k8s/llmorch.yaml`): one
+  replica with the `Recreate` strategy (the job store is SQLite on one volume
+  and one worker drives one GPU), a read-only root filesystem, the token file
+  from a Secret, the probes above. More than one replica needs the leases of
+  ADR-0009.
+- **CI** builds the image, runs the MCP tests inside it, and starts it to
+  check that `/healthz` answers and `/readyz` reports the missing model
+  server. The compose file and manifests are examples: CI checks the image,
+  not a cluster.

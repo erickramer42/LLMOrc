@@ -105,19 +105,19 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 
 ## [MCP Server](mcp-server.md)
 
-The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics and tenancy.
+The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics, tenancy, and its image and probes.
 
 - MCP Server (0003)
 - MCP Server over HTTP: Tokens, Audit Log and Limits (0004)
 - Durable Review Jobs (0009)
 - Request IDs and Metrics (0010)
 - Tenancy for the MCP Server (0012)
-
-## [MCP Deployment and Web API](mcp-web-and-deploy.md)
-
-How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, the job leases that let several servers share one store, and how one command installs LLMOrc into another repository with its coordination hooks.
-
 - Containers, Probes and Example Deployment (0014)
+
+## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
+
+The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs LLMOrc into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
+
 - A Web API and Dashboard Beside the MCP Endpoint (0015)
 - Job Leases so Several Servers Share One Job Store (0073)
 - One Command Installs LLMOrc Into Another Repository (0119)
@@ -125,6 +125,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 - A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 - A Lane Opens Only Through the Start Gate and Closes Only Idle With Nothing Unpushed, Stopping Only Its Own Session (0180)
 - Rules Anchored at a Command Start Also Read One Canonical Line per Simple Command (0183)
+- A Coordinator Session Past Its Context Size Saves Its State, Then Restarts Only When Idle (0206)
 
 ## [Task Board](task-board.md)
 
