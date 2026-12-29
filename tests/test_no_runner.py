@@ -184,7 +184,7 @@ class Main(unittest.TestCase):
                          (0, "::warning::run 100 rerun refused: already running"))
 
 
-CHILD ="""import json, subprocess, sys
+CHILD = """import json, subprocess, sys
 from tasks import no_runner
 def gh(args):
     if args[2] == "POST":

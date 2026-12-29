@@ -213,7 +213,7 @@ def _create(k32, w, parent, me, middle: List[str], cwd: str, null, flags: int, e
     class ProcessInfo(ctypes.Structure):
         _fields_ = [("hProcess", w.HANDLE), ("hThread", w.HANDLE), ("dwProcessId", w.DWORD), ("dwThreadId", w.DWORD)]
 
-    text ="".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
+    text = "".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
     block = (ctypes.c_wchar * len(text))(*text)
     line = ctypes.create_unicode_buffer(subprocess.list2cmdline(middle))
     size = ctypes.c_size_t()

@@ -177,7 +177,7 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
         where = key(run)
         if pr_notify.told(board, project, where):
             return []
-    got =dispatch_event.report_line(board, project, run[1], where, said)
+    got = dispatch_event.report_line(board, project, run[1], where, said)
     if got is None:
         got = to_lane(board, project, run, said, where)
     return [got] if got else []

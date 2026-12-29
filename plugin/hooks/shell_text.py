@@ -866,7 +866,7 @@ def read_plain(command: str, powershell: bool = False) -> Reading:
         try:
             if depth + _nesting(code, powershell) > MAX_DEPTH:
                 raise TooDeep()
-            reading, extras =_simple(code) if depth and SIMPLE.fullmatch(code) else _read(code, powershell)
+            reading, extras = _simple(code) if depth and SIMPLE.fullmatch(code) else _read(code, powershell)
         except TooDeep:
             return Reading(tuple(dict.fromkeys(texts + [code, git_calls(MARKS.sub(" ", code))])), False, True)
         texts += reading.texts

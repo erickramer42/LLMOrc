@@ -134,7 +134,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual((got["reviewer"], got["pack"]), (got["bare"], "f3-diff-authoritative"))
 
 
-REMOVAL ={"LLMORCH_LOCAL_READER_COMBINED": "1", "LLMORCH_LOCAL_READER_REMOVAL_QUOTES": "1"}
+REMOVAL = {"LLMORCH_LOCAL_READER_COMBINED": "1", "LLMORCH_LOCAL_READER_REMOVAL_QUOTES": "1"}
 COMBINED_ON = ("v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base", "j37-comment-state-hosted-refuted")
 
 

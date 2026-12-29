@@ -28,7 +28,7 @@ TASKS = REPO_ROOT / "tasks"
 COMPUTED = "<computed>"
 MODULES_WITH_RECORDS_OF_THEIR_OWN = ("dispatch_canary", "dispatch_hand_read", "dispatch_hand_replay", "dispatch_plant_read",
                                      "dispatch_preread", "dispatch_safety_read")
-PULL_STATES_AND_WIP_INPUT_NOT_JOB_WRITES ={("dispatch_end.others", "OPEN"), ("dispatch_hub._pull", COMPUTED), ("dispatch_strand.sweep", "lost")}
+PULL_STATES_AND_WIP_INPUT_NOT_JOB_WRITES = {("dispatch_end.others", "OPEN"), ("dispatch_hub._pull", COMPUTED), ("dispatch_strand.sweep", "lost")}
 
 
 class Site(NamedTuple):

@@ -143,7 +143,7 @@ def _trim(text: str, root: Path, trunk: str, max_bytes: Optional[int]) -> list:
         for sha in _shas(line)[:budget]:
             budget -= 1
             if _git(root, ["merge-base", "--is-ancestor", sha, trunk]).returncode == 0:
-                stale.append(Stale("landed", sha,f"{sha} is already on {trunk}", "history is in git: drop the line"))
+                stale.append(Stale("landed", sha, f"{sha} is already on {trunk}", "history is in git: drop the line"))
                 break
     return stale
 
