@@ -577,41 +577,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
-        dispatch_job.restore_mutants(tree)
-        tokens, cache, cost, done = dispatch_job.usage(log)
-        outage = _observed(cfg, log)
-        changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
-        changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
-        changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
-        if not done and client.cost_est is not None:
-            changes.update(cost=round(client.cost_est, 4), cost_est=True)
-        left = _left(cfg, hub, rec, iso, client, tree, run)
-        if left:
-            changes.update(left)
-        elif client.stop:
-            changes.update(_stopped(hub, rec, client.stop, proj))
-        elif dispatch_job.capped(log):
-            changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
-        elif outage is not None:
-            changes.update(_waiting(cfg, rec, outage, notify))
-        elif client.code != 0 and not done:
-            changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
-        elif pause.told and dispatch_pause.left(log):
-            changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
-        elif rec.get("report"):
-            changes.update(_reported(cfg, rec, tree, log, run))
-        elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
-            changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
-        else:
-            pushed = _pushed(tree, rec["branch"], run)
-            changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"]))
-            said = dispatch_done.no_change(cfg, rec, changes, pushed, tree, log, run)
-            if said:
-                changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))
-            elif changes.get("state") == "blocked" and changes.get("note") == dispatch_done.NO_PULL:
-                changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
-        if tree and not left:
-            changes.update(_kept(cfg, hub, rec, changes, tree, run))
+        changes = _exit(cfg, proj, hub, rec, tree, log, client, pause, iso, notify, run)
     except (dispatch_job.Transient, OSError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
     except dispatch_prepare.Stale as exc:
@@ -620,6 +586,48 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
     except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
         changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
     return _close(cfg, rec, _ending(cfg, hub, rec, changes, tree, run), started, notify, fill, hub, popen)
+
+
+def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path, client, pause, iso, notify: Notify,
+          run: Callable) -> dict:
+    """The record's change at the client's exit: its usage, denials and end read from its stream log, then what it left in
+    its worktree (_kept)."""
+    dispatch_job.restore_mutants(tree)
+    tokens, cache, cost, done = dispatch_job.usage(log)
+    outage = _observed(cfg, log)
+    changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
+    changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
+    changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
+    if not done and client.cost_est is not None:
+        changes.update(cost=round(client.cost_est, 4), cost_est=True)
+    left = _left(cfg, hub, rec, iso, client, tree, run)
+    if left:
+        changes.update(left)
+    elif client.stop:
+        changes.update(_stopped(hub, rec, client.stop, proj))
+    elif dispatch_job.capped(log):
+        changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
+    elif outage is not None:
+        changes.update(_waiting(cfg, rec, outage, notify))
+    elif client.code != 0 and not done:
+        changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
+    elif pause.told and dispatch_pause.left(log):
+        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
+    elif rec.get("report"):
+        changes.update(_reported(cfg, rec, tree, log, run))
+    elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
+        changes.update(_question(dispatch_job.asked(log, cfg.report_to), _pushed(tree, rec["branch"], run), tree))
+    else:
+        pushed = _pushed(tree, rec["branch"], run)
+        changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"]))
+        said = dispatch_done.no_change(cfg, rec, changes, pushed, tree, log, run)
+        if said:
+            changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))
+        elif changes.get("state") == "blocked" and changes.get("note") == dispatch_done.NO_PULL:
+            changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
+    if tree and not left:
+        changes.update(_kept(cfg, hub, rec, changes, tree, run))
+    return changes
 
 
 def _observed(cfg: Config, log: Path):
