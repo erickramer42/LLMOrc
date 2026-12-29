@@ -470,6 +470,16 @@ def _add_asks_command(sub) -> None:
     ac.add_argument("--peer-transcripts", action="append", metavar="DIR", help="the outside coordinator's sessions' transcripts, a folder or glob, repeatable (default: the task_tokens block of the project with that coordinator)")
 
 
+def _add_gpu_command(sub) -> None:
+    gs = sub.add_parser("gpu-stop", help="Who holds the GPU now: each run marker in <temp>/gpu-run with its pid, start time and "
+                                         "process tree, and each Ollama model loaded; a dry run unless --apply, which with --reason "
+                                         "ends each live run's whole process tree (a pid another process took since is never ended) "
+                                         "and unloads each model, keeps the run's marker so its holder can start it again, and logs "
+                                         "who, when and why; refused to a dispatcher job")
+    gs.add_argument("--apply", action="store_true", help="end the live runs' process trees and unload the models; needs --reason")
+    gs.add_argument("--reason", metavar="WHY", help="why, kept in mcp_records/recovery_log.jsonl with who and when")
+
+
 def _add_project_commands(sub) -> None:
     """The roadmap to features: roadmap, measurements, docs and features."""
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
@@ -728,6 +738,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_lane_open_command(sub)
     _add_report_commands(sub)
     _add_asks_command(sub)
+    _add_gpu_command(sub)
     _add_project_commands(sub)
     _add_board_commands(sub)
     _add_verify_commands(sub)
