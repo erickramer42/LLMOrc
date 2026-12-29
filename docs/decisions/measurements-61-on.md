@@ -217,6 +217,7 @@ M-79's smoke. The squash commit on origin/dev that landed this entry is cited on
 decision), made after 4 of the 240 reads, their finds not looked at, and before any sample was scored or labeled: a first attempt
 that Ollama ends itself counts as one that fails closed (Order, below).
 Registered: 94f4be45f242ac983e7ecb7e9705485f57bebce0
+Amended: 96976f88739dda8ad8d53c3c37a4611f65cfde2f
 
 Question: does [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)'s
 combined reader hold up on diffs nothing was tuned on, and does it beat the facts-on default there? Both settings were fitted on corpus
