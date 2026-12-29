@@ -199,10 +199,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
         entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
-        if not dry:
-            dispatch_fill_holds.premise(cfg, {e.item.id: e.blocker for e in entries if e.blocker and admission.held.get(e.item.id) == e.blocker},
-                                        notify or notifier(cfg))
-        ready = [e for e in entries if e.blocker is None]
+        ready = _ready(cfg, entries, admission, None if dry else notify or notifier(cfg))
         if not ready:
             return 0
         try:
@@ -244,6 +241,14 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _ready(cfg: Config, entries: List[dispatch_queue.Entry], admission: dispatch_admit.Admission, notify: Optional[Callable]) -> List[dispatch_queue.Entry]:
+    """The planned entries that can start. A real fill (notify given) also puts each item the plan holds on its premise
+    among the fill holds `status` lists, and ends such a hold whose item the plan no longer holds on it."""
+    if notify:
+        dispatch_fill_holds.premise(cfg, {e.item.id: e.blocker for e in entries if e.blocker and admission.held.get(e.item.id) == e.blocker}, notify)
+    return [e for e in entries if e.blocker is None]
 
 
 def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Callable, machine: Callable,
