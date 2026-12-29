@@ -11,6 +11,7 @@ from tasks.projects import ProjectError, load_project
 
 RELEASED = ("closed", "dropped", "done", "reported")
 NO_PULL = ("done", "reported")
+RELEASE_TAG = "release:"
 FAILS = (roadmap.RoadmapError, ProjectError, lane_status.LaneStatusError, dispatch_job.JobError, HubError)
 
 
@@ -44,10 +45,17 @@ def read(project: str) -> Queue:
                                                                                 f"give the tag a new slug=<word>")
         if item:
             seen.add(item.id)
-            items.append(item)
+            items.append(item._replace(release=release_of(row)))
         elif problem:
             problems.append(problem)
     return Queue(items, problems, frozenset(r["id"] for r in rows), frozenset(r["id"] for r in rows if r["state"] == "done"), True)
+
+
+def release_of(row: dict) -> Optional[str]:
+    """The release a roadmap item's tag `release:<name>` names, the first such tag; None without one."""
+    tags = row.get("tags") if isinstance(row.get("tags"), list) else []
+    return next((t[len(RELEASE_TAG):].strip() for t in tags
+                 if isinstance(t, str) and t.startswith(RELEASE_TAG) and t[len(RELEASE_TAG):].strip()), None)
 
 
 def _config(cfg: Config) -> roadmap.Config:

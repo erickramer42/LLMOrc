@@ -35,6 +35,7 @@ class Item(NamedTuple):
     docs: bool = False
     trunk: bool = False
     urgent: bool = False
+    release: Optional[str] = None
 
 
 class Problem(NamedTuple):
