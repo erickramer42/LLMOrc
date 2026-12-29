@@ -3,9 +3,10 @@
 import json
 import os
 import re
+import subprocess
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from plugin.hooks.deny_rules import GROUPS
 from tasks import client_adapter, dispatch_deny, dispatch_end, dispatch_job
@@ -23,8 +24,8 @@ COST_TOLD = (PAUSE_MARK + " this run has spent 80 percent of its cost budget (ma
              "brief says. Otherwise start nothing new: commit what you have, push the branch, {land}and end your final message with one "
              "line `RESUME: <what is left to do>`. The run ends there, and a person decides whether another round goes on from that line.")
 COST_PUSH = "open no pull request (one is open), "
-COST_OPEN = ("and, since your branch has no open pull request, do the brief's land step for it as a draft (a batch job writes its body "
-             "file instead) with what is left to do in its body, ")
+COST_OPEN = ("and, since your branch has no open pull request, do the brief's land step for it as a draft (a batch or safety job writes its "
+             "body file instead, and the runner opens the draft) with what is left to do in its body, ")
 RESUME = re.compile(r"^RESUME:\s*(\S.*)$")
 LEFT_CAP = 600
 REFUSABLE = (*GROUPS["shell"], *GROUPS["edit"])
@@ -116,9 +117,17 @@ def left(log: Path) -> Optional[str]:
     return found.group(1).strip()[:LEFT_CAP] if found else None
 
 
-def ended(hub: Hub, rec: dict, kind: str, note: str, pushed: Optional[str]) -> dict:
+def ended(hub: Hub, rec: dict, kind: str, note: str, pushed: Optional[str], cfg: Optional[Config] = None,
+          run: Callable = subprocess.run) -> dict:
     """The record's change when a told job ended on its `RESUME:` line: stopped on that budget with the line kept for the
-    continued round, the head it pushed, and the pull request its branch has."""
+    continued round, the head it pushed, and the pull request its branch has. A safety job told on cost that pushed and left
+    its body file has the runner open its labeled draft from it first, as a normal finish does (its land step only writes the
+    file); a draft that cannot be opened is that job's block, with the line kept."""
+    if (kind == "cost" and cfg is not None and pushed and rec["kind"] == "task" and rec.get("safety") and not rec.get("pr")
+            and (Path(rec.get("worktree") or "") / dispatch_job.BODY_FILE).is_file()):
+        blocked = dispatch_end.open_safety(cfg, hub, rec, run)
+        if blocked:
+            return {**blocked, "head": pushed, "resume_note": note}
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": kind, "paused": True, "resume_note": note, "note": f"paused near its {kind} budget; left: {note}"}
     out.update({k: found[k] for k in ("pr", "head") if found.get(k)})

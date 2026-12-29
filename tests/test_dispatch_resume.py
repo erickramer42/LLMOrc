@@ -183,6 +183,30 @@ class Resume(unittest.TestCase):
         with mock.patch.object(dispatch_retry, "unpushed", return_value=False), self.assertRaises(JobError):
             dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
 
+    def test_a_round_paused_on_cost_with_all_its_work_pushed_resumes_with_the_line_it_left_and_no_other_cost_stop_does(self):
+        tree = self.root / "trees" / "dispatch-x-1"
+        tree.mkdir(parents=True)
+        left = "write the test for b"
+        paused = dict(self.record("stopped", tree), stop="cost", paused=True, resume_note=left, pr=7)
+        cases = (("paused on cost", paused, True), ("a pull request-less one", {**paused, "pr": None}, True),
+                 ("a hard cost stop", {**paused, "paused": False, "resume_note": None}, False),
+                 ("paused on the wall", {**paused, "stop": "wall"}, False))
+        for name, rec, resumes in cases:
+            with self.subTest(name), mock.patch.object(dispatch_retry, "unpushed", return_value=False):
+                self.popen.reset_mock()
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.assertEqual("dispatch resume x" in dispatch_retry.restart_command(self.cfg, rec), resumes)
+                if not resumes:
+                    with self.assertRaises(JobError):
+                        dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
+                    self.popen.assert_not_called()
+                    continue
+                dispatch_state.write(self.cfg.state_dir, rec)
+                dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
+                new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                self.assertEqual((new["retry"], new["prev_worktree"], new["state"]), ("reuse", str(tree), "running"))
+                self.assertIn(left, new["block_note"])
+
     def test_status_names_the_restart_command_of_a_blocked_or_stopped_job(self):
         pr = dict(self.record("blocked"), pr=7)
         lines = []

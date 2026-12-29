@@ -21,6 +21,7 @@ from tasks import (  # noqa: E402
     dispatch_end,
     dispatch_hub,
     dispatch_job,
+    dispatch_pause,
     dispatch_queue,
     dispatch_run,
     dispatch_state,
@@ -94,6 +95,29 @@ class Run(unittest.TestCase):
         self.assertTrue(pull["body"].startswith(f"Design intent: {INTENT}\n"))
         self.assertIn("How it keeps the intent.", pull["body"])
         self.assertFalse((self.tree / dispatch_job.BODY_FILE).exists())
+
+    def test_a_safety_job_told_on_cost_that_ends_on_its_resume_line_has_its_draft_opened_from_its_body_file(self):
+        left = "write the test for b"
+        cases = (("cost, body file", "cost", {}, False, "stopped", True), ("wall, body file: told to open none", "wall", {}, False, "stopped", False),
+                 ("cost, no body file", "cost", {"body": None}, False, "stopped", False),
+                 ("cost, no push", "cost", {"pushed": None}, False, "stopped", False),
+                 ("cost, the draft refused", "cost", {}, True, "blocked", False))
+        for name, kind, kw, refuse, state, opens in cases:
+            hub = FakeHub()
+            hub.create_fails = refuse
+            rec = job(pr=None, state="running")
+            tree = Path(tempfile.mkdtemp(dir=self.root))
+            body = kw.get("body", "# Gate\n\nHow it keeps the intent.")
+            if body is not None:
+                (tree / dispatch_job.BODY_FILE).write_text(body, encoding="utf-8")
+            rec["worktree"] = str(tree)
+            with self.subTest(name):
+                out = dispatch_pause.ended(hub, rec, kind, left, kw.get("pushed", HEAD), self.cfg)
+                self.assertEqual((out["state"], out["resume_note"], bool(hub.pulls)), (state, left, opens))
+                if opens:
+                    pull = hub.view(out["pr"])
+                    self.assertEqual((pull["draft"], "safety" in pull["labels"], pull["body"].startswith(f"Design intent: {INTENT}\n")),
+                                     (True, True, True))
 
     def test_the_draft_is_titled_from_the_first_fix_or_feat_subject_else_the_first_subject_else_the_item_id(self):
         fix, feat = "fix(dispatch): keep the gate closed", "feat!: open a gate"

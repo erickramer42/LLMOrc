@@ -654,7 +654,7 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
     elif client.code != 0 and not done:
         changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
     elif pause is not None and pause.told and dispatch_pause.left(log):
-        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
+        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run), cfg, run))
     elif rec.get("report"):
         changes.update(_reported(cfg, rec, tree, log, run))
     elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to, rec["branch"]) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
