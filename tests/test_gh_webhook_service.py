@@ -467,7 +467,7 @@ class HealthTests(ServiceCase):
         self.tick()
         got = self.problem(16)
         self.assertIn("supervisor wrote nothing for 16 minutes", got)
-        self.assertIn("python -m tasks gh-webhook-service --project demo", got)
+        self.assertIn("python -m tasks service-restart --project demo --service webhook", got)
 
     def flap(self, rounds):
         for _ in range(rounds):
@@ -565,7 +565,7 @@ class CodeStaleTests(ServiceCase):
         with mock.patch.object(svc, "code_changed", return_value=(T0 + timedelta(hours=1), "gh_webhook_service.py")):
             got = svc.code_stale(self.board, "demo")
         self.assertIn("before gh_webhook_service.py changed on disk", got)
-        self.assertIn("python -m tasks gh-webhook-service --project demo", got)
+        self.assertIn("python -m tasks service-restart --project demo --service webhook", got)
         with mock.patch.object(svc, "code_changed", return_value=(T0 - timedelta(hours=1), "gh_webhook_service.py")):
             self.assertIsNone(svc.code_stale(self.board, "demo"))
 
@@ -627,7 +627,7 @@ class CodeStaleTests(ServiceCase):
         self.loaded(repo, T0 + timedelta(hours=1), T0 + timedelta(hours=2))
         got = svc.code_stale(self.board, "demo", repo)
         self.assertIn("tasks/ci_line.py", got)
-        self.assertIn("python -m tasks gh-webhook-service --project demo", got)
+        self.assertIn("python -m tasks service-restart --project demo --service webhook", got)
         self.loaded(repo, T0 + timedelta(hours=1), T0 + timedelta(hours=1))
         self.assertIsNone(svc.code_stale(self.board, "demo", repo))
 
