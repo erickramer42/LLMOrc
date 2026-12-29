@@ -97,15 +97,15 @@ def _read_in_part(view: dict) -> List[str]:
     return ["every changed file (the read does not mark how each was read)"]
 
 
-def _holds(low: str, entry: str) -> bool:
-    """Whether the folded line holds the folded plain entry. An entry that
-    starts with a letter or digit matches only where the character before it
-    is not a letter or digit, so "generated with" does not match inside
-    "regenerated with"; an entry that starts with another character matches
-    anywhere."""
+def _holds(low: str, entry: str, word_start: bool = True) -> bool:
+    """Whether the folded line holds the folded plain entry. With word_start,
+    an entry that starts with a letter or digit matches only where the
+    character before it is not a letter or digit, so "generated with" does not
+    match inside "regenerated with"; an entry that starts with another
+    character, or any entry without word_start, matches anywhere."""
     if not entry:
         return False
-    if not entry[0].isalnum():
+    if not word_start or not entry[0].isalnum():
         return entry in low
     at = low.find(entry)
     while at >= 0:
@@ -115,10 +115,12 @@ def _holds(low: str, entry: str) -> bool:
     return False
 
 
-def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[Tuple[str, str]]:
+def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str],
+                  word_start: bool = True) -> List[Tuple[str, str]]:
     """(where, line) for each line of the texts holding a refused string, in any case.
-    A plain entry that starts with a letter or digit matches only from a word's
-    start (the character before it is not a letter or digit). An entry starting
+    With word_start, a plain entry that starts with a letter or digit matches
+    only from a word's start (the character before it is not a letter or
+    digit); without it a plain entry matches anywhere. An entry starting
     with ^ matches only at a line's start, after optional Markdown heading marks
     and spaces."""
     folded = [r.casefold() for r in refused if not r.startswith("^")]
@@ -129,7 +131,7 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
         for n, line in enumerate(lines, 1):
             low = line.casefold()
             start = low.lstrip("# \t") if anchored else ""
-            if (any(_holds(low, r) for r in folded)
+            if (any(_holds(low, r, word_start) for r in folded)
                     or any(start.startswith(a) for a in anchored)):
                 at = where if where == "title" else f"{where} line {n}"
                 out.append((at, line.strip()[:200]))
@@ -139,9 +141,10 @@ def refused_lines(texts: List[Tuple[str, str]], refused: Iterable[str]) -> List[
 def refused_headings(texts: List[Tuple[str, str]], refused: Iterable[str]
                      ) -> List[Tuple[str, str]]:
     """(where, line) for each Markdown heading line of the body holding a
-    refused string, in any case."""
+    refused string, in any case; a heading entry matches anywhere in the line,
+    inside a word too."""
     return [(where, line) for where, line in
-            refused_lines([(w, t) for w, t in texts if w == "body"], refused)
+            refused_lines([(w, t) for w, t in texts if w == "body"], refused, word_start=False)
             if line.startswith("#")]
 
 
