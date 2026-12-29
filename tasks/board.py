@@ -656,13 +656,17 @@ class Board:
     def _facts(self, task: dict, proj: Project, worker: str) -> Optional[dict]:
         """The computed facts (ADR-0069) of the task's diff, written next to
         it, when the kind takes them and the project's facts_workers names
-        the worker: the file's path under the board and its count of lines.
-        The facts read base files from the project's repository and no
-        symbol index, so a fact that needs the index's types never fires."""
+        the worker: the file's path under the board and its count of lines;
+        None, and no file, when the diff yields no fact (a diff with no C or
+        C++ source file always). The facts read base files from the
+        project's repository and no symbol index, so a fact that needs the
+        index's types never fires."""
         if not (_spec(task).get("facts") and task.get("diff")
                 and any(worker_matches(worker, p) for p in proj.facts_workers)):
             return None
         lines = pack_facts.diff_facts(self._diff_text(task), {}, pack_facts.git_reader(str(proj.root)))
+        if not lines:
+            return None
         path = Path(task["diff"]["path"]).parent / FACTS_FILE
         (self.dir / path).write_text("\n".join([pack_facts.SECTION_TITLE, *lines]) + "\n",
                                      encoding="utf-8")
@@ -748,26 +752,30 @@ class Board:
                 if o["outcome"] == "passed":
                     settled.setdefault(o["finding"], o["item"])
         free = _free_numbers(task, items) if spec.get("numbers") else None
+        given = _given_numbers(task, items, settled) if spec.get("numbers") else []
         sources = _Sources(self, task)
         out, seen = [], {}
-        for sent in items:
-            raw, numbered = sent, False
-            if (free is not None and isinstance(raw, dict) and raw.get("finding") is None
-                    and "earlier" not in raw):
-                number = next(free, None)
-                if number is not None:
-                    raw, numbered = {**raw, "finding": number}, True
-            item, why = spec["item"](raw, task["payload"])
-            if item is None and numbered:
-                raw, numbered = sent, False
-            finding = item["finding"] if item else (raw.get("finding") if isinstance(raw, dict)
+        for place, sent in enumerate(items):
+            numbered = False
+            if (free is not None and isinstance(sent, dict) and sent.get("finding") is None
+                    and "earlier" not in sent):
+                item, why = spec["item"]({**sent, "finding": 0}, task["payload"])
+                if item is not None:
+                    number = _take(item, None, place, (settled, seen), given, free)
+                    if number is None:
+                        item, why = spec["item"](sent, task["payload"])
+                    else:
+                        item, numbered = {**item, "finding": number}, True
+            else:
+                item, why = spec["item"](sent, task["payload"])
+            finding = item["finding"] if item else (sent.get("finding") if isinstance(sent, dict)
                                                      else None)
             if why is None and (finding in seen or finding in settled):
                 earlier = seen[finding] if finding in seen else settled[finding]
                 if free is None or "earlier" in item:
                     why = f"finding {finding} already has an item"
                 elif not _same_item(item, earlier):
-                    number = next(free, None)
+                    number = _take(item, finding, place, (settled, seen), given, free)
                     if number is None:
                         why = f"finding {finding} already has an item"
                     else:
@@ -842,6 +850,43 @@ def _free_numbers(task: dict, items: list):
     used = {o["finding"] for a in task["attempts"] for o in a["outcomes"]}
     used |= {i["finding"] for i in items if isinstance(i, dict) and isinstance(i.get("finding"), int)}
     return (n for n in range(kinds.MAX_FINDINGS) if n not in used)
+
+
+def _given_numbers(task: dict, items: list, settled: dict) -> List[tuple]:
+    """The numbers the board gave items that were rejected, that never
+    passed and that no item of this answer holds, lowest first: each as
+    (number, the number the item was sent under, its place in the answer),
+    from the latest attempt that gave it."""
+    held = {i["finding"] for i in items if isinstance(i, dict) and isinstance(i.get("finding"), int)}
+    given = {}
+    for attempt in task["attempts"]:
+        sent = attempt["items"] if isinstance(attempt["items"], list) else []
+        for place, o in enumerate(attempt["outcomes"]):
+            if (o.get("numbered") and o["outcome"] == "rejected" and place < len(sent)
+                    and isinstance(sent[place], dict)):
+                given[o["finding"]] = (sent[place].get("finding"), place)
+    return [(n, *given[n]) for n in sorted(given) if n not in settled and n not in held]
+
+
+def _take(item: dict, sent, place: int, held: tuple, given: List[tuple], free):
+    """The number for an item the board numbers, sent under `sent` (None
+    for no number) at `place`: when it is a passed finding or an earlier
+    item of this answer sent again (held: those items by number), that
+    number, so it stands as it was; when it is the retry of a rejected
+    item the board numbered (sent under the same number, or both with
+    none), that item's number, the one at its place first, which is taken
+    out of `given`; else the lowest free number, or None when none is
+    left."""
+    for numbers in held:
+        same = next((f for f, other in numbers.items() if _same_item(item, other)), None)
+        if same is not None:
+            return same
+    match = [g for g in given if g[1] == sent]
+    if not match:
+        return next(free, None)
+    taken = next((g for g in match if g[2] == place), match[0])
+    given.remove(taken)
+    return taken[0]
 
 
 def _same_item(item: dict, other: dict) -> bool:

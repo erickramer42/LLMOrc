@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 for p in (TESTS.parent, TESTS):
@@ -12,11 +13,19 @@ for p in (TESTS.parent, TESTS):
 
 from llmorch import pack_facts  # noqa: E402
 from tasks import kinds, worker_pool  # noqa: E402
+from tasks.board import FACTS_FILE  # noqa: E402
 from test_tasks_large_diff import READ, LargeDiffTestCase, finding  # noqa: E402
 
 CONCERN = finding(severity="concern", quote="int count = 0;", claim="count never resets between drives.")
 REMOVED = finding(finding=1, quote="void tick() { count++; }")
-UNNUMBERED = {k: v for k, v in CONCERN.items() if k != "finding"}
+MISSING = dict(CONCERN, quote="int count = 2;")
+
+
+def bare(item):
+    return {k: v for k, v in item.items() if k != "finding"}
+
+
+UNNUMBERED = bare(CONCERN)
 
 
 class NumberTests(LargeDiffTestCase):
@@ -27,37 +36,51 @@ class NumberTests(LargeDiffTestCase):
 
     def test_a_number_never_refuses_a_finding_and_a_resent_passed_item_stands_as_it_was(self):
         cases = {
-            "no number": ([[UNNUMBERED]], [[(0, "passed", True)]], [], [0]),
+            "no number": ([[UNNUMBERED]], [[(0, "passed", True)]], [], [0], []),
             "no number beside a given 0": ([[finding(), UNNUMBERED]],
-                                           [[(0, "passed", False), (1, "passed", True)]], [0], [1]),
+                                           [[(0, "passed", False), (1, "passed", True)]], [0], [1], []),
             "two findings under one number": ([[finding(), CONCERN]],
-                                              [[(0, "passed", False), (1, "passed", True)]], [0], [1]),
+                                              [[(0, "passed", False), (1, "passed", True)]], [0], [1], []),
             "a passed item resent": ([[finding(), REMOVED], [finding()]],
                                      [[(0, "passed", False), (1, "rejected", False)], [(0, "passed", False)]],
-                                     [0], []),
+                                     [0], [], [1]),
+            "a passed item resent with no number": (
+                [[finding(), REMOVED], [bare(finding())]],
+                [[(0, "passed", False), (1, "rejected", False)], [(0, "passed", True)]], [0], [], [1]),
+            "an item and its copy with no number in one answer": (
+                [[finding(), bare(finding())]], [[(0, "passed", False), (0, "passed", True)]], [0], [], []),
             "another finding under a passed number": (
                 [[finding(), REMOVED], [CONCERN]],
-                [[(0, "passed", False), (1, "rejected", False)], [(2, "passed", True)]], [0], [2]),
+                [[(0, "passed", False), (1, "rejected", False)], [(2, "passed", True)]], [0], [2], [1]),
+            "a numbered item's fix under the number first sent": (
+                [[finding(), MISSING], [CONCERN]],
+                [[(0, "passed", False), (1, "rejected", True)], [(1, "passed", True)]], [0], [1], []),
+            "a numbered item's fix with no number": (
+                [[finding(), bare(MISSING)], [UNNUMBERED]],
+                [[(0, "passed", False), (1, "rejected", True)], [(1, "passed", True)]], [0], [1], []),
+            "an item of the wrong shape with no number takes none": (
+                [[dict(UNNUMBERED, severity="minor"), UNNUMBERED], []],
+                [[(None, "rejected", False), (0, "passed", True)], []], [], [0], []),
         }
-        for name, (answers, outcomes, blockers, concerns) in cases.items():
+        for name, (answers, outcomes, blockers, concerns, unverified) in cases.items():
             with self.subTest(name):
                 task_id, _ = self.claimed()
                 for items in answers:
                     out = self.board.submit_result(task_id, "lumo", items, note=READ)
                 self.assertEqual(self.outcomes(task_id), outcomes)
-                self.assertEqual(([b["finding"] for b in out["result"]["blockers"]],
-                                  [c["finding"] for c in out["result"]["concerns"]]), (blockers, concerns))
+                self.assertEqual(tuple([f["finding"] for f in out["result"][k]]
+                                       for k in ("blockers", "concerns", "unverified")),
+                                 (blockers, concerns, unverified))
 
     def test_a_numbered_item_is_checked_as_any_and_comes_back_under_the_number_it_was_given(self):
         task_id, _ = self.claimed()
         hedged = dict(CONCERN, severity="blocker", claim="tick() might drop ticks past 10.")
-        missing = dict(CONCERN, quote="int count = 2;")
-        retry = self.board.submit_result(task_id, "lumo", [finding(), hedged, missing], note=READ)
+        retry = self.board.submit_result(task_id, "lumo", [finding(), hedged, MISSING], note=READ)
         self.assertEqual([(r["finding"], r["why"]) for r in retry["rejected"]],
                          [(1, "the claim hedges"), (2, "the quote is not in core/a.cpp at " + self.head[:12])])
         again = self.board.claim(task_id, "lumo")
         self.assertEqual([r["item"] for r in again["rejected"]],
-                         [dict(hedged, finding=1), dict(missing, finding=2)])
+                         [dict(hedged, finding=1), dict(MISSING, finding=2)])
         out = self.board.submit_result(task_id, "lumo", [dict(hedged, finding=1, severity="concern")])
         self.assertEqual(([c["finding"] for c in out["result"]["concerns"]],
                           [u["finding"] for u in out["result"]["unverified"]]), ([1], [2]))
@@ -109,18 +132,23 @@ class FactsTests(LargeDiffTestCase):
         self.projects.write_text(json.dumps(data), encoding="utf-8")
 
     def test_the_facts_file_goes_only_to_a_worker_the_project_names_and_is_off_by_default(self):
-        for patterns, worker, given in (([], "lumo", False), (["stdio*"], "lumo", False),
-                                        (["stdio*"], "stdio-1", True)):
-            with self.subTest(patterns=patterns, worker=worker):
+        fact = ["core/a.cpp: tick() compares count with 10."]
+        for patterns, worker, facts, given in (([], "lumo", fact, False), (["stdio*"], "lumo", fact, False),
+                                               (["stdio*"], "stdio-1", fact, True),
+                                               (["stdio*"], "stdio-2", [], False)):
+            with self.subTest(patterns=patterns, worker=worker, facts=facts), \
+                    mock.patch.object(pack_facts, "diff_facts", return_value=facts):
                 self.facts_for(patterns)
                 task_id = self.post_diff()["task_id"]
                 bundle = self.board.claim(task_id, worker)
                 self.assertEqual("facts" in bundle, given)
+                self.assertEqual((self.board.dir / self.record(task_id)["diff"]["path"]).with_name(
+                    FACTS_FILE).is_file(), given)
                 self.assertEqual(bundle["instructions"].endswith(kinds.FACTS_PARAGRAPH), given)
                 if given:
                     text = Path(bundle["facts"]["read_from"]).read_text(encoding="utf-8")
-                    self.assertEqual(text.splitlines()[0], pack_facts.SECTION_TITLE)
-                    self.assertEqual(len(text.splitlines()) - 1, bundle["facts"]["lines"])
+                    self.assertEqual((text.splitlines(), bundle["facts"]["lines"]),
+                                     ([pack_facts.SECTION_TITLE, *fact], 1))
                     self.assertIn("=== FACTS ===", worker_pool.prompt(bundle, ""))
                 self.board.submit_result(task_id, worker, [], note=READ)
 
@@ -128,4 +156,5 @@ class FactsTests(LargeDiffTestCase):
         self.facts_for(["lumo"])
         task_id = self.post_diff()["task_id"]
         self.board._write({**self.record(task_id), "kind_version": "ld15"})
-        self.assertNotIn("facts", self.board.claim(task_id, "lumo"))
+        with mock.patch.object(pack_facts, "diff_facts", return_value=["core/a.cpp: a fact."]):
+            self.assertNotIn("facts", self.board.claim(task_id, "lumo"))
