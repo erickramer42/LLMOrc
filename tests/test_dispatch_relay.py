@@ -395,19 +395,17 @@ class Taken(unittest.TestCase):
         self.assertEqual(most[0], 1)
 
     def test_two_checks_in_one_clone_at_once_keep_each_its_own_script_and_output(self):
-        if subprocess.run(["sh", "-c", "command -v mktemp"], capture_output=True, check=False).returncode != 0:
-            self.skipTest("this host's sh has no mktemp")
         shims = self.root / "fake" / "shims"
         env = {**os.environ, "PATH": os.environ.get("PATH", "") + os.pathsep + str(shims), "MSYS_NO_PATHCONV": "1"}
 
-        def inside(script):
+        def inside():
             return subprocess.Popen(["sh", str(SCRIPT), "inside", self.clone.as_posix(), "60"], stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        slow = inside("")
+        slow = inside()
         slow.stdin.write(b"sleep 3\necho slow-done\n")
         slow.stdin.close()
         time.sleep(1)
-        quick = inside("")
+        quick = inside()
         quick_out, _ = quick.communicate(b"echo quick-done\n", timeout=60)
         slow_out, slow_err = slow.communicate(timeout=60)
         self.assertEqual((quick.returncode, quick_out.decode("utf-8").strip()), (0, "quick-done"))
