@@ -335,6 +335,8 @@ class DispatchTests(LineCase):
         self.assertEqual(self.sent, [f"CI 12 feat/x@{A[:12]}: red (failure): jobs unread"])
 
     def test_the_first_failed_job_and_step_are_named(self):
+        ci_read._reads.clear()
+        self.addCleanup(ci_read._reads.clear)
         self.gh.jobs = {11: [job(3, "docs", "cancelled"), job(1, "tests")]}
         self.gh.jobs[11][1]["steps"] = [{"name": "Checkout", "conclusion": "success"},
                                         {"name": "Unit tests", "conclusion": "failure"}]

@@ -311,6 +311,15 @@ class EndCheck(unittest.TestCase):
                 dispatch_end.update(cfg.state_dir, rec, out)
                 self.assertNotIn("red_jobs", rec)
 
+    def test_the_jobs_read_of_two_workflow_runs_at_one_head_are_all_kept(self):
+        def run(name, step):
+            return [{"name": name, "conclusion": "failure", "steps": [{"name": step, "conclusion": "failure"}]}]
+        ci_read._reads.clear()
+        ci_read.keep(HEAD, run("unit", "Run tests"))
+        ci_read.keep(HEAD, run("lint", "Ruff"))
+        ci_read.keep(HEAD, [{"name": "docs", "conclusion": "success"}])
+        self.assertEqual(ci_read.steps(HEAD), {"unit": "Run tests", "lint": "Ruff"})
+
     def test_the_report_is_at_most_report_lines_and_names_the_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = make_config(Path(tmp))

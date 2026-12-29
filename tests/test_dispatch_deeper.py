@@ -18,6 +18,7 @@ from tasks import (  # noqa: E402
     dispatch,
     dispatch_budget,
     dispatch_cap,
+    dispatch_cause,
     dispatch_config,
     dispatch_drop,
     dispatch_end,
@@ -296,12 +297,28 @@ class FixCause(Base):
         with mock.patch("tasks.dispatch_end.held_items", return_value=["src/a.py:3: x is set and never read"]):
             self.assertNotIn("start_failed", self.start("held: 1 review item holds", failed=self.JOBS))
 
-    def test_a_kept_round_the_gate_opens_for_is_a_resend_whatever_started_it(self):
+    def test_a_posted_hand_check_on_a_red_pull_request_is_red_ci_and_names_its_jobs(self):
+        cases = (("red", "red CI", self.JOBS), ("held: 1 review item holds", "held", None))
+        for problem, cause, failed in cases:
+            with self.subTest(problem):
+                got = dispatch_cause.fields(problem, {}, {"started_by": "hand-check"}, None, False, False, self.JOBS)
+                self.assertEqual((got["start_cause"], got.get("start_failed")), (cause, failed))
+
+    def test_a_kept_round_the_gate_opens_for_keeps_its_own_cause_and_only_a_round_that_ran_is_a_resend(self):
         task = self.keep(job(state="held", pr=7, head=HEAD))[0]
         with mock.patch.object(dispatch_run, "start_gate", return_value=GATE):
             dispatch_run.start_fix(self.cfg, FakeHub(raw_pull()), task, [task], "red", self.notify, self.popen, None, False, self.JOBS)
+        kept = dispatch_state.latest(self.disk(), "x")
+        self.assertEqual((kept["fix_due"], kept[dispatch_late.FIRST]), ("red", self.JOBS))
         with mock.patch.object(dispatch_run, "start_gate", return_value=None):
-            dispatch_run.start_due(self.cfg, FakeHub(raw_pull()), dispatch_state.latest(self.disk(), "x"), self.disk(), self.notify, self.popen)
+            dispatch_run.start_due(self.cfg, FakeHub(raw_pull()), kept, self.disk(), self.notify, self.popen)
+        self.assertEqual({k: v for k, v in self.disk()[-1].items() if k.startswith("start_")},
+                         {"start_cause": "red CI", "start_failed": self.JOBS})
+        self.assertNotIn(dispatch_late.FIRST, dispatch_state.latest(self.disk(), "x"))
+        self.cfg = make_config(self.root, state_dir=self.root / "ran")
+        ran = self.keep(job(state="held", pr=7, head=HEAD, fix_due="red"))[0]
+        with mock.patch.object(dispatch_run, "start_gate", return_value=None):
+            dispatch_run.start_due(self.cfg, FakeHub(raw_pull()), ran, self.disk(), self.notify, self.popen)
         self.assertEqual({k: v for k, v in self.disk()[-1].items() if k.startswith("start_")}, {"start_cause": "resend"})
 
 

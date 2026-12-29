@@ -9,11 +9,13 @@ BY_STARTER: Dict[str, str] = {"pre-read": PRE_READ, "red-past-cap": RED, "hand-c
 
 def of(problem: str, by: Optional[str] = None, noted: bool = False, asked: bool = False, resent: bool = False) -> str:
     """The cause of a round: a resend of a kept or faulted round first, then a starter that is not a person (`by`), a person's
-    `dispatch fix`, a note left on a running job, else the problem the pull request showed."""
+    `dispatch fix`, a note left on a running job, else the problem the pull request showed. A posted hand check's extra round
+    on a red pull request is red CI, so it names its jobs."""
     if resent:
         return RESEND
     if by:
-        return BY_STARTER.get(by, NOTE)
+        cause = BY_STARTER.get(by, NOTE)
+        return RED if cause == HELD and problem.startswith("red") else cause
     if asked:
         return PERSON
     if noted:

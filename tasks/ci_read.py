@@ -8,13 +8,13 @@ _reads: "OrderedDict[str, Dict[str, Optional[str]]]" = OrderedDict()
 
 
 def keep(sha: str, jobs: Optional[List[dict]]) -> None:
-    """The failed jobs of a read, each with its first failed step (None when it lists none); an unread or empty one keeps nothing."""
+    """The failed jobs of a read, each with its first failed step (None when it lists none), added to those kept for the head
+    (one head can have several workflow runs, each read on its own); an unread or empty one keeps nothing."""
     found = {j["name"]: next((s.get("name") for s in j.get("steps") or [] if s.get("conclusion") == "failure"), None)
              for j in jobs or [] if j.get("conclusion") == "failure" and j.get("name")}
     if not found:
         return
-    _reads.pop(sha, None)
-    _reads[sha] = found
+    _reads[sha] = {**_reads.pop(sha, {}), **found}
     while len(_reads) > KEPT:
         _reads.popitem(last=False)
 

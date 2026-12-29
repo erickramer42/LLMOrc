@@ -808,7 +808,7 @@ def _unneeded(cfg: Config, hub: Hub, rec: dict, problem: str) -> Optional[dict]:
 def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Notify, popen: Callable) -> str:
     """The fix round the start gate refused for this record, tried again with the note kept on it; the caller holds the start
     lock. A kept note whose pull request merged or closed meanwhile, or that the round refuses (_fix_locked), is dropped and
-    said so."""
+    said so. A first start the gate refused keeps its cause and failing jobs (dispatch_late.FIRST); any other round is a resend."""
     if rec.get(dispatch_late.KEPT):
         try:
             state = hub.view(rec["pr"])["state"]
@@ -816,7 +816,8 @@ def start_due(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: Not
             state = None
         if state in ("MERGED", "CLOSED"):
             return dispatch_late.drop(cfg, rec, f"its pull request #{rec['pr']} is {state.lower()}", notify)
-    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")), resent=True)
+    return _fix_locked(cfg, hub, rec, records, rec["fix_due"], notify, popen, None, bool(rec.get("fix_due_asked")),
+                       rec.get(dispatch_late.FIRST) or None, resent=dispatch_late.FIRST not in rec)
 
 
 def _refused(cfg: Config, rec: dict, prior: Optional[dict], line: str, notify: Notify) -> str:
@@ -848,9 +849,12 @@ def _scoped(cfg: Config, hub: Hub, rec: dict, fixes: List[dict], extra: Optional
         raise DispatchError(_refused(cfg, rec, prior, str(exc), notify)) from None
 
 
-def _rekept(cfg: Config, rec: dict, problem: str, extra: dict, asked: bool, line: str) -> str:
-    """The round's note kept again beside fix_due after a refusal the next fill may not meet (a failed disarm); the line."""
+def _rekept(cfg: Config, rec: dict, problem: str, extra: dict, asked: bool, line: str, first: Optional[List[dict]] = None) -> str:
+    """The round's note kept again beside fix_due after a refusal the next fill may not meet (a failed disarm); the line.
+    first is the failing jobs of a first start (None for a resend), kept beside it."""
     rec.update(fix_due=problem, fix_due_asked=asked)
+    if first is not None:
+        rec[dispatch_late.FIRST] = first
     dispatch_late.keep(rec, extra, asked)
     dispatch_state.write(cfg.state_dir, rec)
     return f"{line}; the round with its note is {dispatch_late.GATED}"
@@ -874,20 +878,26 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         merged = dispatch_merge.merge(cfg, hub, rec)
         if merged:
             return merged
+    first = None if resent else list(failed or [])
     waits = start_gate(cfg, disk, job=rec) or dispatch_usage.wait_left(rec)
     if waits:
         rec.update(fix_due=problem, fix_due_asked=asked)
+        if first is not None:
+            rec[dispatch_late.FIRST] = first
         if extra:
             dispatch_late.keep(rec, extra, asked)
         dispatch_state.write(cfg.state_dir, rec)
         n = (rec.get(dispatch_late.KEPT) or {}).get("notes", 0)
         noted = f" with its {n} note{'s' if n != 1 else ''}" if n > 1 else " with its note" if extra else ""
         return f"no fix job for #{rec['pr']}: {waits}; the round{noted} is {dispatch_late.GATED}"
-    due = {k: rec[k] for k in ("fix_due", "fix_due_asked") if k in rec}
+    due = {k: rec[k] for k in ("fix_due", "fix_due_asked", dispatch_late.FIRST) if k in rec}
     if not due.get("fix_due"):
         due["fix_due"] = problem
+    if first is not None:
+        due.setdefault(dispatch_late.FIRST, first)
     if rec.pop("fix_due", None) is not None or rec.pop(dispatch_late.KEPT, None) is not None:
         rec.pop("fix_due_asked", None)
+        rec.pop(dispatch_late.FIRST, None)
         rec.pop(dispatch_late.KEPT, None)
         dispatch_state.write(cfg.state_dir, rec)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
@@ -916,7 +926,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         dispatch_end.disarm_confirmed(hub, rec["pr"])
     except dispatch_end.NotUnarmed as exc:
         line = f"no fix job for #{rec['pr']}: {exc}"
-        return _rekept(cfg, rec, problem, extra, asked, line) if prior else line
+        return _rekept(cfg, rec, problem, extra, asked, line, first) if prior else line
     rnd = len(fixes) + 1
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
     model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
