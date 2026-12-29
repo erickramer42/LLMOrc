@@ -2,10 +2,12 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import os
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -14,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_status, precheck_hook  # noqa: E402
+from agent_tools import lane_status, precheck_hook, precheck_pass  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch_detach,
     dispatch_job,
@@ -23,6 +25,8 @@ from tasks import (  # noqa: E402
     dispatch_retry,
     dispatch_run,
     dispatch_state,
+    dispatch_strand,
+    dispatch_unpushed,
 )
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
@@ -155,11 +159,15 @@ class PassEnd(Base):
 
     HEAD = "a" * 40
 
-    def end_run(self, status="", subject="feat(x): do x", passed=True, ours=True, origin_has=True, push_code=0):
+    def hooks(self, ours=True):
         hooks = self.root / "hooks"
         hooks.mkdir(exist_ok=True)
         hook = precheck_hook.hook_text("demo", self.root.as_posix()) if ours else "#!/bin/sh\nexit 0\n"
         (hooks / "pre-push").write_text(hook, encoding="utf-8")
+        return hooks
+
+    def end_run(self, status="", subject="feat(x): do x", passed=True, ours=True, origin_has=True, push_code=0, made="2"):
+        hooks = self.hooks(ours)
         self.calls = []
 
         def run(cmd, **kw):
@@ -178,6 +186,8 @@ class PassEnd(Base):
                 return completed("", 0 if origin_has else 1)
             if "push" in cmd:
                 return completed("", push_code)
+            if "rev-list" in cmd:
+                return completed(f"{made}\n")
             return completed(f"{self.HEAD}\n" if "rev-parse" in cmd else "")
         return run
 
@@ -200,29 +210,75 @@ class PassEnd(Base):
                 read = next(c for c in self.calls if "precheck" in c)
                 self.assertIn("--kept", read)
                 self.assertNotIn("--remote", read)
+                since = datetime.fromisoformat(rec["started"]).timestamp()
+                self.assertEqual(read[read.index("--since") + 1], str(int(since)))
                 self.assertEqual(any("push" in c and "--no-verify" in c for c in self.calls), pushes)
                 self.assertEqual(self.sent[-1], "x #7 draft")
 
-    def test_no_pass_a_dirty_tree_or_a_wip_head_resumes_as_before(self):
-        cases = [("no kept pass", {"passed": False}), ("a changed file", {"status": " M a.py\n"}),
-                 ("a wip stop commit at head", {"subject": "wip(x): stopped at wall"}),
-                 ("a pre-push hook that is not precheck's", {"ours": False})]
-        for name, how in cases:
+    def test_no_pass_a_dirty_tree_a_wip_head_or_an_unmoved_head_resumes_as_before(self):
+        cases = [("no kept pass", {"passed": False}, {}), ("a changed file", {"status": " M a.py\n"}, {}),
+                 ("a wip stop commit at head", {"subject": "wip(x): stopped at wall"}, {}),
+                 ("a pre-push hook that is not precheck's", {"ours": False}, {}),
+                 ("a fix round lost at its start head", {}, {"kind": "fix", "round": 1, "pr": 7, "head": self.HEAD}),
+                 ("a task round with no commit past its base", {"made": "0"}, {})]
+        for name, how, fields in cases:
             with self.subTest(name):
-                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-").replace("'", ""))
                 self.popen.reset_mock()
-                self.lost()
+                self.lost(**fields)
                 old, new = self.resume(self.end_run(**how))
                 self.assertEqual((old["state"], new["state"], new["resumes"]), ("lost", "running", 1))
                 self.popen.assert_called_once()
 
-    def test_a_failed_push_keeps_it_lost_with_no_client(self):
+    def test_a_fix_round_that_moved_its_head_ends_with_no_client(self):
+        self.lost(kind="fix", round=1, pr=7, head="b" * 40)
+        (rec,) = self.resume(self.end_run())
+        self.popen.assert_not_called()
+        self.assertEqual((rec["fault"], rec["pass_end"]), (None, self.HEAD))
+
+    def test_a_failed_push_keeps_it_lost_with_no_client_once_then_the_next_pass_resumes_it(self):
         self.lost()
         (rec,) = self.resume(self.end_run(origin_has=False, push_code=1))
         self.popen.assert_not_called()
-        self.assertEqual(rec["state"], "lost")
+        self.assertEqual((rec["state"], rec["pass_end_failed"]), ("lost", self.HEAD))
         self.assertIn("push to origin failed", rec["rescue_failed"])
         self.assertTrue(any("not ended at its precheck pass of aaaaaaa" in line for line in self.said), self.said)
+        old, new = self.resume(self.end_run(origin_has=False, push_code=1))
+        self.assertEqual((old["state"], new["state"], new["resumes"]), ("lost", "running", 1))
+        self.popen.assert_called_once()
+
+    def test_the_runners_untracked_body_file_is_set_aside_for_the_read_of_the_real_pass_and_put_back(self):
+        """A real repository whose pass precheck stored before the runner wrote its body file: the key reads clean."""
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.tree), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q", "-b", "dispatch/x")
+        (self.tree / "a.py").write_text("a\n", encoding="utf-8")
+        git("add", "a.py")
+        git("commit", "-q", "-m", "base")
+        for trunk in {"main", self.cfg.trunk}:
+            git("update-ref", f"refs/remotes/origin/{trunk}", "HEAD")
+        (self.tree / "a.py").write_text("b\n", encoding="utf-8")
+        git("commit", "-q", "-am", "feat(x): do x")
+        head = git("rev-parse", "HEAD")
+        line = f"HEAD {head} refs/heads/dispatch/x {precheck_hook.ZERO}"
+        rec = self.lost()
+        precheck_pass.keep(precheck_pass.where(str(self.tree), [line]), time.time())
+        body = self.tree / dispatch_unpushed.BODY_FILE
+        body.write_text("the body\n", encoding="utf-8")
+        hooks, read = self.hooks(), []
+
+        def run(cmd, **kw):
+            if "precheck" in cmd:
+                read.append(body.exists())
+                found = precheck_pass.reuse(str(self.tree), [kw["input"].strip()], window=precheck_pass.KEEP,
+                                            since=float(cmd[cmd.index("--since") + 1]))
+                return completed("", 0 if found else 1)
+            if "--git-path" in cmd:
+                return completed(f"{hooks}\n")
+            return subprocess.run(cmd, **kw)
+        self.assertEqual(dispatch_strand.kept_pass(self.cfg, self.tree, rec, run), head)
+        self.assertEqual((read, body.read_text(encoding="utf-8")), ([False], "the body\n"))
 
 
 class ResumeLost(Base):

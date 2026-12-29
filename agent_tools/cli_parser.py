@@ -612,6 +612,9 @@ def _add_board_commands(sub) -> None:
     pc.add_argument("--kept", action="store_true",
                     help="with --reuse-only: any pass still kept (a day) serves, not only one from the last 15 minutes; "
                          "the dispatcher's read of a lost job's checked head")
+    pc.add_argument("--since", type=float, default=0,
+                    help="with --reuse-only: a pass serves only when stamped at or after this time (epoch seconds), "
+                         "the dispatcher's lost round's start")
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
     pc.add_argument("--fix-round-report", action="store_true",

@@ -112,20 +112,22 @@ def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: di
 
 
 def end_one(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, run: Callable) -> str:
-    """The lost round ended with no client start when its worktree is clean and precheck keeps a pass of its HEAD
-    (dispatch_strand.kept_pass): the head pushed to origin when origin lacks it, then the end a client's exit gives
-    (dispatch_run.pushed_end), the record leaving lost. Empty when it holds no such pass, so it resumes as before; the
-    failure when the push fails, the record staying lost for the next pass. No batch member or report job ends so."""
-    if rec.get("batch") or rec.get("report") or not rec.get("worktree"):
+    """The lost round ended with no client start when its worktree is clean and the round made a HEAD precheck passed
+    after its start (dispatch_strand.kept_pass): the head pushed to origin when origin lacks it, then the end a client's
+    exit gives (dispatch_run.pushed_end), the record leaving lost. Empty when it holds no such pass, so it resumes as
+    before; the failure when the push fails, the record staying lost with `pass_end_failed`, so the next pass resumes it
+    as before (and resume_max, the one retry and the block bound it). No batch member or report job ends so."""
+    if rec.get("batch") or rec.get("report") or not rec.get("worktree") or rec.get("pass_end_failed"):
         return ""
     tree = Path(rec["worktree"])
-    head = dispatch_strand.kept_pass(cfg, tree, rec["branch"], run)
+    head = dispatch_strand.kept_pass(cfg, tree, rec, run)
     if not head:
         return ""
     sent = dispatch_strand.push(cfg, hub, rec, tree, run)
     if sent.get("rescue_failed"):
-        dispatch_end.update(cfg.state_dir, rec, sent)
-        return f"{rec['item']}: not ended at its precheck pass of {head[:7]}: {sent['rescue_failed']}"
+        dispatch_end.update(cfg.state_dir, rec, {**sent, "pass_end_failed": head})
+        return (f"{rec['item']}: not ended at its precheck pass of {head[:7]}: {sent['rescue_failed']}; "
+                "the next pass resumes it")
     rec.pop("rescue_failed", None)
     changes = {**sent, **dispatch_run.pushed_end(cfg, hub, rec, tree, run)}
     changes.update(fault=None, ended=dispatch_state.stamp(), pass_end=head)
