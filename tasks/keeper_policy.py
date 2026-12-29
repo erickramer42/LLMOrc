@@ -10,6 +10,7 @@ from tasks import keeper_log
 HOLD, RELAUNCH, START_WORKER, CONTINUE, NEW_CHAT, RETRY = "hold", "relaunch", "start_worker", "continue", "new_chat", "retry"
 RUNNING, NO_PORT, GONE, UNKNOWN = "running", "no_debug_port", "gone", "unknown"
 IDLE = "idle"
+FRESH_CHAT = "fresh-chat"
 LIMITED = "limited"
 
 
@@ -26,6 +27,7 @@ class Policy:
     backoff_start_minutes: float = 15
     backoff_cap_minutes: float = 240
     backoff_starts: int = 6
+    new_chat_before_start: bool = False
     default_line: str = "Continue the task. Read what you need with your tools and answer it with submit_result."
     classes: Tuple[Tuple[str, str, str], ...] = (
         ("ask", r"(?i)(shall i|should i|do you want|would you like|want me to|let me know)",
@@ -190,6 +192,8 @@ def decide(s: Snapshot, p: Policy) -> Decision:
     if not claim:
         if s.claimable is False:
             return _hold("board-empty")
+        if p.new_chat_before_start and s.last_action != NEW_CHAT:
+            return Decision(NEW_CHAT, FRESH_CHAT, key=key)
         return Decision(START_WORKER, "idle", key=key, line=p.start_line, count=count + 1, starts=fruitless + 1)
     name, line = classify(s.reply_text, p)
     return Decision(CONTINUE, "stalled", key=key, line=line, count=count + 1, reply_class=name)
