@@ -160,7 +160,8 @@ class Diff(unittest.TestCase):
     def test_a_hunks_lines_are_counted_by_its_header_so_a_removed_line_starting_two_dashes_is_one(self):
         patch = ("--- a/q.sql\n+++ b/q.sql\n@@ -4,2 +4,2 @@\n--- the cap\n-limit 10\n+-- the cap\n+limit 11\n"
                  "--- a/r.py\n+++ b/r.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n\\ No newline at end of file\n")
-        self.assertEqual(pt._diff_lines(patch), [("q.sql", [4, 5], [], 2), ("r.py", [1], [], 1)])
+        self.assertEqual(pt._diff_lines(patch), [("q.sql", [4, 5], [5, 5], 2), ("r.py", [1], [1], 1)],
+                         "every added line is placed, after a removal too")
         self.assertEqual(pt.changed(patch), 3)
 
 
@@ -226,6 +227,9 @@ class Build(Repo):
                 ("-U0, an insert after line 5, directly before the added line 6", insert(5), "", ("keep.py", kept)),
                 ("a line the diff does not touch", self.patch("v1 = 1\n", "v1 = 2\n", "keep.py", 1), "does not add or change", None),
                 ("-U0, an insert after line 7, beside untouched lines 7 and 8", insert(7), "adds lines away", None),
+                ("a hunk with context changing the added line 6 and adding a line after untouched line 8",
+                 "--- a/keep.py\n+++ b/keep.py\n@@ -6,3 +6,4 @@\n-v5b = 5\n+v5b = 6\n v6 = 6\n v7 = 7\n+w = 0\n",
+                 "adds lines away", None),
                 ("four lines", self.patch("def limit(n):\n    # the cap\n    return n < 10\n",
                                           "def limit(n):\n    a = 1\n    b = 2\n    c = 3\n    return n <= 10\n", start=1),
                  "changes 5 line(s)", None),
@@ -366,9 +370,13 @@ class Copy(unittest.TestCase):
 
     def test_the_recheck_is_written_after_each_try_and_a_try_not_checked_or_no_kept_try_ends_1(self):
         key = {"tries": [{"project": "havne", "carrier": c, "kept": True} for c in (2, 3, 4)]
-               + [{"project": "llmorch", "carrier": 1, "kept": False}]}
+               + [{"project": "llmorch", "carrier": 1, "kept": False}, {"project": "havne", "kept": True},
+                  {"project": "havne", "carrier": "two", "kept": True}]}
         wrong = DispatchError("the plant does not apply to abc1234")
+        no_carrier = "the check could not be made (its carrier is missing or not a number); left out of the file"
         for name, project, outcomes, before, want, code, line in (
+                ("a kept try with no carrier or one that is no number", "havne", {2: True, 3: True, 4: True}, {},
+                 {"0": True, "1": True, "2": True}, 1, f"try 4: {no_carrier}\ntry 5: {no_carrier}"),
                 ("a try not checked", "havne", {2: True, 3: wrong, 4: True}, {"1": True, "9": False},
                  {"0": True, "2": True, "9": False}, 1, "try 1: the check could not be made (the plant does not apply"),
                 ("a try not checked by an OS error", "havne", {2: True, 3: OSError("x/hidden_t.py"), 4: True}, {},

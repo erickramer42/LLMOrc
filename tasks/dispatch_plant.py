@@ -260,7 +260,8 @@ def plan(key: dict, project: str, path: Optional[Path] = None) -> Tuple[Dict[obj
 
 
 def _diff_lines(patch: str) -> List[Tuple[str, List[int], List[int], int]]:
-    """Each hunk of a unified diff as (file, the old lines it removes, the old line an insertion follows, lines added). A
+    """Each hunk of a unified diff as (file, the old lines it removes, the old line each added line follows, lines added),
+    every added line placed wherever it stands in the hunk, before, between or after its removals and context lines. A
     hunk with an old count of 0 (`@@ -N,0 ...`, as `git apply --unidiff-zero` takes) inserts after line N itself; in any
     other hunk N is the hunk's first old line, so a line added before it follows N - 1. A hunk's lines are counted by its
     header's counts, so a removed line whose text starts `-- ` (`--- ` in the patch) is a line of the hunk."""
@@ -286,8 +287,7 @@ def _diff_lines(patch: str) -> List[Tuple[str, List[int], List[int], int]]:
                     old, olds = old + 1, olds - 1
                 elif body.startswith("+"):
                     added, news = added + 1, news - 1
-                    if not removed:
-                        after.append(old - before)
+                    after.append(old - before)
                 elif not body.startswith("\\"):
                     old, olds, news = old + 1, olds - 1, news - 1
                 i += 1
@@ -315,7 +315,9 @@ def added_lines(cfg: Config, base: str, head: str, name: str, run: Callable) -> 
 
 def site_wrong(cfg: Config, base: str, head: str, patch: str, run: Callable) -> str:
     """Why a plant is not a change of one to three lines inside lines the carrier's diff adds or changes; empty when it is.
-    The reason names no file or line: `plant` prints it, and no command prints the key's content."""
+    Each added line is checked, in a hunk with removals or context too: it lies inside them when the line it follows or
+    the line after it is one the carrier's diff adds. The reason names no file or line: `plant` prints it, and no command
+    prints the key's content."""
     hunks = _diff_lines(patch)
     n = changed(patch)
     if not hunks or not 1 <= n <= MOST_LINES:
@@ -324,7 +326,7 @@ def site_wrong(cfg: Config, base: str, head: str, patch: str, run: Callable) -> 
         mine = added_lines(cfg, base, head, name, run)
         if any(r not in mine for r in removed):
             return "the plant changes a line the carrier's diff does not add or change"
-        if not removed and not any(a in mine or a + 1 in mine for a in after):
+        if any(a not in mine and a + 1 not in mine for a in after):
             return "the plant adds lines away from the lines the carrier's diff adds or changes"
     return ""
 
@@ -538,8 +540,9 @@ def check(src: Config, project: str, key: dict, which: List[int], work: Path, sa
     """Each named try's check at its carrier's head in the frozen list, said by its index alone; with `write`, {index:
     holds} kept for the score, merged into what the file holds and written after each try (a temporary file, then
     replaced), so an error or a stop later loses no run: the indexes are the key's, so each project's `--kept` run adds its
-    own to one file. A try whose check cannot be made is said by its index and left out of the file, the others still
-    run, and the command ends 1, as it does when no try is named."""
+    own to one file. A try whose check cannot be made, its carrier missing, not a number or not in the frozen list among
+    the reasons, is said by its index and left out of the file, the others still run, and the command ends 1, as it does
+    when no try is named."""
     frozen(project, path)
     tries, out, unmade = key.get("tries") or [], {}, []
     if not which:
@@ -557,7 +560,10 @@ def check(src: Config, project: str, key: dict, which: List[int], work: Path, sa
             raise DispatchError("the --write file holds an object, {try index: holds}")
     for i in which:
         try:
-            holds, said = check_try(src, tries[i], _carrier_of(project, int(tries[i]["carrier"]), path)["head"], work, run)
+            c = tries[i].get("carrier")
+            if not isinstance(c, int) or isinstance(c, bool):
+                raise DispatchError("its carrier is missing or not a number")
+            holds, said = check_try(src, tries[i], _carrier_of(project, c, path)["head"], work, run)
         except (DispatchError, OSError) as exc:
             unmade.append(str(i))
             why = str(exc) if isinstance(exc, DispatchError) else type(exc).__name__

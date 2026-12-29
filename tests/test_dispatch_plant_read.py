@@ -246,9 +246,17 @@ class Runner(Base):
                 self.assertEqual((len(client.calls), self.said[-1]), (1, "stopped: 14 days have passed since the first plant"))
 
     def test_an_attempt_running_in_a_live_process_counts_its_stages_cap(self):
-        hr._write(rd.path_of(self.out, "z", self.entry["heads"][0], rd.HEADLESS),
-                  {"pr": 1, "head": H1, "stage": rd.HEADLESS, "attempts": [{"state": hr.RUNNING, "pid": os.getpid(), "cost": 0.0}]})
+        """And a second runner leaves the read to it."""
+        path = rd.path_of(self.out, "z", self.entry["heads"][0], rd.HEADLESS)
+        left = {"pr": 1, "head": H1, "stage": rd.HEADLESS, "attempts": [{"state": hr.RUNNING, "pid": os.getpid(), "cost": 0.0}]}
+        hr._write(path, left)
         self.assertEqual(rd.spent(self.out), rd.CAPS[rd.HEADLESS], "another runner's read in flight may cost its cap")
+        client = Seq(answer([]))
+        with self.assertRaises(rd.Stop) as got:
+            rd.read_one(self.cfg, self.out, rd.HEADLESS, self.entry["heads"][0], {"branch": "b", "text": "t"},
+                        lambda: 100.0, copy_git(), client)
+        self.assertIn(f"another run (process {os.getpid()}) is reading it", str(got.exception))
+        self.assertEqual((client.calls, hr._load(path)), ([], left), "a second runner takes no read another is making")
 
     def test_a_read_a_dead_run_left_running_counts_the_cap_only_when_the_client_was_called(self):
         path = rd.path_of(self.out, "z", self.entry["heads"][0], rd.PRE)
@@ -296,19 +304,27 @@ class Pool(unittest.TestCase):
             return {"command": ["agent", "-p", "--model", "{model}", *kw.pop("cap", ["--max-budget-usd", "7"])],
                     "strong_model": "opus", "light_model": "sonnet", "workers": "havne-sub-pool-", "daily_usd": 100,
                     "light_overflow_usd": 0, **kw}
-        for name, mine, problem in (
-                ("ok", {}, None), ("no cap", {"pool": pool(cap=[])}, "no --max-budget-usd"),
-                ("over 7", {"pool": pool(cap=["--max-budget-usd=8"])}, "(it has 8)"),
-                ("other workers", {"pool": pool(workers="x-")}, "workers are 'x-'"),
-                ("shadow only", {"pool": pool(only_shadow_copied=True, sample_usd=5, sample_since=WHEN)}, "only_shadow_copied"),
-                ("the source's repository", {"github": "o/havne"}, "is not a copy")):
+        route = {"command": ["agent", "--model", "{model}", "--max-tokens", "900"], "model": "haiku", "daily_usd": 3,
+                 "prices": {"haiku": {"input": 1, "output": 5}}, "estimate_from_prompt": True}
+        for name, mine, problems in (
+                ("ok", {}, ()), ("no cap", {"pool": pool(cap=[])}, ("no --max-budget-usd",)),
+                ("over 7", {"pool": pool(cap=["--max-budget-usd=8"])}, ("(it has 8)",)),
+                ("other workers", {"pool": pool(workers="x-")}, ("workers are 'x-'",)),
+                ("shadow only", {"pool": pool(only_shadow_copied=True, sample_usd=5, sample_since=WHEN)}, ("only_shadow_copied",)),
+                ("the source's repository", {"github": "o/havne"}, ("is not a copy",)),
+                ("other models, one line each", {"pool": pool(strong_model="fable", light_model="haiku")},
+                 ("strong model is 'fable', not the source's 'opus'", "light model is 'haiku', not the source's 'sonnet'")),
+                ("other strong paths", {"pool": pool(strong_paths=["core/"])}, ("strong paths are ['core/'], not the source's []",)),
+                ("a side route the source lacks", {"pool": pool(uncopied_route=route)}, ("side route (pool.uncopied_route)",))):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "projects.json"
                 copy = {"root": ".", "github": "o/z", "pool": pool(), **mine}
                 path.write_text(json.dumps({"projects": {"havne": {"root": ".", "github": "o/havne", "pool": pool(cap=[])},
                                                          "z": copy}}), encoding="utf-8")
                 got = rd.pool_wrong("z", "havne", path)
-                self.assertEqual(got, []) if problem is None else self.assertTrue(any(problem in g for g in got), got)
+                self.assertEqual(len(got), len(problems), got)
+                for problem, line in zip(problems, got):
+                    self.assertIn(problem, line)
 
 
 def pilot():
