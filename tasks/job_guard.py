@@ -1,12 +1,13 @@
 """A person's own records refuse a dispatcher job: a job runs with LLMORCH_JOB_DENY_FILE set (dispatch_job.env), so a hand check, a decision, a hold clear, a check pass, a check, read or refutation by hand, or the release of a person's hold written under it is refused, whatever route called the writer."""
 
 import os
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 from tasks.board import TaskError
 from tasks.pr_github import JOB_VAR
 
 ENV = JOB_VAR
+BASES_ENV = "LLMORCH_JOB_BASES"
 HAND_COMMANDS = ("pr-hand-check", "pr-hand-check-blocker", "pr-decide", "pr-hold-clear", "pr-check-pass")
 
 
@@ -16,6 +17,19 @@ class JobRefused(TaskError):
 
 def in_job() -> bool:
     return bool(os.environ.get(ENV, "").strip())
+
+
+def job_bases(trunk: str, own: Optional[str] = None, batch: Optional[str] = None) -> List[str]:
+    """The branches a job's pull request may target, the right one first: the job's own base (a batch member's earlier
+    batch branch), else the project's trunk; then the trunk and the job's batch branch."""
+    return list(dict.fromkeys(b for b in (own, trunk, batch) if b))
+
+
+def own_bases(env: Optional[Mapping[str, str]] = None) -> List[str]:
+    """The bases the runner named for this job in BASES_ENV, the right one first; empty outside a dispatcher job and for
+    a job whose runner named none."""
+    env = os.environ if env is None else env
+    return env.get(BASES_ENV, "").split() if env.get(ENV, "").strip() else []
 
 
 def refuse(what: str) -> None:

@@ -18,7 +18,7 @@ from tasks.dispatch_config import Config, DispatchError, HandRead
 
 REFERENCE = Path(__file__).resolve().parent.parent / "eval_harness" / "m89_reference.json"
 MODELS = ("opus", "fable")
-EFFORT, READ_CAP, PAIR_CAP, TOTAL_CAP, DAYS = "high", 4.0, 16.0, 150.0, 14
+EFFORT, READ_CAP, PAIR_CAP, DAYS = "high", 4.0, 16.0, 14
 PREDICTED_PAIR = (2.3, 6.0)
 PACKET = ("The hand-check packet is left out of this replay: `round --pr` reads today's reviews and CI, which come after "
           "this head.")
@@ -111,35 +111,21 @@ def counts_wrong(data: dict) -> List[str]:
     return [f"{k}: {got[k]} where the entry registers {v}" for k, v in REGISTERED.items() if got[k] != v]
 
 
-def fits(pair_cost: float, heads: int) -> Tuple[int, float]:
-    """(pairs started, spend at the last start) when every pair costs `pair_cost`: a pair starts only while the spend plus
-    PAIR_CAP stays within TOTAL_CAP."""
-    n, spend, last = 0, 0.0, 0.0
-    while n < heads and spend + PAIR_CAP <= TOTAL_CAP + 1e-9:
-        last, spend, n = spend, spend + pair_cost, n + 1
-    return n, last
-
-
 def dry_run(data: dict, say: Say, problems: List[str]) -> int:
-    """The sample, its order and its projected spend; no model is called."""
+    """The sample, its order and the projected spend of every pair at the predicted pair costs and at PAIR_CAP; no model
+    is called. There is no total cap (M-89, amended 2026-12-28): every head is read."""
     t, heads = tally(data), sample(data)
     say(f"M-89 sample: {t['heads']} reference heads with {t['defects']} defects (non-safety {t[NON_SAFETY][0]} heads, "
         f"{t[NON_SAFETY][1]} defects, {t[NON_SAFETY][2]} pull requests; safety {t[SAFETY][0]} heads, {t[SAFETY][1]} defects, "
         f"{t[SAFETY][2]} pull requests), {t['controls']} controls (first {', '.join(map(str, t['first_controls']))})")
     for n, h in enumerate(heads, 1):
         say(f"  {n:2}. {h['kind']:10} #{h['pr']} {h['head'][:12]} {len(h['defects'])} defect(s): " + ", ".join(MODELS))
-    say(f"{2 * len(heads)} reads; caps: ${READ_CAP:.2f} a read, ${PAIR_CAP:.2f} a pair, ${TOTAL_CAP:.2f} in all")
+    say(f"{2 * len(heads)} reads; caps: ${READ_CAP:.2f} a read, ${PAIR_CAP:.2f} a pair, no total cap")
     for cost in (*PREDICTED_PAIR, PAIR_CAP):
-        n, last = fits(cost, len(heads))
-        say(f"at ${cost:.2f} a pair: {n} pair(s) start, the last at ${last:.2f}: {_cut(heads, n)}")
+        say(f"at ${cost:.2f} a pair: {len(heads)} pairs, ${cost * len(heads):.2f} in all")
     for p in problems:
         say(f"problem: {p}")
     return 1 if problems else 0
-
-
-def _cut(heads: List[dict], n: int) -> str:
-    kinds = [h["kind"] for h in heads[:n]]
-    return ", ".join(f"{kinds.count(k)} of {sum(1 for h in heads if h['kind'] == k)} {k}" for k in (NON_SAFETY, SAFETY, CONTROL))
 
 
 def path_of(out: Path, h: dict, model: str) -> Path:
@@ -263,8 +249,8 @@ def first_read(out: Path) -> Optional[datetime]:
 
 def run_all(cfg: Config, data: dict, out: Path, reviews: Path, say: Say, run: Callable = subprocess.run,
             client: Optional[hr.Client] = None, now: Callable[[], datetime] = lambda: datetime.now().astimezone()) -> int:
-    """Every read in order until the sample is read, the cap is reached or 14 days have passed since the first read. A head's
-    pair starts only while the spend plus PAIR_CAP stays within TOTAL_CAP; a pair already started is finished."""
+    """Every read in order until the sample is read or 14 days have passed since the first read; no total spend stops it
+    (M-89, amended 2026-12-28)."""
     jobs, hcs = _jobs(cfg), _hand_checks(cfg, reviews)
     for h in sample(data):
         recs = [hr._load(path_of(out, h, m)) for m in MODELS]
@@ -273,10 +259,6 @@ def run_all(cfg: Config, data: dict, out: Path, reviews: Path, say: Say, run: Ca
         began = first_read(out)
         if began and now() - began > timedelta(days=DAYS):
             say(f"stopped: {DAYS} days have passed since the first read")
-            return 0
-        if not any(r.get("attempts") for r in recs) and spent(out) + PAIR_CAP > TOTAL_CAP + 1e-9:
-            say(f"stopped at #{h['pr']} {h['head'][:7]}: ${spent(out):.2f} spent, and a pair may cost ${PAIR_CAP:.2f} "
-                f"of the ${TOTAL_CAP:.2f} cap")
             return 0
         priors = [x["head"] for x in data["heads"] if x["pr"] == h["pr"]] + [r["head"] for r in hcs if r["pr"] == h["pr"]]
         for m in MODELS:
