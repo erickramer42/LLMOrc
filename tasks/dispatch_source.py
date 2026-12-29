@@ -1,6 +1,7 @@
 """The dispatcher's queue from a roadmap file: its ready-tagged open items, taken at a job's start and settled at its end (ADR-0143)."""
 
 import subprocess
+from datetime import datetime, timezone
 from typing import Callable, List, NamedTuple, Optional
 
 from agent_tools import followups, lane_status, roadmap
@@ -10,6 +11,8 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.projects import ProjectError, load_project
 
 RELEASED = ("closed", "dropped", "done", "reported")
+ENDED = ("merged", "stale", *RELEASED)
+RETRY = ("merged", *RELEASED, "stale")
 NO_PULL = ("done", "reported")
 NOT_SETTLED = " is not settled ("
 RELEASE_TAG = "release:"
@@ -75,28 +78,65 @@ def take(cfg: Config, rec: dict) -> Optional[str]:
     return None
 
 
+def _at(text: object) -> Optional[datetime]:
+    """A stamp as an aware time (a stamp with no zone counts as UTC); None when it cannot be read."""
+    try:
+        when = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def _live(every: List[dict], key: str, lane: Optional[str]) -> bool:
+    """Whether a record that has not ended holds the roadmap item `key` on the lane now: lanes are reused, so a closed job and a
+    running one of a retagged slug can share one."""
+    return any(r.get("roadmap") == key and r.get("lane") == lane and r["state"] not in ENDED for r in every)
+
+
 def _peer(every: List[dict], rows: List[dict], key: str, held: dict) -> Optional[dict]:
     """The ended record of the item's own job that holds the roadmap item `key` for a lane the ending round does not run on: the
-    same roadmap item under another job name (a retagged slug is a round of the same job). None when the item is not doing, a
-    lane of the ending rounds holds it, or the holder's record has not ended; a running or blocked holder keeps its item."""
-    lane = held.get("lane")
-    if held["state"] != "doing" or not lane or lane in {r["lane"] for r in rows if r.get("lane")}:
+    same roadmap item under another job name (a retagged slug is a round of the same job); the latest one that started at or after
+    the item was taken. None when the item is not doing, a lane of the ending rounds holds it, or any record of that lane for the
+    item has not ended: a running or blocked holder keeps its item."""
+    lane, taken = held.get("lane"), _at(held.get("taken_utc"))
+    if held["state"] != "doing" or not lane or taken is None or lane in {r["lane"] for r in rows if r.get("lane")}:
         return None
-    return next((r for r in every if r.get("roadmap") == key and r.get("lane") == lane and r["item"] != rows[-1]["item"]
-                 and (r["state"] in RELEASED or (r["state"] == "merged" and r.get("pr")))), None)
+    if _live(every, key, lane):
+        return None
+    found = [r for r in every if r.get("roadmap") == key and r.get("lane") == lane and r["item"] != rows[-1]["item"]
+             and (r["state"] in RELEASED or (r["state"] == "merged" and r.get("pr")))
+             and (began := _at(r.get("started"))) is not None and began >= taken]
+    return max(found, key=lambda r: (_at(r["started"]), str(r.get("ended") or "")), default=None)
+
+
+def _superseded(cfg: Config, records: List[dict], rec: dict) -> bool:
+    """Whether the item's hold now is not this ended record's: another job took it after the record ended, or a record that has not
+    ended holds it on the same lane. Settling the record again would open or finish an item that job holds."""
+    key = next((r["roadmap"] for r in records if r["item"] == rec["item"] and r.get("roadmap")), None) or rec.get("roadmap")
+    if not key:
+        return False
+    try:
+        held = roadmap.current(_config(cfg), key)
+    except FAILS:
+        return False
+    if held["state"] != "doing":
+        return False
+    taken, ended = _at(held.get("taken_utc")), _at(rec.get("ended"))
+    return _live(records, key, held.get("lane")) or (taken is not None and ended is not None and taken > ended)
 
 
 def retry(cfg: Config, records: List[dict], hub: Optional[Hub] = None, run: Callable = subprocess.run) -> List[str]:
     """Each ended record whose roadmap item was not settled (its `settled` says so) settled again, merged ones first so a later
     round of the same item then finds it done, and none of its other rounds is settled while a merge of it is not; a record that
-    settles is written, and a line names it. Only an item's own
+    settles is written, and a line names it. A record whose item another job holds now (it took the item after the record ended,
+    or a record that has not ended holds it on the lane) stays as it is. Only an item's own
     job's merged pull request marks it done: a pull request a roadmap line cites never does."""
     if not from_roadmap(cfg.project):
         return []
-    todo = [r for r in records if r["state"] in ("merged", *RELEASED) and NOT_SETTLED in str(r.get("settled") or "")]
+    todo = [r for r in records if r["state"] in RETRY and NOT_SETTLED in str(r.get("settled") or "")]
     out, waiting = [], set()
     for rec in sorted(todo, key=lambda r: r["state"] != "merged"):
-        if rec["item"] in waiting:
+        if rec["item"] in waiting or _superseded(cfg, records, rec):
             continue
         said = settle(cfg, rec, rec["state"], hub, run)
         if rec["state"] == "merged" and NOT_SETTLED in str(said):

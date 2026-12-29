@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -209,11 +210,35 @@ class Settle(SourceCase):
         for peer_state, number, sha, want_state, want in cases:
             with self.subTest(peer=peer_state, pr=number):
                 self.save([item("b", 1, state="doing", lane="dispatch2", taken_utc="2026-12-01T00:00:00Z")])
-                peer = self.record("b", peer_state, lane="dispatch2", pr=number)
+                peer = self.record("b", peer_state, lane="dispatch2", pr=number, started="2026-12-10T00:00:00+00:00")
                 peer["item"] = "b-2"
                 dispatch_state.write(self.cfg.state_dir, peer)
                 rec = self.record("b", "closed", lane="dispatch3", pr=8)
                 said = dispatch_source.settle(self.cfg, rec, "closed", hub=FakeMerges(sha), run=lambda cmd, **kw: completed())
+                self.assertIn(want, said)
+                self.assertEqual(self.by_id()["b"]["state"], want_state)
+
+    def test_a_peer_on_a_reused_lane_is_the_latest_ended_one_from_the_take_and_never_one_beside_a_live_holder(self):
+        merged = f"is done at {self.landed[:10]}, merged as #"
+        cases = [("a live job of the lane keeps the item", [("b-2", "merged", 9, "2026-12-10"), ("b-3", "running", None, "2026-12-12")],
+                  "doing", "not held by dispatch3"),
+                 ("a blocked job of the lane keeps the item", [("b-2", "closed", 9, "2026-12-10"), ("b-3", "blocked", 10, "2026-12-12")],
+                  "doing", "not held by dispatch3"),
+                 ("the latest ended job settles it", [("b-2", "closed", 9, "2026-12-10"), ("b-3", "merged", 10, "2026-12-12")],
+                  "done", f"{merged}10 by its job b-3"),
+                 ("the order of the records does not pick it", [("b-3", "closed", 10, "2026-12-12"), ("b-2", "merged", 9, "2026-12-10")],
+                  "open", "is open again"),
+                 ("a job from before the take is no holder", [("b-2", "merged", 9, "2026-11-20")], "doing", "not held by dispatch3")]
+        for name, peers, want_state, want in cases:
+            with self.subTest(name):
+                shutil.rmtree(dispatch_state.jobs_dir(self.cfg.state_dir), ignore_errors=True)
+                self.save([item("b", 1, state="doing", lane="dispatch2", taken_utc="2026-12-01T00:00:00Z")])
+                for job, state, number, day in peers:
+                    peer = self.record("b", state, lane="dispatch2", pr=number, started=f"{day}T00:00:00+00:00")
+                    peer["item"] = job
+                    dispatch_state.write(self.cfg.state_dir, peer)
+                rec = self.record("b", "closed", lane="dispatch3", pr=8)
+                said = dispatch_source.settle(self.cfg, rec, "closed", hub=FakeMerges(self.landed), run=lambda cmd, **kw: completed())
                 self.assertIn(want, said)
                 self.assertEqual(self.by_id()["b"]["state"], want_state)
 
@@ -235,6 +260,29 @@ class Settle(SourceCase):
         self.assertEqual(settled(), [s.split(": ", 1)[1] for s in said])
         self.assertEqual(dispatch_source.retry(self.cfg, records(), FakeMerges(None), run), [])
         self.assertEqual(self.by_id()["x"]["state"], "open")
+
+    def test_the_nightly_retry_leaves_a_record_whose_item_another_job_holds_now_and_retries_a_stale_one(self):
+        stuck = "its roadmap item b is not settled (down): settle it by hand"
+        ended = "2026-12-05T00:00:00+00:00"
+        cases = [("a job that has not ended holds the lane", "2026-12-01T00:00:00Z", "running", "closed", "doing"),
+                 ("the item was taken after the record ended", "2026-12-08T00:00:00Z", "closed", "closed", "doing"),
+                 ("no other job holds it", "2026-12-01T00:00:00Z", "closed", "closed", "open"),
+                 ("a stale record is retried", "2026-12-01T00:00:00Z", "closed", "stale", "doing")]
+        for name, taken, other, state, want_state in cases:
+            with self.subTest(name):
+                shutil.rmtree(dispatch_state.jobs_dir(self.cfg.state_dir), ignore_errors=True)
+                self.save([item("b", 1, state="doing", lane="dispatch1", taken_utc=taken)])
+                old = self.record("b", state, pr=7, settled=stuck, ended=ended)
+                newer = self.record("b", other, started="2026-12-09T00:00:00+00:00")
+                newer["item"] = "b-2"
+                for rec in (old, newer):
+                    dispatch_state.write(self.cfg.state_dir, rec)
+                said = dispatch_source.retry(self.cfg, dispatch_state.read_all(self.cfg.state_dir), FakeMerges(self.landed),
+                                             lambda cmd, **kw: completed())
+                self.assertEqual(self.by_id()["b"]["state"], want_state)
+                self.assertEqual(bool(said), name in ("no other job holds it", "a stale record is retried"))
+                if state == "stale":
+                    self.assertEqual(said, ["b round 0: its roadmap item b stays open: retag it with a new slug= to run it, or clear its tag"])
 
     def test_an_item_only_a_merged_pull_request_cites_stays_open_and_is_reported_stale(self):
         from agent_tools import roadmap_stale
