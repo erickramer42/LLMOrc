@@ -40,9 +40,7 @@ through `laguna-xs-2.1-t4`, the same model at 4 CPU threads (amendment 2026-12-2
 [M-79](measurements-70-71.md#m-79-a-screen-of-sixteen-local-reviewer-models-on-corpus-v2) has the reason and the speeds).
 
 Order: interleaved by fixture, so a window that closes early leaves the arms matched by fixture. Per fixture, the 5 first attempts of the
-control, then of the removal-quotes arm, then of arm A. Cost: 130 slots (the registered 135 less the 5 refused, amendment 2026-12-29) at M-72's median of 75 s a read. Derived as 130
-times 75 s, that is about 2.7 h of GPU, before any extra takes;
-the GPU is not run by this entry's pull request.
+control, then of the removal-quotes arm, then of arm A. Cost: 130 slots (the registered 135 less the 5 refused, amendment 2026-12-29) at M-72's median of 75 s a read. Derived as 130 times 75 s, that is about 2.7 h of GPU, before any extra takes; the GPU is not run by this entry's pull request.
 
 Labels: one labeling pass over the pooled unlabeled listing of all three arms, before any labeled score runs, by an Opus-family model under
 M-69's rules and classes. Each item carries a code, never the arm, the prompt version or the judge version, and the listing is shuffled
@@ -59,9 +57,7 @@ beside the arms and does not enter the bar.
 Measures, per arm: reads, reads that fail closed or hit the `NUM_PREDICT` cap, median wall time, valid share of stored blockers, mean
 recall over the eleven known bugs, false blockers per run, stored blockers per run on the two clean fixtures, valid evidence-demoted
 items per run, per class the runs whose stored blocker finds the bug, and for arm A the stored blockers that quote removed lines per run
-and its deletion class per run (removed code described as current, M-10's line). For removal quotes (amendment 2026-12-29) each
-measure is over its 40 reads on the 8 fixtures, mean recall over the ten known bugs they hold, and the control's side of each
-comparison with it is the control's 40 reads on those 8 fixtures.
+and its deletion class per run (removed code described as current, M-10's line). For removal quotes (amendment 2026-12-29) each measure is over its 40 reads on the 8 fixtures, mean recall over the ten known bugs they hold, and the control's side of each comparison with it is the control's 40 reads on those 8 fixtures.
 
 Noise, from M-72's per-bug counts (stored finds in 5 runs: 4, 1, 0, 2, 4, 1, 5 and four zeros, 17 of 55 = 0.309): mean recall is the
 mean of eleven per-bug rates, so one arm's SE is the square root of the sum of p(1-p)/5 over the eleven bugs, divided by 11: 0.038. The
@@ -76,8 +72,7 @@ that quote removed lines 0.1 to 0.6 per run, its deletion class at most 0.1 per 
 Bar, per arm: both of the following.
 
 1. Mean recall over the eleven known bugs at least +0.10 over the fresh control (about 1.9 SE; M-19's partial +0.05 is under 1 SE and is
-   not enough). For removal quotes (amendment 2026-12-29) over the ten bugs of its 8 fixtures, against the control's 40 reads on those
-   fixtures (about 1.7 SE).
+   not enough). For removal quotes (amendment 2026-12-29) over the ten bugs of its 8 fixtures, against the control's 40 reads on those fixtures (about 1.7 SE).
 2. The arm's own numbers meet M-72's ship lines: mean recall at least 0.35; at least two of the three checklist-only classes
    (`count_under_error`, `start_before_gui_owns`, `cumulative_gate_freeze`) found in 2 or more runs each; false blockers per run at most
    0.6 and valid share of stored blockers at least 50%, each widened by one SE of noise, so at most 0.70 per run and at least 42.4%.
