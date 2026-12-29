@@ -1,6 +1,6 @@
-# Measurements 55 to 60
+# Measurements 55 to 60, and 90
 
-The review pipeline's measurements M-55 to M-60: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-55 to M-60 and M-90: each prediction as registered, the result and the decision.
 
 ## M-55: A Python Reviewer Profile on This Repository's Own Bugs, Pilot
 
@@ -283,7 +283,7 @@ change this (at most 7 of 23 would be recovered). `labeled` and Lumo are not run
 ## M-90: Lumo's Development Reads of Corpus v2 Through the Board, Three per Fixture
 
 Status: Registered 2026-12-29, before any read. No throwaway repository, no task and no read exists under this entry yet, and its scripts are not built. No result yet.
-Registered: pending
+Registered: 3545a4335394d33026fe2edfb7f6f1b403483665
 
 Question: Lumo (worker `stdio`, the desktop app the keeper drives, [ADR-0089](task-board-claims.md#adr-0089-a-deterministic-keeper-keeps-the-lumo-desktop-app-working-the-board)) has no labeled read on corpus v2 and no labeled blocker beside another reader's on one head ([M-50](measurements-48-59.md#m-50-lumos-pull-request-reads-against-the-hosted-pools-paired) is unscored), so its rate, and what one of its reads adds to the local reader's pooled reads, cannot be counted. What does it find on the 9 corpus v2 fixtures, read through the board with the form fixes of [ADR-0205](task-board-claims.md#adr-0205-the-board-numbers-findings-prefills-the-note-and-gives-facts-behind-facts_workers) in and the facts file on? This is a development read on a tuned-on corpus: it ships nothing and turns nothing on, and it decides only whether Lumo is proposed as one reader of a held-out pooled test that is not registered yet. Corpus v3, corpus v4 and M-87's records are not opened for it.
 Sample: 27 slots, 3 reads of each of the 9 fixtures of `docs/fixtures/corpus_v2.json` that the local entries from M-41 to M-81 read (7 with 11 known bugs, 2 clean). A slot is one `large_diff_read` task (`ld16`, board `b33`, judge `j36-hosted-refuted-demotes`) held for `stdio*`, posted with no question, in a project with no split (each diff is 51 to 559 changed lines in 1 to 10 files), a 60-minute lease and `facts_workers` set to `["stdio*"]`, so a claim carries `facts.txt` where the diff yields a fact. The one-class question of the design this entry comes from is not asked here. Lumo's thinking mode is off (M-36: 0 blockers in 11 reads) and its web search is off. Order: three rounds, each the 9 fixtures once in ascending SHA-256 of `M-90:<round>:<fixture id>`, one slot open at a time, each claim in a new chat, so no earlier read of a diff is in the chat that reads it again. A read is the task's checked result after the board's own retry of rejected items (2 attempts), and the first attempt alone is reported beside it. Pinned in the first slot's record and checked on each: the main checkout's commit, written by hand into each slot's record (`git rev-parse HEAD`; a claim holds no commit), the board's code hash from the claim's `code`, `ld16`, `b33`, the judge label, the Lumo desktop version and the model name the app shows. A slot claimed under another code hash is posted again. Proton serves the model and can change it unseen, so a changed app version or model name is reported with the rates on each side of it and stops nothing.
