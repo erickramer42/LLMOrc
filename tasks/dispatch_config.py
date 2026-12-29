@@ -80,6 +80,19 @@ class HandRead(NamedTuple):
     weekly_cap_usd: float = 20.0
 
 
+APPROVED_READERS = ("opus",)
+
+
+class HeadlessCheck(NamedTuple):
+    """dispatch.headless_check (absent: off; M-89, ADR-0210): a clean read of `model` at a non-safety job pull request's
+    head counts as its hand check, so the project's default arm hold (`dispatch.arm` hold) lifts for it. Of the first `first`
+    pull requests it passes, one in `one_in` (by a hash of the pull request number) also waits for a person's hand check.
+    Only `opus` is approved: M-89 scored it over the lines and `fable` under the all-defects line."""
+    model: str
+    one_in: int = 5
+    first: int = 20
+
+
 class FoldAreas(NamedTuple):
     """dispatch.fold_areas: batches of different areas close as one pull request, at most `parts` batches and `files`
     changed files, each ready to close within `window_min` minutes of the first (ADR-0189)."""
@@ -158,6 +171,7 @@ class Config(NamedTuple):
     usage_hold: float = 0.90
     usage_holds: Tuple[Tuple[str, float], ...] = ()
     hand_read: Optional[HandRead] = None
+    headless_check: Optional[HeadlessCheck] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -573,6 +587,28 @@ def _hand_read(value, name: str) -> Optional[HandRead]:
                         weekly_cap_usd=float(got.weekly_cap_usd))
 
 
+def _headless_check(value, hand: Optional[HandRead], arm: str, name: str) -> Optional[HeadlessCheck]:
+    """The headless_check key, checked against the hand_read block that makes its reads and the arm hold it lifts; None when
+    it is absent."""
+    problem = (f"project {name!r}: dispatch.headless_check takes {{\"model\": <{', '.join(APPROVED_READERS)}>, \"one_in\": <whole "
+               "number over 0, default 5>, \"first\": <whole number over 0, default 20>}: M-89 approved only the models named")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - set(HeadlessCheck._fields) or "model" not in value:
+        raise DispatchError(problem)
+    got = HeadlessCheck(**value)
+    whole = (lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0)
+    if got.model not in APPROVED_READERS or not whole(got.one_in) or not whole(got.first):
+        raise DispatchError(problem)
+    if hand is None or hand.model != got.model:
+        raise DispatchError(f"project {name!r}: dispatch.headless_check names {got.model!r}, and the reads are made by "
+                            f"dispatch.hand_read's model ({hand.model if hand else 'no hand_read block'})")
+    if arm != "hold":
+        raise DispatchError(f"project {name!r}: dispatch.headless_check lifts the arm hold, and dispatch.arm is {arm}, so it has no "
+                            "hand check to take over")
+    return got
+
+
 def _rerun(value, name: str) -> Tuple[Tuple[str, ...], str]:
     """(command, cwd) of the rerun gate: a fix round's push gate runs the command with the failed tests CI named appended,
     each as one argument, from the folder cwd names under the worktree's root (the root itself when empty). The value is
@@ -636,7 +672,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "fix_stale", "red_past_cap", "premise_check", "cost_pause")
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "premise_check", "cost_pause")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -667,9 +703,10 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
                             f"command: {unrunnable}. Only a leading `python` is read as `python3`; write the command for a "
                             "POSIX shell (a bare program name or a path in the clone)")
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
+    hand_read = _hand_read(entry.get("hand_read"), name)
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
-        hand_read=_hand_read(entry.get("hand_read"), name),
+        hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
         usage_holds=_usage_windows(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
