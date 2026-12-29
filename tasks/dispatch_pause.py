@@ -1,4 +1,4 @@
-"""A job near its wall or token budget is told once, through its deny file, to commit, push and end on a `RESUME:` line; one that does ends stopped on that budget with the line kept, and its one continued round starts from it (ADR-0143)."""
+"""A job near its wall or token budget, or, in a project that sets `cost_pause`, at 80 percent of max_cost_usd by the estimated spend, is told once, through its deny file, to commit, push and end on a `RESUME:` line; one that does ends stopped on that budget with the line kept, and a wall or token stop's one continued round starts from it (ADR-0143)."""
 
 import json
 import os
@@ -11,13 +11,20 @@ from plugin.hooks.deny_rules import GROUPS
 from tasks import client_adapter, dispatch_deny, dispatch_end, dispatch_job
 from tasks.dispatch_budget import PAUSE_MARK
 from tasks.dispatch_config import Config
-from tasks.dispatch_hub import Hub
+from tasks.dispatch_hub import Hub, HubError
 
 RULE = "job-budget-pause"
 TOLD = (PAUSE_MARK + " this run is near its {kind} budget and ends soon. This call was refused once so that you read this; "
         "your next call runs. If only the land step is left, finish it as the brief says. Otherwise start nothing new: "
         "commit what you have, push the branch, open no pull request, and end your final message with one line "
         "`RESUME: <what is left to do>`. One more round then continues from that line in this worktree.")
+COST_TOLD = (PAUSE_MARK + " this run has spent 80 percent of its cost budget (max_cost_usd, by the estimated spend) and ends soon. "
+             "This call was refused once so that you read this; your next call runs. If only the land step is left, finish it as the "
+             "brief says. Otherwise start nothing new: commit what you have, push the branch, {land}and end your final message with one "
+             "line `RESUME: <what is left to do>`. The run ends there, and a person decides whether another round goes on from that line.")
+COST_PUSH = "open no pull request (one is open), "
+COST_OPEN = ("and, since your branch has no open pull request, do the brief's land step for it as a draft (a batch job writes its body "
+             "file instead) with what is left to do in its body, ")
 RESUME = re.compile(r"^RESUME:\s*(\S.*)$")
 LEFT_CAP = 600
 REFUSABLE = (*GROUPS["shell"], *GROUPS["edit"])
@@ -54,8 +61,8 @@ class Pause:
     the text, and `feed` takes the rule out at the first tool result that carries the text, so one call is refused and the
     next runs. `told` is then the budget's kind. A report job, which pushes nothing, is never told."""
 
-    def __init__(self, cfg: Config, rec: dict, deny: Path) -> None:
-        self.cfg, self.rec, self.deny = cfg, rec, deny
+    def __init__(self, cfg: Config, rec: dict, deny: Path, hub: Optional[Hub] = None) -> None:
+        self.cfg, self.rec, self.deny, self.hub = cfg, rec, deny, hub
         self.kind: Optional[str] = None
         self.armed = False
         self.told: Optional[str] = None
@@ -71,11 +78,26 @@ class Pause:
             return False
         return True
 
+    def _open(self) -> bool:
+        """Whether the job's branch has an open pull request: the record's own, else the branch's on GitHub (an unread answer counts as none)."""
+        if self.rec.get("pr"):
+            return True
+        try:
+            return bool(self.hub and self.hub.for_branch(self.rec["branch"]))
+        except HubError:
+            return False
+
+    def text(self, kind: str) -> str:
+        """The refusal's text: the cost telling adds the draft pull request to the push when the branch has none open."""
+        if kind == "cost":
+            return COST_TOLD.format(land=COST_PUSH if self._open() else COST_OPEN)
+        return TOLD.format(kind=kind)
+
     def arm(self, kind: str) -> None:
         if self.kind or self.rec.get("report"):
             return
         self.kind = kind
-        self.armed = self._write([{"id": RULE, "tools": ["shell", "edit"], "match": "(?s)^", "message": TOLD.format(kind=kind)}])
+        self.armed = self._write([{"id": RULE, "tools": ["shell", "edit"], "match": "(?s)^", "message": self.text(kind)}])
 
     def feed(self, event: object) -> None:
         for block in client_adapter.of(self.cfg).blocks(event):

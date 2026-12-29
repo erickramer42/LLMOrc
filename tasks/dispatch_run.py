@@ -581,7 +581,7 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
         text = dispatch_job.prompt(dispatch_job.footer(proj, cfg, rec, rec["lane"], tree,
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
-        pause = dispatch_pause.Pause(cfg, rec, files.deny)
+        pause = dispatch_pause.Pause(cfg, rec, files.deny, hub)
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub, files.hooks) if cfg.run_in else None
         rec["start_head"] = dispatch_strand.tree_head(tree, run)
         dispatch_state.write(cfg.state_dir, rec)
