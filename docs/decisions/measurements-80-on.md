@@ -9,7 +9,7 @@ whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of t
 squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design was
 decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
 quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
-entry exists). No sample yet.
+entry exists). No sample yet. Amendment 2026-12-29, before any sample of the arms: a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 135; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported.
 Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
