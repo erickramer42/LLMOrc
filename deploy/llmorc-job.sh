@@ -154,8 +154,9 @@ inside)
     fi
     cd "$dir"
     mkdir -p .git/llmorc
-    script=.git/llmorc/inside.sh
-    out=.git/llmorc/inside.out
+    # trap: a fixed name (not mktemp) lets two runs at once, even from two containers that share the clone, end one another's output
+    script=$(mktemp .git/llmorc/inside.XXXXXX)
+    out=$(mktemp .git/llmorc/inside-out.XXXXXX)
     trap 'rm -f "$script" "$out"' EXIT
     cat > "$script"
     set +e

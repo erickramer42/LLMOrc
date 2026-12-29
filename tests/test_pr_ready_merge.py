@@ -79,7 +79,9 @@ class ReadyCheck(unittest.TestCase):
                 raise ProjectError(exc.stderr.decode("utf-8", "replace")) from None
         self.proj = SimpleNamespace(name="demo", root=root, github="o/r", profile=self.profile, git=run_git,
                                     resolve=lambda s: git(root, "rev-parse", s))
-        self.board = SimpleNamespace(dir=self.tmp / "state" / "board", projects_file=None)
+        self.projects = self.tmp / "projects.json"
+        self.projects.write_text(json.dumps({"projects": {"demo": {"dispatch": {}}}}), encoding="utf-8")
+        self.board = SimpleNamespace(dir=self.tmp / "state" / "board", projects_file=self.projects)
         self.ran, self.fixes, self.tags, self.slot = [], [], [], Slot()
         self.codes = {}
 
@@ -127,6 +129,20 @@ class ReadyCheck(unittest.TestCase):
                 self.ran = []
                 self.assertIsNone(self.check())
                 self.assertEqual([argv[0] for argv, _, _ in self.ran], steps)
+
+    def test_a_projects_file_that_cannot_be_read_holds_the_ready_naming_the_error_and_runs_no_step(self):
+        """Not knowing whether the project's jobs run under run_in is no answer of no: the merged tree is not run on the host."""
+        for label, text in (("missing", None), ("not json", "{not json"), ("not utf-8", b"\xff\xfe\x00")):
+            with self.subTest(label):
+                self.projects.unlink(missing_ok=True)
+                if text is not None:
+                    (self.projects.write_bytes if isinstance(text, bytes) else self.projects.write_text)(text)
+                self.ran = []
+                why = self.check()
+                self.assertIn(f"the projects file {self.projects} cannot be read", why)
+                self.assertIn("run_in", why)
+                self.assertEqual((self.ran, self.fixes), ([], []))
+        self.assertFalse(pr_ready_merge.state_path(self.board, "demo").exists())
 
     def test_a_pass_runs_each_step_on_the_head_merged_with_the_trunk_and_the_build_step_holds_the_slot(self):
         self.assertIsNone(self.check())

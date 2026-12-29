@@ -286,6 +286,17 @@ def write_body(tree: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def clear_body(tree: Path) -> None:
+    """The body file an earlier push wrote at the host tree's top removed, for a clone that has none now, so the state-table
+    gate reads no stale one; a link there is removed itself, never the file it names (os.unlink does not follow it), and
+    an IsoError, with nothing removed, when the path is a folder (ADR-0184)."""
+    path = tree / BODY_FILE
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        raise IsoError(f"{BODY_FILE} in the host tree {tree} is not a file, so it is not removed: remove it there")
+
+
 def _ancestor(tree: Path, sha: str, ref: str, run: Callable) -> bool:
     return run(["git", "-C", str(tree), "merge-base", "--is-ancestor", sha, ref], capture_output=True, text=True, check=False).returncode == 0
 

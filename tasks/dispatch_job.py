@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -23,6 +24,7 @@ from tasks import (
     dispatch_git,
     dispatch_pool,
     dispatch_push,
+    dispatch_push_guard,
     dispatch_readback,
     dispatch_state,
     dispatch_state_table,
@@ -227,6 +229,23 @@ def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
     if out.returncode != 0:
         raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""
+
+
+def _branch_tree(cfg: Config, rec: dict, path: Path, start: str, run: Callable) -> None:
+    """A worktree on the job's branch at `start`, made with `worktree add -B`. Under dispatch.run_in the branch holds the
+    job's own commits, so it is added with no checkout and checked out here with an empty hooks folder and attributes read
+    from the empty tree: no hook of the repository or of a core.hooksPath the tree names, and no filter or diff driver the
+    branch's .gitattributes names, runs on the host (ADR-0184)."""
+    if not cfg.run_in:
+        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
+        return
+    _git(cfg.repo, "worktree", "add", "--no-checkout", "-B", rec["branch"], str(path), start, run=run)
+    empty = Path(tempfile.mkdtemp(prefix="llmorc-nohooks-"))
+    try:
+        _git(path, "-c", f"core.hooksPath={empty.as_posix()}", "-c", f"attr.tree={dispatch_push_guard.EMPTY_TREE}",
+             "checkout", "--force", "--quiet", "HEAD", run=run)
+    finally:
+        shutil.rmtree(empty, ignore_errors=True)
 
 
 def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.run) -> None:
@@ -504,9 +523,9 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
             return warm
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
+        _branch_tree(cfg, rec, path, f"origin/{rec['branch']}", run)
     elif rec.get("retry") == "resume":
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), rec["branch"], run=run)
+        _branch_tree(cfg, rec, path, rec["branch"], run)
         _forward(cfg, rec, path, run)
     elif rec.get("retry") == "fresh":
         fetch(cfg, rec.get("base"), run)
