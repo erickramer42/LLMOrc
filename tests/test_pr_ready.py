@@ -203,11 +203,13 @@ class OverlapTests(unittest.TestCase):
                 got = self.why(files, heads, *bases)
                 self.assertEqual(got if why is None else got and got[:len(why)], why)
 
-    def test_a_trunk_that_cannot_be_read_holds_a_shared_file_and_not_a_disjoint_one(self):
+    def test_a_trunk_or_scratch_repo_that_cannot_be_read_holds_a_shared_file_and_not_a_disjoint_one(self):
+        unread = "waits for #3, open before it and changing a.cpp, and the merge of the two on dev could not be read: "
         self.assertEqual(self.why({3: ["a.cpp"], 5: ["a.cpp"]}, {3: "clean"}, trunk=""),
-                         "waits for #3, open before it and changing a.cpp, and the merge of the two on dev could not be "
-                         "read: dev's head could not be read")
+                         unread + "dev's head could not be read")
         self.assertIsNone(self.why({3: ["b.cpp"], 5: ["a.cpp"]}, {3: "clean"}, trunk=""))
+        with mock.patch.object(pr_ready_merge.tempfile, "TemporaryDirectory", side_effect=OSError("no space left")):
+            self.assertEqual(self.why({3: ["a.cpp"], 5: ["a.cpp"]}, {3: "clean"}), unread + "no space left")
 
     def test_order_bound_globs_match_by_path_part(self):
         proj = Project(name="demo", root=self.root, order_bound=("gen/**", "scripts/*.json"))

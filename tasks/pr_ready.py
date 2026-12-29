@@ -53,9 +53,10 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
     the other order, so a draft waits for a lower-numbered open pull request (draft or ready) into its
     base that shares a file with it when the shared file is one the project lists as order_bound, when
     the draft conflicts with the earlier one landed on the base's current head
-    (pr_ready_merge.pair_conflicts) or when that merge cannot be read; and for one whose files cannot be
-    listed. A clean overlap holds nothing: once the earlier one lands, the ready check (ADR-0193) and CI
-    read the later one on the new trunk."""
+    (pr_ready_merge.pair_conflicts) or when that merge cannot be read (git or the scratch repo failing
+    too); and for one whose files cannot be listed. A clean overlap holds nothing. The ready check
+    (ADR-0193), when on, reads only a draft, on the trunk as it stands then; once the earlier one lands,
+    the later one is covered only by GitHub's mergeability and whatever CI runs again."""
     number, base_ref = pull["number"], pull.get("base_ref")
     base = base_ref or "main"
     mine = gh.pull_files(number)
@@ -82,7 +83,7 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
             if not trunk:
                 raise ProjectError(f"{base}'s head could not be read")
             conflicts = pr_ready_merge.pair_conflicts(proj, trunk, other["head"], pull["head"])
-        except ProjectError as exc:
+        except (ProjectError, OSError) as exc:
             return waits + (f"{_more(shared)}, and the merge of the two on {base} could not be read: "
                             f"{' '.join(str(exc).split())[:200]}")
         if conflicts:
