@@ -270,7 +270,7 @@ section; round 1 is unchanged byte for byte. Debate fingerprint `30f7aeff90e8ec7
 
 ## M-88: A Planted-Bug Pilot, One Plant per Kind per Project, Read by Every Stage
 
-Status: Registered 2026-12-28, before any plant. No plant, no repository and no read exists under this entry yet, and its tools are not built. No result yet.
+Status: Registered 2026-12-28, before any plant. No plant, no repository and no read exists under this entry yet. The tools the last paragraph lists as still to build are built (#506) but for the two private repositories and their project entries: the planting script and its check of a plant, the runner, the pool's check, the two label lists and the score. No result yet.
 Registered: a4a4530c8a707d61a21d9b08de8714209ce40798
 
 Question: which reading stages miss the same defects, and do the stages in their order catch what the local gates let through? The job records cannot say: a defect no stage caught leaves no record, and a fix note shows what one stage caught. This entry plants known defects in copies of merged pull requests and has every stage read the same head. It is the pilot of a 24-plant design and tests the method first, on 12 plants and 4 clean controls. M-89 is registered apart and is not touched.

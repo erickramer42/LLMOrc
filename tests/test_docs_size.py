@@ -83,6 +83,39 @@ class DocsSizeTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual([m.split(":")[1] for m in docs_size.marker_lines("a.md", text)], want)
 
+    def test_budgets(self):
+        budget = docs_size.Budget(bytes=200, section="In progress", bullet=40, refused=("recorded",))
+        head = "# S\n\n## In progress\n\nIntro, recorded ones are elsewhere.\n\n"
+        cases = [
+            ("within", head + "- **M-1** short, open\n", budget, []),
+            ("over the bytes", head + "- a\n" + "x" * 200 + "\n", budget, ["bytes, over its 200-byte budget: cut"]),
+            ("CRLF counts as LF", (head + "- a\n" + "x" * 130 + "\n").replace("\n", "\r\n"), budget, []),
+            ("a long bullet", head + "- " + "y" * 39 + "\n", budget, [":7: In progress bullet of 41 characters, over 40"]),
+            ("a continuation line counts", head + "- " + "y" * 30 + "\n  " + "z" * 9 + "\n", budget, ["of 42 characters"]),
+            ("a paragraph after a bullet is not its text", head + "- a\n\n" + "p" * 60 + "\n", budget, []),
+            ("a recorded bullet", head + "- **M-2** Recorded 12-28\n", budget, [":7: In progress bullet says recorded: a"]),
+            ("a word inside another is not it", head + "- unrecorded rerecordedx\n", budget, []),
+            ("bullets of another section", "## Backlog\n\n- recorded " + "w" * 50 + "\n" + head, budget, []),
+            ("no section", "# S\n\n- recorded\n", budget, ["no `## In progress` section, which BUDGETS caps"]),
+            ("bytes only", "## Other\n\n- recorded " + "w" * 50 + "\n", docs_size.Budget(bytes=200), []),
+        ]
+        for name, text, given, want in cases:
+            with self.subTest(name):
+                got = docs_size.budget_problems("S.md", text, given)
+                self.assertEqual(len(got), len(want), got)
+                for line, part in zip(got, want):
+                    self.assertIn(part, line)
+
+    def test_a_budget_reads_its_file_and_names_a_stale_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "S.md").write_text("## In progress\n\n- recorded\n", encoding="utf-8")
+            table = {"S.md": docs_size.Budget(bytes=99, section="In progress", refused=("recorded",)),
+                     "gone.md": docs_size.Budget(bytes=99)}
+            got = docs_size.budgets(Path(tmp), table)
+            self.assertEqual(len(got), 2, got)
+            self.assertIn("S.md:3: In progress bullet says recorded", got[0])
+            self.assertIn("gone.md: in BUDGETS but not a file: remove its entry", got[1])
+
     def test_the_repository_passes_and_a_bad_command_exits_2(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
