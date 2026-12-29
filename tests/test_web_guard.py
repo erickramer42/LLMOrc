@@ -234,7 +234,7 @@ class Config(unittest.TestCase):
                     files = dispatch_env.build(cfg, {"item": "i", "round": 1, "safety": False, "branch": OWN})
                 settings = json.loads(files.settings.read_text(encoding="utf-8"))
                 matchers = [g["matcher"] for g in settings["hooks"]["PreToolUse"]
-                            if any("deny_commands" in h["command"] for h in g["hooks"])]
+                            if any("job_hook.py" in h["command"] for h in g["hooks"])]
                 self.assertEqual(any("WebSearch|WebFetch" in m for m in matchers), on)
 
     def test_the_key_takes_true_or_false(self):
