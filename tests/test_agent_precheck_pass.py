@@ -1,17 +1,22 @@
 """The pre-push pass a push's other URLs reuse: its key, its time window and when precheck stores it, on real git repos."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import precheck_hook, precheck_pass  # noqa: E402
+from agent_tools import cli_precheck, precheck, precheck_hook, precheck_pass  # noqa: E402
 
 NOW = 1_800_000_000.0
 ZERO = precheck_hook.ZERO
@@ -35,7 +40,9 @@ class Stand:
         return self.status, list(self.output)
 
 
-class Store(unittest.TestCase):
+class Repo(unittest.TestCase):
+    """A repository with origin/main one commit behind the checked-out feat branch."""
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
@@ -66,14 +73,18 @@ class Store(unittest.TestCase):
         folder = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) / precheck_pass.FOLDER
         return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
-    def test_a_pass_is_reused_within_15_minutes_only_for_the_same_refs_head_and_base(self):
+
+class Store(Repo):
+    def test_a_pass_is_reused_within_15_minutes_for_any_ref_at_the_same_head_and_base(self):
         cases = [("the next URL at once", 0, [self.line()], True),
                  ("14 minutes on", 14 * 60, [self.line()], True),
                  ("another remote sha", 60, [self.line(remote=ZERO)], True),
                  ("past 15 minutes", 901, [self.line()], False),
                  ("a clock behind the pass", -60, [self.line()], False),
-                 ("another remote ref", 60, [f"refs/heads/feat {self.head} refs/heads/other {'c' * 40}"], False),
-                 ("another local ref", 60, [self.line(ref="refs/heads/x")], False)]
+                 ("another remote ref", 60, [f"refs/heads/feat {self.head} refs/heads/other {'c' * 40}"], True),
+                 ("another local ref", 60, [self.line(ref="refs/heads/x")], True),
+                 ("git push origin HEAD", 60, [f"HEAD {self.head} refs/heads/feat {ZERO}"], True),
+                 ("a ref at another sha", 60, [self.line(sha="e" * 40)], False)]
         for name, later, second, want in cases:
             with self.subTest(name):
                 stand = Stand()
@@ -182,6 +193,73 @@ class Store(unittest.TestCase):
             (folder / name).write_text(body, encoding="utf-8")
         self.run_push([self.line()], Stand())
         self.assertEqual(sorted(p.name for p in folder.iterdir() if len(p.name) < 64), ["recent"])
+
+
+class ServesThePush(Repo):
+    """A standalone `precheck` stores the pass the pre-push hook's `--reuse-only` step reads, through the commands."""
+
+    SECTION = {"checks": [{"name": "nobad", "argv": ["python", "nobad.py"]}]}
+
+    def setUp(self):
+        super().setUp()
+        git(self.repo, "remote", "add", "origin", self.dir.name)
+        self.calls, self.section, self.fail = 0, dict(self.SECTION), False
+        proj = SimpleNamespace(name="p", github="", profile=None, root=Path(self.repo))
+        for target, value in ((cli_precheck, {"_precheck_project": lambda args: proj, "_blast_radius": lambda *a: []}),
+                              (cli_precheck.lane_config, {"precheck": lambda p: self.section}),
+                              (cli_precheck.precheck, {"check": self.check}),
+                              (cli_precheck.precheck_adr, {"results": lambda *a, **k: []}),
+                              (cli_precheck.open_claims, {"precheck_results": lambda *a, **k: []})):
+            for name, stand in value.items():
+                patcher = mock.patch.object(target, name, stand)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+
+    def check(self, *args, **kwargs):
+        self.calls += 1
+        return [precheck.Result("nobad", "fail" if self.fail else "pass", [])]
+
+    def command(self, range_=None, push_line=None):
+        args = SimpleNamespace(project="p", repo=self.repo, install_hook=False, owner_skip=None,
+                               owner_skip_clear=False, why=None, compile_db=None, pre_push=push_line is not None,
+                               reuse_only=push_line is not None, remote="origin", parity_report=False,
+                               fix_round_report=False, range=range_, json=False)
+        with mock.patch.object(precheck_hook, "main_stdin", lambda: [push_line]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return cli_precheck.precheck_command(args)
+
+    def test_a_push_after_a_passed_precheck_at_the_same_head_runs_no_check(self):
+        def section():
+            self.section = {"checks": [{"name": "nobad", "argv": ["python", "other.py"]}]}
+
+        def dirty():
+            (Path(self.repo) / "untracked").write_text("x", encoding="utf-8")
+
+        def failed():
+            self.fail = True
+
+        def nothing():
+            pass
+
+        git(self.repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        folder = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) / precheck_pass.FOLDER
+        batch = f"refs/heads/feat {self.head} refs/heads/feat {ZERO}"
+        cases = [("the job's push", None, nothing, nothing, f"HEAD {self.head} refs/heads/feat {ZERO}", 0),
+                 ("the runner's batch push", None, nothing, nothing, batch, 0),
+                 ("a changed checker section", None, nothing, section, batch, 1),
+                 ("a dirty tree", None, nothing, dirty, batch, 1),
+                 ("a failed precheck", None, failed, nothing, batch, 1),
+                 ("a precheck from another base", "origin/dev..HEAD", nothing, nothing, batch, 1)]
+        for name, range_, before, between, line, want in cases:
+            with self.subTest(name):
+                shutil.rmtree(folder, ignore_errors=True)
+                self.calls, self.section, self.fail = 0, dict(self.SECTION), False
+                before()
+                self.command(range_)
+                self.assertEqual(self.calls, 1)
+                between()
+                self.assertEqual(self.command(push_line=line), want)
+                (Path(self.repo) / "untracked").unlink(missing_ok=True)
 
 
 class Unread(unittest.TestCase):

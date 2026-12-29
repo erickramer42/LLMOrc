@@ -1,4 +1,4 @@
-"""The passes a later run reuses, keyed by what was checked: precheck's pre-push pass for a push's other URLs, and a batch verify's pass for each member's own verify."""
+"""The passes a later run reuses, keyed by what was checked: precheck's pass of a clean HEAD and base for any push of it, and a batch verify's pass for each member's own verify."""
 
 import hashlib
 import json
@@ -26,9 +26,11 @@ def _git(run: precheck.Runner, repo: str, args: List[str]) -> str:
     return out.strip()
 
 
-def scope(project: str, section: dict, compile_db: str, tool_root: str) -> dict:
-    """What does the checking: the project, a sha256 of its precheck section and compile database, the tool's root."""
-    config = json.dumps({"precheck": section, "compile_db": compile_db}, sort_keys=True, default=str)
+def scope(project: str, section: dict, compile_db: str, tool_root: str, check_set: Optional[dict] = None) -> dict:
+    """What does the checking: the project, a sha256 of its precheck section, compile database and the check set the
+    run decided (its parity mode and quick push, cli_precheck.plan), the tool's root."""
+    config = json.dumps({"precheck": section, "compile_db": compile_db, **({"set": check_set} if check_set else {})},
+                        sort_keys=True, default=str)
     return {"project": project, "config": hashlib.sha256(config.encode("utf-8")).hexdigest(),
             "tool": os.path.normcase(str(Path(tool_root).resolve()))}
 
@@ -56,26 +58,44 @@ def _file(common: str, key: dict) -> Path:
     return Path(common) / FOLDER / hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _at(found: Tuple[str, str, str, str], checker: Optional[dict]) -> Path:
+    """The pass file of a clean checkout's HEAD, toplevel and base under a checker, whatever ref a push names."""
+    head, top, common, base = found
+    return _file(common, {"refs": [], "head": head, "top": top, "base": base, "checker": checker or {}})
+
+
 def where(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process,
           checker: Optional[dict] = None) -> Optional[Path]:
-    """The pass file of these refs at this checkout's HEAD and base under this checker; None unless all are checked."""
+    """The pass file of this checkout's HEAD and base under this checker when every pushed ref is HEAD; None unless
+    all are checked. The refs are not in the key: a push of HEAD under any name checks the same range."""
     refs = [precheck_hook.parse(line) for line in lines if line.strip()]
     found = _state(run, repo) if refs and all(ref is not None for ref in refs) else None
     if found is None or any(ref[1] != found[0] for ref in refs):
         return None
-    head, top, common, base = found
-    return _file(common, {"refs": [ref[:3] for ref in refs], "head": head, "top": top, "base": base,
-                          "checker": checker or {}})
+    return _at(found, checker)
+
+
+def ranged(repo: str, spec: str, run: precheck.Runner = precheck.run_process,
+           checker: Optional[dict] = None) -> Optional[Path]:
+    """The pass file a standalone precheck of `spec` stores, the one a push of HEAD reads: None unless the range's head
+    is this clean checkout's HEAD and its base is the one a push reads from origin/main."""
+    found = _state(run, repo)
+    if found is None:
+        return None
+    try:
+        base, head, _ = precheck.resolve_range(run, repo, spec)
+    except precheck.PrecheckError:
+        return None
+    return _at(found, checker) if (head, base) == (found[0], found[3]) else None
 
 
 def verified(repo: str, checker: dict, head: str, run: precheck.Runner = precheck.run_process) -> Optional[Path]:
-    """The batch verify pass file of this checkout at `head` and its base under a verify scope, keyed as a push's pass
-    with no refs; None when HEAD is another commit or the tree differs from it."""
+    """The batch verify pass file of this checkout at `head` and its base under a verify scope, keyed as a push's pass;
+    None when HEAD is another commit or the tree differs from it."""
     found = _state(run, repo)
     if found is None or found[0] != head:
         return None
-    _, top, common, base = found
-    return _file(common, {"refs": [], "head": head, "top": top, "base": base, "checker": checker})
+    return _at(found, checker)
 
 
 def mutation(repo: str, base: str, head: str, checker: dict, run: precheck.Runner = precheck.run_process) -> Optional[Path]:
@@ -152,7 +172,13 @@ def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner
     """pre_push's (status, output), storing a pass only when it passed every pushed ref with HEAD and base unchanged."""
     before = where(repo, lines, run, scope)
     status, output = pre_push(lines)
-    after = where(repo, lines, run, scope)
+    settle(before, where(repo, lines, run, scope), status, output, clock)
+    return status, output
+
+
+def settle(before: Optional[Path], after: Optional[Path], status: int, output: List[str], clock: Clock = time.time) -> None:
+    """Stores the pass at `after` when the run exited 0, said nothing was left unchecked and its key read the same
+    before and after; otherwise removes both keys' passes. Either way prunes their folder."""
     whole = not any(word in line for line in output for word in UNCHECKED)
     if status == 0 and whole and before is not None and before == after:
         _keep(after, clock())
@@ -161,7 +187,6 @@ def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner
             _drop(path)
     for path in {before, after} - {None}:
         _prune(path.parent, clock())
-    return status, output
 
 
 def _keep(path: Path, now: float, detail: Optional[dict] = None) -> None:

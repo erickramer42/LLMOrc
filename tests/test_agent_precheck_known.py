@@ -96,9 +96,9 @@ class Known(unittest.TestCase):
     def test_pre_push_reads_no_ci_over_the_network(self):
         proj = SimpleNamespace(name="p", github="o/p", profile=None, root=self.repo)
         seen = []
-        original = cli_precheck._checks
-        cli_precheck._checks = lambda *a, **k: seen.append(k.get("gh") or a[3:]) or original(*a, **k)
-        self.addCleanup(setattr, cli_precheck, "_checks", original)
+        original = cli_precheck.plan
+        cli_precheck.plan = lambda *a, **k: seen.append(k.get("gh") or a[3:]) or original(*a, **k)
+        self.addCleanup(setattr, cli_precheck, "plan", original)
         cli_precheck.pre_push_check(proj, str(self.repo))
         self.assertEqual(seen[0][0]("gh")[0], 1)
 
