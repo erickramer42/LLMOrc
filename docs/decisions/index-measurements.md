@@ -82,9 +82,9 @@ The review pipeline's measurements M-48 to M-54: each prediction as registered, 
 - Deterministic Gates on Stored Blockers, Held Out (M-53)
 - The Hosted Blocker Check on Pull Request Reads, Live (M-54)
 
-## [Measurements 55 to 60](measurements-55-60.md)
+## [Measurements 55 to 60, and 90](measurements-55-60.md)
 
-The review pipeline's measurements M-55 to M-60: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-55 to M-60 and M-90: each prediction as registered, the result and the decision.
 
 - A Python Reviewer Profile on This Repository's Own Bugs, Pilot (M-55)
 - Cheap Blocker Checkers in Shadow Beside the Hosted Check (M-56)
