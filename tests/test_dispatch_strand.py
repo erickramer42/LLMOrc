@@ -24,6 +24,7 @@ from tasks import (  # noqa: E402
     dispatch_state,
     dispatch_strand,
     dispatch_unpushed,
+    dispatch_wip,
 )
 from tasks.dispatch_hub import HubError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
@@ -174,6 +175,27 @@ class Scratch(Repos):
         out = self.kept(tree, {"state": "draft"}, pr=7)
         self.assertEqual((out["state"], git(tree, "show", "--name-only", "--format=", "HEAD"), (tree / ".dispatch-commit.txt").exists()),
                          ("stopped", "w.txt", False))
+
+    def test_a_wip_stop_commit_holds_no_untracked_scratch_file_that_was_not_removed_but_a_tracked_one_changed(self):
+        """`save` alone, as the sweep's save of a lost round and a file `clear` could not remove run it."""
+        self.commit(self.repo, ".dispatch-tracked.txt", "t\n")
+        for name, files, held in (("work and a message file", {"w.txt": "w\n", ".dispatch-commit.txt": "m\n", ".dispatch-body.md": "b\n"}, "w.txt"),
+                                  ("a tracked one changed", {".dispatch-tracked.txt": "changed\n", "w.txt": "w\n", ".dispatch-commit.txt": "m\n"},
+                                   ".dispatch-tracked.txt\nw.txt")):
+            with self.subTest(name):
+                tree = self.tree(f"dispatch/{name.replace(' ', '-')}", name.replace(" ", "-"))
+                for rel, text in files.items():
+                    (tree / rel).write_text(text, encoding="utf-8")
+                out = dispatch_wip.save(self.cfg, job(branch=BRANCH, worktree=str(tree)), {"state": "lost"}, tree)
+                self.assertEqual((out.get("wip_kind"), git(tree, "show", "--name-only", "--format=", "HEAD")), ("lost", held), out)
+                self.assertTrue((tree / ".dispatch-commit.txt").exists())
+
+    def test_a_lost_rounds_scratch_file_stays_until_its_pass_is_otherwise_established(self):
+        tree = self.tree()
+        (tree / ".dispatch-commit.txt").write_text("m\n", encoding="utf-8")
+        (tree / "w.txt").write_text("w\n", encoding="utf-8")
+        self.assertIsNone(dispatch_strand.kept_pass(self.cfg, tree, job(branch=BRANCH, worktree=str(tree), started="2026-01-01T00:00:00+00:00")))
+        self.assertTrue((tree / ".dispatch-commit.txt").exists())
 
 
 class Sweep(Repos):
