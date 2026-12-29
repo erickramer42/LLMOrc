@@ -629,9 +629,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     for x in (tr, rn):
         x.add_argument("--copy", required=True, help="the copy's project name")
     tr.add_argument("--push", action="store_true")
-    rn.add_argument("--spent-usd", type=_usd, required=True, help="the spend outside this runner so far (planting, labels, "
-                                                                   "the coordinator's and the pool's reads), a finite "
-                                                                   "number of 0 or more")
+    rn.add_argument("--spent-usd", type=_usd, required=True, help="the spend outside this runner so far, finite and 0 or "
+                                                                   "more (planting, labels, the coordinator's and the pool's reads)")
     pc.add_argument("--copy", required=True)
     pc.add_argument("--source", default="havne", choices=pt.SOURCES)
     for x in (lb, sc):
