@@ -363,7 +363,8 @@ def _usage_windows(entry: dict, name: str) -> Tuple[Tuple[str, float], ...]:
         return ()
     bad = [k for k, v in value.items() if not isinstance(k, str) or not k or not _share(v)]
     if bad:
-        raise DispatchError(f"{_usage_fix(name)}; {', '.join(repr(k) for k in bad)} is not a window kind with a share from 0 to 1")
+        raise DispatchError(f"{_usage_fix(name)}; {', '.join(repr(k) for k in bad)}: each takes a share from 0 to 1 "
+                            "(a window kind as the client reports it, or default)")
     return tuple((k, float(v)) for k, v in sorted(value.items()) if k != "default")
 
 
