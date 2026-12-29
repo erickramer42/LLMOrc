@@ -97,7 +97,8 @@ def _unpack(tar: bytes, repo: Path) -> None:
 
 def build_one(fixture: dict, repo: Path, source: Path, run: Callable = subprocess.run, root: Path = ROOT) -> dict:
     """Step (a): `git init`, the base tree from `git archive <base_rev>` committed as base, the fixture's diff applied and
-    committed under its proposal. The repository has no remote and no other branch."""
+    committed under its proposal. The repository has no remote and no other branch. Both commits add with -f, so a file
+    base_rev tracks stays though an ignore file matches it."""
     found = _built(run, repo, fixture["proposal"]) if repo.is_dir() and any(repo.iterdir()) else None
     if found:
         return found
@@ -107,12 +108,22 @@ def build_one(fixture: dict, repo: Path, source: Path, run: Callable = subproces
     _git(run, repo, "init", "-q")
     _git(run, repo, "config", "core.autocrlf", "false")
     _unpack(_git(run, source, "-c", "core.autocrlf=false", "archive", "--format=tar", fixture["base_rev"]), repo)
-    _git(run, repo, "add", "-A")
+    _git(run, repo, "add", "-A", "-f")
     _git(run, repo, *IDENTITY, "commit", "-q", "-m", "base")
+    _same_base(run, repo, source, fixture["base_rev"])
     _git(run, repo, "apply", str((root / fixture["diff"]).resolve()))
-    _git(run, repo, "add", "-A")
+    _git(run, repo, "add", "-A", "-f")
     _git(run, repo, *IDENTITY, "commit", "-q", "-F", "-", data=fixture["proposal"].encode("utf-8"))
     return {"base": _text(run, repo, "rev-parse", "HEAD~1"), "commit": _text(run, repo, "rev-parse", "HEAD")}
+
+
+def _same_base(run: Callable, repo: Path, source: Path, base_rev: str) -> None:
+    """The base commit's tree is base_rev's: an archive that drops a file (export-ignore) or a commit that changes one
+    (an eol attribute) is refused."""
+    got, want = _text(run, repo, "rev-parse", "HEAD^{tree}"), _text(run, source, "rev-parse", f"{base_rev}^{{tree}}")
+    if got != want:
+        raise ReadError(f"{repo}: the base commit's tree {got} is not {base_rev}'s tree {want}: empty it and look at the "
+                        "source's export-ignore and eol attributes")
 
 
 def build(folder: Path, source: Path, manifest: dict, run: Callable = subprocess.run, root: Path = ROOT) -> Dict[str, dict]:
@@ -224,32 +235,19 @@ PINNED = ("commit", "code", "kind_version", "board_version", "judge_version", "a
 
 def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = None, voids: int = 0,
          code_on_disk: Optional[Callable[[], str]] = None) -> str:
-    """One step of the posting: record the open slot's answer or end, post again or the next slot, or stop. given holds
+    """One step of the posting: record the open slot's answer (before the stop rules, so a read sent is never dropped) or
+    end, post again or the next slot, or stop. given holds
     the main checkout's commit and the app version and model name given by hand. Returns stopped, waiting or posted."""
     now = now or datetime.now(timezone.utc)
-    why = stop_reason(state, now, voids)
     slot = next((s for s in state["slots"] if s["state"] == OPEN), None)
     live = slot["tasks"][-1] if slot and slot.get("tasks") and not slot["tasks"][-1].get("ended") else None
-    if why:
-        if live and board.peek(live["task_id"])["state"] not in FINISHED:
-            board.withdraw(live["task_id"], f"{TAG} stopped: {why}")
-            _end(slot, "stopped", now)
-        state["stopped"] = why
-        say(f"stopped: {why}")
-        return "stopped"
     pins = _pins(state)
     if live:
         state_now = board.peek(live["task_id"])["state"]
         task = raw_task(board, live["task_id"])
         claim = task.get("claim") or {}
         other = pins.get("code") and claim.get("code") and claim["code"] != pins["code"]
-        if state_now in ("claimed", "done", "failed") and other:
-            if state_now == "claimed":
-                board.withdraw(live["task_id"], f"claimed under board code {claim['code']}; {TAG} reads under {pins['code']}")
-            _end(slot, "code", now)
-            say(f"slot {slot['slot']}: {live['task_id']} was claimed under code {claim['code']}, not {pins['code']}: "
-                "posted again")
-        elif state_now in ("done", "failed"):
+        if state_now in ("done", "failed") and not other:
             rec = _answer(slot, task, given, now)
             if not pins:
                 state["pins"] = {k: rec.get(k) for k in PINNED}
@@ -258,6 +256,21 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
                 slot["changed"] = changed
             say(f"slot {slot['slot']}: {state_now}" + (f"; changed since the pin: {', '.join(changed)}" if changed else ""))
             return step(state, board, given, say, now, voids, code_on_disk)
+    why = stop_reason(state, now, voids)
+    if why:
+        if live and board.peek(live["task_id"])["state"] not in FINISHED:
+            board.withdraw(live["task_id"], f"{TAG} stopped: {why}")
+            _end(slot, "stopped", now)
+        state["stopped"] = why
+        say(f"stopped: {why}")
+        return "stopped"
+    if live:
+        if state_now in ("claimed", "done", "failed") and other:
+            if state_now == "claimed":
+                board.withdraw(live["task_id"], f"claimed under board code {claim['code']}; {TAG} reads under {pins['code']}")
+            _end(slot, "code", now)
+            say(f"slot {slot['slot']}: {live['task_id']} was claimed under code {claim['code']}, not {pins['code']}: "
+                "posted again")
         elif state_now == "withdrawn":
             _end(slot, "withdrawn", now)
             say(f"slot {slot['slot']}: {live['task_id']} was withdrawn by another hand: posted again")
@@ -309,14 +322,14 @@ def status(state: dict, say: Say) -> int:
     return 0
 
 
-def _voids(state: dict, board, log: Optional[str]) -> int:
-    if not log:
-        return 0
+def _voids(state: dict, board, log: str, zone: str, allowed: List[str]) -> int:
     from tasks import lumo_dev_score as sc
-    return sum(1 for v in sc.void_check(state, Path(board.dir), Path(log)).values() if v)
+    return sum(1 for v in sc.void_check(state, Path(board.dir), Path(log), zone, tuple(allowed)).values() if v)
 
 
 def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
+    from tasks import keeper_log
+    from tasks import lumo_dev_score as sc
     p = argparse.ArgumentParser(prog="python -m tasks.lumo_dev_read", description=__doc__.splitlines()[0])
     p.add_argument("action", choices=("build", "post", "status"),
                    help="build: the nine two-commit repositories under --folder, printing the project entries to add to "
@@ -328,7 +341,10 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p.add_argument("--state", help="the slots file (default mcp_records/m90_reads/slots.json)")
     p.add_argument("--app-version", help="post: the Lumo desktop version, as the app shows it")
     p.add_argument("--model", help="post: the model name the app shows")
-    p.add_argument("--log", help="post: Lumo's log, for the stop at 2 void reads")
+    p.add_argument("--log", help="post (required): Lumo's log, for the stop at 2 void reads, which no post runs without")
+    p.add_argument("--log-timezone", default="utc", choices=keeper_log.TIMEZONES, help="post: the zone the log is stamped in")
+    p.add_argument("--allow", nargs="*", default=list(sc.ALLOWED),
+                   help=f"post: connectors a read may call (default {' '.join(sc.ALLOWED)})")
     p.add_argument("--watch", type=float, metavar="SECONDS", help="post: step every SECONDS until a stop rule")
     a = p.parse_args(argv)
     path = Path(a.state) if a.state else default_state()
@@ -348,13 +364,14 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
             raise ReadError(f"{path} holds no repositories: run build first")
         if a.action == "status":
             return status(state, say)
-        if not (a.app_version and a.model):
-            raise ReadError("post takes --app-version and --model, as the app shows them")
+        if not (a.app_version and a.model and a.log):
+            raise ReadError("post takes --app-version and --model, as the app shows them, and --log, Lumo's log for the "
+                            "stop at 2 void reads")
         from tasks.board import Board
         board = Board()
         given = {"commit": checkout_commit(), "app_version": a.app_version, "model": a.model}
         while True:
-            got = step(state, board, given, say, voids=_voids(state, board, a.log))
+            got = step(state, board, given, say, voids=_voids(state, board, a.log, a.log_timezone, a.allow))
             save_state(path, state)
             if a.watch is None or got == "stopped":
                 return 0

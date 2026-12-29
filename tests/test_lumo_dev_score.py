@@ -71,6 +71,13 @@ class VoidTest(Records):
         log.write_text(line.format("12:07:00", "web_search") + "\n", encoding="utf-8")
         got = sc.void_check(self.state, self.tasks, log, words=[], run=run_where_repo_2_holds_it)
         self.assertEqual(got[clean], ["a call of web_search.x at 2026-12-30T12:07:00Z"])
+        del self.state["slots"][0]["claimed_utc"]
+        got = sc.void_check(self.state, self.tasks, log, words=[], run=run_where_repo_2_holds_it)
+        self.assertEqual(got[clean], ["a call of web_search.x at 2026-12-30T12:07:00Z"])
+        record = self.tasks / f"{clean}.json"
+        record.write_text(json.dumps({**json.loads(record.read_text(encoding="utf-8")), "claim": None}), encoding="utf-8")
+        with self.assertRaisesRegex(rd.ReadError, "slot 1 .* has no claim time"):
+            sc.void_check(self.state, self.tasks, log, words=[], run=run_where_repo_2_holds_it)
 
     def test_the_phrases_are_the_ids_and_the_classes_that_are_no_plain_word(self):
         words = sc.phrases(rd.load_manifest())
@@ -93,6 +100,36 @@ class ListingTest(Records):
         labels = {r["id"]: ["other-fp"] for r in rows if r["source"] == sc.LUMO and r["task_id"] == a}
         tagged, missing = sc.tagged(sc.reads(self.state, self.tasks), rows, labels)
         self.assertEqual((missing, [i["tags"] for i in tagged[0]["items"]]), (1, [["other-fp"], ["other-fp"]]))
+
+
+class KeyTest(Records):
+    def test_score_numbers_the_items_by_the_key_listing_wrote_and_refuses_another_listings_labels(self):
+        self.add(CO, 4, [item(1), item(2, "concern")])
+        state, key, labels = self.tasks / "slots.json", self.tasks / "key.json", self.tasks / "labels.json"
+        rd.save_state(state, self.state)
+        base = ["--state", str(state), "--tasks", str(self.tasks), "--key", str(key)]
+        said = []
+        self.assertEqual(sc.main(["listing", *base, "--write", str(self.tasks / "listing.json")], said.append), 0)
+        rows, d = sc.load_key(key)
+        self.assertIn(f"listing {d}:", said[-1])
+        self.add(CLEAN, 2, [item(1)])
+        rd.save_state(state, self.state)
+        labels.write_text(json.dumps({"digest": d, "labels": {r["id"]: ["other-fp"] for r in rows}}), encoding="utf-8")
+        said.clear()
+        self.assertEqual(sc.main(["score", *base, "--labels", str(labels)], said.append), 0)
+        self.assertEqual(said[0], f"listing {d}, from {key}")
+        self.assertIn("undecided: 1 Lumo item(s) carry no label", said[-1])
+        cases = [("labels of another listing", ["score", "--labels"], {"digest": "0" * 16, "labels": {}}, "not the key's"),
+                 ("a listing over a key of another digest", ["listing"], None, "holds the key of listing")]
+        for name, args, content, why in cases:
+            with self.subTest(name):
+                if content is not None:
+                    labels.write_text(json.dumps(content), encoding="utf-8")
+                said.clear()
+                self.assertEqual(sc.main([args[0], *base, *([args[1], str(labels)] if len(args) > 1 else [])],
+                                         said.append), 1)
+                self.assertIn(why, said[-1])
+        self.assertEqual(sc.load_key(key), (rows, d))
 
 
 class MeasureTest(unittest.TestCase):

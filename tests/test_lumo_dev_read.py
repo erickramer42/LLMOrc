@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -91,7 +92,9 @@ class BuildTest(unittest.TestCase):
         (self.src / "core").mkdir()
         (self.src / "core" / "a.cpp").write_text("int a = 1;\n", encoding="utf-8")
         (self.src / "b.txt").write_text("left alone\n", encoding="utf-8")
-        git(self.src, "add", "-A")
+        (self.src / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        (self.src / "kept.log").write_text("tracked though ignored\n", encoding="utf-8")
+        git(self.src, "add", "-A", "-f")
         git(self.src, "commit", "-q", "-m", "one")
         self.base = git(self.src, "rev-parse", "HEAD")
         (self.src / "core" / "a.cpp").write_text("int a = 2;\n", encoding="utf-8")
@@ -123,6 +126,14 @@ class BuildTest(unittest.TestCase):
         (self.tmp / "half" / "repo-1" / "stray.txt").write_text("x", encoding="utf-8")
         with self.assertRaisesRegex(rd.ReadError, "not a finished two-commit"):
             rd.build(self.tmp / "half", self.src, self.manifest, root=self.tmp)
+
+    def test_a_base_the_archive_does_not_carry_whole_is_refused(self):
+        (self.src / ".gitattributes").write_text("b.txt export-ignore\n", encoding="utf-8")
+        git(self.src, "add", "-A")
+        git(self.src, "commit", "-q", "-m", "two")
+        manifest = {"fixtures": [{**self.manifest["fixtures"][0], "base_rev": git(self.src, "rev-parse", "HEAD")}]}
+        with self.assertRaisesRegex(rd.ReadError, "is not .*'s tree"):
+            rd.build(self.tmp / "reads", self.src, manifest, root=self.tmp)
 
 
 class StepTest(unittest.TestCase):
@@ -197,6 +208,35 @@ class StepTest(unittest.TestCase):
                 self.assertIn(why, self.state["stopped"])
                 self.assertEqual(len(self.board.posted), 1)
                 self.assertEqual([w[0] for w in self.board.withdrawn], [] if change is all_over else [self.live()])
+
+    def test_a_read_done_when_a_stop_rule_fires_is_recorded_before_the_stop(self):
+        for name, kw in (("seven days", {"now": T0 + timedelta(days=7, minutes=1)}), ("two void reads", {"voids": 2})):
+            with self.subTest(name):
+                self.setUp()
+                self.step()
+                self.board.set(self.live(), state="done", claim=claim(), finished_utc=stamp(T0 + timedelta(minutes=5)))
+                self.assertEqual(self.step(**kw), "stopped")
+                first = self.state["slots"][0]
+                self.assertEqual((first["state"], first["task_state"], first["claimed_utc"]), ("answered", "done", stamp(T0)))
+                self.assertEqual((len(self.board.posted), self.board.withdrawn), (1, []))
+
+
+class PostArgsTest(unittest.TestCase):
+    def test_post_takes_the_log_and_hands_its_zone_and_the_allowed_connectors_to_the_void_check(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "slots.json"
+        rd.save_state(path, fresh_state())
+        base = ["post", "--state", str(path), "--app-version", "1.4.0", "--model", "Lumo 2.0"]
+        seen, said = [], []
+        with mock.patch("tasks.board.Board", lambda: object()), mock.patch.object(rd, "checkout_commit", lambda: "c"), \
+                mock.patch.object(rd, "_voids", lambda *a: seen.append(a[2:]) or 0), \
+                mock.patch.object(rd, "step", lambda *a, **k: "stopped"):
+            self.assertEqual(rd.main(base, said.append), 1)
+            self.assertIn("--log", said[-1])
+            self.assertEqual(rd.main(base + ["--log", "L.log", "--log-timezone", "local", "--allow", "filesystem"],
+                                     said.append), 0)
+        self.assertEqual(seen, [("L.log", "local", ["filesystem"])])
 
 
 class HelpTest(unittest.TestCase):

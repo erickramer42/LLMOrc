@@ -51,7 +51,8 @@ def reads(state: dict, tasks: Path) -> List[dict]:
         items = [{**b, "severity": sev} for sev in ("blocker", "concern") for b in res.get(sev + "s") or []]
         first = {o["finding"] for o in (tries[0]["outcomes"] if tries else []) if o["outcome"] == "passed"}
         note = res.get("note") or (tries[-1].get("note") if tries else "") or ""
-        out.append({**s, "task_id": tid, "items": items, "first": first, "attempts": tries, "note": note})
+        out.append({**s, "task_id": tid, "items": items, "first": first, "attempts": tries, "note": note,
+                    "task_claimed_utc": (task.get("claim") or {}).get("claimed_utc")})
     return out
 
 
@@ -82,10 +83,15 @@ def void_check(state: dict, tasks: Path, log: Path, zone: str = "utc", allowed=A
     out = {}
     for r in reads(state, tasks):
         why = []
-        start = rd._utc(r["claimed_utc"]) if r.get("claimed_utc") else None
+        claimed = r.get("claimed_utc") or r.get("task_claimed_utc")
+        if not claimed:
+            raise rd.ReadError(f"slot {r['slot']} ({r['task_id']}) has no claim time in its slot or its task record: its "
+                               "window for the tool calls is unknown, so it is neither void nor clean; add the claim's "
+                               "claimed_utc to the slot by hand")
+        start = rd._utc(claimed)
         end = rd._utc(r["attempts"][-1]["submitted_utc"]) if r["attempts"] else rd._utc(r["answered_utc"])
         for e in events:
-            if e.kind in (keeper_log.TOOL, keeper_log.TOOL_FAILED) and start and start <= e.ts <= end and e.connector not in allowed:
+            if e.kind in (keeper_log.TOOL, keeper_log.TOOL_FAILED) and start <= e.ts <= end and e.connector not in allowed:
                 why.append(f"a call of {e.connector}.{e.tool} at {e.ts.strftime(rd.STAMP)}")
         text = "\n".join([r["note"]] + [str(v) for it in r["items"] for k, v in it.items() if isinstance(v, str)])
         root = state["repos"][str(r["number"])]["root"]
@@ -129,12 +135,36 @@ def digest(rows: List[dict]) -> str:
     return hashlib.sha256(json.dumps(shown(rows), sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
-def read_labels(path: Path) -> Tuple[Dict[str, List[str]], set]:
+def write_key(path: Path, rows: List[dict]) -> str:
+    """The listing's key, each item id to its source, task and finding or record and number, under the digest; score and
+    union number the items by it, never by a listing built again from what they are given. A key of another digest is
+    kept: labels may already be made against it."""
+    d = digest(rows)
+    if path.exists() and _load(path).get("digest") != d:
+        raise rd.ReadError(f"{path} holds the key of listing {_load(path).get('digest')}, not {d}: labels made against it "
+                           "would go to other items; move it aside by hand if none were")
+    rd.save_state(path, {"digest": d, "rows": rows})
+    return d
+
+
+def load_key(path: Path) -> Tuple[List[dict], str]:
+    if not path.exists():
+        raise rd.ReadError(f"{path} holds no listing key: run listing first, and score and union with the key it wrote")
+    got = _load(path)
+    if digest(got["rows"]) != got.get("digest"):
+        raise rd.ReadError(f"{path}: its rows do not give its digest {got.get('digest')}: the key was edited")
+    return got["rows"], got["digest"]
+
+
+def read_labels(path: Path, listing_digest: Optional[str] = None) -> Tuple[Dict[str, List[str]], set]:
+    """A labels file; one that names the digest of another listing than the key's is refused."""
     got = _load(path)
     raw = got.get("labels", got) if isinstance(got, dict) else None
     if not isinstance(raw, dict):
         raise rd.ReadError(f"{path}: labels map item ids to lists of known-bug ids and classes")
-    return ({k: [v] if isinstance(v, str) else list(v) for k, v in raw.items() if k != "valid"},
+    if listing_digest and got.get("digest") not in (None, listing_digest):
+        raise rd.ReadError(f"{path} labels listing {got['digest']}, not the key's {listing_digest}")
+    return ({k: [v] if isinstance(v, str) else list(v) for k, v in raw.items() if k not in ("valid", "digest")},
             set(got.get("valid") or VALID))
 
 
@@ -246,9 +276,10 @@ def _say_measures(name: str, m: dict, say: Say) -> None:
 
 
 def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optional[Path], voids: Dict[str, List[str]],
-          say: Say, keeper: Optional[List[dict]] = None, m76_labels: Optional[dict] = None) -> dict:
+          say: Say, keeper: Optional[List[dict]] = None, m76_labels: Optional[dict] = None,
+          listing_digest: Optional[str] = None) -> dict:
     manifest, bugs = rd.load_manifest(), _bugs(rd.load_manifest())
-    labels, valid = read_labels(first)
+    labels, valid = read_labels(first, listing_digest)
     rs, missing = tagged(reads(state, tasks), rows, labels)
     counted = [r for r in rs if not voids.get(r["task_id"])]
     slots = state["slots"]
@@ -285,7 +316,7 @@ def score(state: dict, tasks: Path, rows: List[dict], first: Path, second: Optio
             _say_measures(f"app {app}, model {model}",
                           measures([r for r in counted if (r.get("app_version"), r.get("model")) == (app, model)],
                                    manifest, valid), say)
-    two = read_labels(second)[0] if second else {}
+    two = read_labels(second, listing_digest)[0] if second else {}
     both_four = [f"{r['task_id']}#{it['finding']}" for r in counted for it in r["items"] if it["severity"] == "blocker"
                  for b in FOUR if b in it["tags"] and b in two.get(_id(rows, r, it), [])]
     if second:
@@ -379,15 +410,20 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p.add_argument("--log", help="Lumo's log (void, score, union); with none, no read is void")
     p.add_argument("--log-timezone", default="utc", choices=keeper_log.TIMEZONES)
     p.add_argument("--allow", nargs="*", default=list(ALLOWED), help=f"connectors a read may call (default {' '.join(ALLOWED)})")
-    p.add_argument("--m76-records", nargs="*", default=[], help="globs of M-76's records (listing, score)")
+    p.add_argument("--m76-records", nargs="*", default=[], help="listing: globs of M-76's records, for the mixed-in items")
     p.add_argument("--write", help="listing: write the labelers' listing to this file, not stdout")
-    p.add_argument("--labels", help="score, union: the Opus-family labels, item id to known-bug ids and classes")
+    p.add_argument("--key", help="the listing's key, item id to source, task and finding, that listing writes and score and "
+                                 "union number the items by (default listing_key.json beside the slots file)")
+    p.add_argument("--labels", help="score, union: the Opus-family labels, item id to known-bug ids and classes; a "
+                                    "\"digest\" in it must be the key's")
     p.add_argument("--second", help="score: the Sonnet-family labels, for the agreement")
     p.add_argument("--keeper-actions", help="score: the keeper's actions.jsonl, for the causes of the lost claims")
     a = p.parse_args(argv)
     from tasks.board import records_dir
-    state = rd.load_state(Path(a.state) if a.state else rd.default_state())
+    state_path = Path(a.state) if a.state else rd.default_state()
+    state = rd.load_state(state_path)
     tasks = Path(a.tasks) if a.tasks else records_dir() / "tasks"
+    key = Path(a.key) if a.key else state_path.parent / "listing_key.json"
     try:
         if not state.get("slots"):
             raise rd.ReadError("the slots file holds no slots: run tasks.lumo_dev_read build and post first")
@@ -396,25 +432,28 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
             for tid, why in voids.items():
                 say(f"{tid}: " + ("void: " + "; ".join(why) if why else "not void"))
             return 0
-        fixtures = [f["id"] for f in rd.load_manifest()["fixtures"]]
-        pool = m76_items(a.m76_records, _load(M76_LABELS), fixtures) if a.m76_records else []
-        rows = listing(reads(state, tasks), pool)
         if a.action == "listing":
+            fixtures = [f["id"] for f in rd.load_manifest()["fixtures"]]
+            pool = m76_items(a.m76_records, _load(M76_LABELS), fixtures) if a.m76_records else []
+            rows = listing(reads(state, tasks), pool)
+            d = write_key(key, rows)
             text = json.dumps(shown(rows), indent=2, ensure_ascii=False)
             if a.write:
                 Path(a.write).write_text(text + "\n", encoding="utf-8")
             else:
                 say(text)
-            say(f"listing {digest(rows)}: {len(rows)} item(s), {sum(1 for r in rows if r['source'] == LUMO)} of them Lumo's")
+            say(f"listing {d}: {len(rows)} item(s), {sum(1 for r in rows if r['source'] == LUMO)} of them Lumo's; "
+                f"key in {key}")
             return 0
         if not a.labels:
             raise rd.ReadError(f"{a.action} takes --labels")
-        say(f"listing {digest(rows)}")
+        rows, d = load_key(key)
+        say(f"listing {d}, from {key}")
         if a.action == "score":
             score(state, tasks, rows, Path(a.labels), Path(a.second) if a.second else None, voids, say,
-                  _keeper(a.keeper_actions), _load(M76_LABELS))
+                  _keeper(a.keeper_actions), _load(M76_LABELS), d)
             return 0
-        labels, valid = read_labels(Path(a.labels))
+        labels, valid = read_labels(Path(a.labels), d)
         counted = [r for r in tagged(reads(state, tasks), rows, labels)[0] if not voids.get(r["task_id"])]
         union_report(counted, valid, {M76: _load(M76_LABELS), "m44": _load(M44_LABELS)}, say)
         return 0
