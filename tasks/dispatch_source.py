@@ -11,6 +11,7 @@ from tasks.projects import ProjectError, load_project
 
 RELEASED = ("closed", "dropped", "done", "reported")
 NO_PULL = ("done", "reported")
+NOT_SETTLED = " is not settled ("
 RELEASE_TAG = "release:"
 FAILS = (roadmap.RoadmapError, ProjectError, lane_status.LaneStatusError, dispatch_job.JobError, HubError)
 
@@ -74,27 +75,67 @@ def take(cfg: Config, rec: dict) -> Optional[str]:
     return None
 
 
+def _peer(every: List[dict], rows: List[dict], key: str, held: dict) -> Optional[dict]:
+    """The ended record of the item's own job that holds the roadmap item `key` for a lane the ending round does not run on: the
+    same roadmap item under another job name (a retagged slug is a round of the same job). None when the item is not doing, a
+    lane of the ending rounds holds it, or the holder's record has not ended; a running or blocked holder keeps its item."""
+    lane = held.get("lane")
+    if held["state"] != "doing" or not lane or lane in {r["lane"] for r in rows if r.get("lane")}:
+        return None
+    return next((r for r in every if r.get("roadmap") == key and r.get("lane") == lane and r["item"] != rows[-1]["item"]
+                 and (r["state"] in RELEASED or (r["state"] == "merged" and r.get("pr")))), None)
+
+
+def retry(cfg: Config, records: List[dict], hub: Optional[Hub] = None, run: Callable = subprocess.run) -> List[str]:
+    """Each ended record whose roadmap item was not settled (its `settled` says so) settled again, merged ones first so a later
+    round of the same item then finds it done, and none of its other rounds is settled while a merge of it is not; a record that
+    settles is written, and a line names it. Only an item's own
+    job's merged pull request marks it done: a pull request a roadmap line cites never does."""
+    if not from_roadmap(cfg.project):
+        return []
+    todo = [r for r in records if r["state"] in ("merged", *RELEASED) and NOT_SETTLED in str(r.get("settled") or "")]
+    out, waiting = [], set()
+    for rec in sorted(todo, key=lambda r: r["state"] != "merged"):
+        if rec["item"] in waiting:
+            continue
+        said = settle(cfg, rec, rec["state"], hub, run)
+        if rec["state"] == "merged" and NOT_SETTLED in str(said):
+            waiting.add(rec["item"])
+        if said and NOT_SETTLED not in said:
+            dispatch_state.write(cfg.state_dir, rec)
+            out.append(f"{rec['item']} round {rec['round']}: {said}")
+    return out
+
+
 def settle(cfg: Config, rec: dict, state: str, hub: Optional[Hub] = None, run: Callable = subprocess.run) -> Optional[str]:
     """What an ended job did to its roadmap item, kept in the record as `settled`: merged marks it done at the merge commit; an
     end with nothing landed puts it back to open; stale leaves it open; an item already done stays done, whichever way the job
     ended. None for a job with no roadmap item."""
     if not from_roadmap(cfg.project):
         return None
-    rows = [r for r in dispatch_state.read_all(cfg.state_dir) if r["item"] == rec["item"]] + [rec]
+    every = dispatch_state.read_all(cfg.state_dir)
+    rows = [r for r in every if r["item"] == rec["item"]] + [rec]
     key = next((r["roadmap"] for r in rows if r.get("roadmap")), None)
     if not key:
         return None
     try:
         held = roadmap.current(_config(cfg), key)
+        peer = _peer(every, rows, key, held) if state in RELEASED else None
         if held["state"] == "done" and state in ("merged", *RELEASED):
             said = f"its roadmap item {key} is already done at {held['sha'][:10]}"
+        elif peer is not None and peer["state"] == "merged":
+            sha = (hub or Hub(cfg.github, acts=cfg.state_dir)).merge_sha(peer["pr"])
+            dispatch_job.fetch(cfg, run=run)
+            roadmap.done(_config(cfg), key, sha)
+            said = f"its roadmap item {key} is done at {sha[:10]}, merged as #{peer['pr']} by its job {peer['item']}"
         elif state == "merged":
             sha = (hub or Hub(cfg.github, acts=cfg.state_dir)).merge_sha(rec["pr"])
             dispatch_job.fetch(cfg, run=run)
             roadmap.done(_config(cfg), key, sha)
             said = f"its roadmap item {key} is done at {sha[:10]}"
         elif state in RELEASED:
-            roadmap.release(_config(cfg), key, {r["lane"] for r in rows if r.get("lane")})
+            lanes = {r["lane"] for r in rows if r.get("lane")}
+            roadmap.release(_config(cfg), key, lanes | ({peer["lane"]} if peer is not None else set()))
             said = f"its roadmap item {key} is open again: retag it with a new slug= to run it again, or clear its tag"
         else:
             said = f"its roadmap item {key} stays open: retag it with a new slug= to run it, or clear its tag"

@@ -200,6 +200,52 @@ class Settle(SourceCase):
         self.assertIn("is open again", dispatch_source.settle(self.cfg, later, "dropped"))
         self.assertEqual(self.by_id()["b"]["state"], "open")
 
+    def test_an_item_held_by_an_earlier_round_of_its_job_under_another_name_is_settled_by_the_later_round(self):
+        cases = [("merged", 9, self.landed, "done", f"is done at {self.landed[:10]}, merged as #9 by its job b-2"),
+                 ("closed", 9, None, "open", "is open again"),
+                 ("merged", None, self.landed, "doing", "not held by dispatch3"),
+                 ("running", 9, self.landed, "doing", "not held by dispatch3"),
+                 ("blocked", 9, self.landed, "doing", "not held by dispatch3")]
+        for peer_state, number, sha, want_state, want in cases:
+            with self.subTest(peer=peer_state, pr=number):
+                self.save([item("b", 1, state="doing", lane="dispatch2", taken_utc="2026-12-01T00:00:00Z")])
+                peer = self.record("b", peer_state, lane="dispatch2", pr=number)
+                peer["item"] = "b-2"
+                dispatch_state.write(self.cfg.state_dir, peer)
+                rec = self.record("b", "closed", lane="dispatch3", pr=8)
+                said = dispatch_source.settle(self.cfg, rec, "closed", hub=FakeMerges(sha), run=lambda cmd, **kw: completed())
+                self.assertIn(want, said)
+                self.assertEqual(self.by_id()["b"]["state"], want_state)
+
+    def test_the_nightly_retry_settles_each_record_left_unsettled_after_a_merge_and_only_on_its_own_merged_pull_request(self):
+        self.save([item("b", 1, state="doing", lane="dispatch1", taken_utc="2026-12-01T00:00:00Z"),
+                   item("x", 2, detail="The work is in #5.")])
+        stuck = "its roadmap item b is not settled (down): settle it by hand"
+        for rec in (self.record("b", "merged", pr=7, settled=stuck), self.record("b", "closed", round=1, settled=stuck),
+                    self.record("y", "merged", pr=5, lane="dispatch4", settled="its roadmap item y is done at abc")):
+            dispatch_state.write(self.cfg.state_dir, rec)
+        run = lambda cmd, **kw: completed()  # noqa: E731
+        records = lambda: dispatch_state.read_all(self.cfg.state_dir)  # noqa: E731
+        settled = lambda: [r["settled"] for r in sorted(records(), key=lambda r: r["round"]) if r["item"] == "b"]  # noqa: E731
+        self.assertEqual(dispatch_source.retry(self.cfg, records(), FakeMerges(None), run), [])
+        self.assertEqual((self.by_id()["b"]["state"], settled()), ("doing", [stuck, stuck]))
+        said = dispatch_source.retry(self.cfg, records(), FakeMerges(self.landed), run)
+        self.assertEqual(said, [f"b round 0: its roadmap item b is done at {self.landed[:10]}",
+                                f"b round 1: its roadmap item b is already done at {self.landed[:10]}"])
+        self.assertEqual(settled(), [s.split(": ", 1)[1] for s in said])
+        self.assertEqual(dispatch_source.retry(self.cfg, records(), FakeMerges(None), run), [])
+        self.assertEqual(self.by_id()["x"]["state"], "open")
+
+    def test_an_item_only_a_merged_pull_request_cites_stays_open_and_is_reported_stale(self):
+        from agent_tools import roadmap_stale
+        self.save([item("x", 1, detail="The work is in #5.")])
+        done = self.record("y", "merged", pr=5, lane="dispatch4", settled="its roadmap item y is done at abc")
+        dispatch_state.write(self.cfg.state_dir, done)
+        self.assertEqual(dispatch_source.retry(self.cfg, [done], FakeMerges(self.landed)), [])
+        self.assertEqual(self.by_id()["x"]["state"], "open")
+        found = roadmap_stale.json_items("demo", lambda n: "merged", set(), [])
+        self.assertEqual([(s.where, s.why) for s in found], [("roadmap item x", "cites merged #5")])
+
     def test_a_markdown_project_or_a_job_with_no_item_settles_nothing(self):
         plain = dispatch_state.new_record("b", "task", "do it", "sonnet", "low", False, None)
         self.assertIsNone(dispatch_source.settle(self.cfg, plain, "dropped"))

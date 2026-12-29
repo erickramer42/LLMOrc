@@ -776,6 +776,9 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "nightly":
             stamp = datetime.now().astimezone()
             hub = Hub(cfg.github, acts=cfg.state_dir)
+            if args.send:
+                for row in dispatch_source.retry(cfg, dispatch_state.read_all(cfg.state_dir), hub):
+                    say(f"settled again: {row}")
             dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
                                     stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
         elif args.action in ("hold-arm", "hold-fill"):
