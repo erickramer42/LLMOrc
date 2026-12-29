@@ -19,13 +19,14 @@ from agent_tools import followups, roadmap  # noqa: E402
 from agent_tools import roadmap_intake as ri  # noqa: E402
 from tests.test_agent_roadmap import RoadmapCase, item  # noqa: E402
 
-GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
 ADR_FILE = "# Area\n\nScope.\n\n## ADR-0001: Old\n\nStatus: Superseded by ADR-0002\nDate: 2026-01-01\n\nText.\n\n" \
            "## ADR-0002: New\n\nStatus: Accepted\nDate: 2026-02-01\n\nText.\n"
 
 
-# trap: a run-time commit date moves the sha, and a prefix with no letter is not read as a sha by followups.SHA
-DATE = {"GIT_AUTHOR_DATE": "2026-12-01T00:00:00+00:00", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00+00:00"}
+# trap: a run-time date, an author from the environment or a CRLF blob moves the sha; a prefix with no letter is no sha to followups.SHA
+DATE = {"GIT_AUTHOR_DATE": "2026-12-01T00:00:00+00:00", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00+00:00",
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
 
 def sh(root: Path, *args) -> str:
@@ -36,7 +37,7 @@ def sh(root: Path, *args) -> str:
 def commit(root: Path, name: str, text: str = "x\n", subject: str = "") -> str:
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="")
     sh(root, "add", name)
     sh(root, "commit", "-q", "-m", subject or f"chore: {name}")
     return sh(root, "rev-parse", "HEAD")
@@ -99,9 +100,8 @@ class StaleRefTests(RepoCase):
         self.assertEqual(self.rules(wait, foreign=frozenset({"havne"})), [])
         self.assertEqual(self.rules(wait), [1])
 
-    def test_the_repository_has_the_same_shas_in_each_run_and_its_prefix_reads_as_a_sha(self):
-        with tempfile.TemporaryDirectory() as again:
-            self.assertEqual(build_repo(Path(again)), self.sha)
+    def test_the_repository_has_the_same_shas_on_each_machine_and_its_prefix_reads_as_a_sha(self):
+        self.assertEqual(self.sha, "0a42ad3fe2635136db75da31963857368c63bcff")
         self.assertIsNotNone(followups.SHA.fullmatch(self.sha[:10]), self.sha)
 
     def test_a_sha_the_item_waits_on_that_the_trunk_holds_is_named(self):
