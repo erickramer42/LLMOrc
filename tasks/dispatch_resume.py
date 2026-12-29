@@ -8,6 +8,7 @@ from typing import Callable, List, Optional, Set
 
 from tasks import (
     dispatch_cap,
+    dispatch_cause,
     dispatch_end,
     dispatch_gate,
     dispatch_hold,
@@ -104,6 +105,7 @@ def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: di
                note=f"resumed by the dispatcher after its runner died ({count} of {cfg.resume_max})")
     if rec.get("retry") in AUTO or rec.get("retry_spent"):
         new["retry_spent"] = True
+    dispatch_cause.mark(new, dispatch_cause.RESEND)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
         return f"{rec['item']}: not resumed: {new['note']}"

@@ -80,6 +80,7 @@ class _Scan(ast.NodeVisitor):
         self.module, self.consts, self.tuples, self.stack = module, consts, tuples or {}, []
         self.sites: List[Site] = []
         self.starts: Set[str] = set()
+        self.marks: Set[str] = set()
         self.guards: List[Tuple[str, Tuple[str, ...]]] = []
 
     def _listed(self, node: ast.AST) -> Optional[Tuple[str, ...]]:
@@ -171,6 +172,8 @@ class _Scan(ast.NodeVisitor):
         name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
         if name == "new_record":
             self.starts.add(self.writer())
+        if name in ("mark", "fields") and isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", "") == "dispatch_cause":
+            self.marks.add(self.writer())
         for kw in node.keywords:
             if kw.arg == "state":
                 self.add(node, kw.value, node.func.value if name == "update" else None)
@@ -205,6 +208,29 @@ def scan(sources: Optional[Dict[str, str]] = None) -> Tuple[List[Site], Set[str]
         sites += [s for s in found.sites if (s.writer, s.state) not in PULL_STATES_AND_WIP_INPUT_NOT_JOB_WRITES]
         starts |= found.starts
     return sites, starts
+
+
+def cause_marks(sources: Optional[Dict[str, str]] = None) -> Set[str]:
+    """Every function under tasks/dispatch*.py (or the given module sources) that calls dispatch_cause.mark."""
+    if sources is None:
+        sources = {p.stem: p.read_text(encoding="utf-8") for p in sorted(TASKS.glob("dispatch*.py"))}
+    found: Set[str] = set()
+    for name, text in sources.items():
+        tree = ast.parse(text)
+        scan_ = _Scan(name, {}, {})
+        scan_.visit(tree)
+        found |= scan_.marks
+    return found
+
+
+def uncaused(marks: Set[str], starts: Set[str], moves=dm.MOVES) -> List[str]:
+    """Each writer of a row marked `fix` that makes a new record and does not write the round's cause, and each writer that
+    writes one with no row marked `fix`."""
+    fixing = {m.writer for m in moves if m.fix}
+    out = [f"{w} starts a fix round and writes no cause (dispatch_cause.mark)" for w in sorted((fixing & starts) - marks)]
+    out += [f"{w} writes a cause and no row of it is marked fix" for w in sorted(marks - fixing)]
+    out += [f"row {w} is marked fix and the writer makes no new record" for w in sorted(fixing - starts)]
+    return out
 
 
 def unheld(sites: List[Site], starts: Set[str], moves=dm.MOVES, computed=dm.COMPUTED) -> List[str]:
@@ -315,6 +341,26 @@ class Table(unittest.TestCase):
         rows = (dm.Move(("armed",), "ready", dm.EVENT, "dispatch_x.f", ""), dm.Move(("armed", "held"), "ready", dm.EVENT, "dispatch_x.g", ""))
         self.assertEqual(unguarded(sites, rows),
                          ["dispatch_x.py:4 dispatch_x.f moves merge-ready -> ready, which the table does not hold"])
+
+    def test_every_road_that_starts_a_fix_round_writes_its_cause(self):
+        _, starts = scan()
+        self.assertEqual({m.writer for m in dm.MOVES if m.fix},
+                         {"dispatch_run._fix_locked", "dispatch_retry.start", "dispatch_retry._continue", "dispatch_resume.resume_one",
+                          "dispatch_reprepare._again"})
+        self.assertEqual(uncaused(cause_marks(), starts), [])
+
+    def test_a_fix_road_with_no_cause_a_cause_with_no_row_and_a_row_with_no_writer_are_named(self):
+        planted = {"dispatch_x": 'def f(rec):\n    return dispatch_state.new_record("i", "fix", "", "", "", False, None)\n'
+                                 'def g(new):\n    dispatch_cause.mark(new, "resend")\n'
+                                 'def h(rec):\n    new = dispatch_state.new_record("i", "fix", "", "", "", False, None)\n'
+                                 '    dispatch_cause.mark(new, "note")\n'}
+        marks, (_, starts) = cause_marks(planted), scan(planted)
+        self.assertEqual((marks, starts), ({"dispatch_x.g", "dispatch_x.h"}, {"dispatch_x.f", "dispatch_x.h"}))
+        rows = tuple(dm.Move((dm.NONE,), "running", dm.FILL, w, "", new=True, fix=True) for w in ("dispatch_x.f", "dispatch_x.h", "dispatch_x.gone"))
+        self.assertEqual(uncaused(marks, starts, rows),
+                         ["dispatch_x.f starts a fix round and writes no cause (dispatch_cause.mark)",
+                          "dispatch_x.g writes a cause and no row of it is marked fix",
+                          "row dispatch_x.gone is marked fix and the writer makes no new record"])
 
     def test_a_real_write_taken_out_of_the_table_is_named(self):
         sites, starts = scan()
