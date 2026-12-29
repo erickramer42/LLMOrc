@@ -1,6 +1,6 @@
-# Measurements 13 to 24
+# Measurements 13 to 24, and 89
 
-The review pipeline's measurements M-13 to M-24: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-13 to M-24 and M-89: each prediction as registered, the result and the decision.
 
 ## M-13: Offline Replay of Judge Variants
 
@@ -268,7 +268,7 @@ Decision: Nothing ships; `MODELS["code_reviewer"]` stays `laguna-xs-2.1` and ADR
 ## M-89: A Headless Hand Check by Opus and by Fable, Replayed on Havne's Past Pull Requests
 
 Status: Registered 2026-12-28, before any sample. No read runs under this entry yet and its runner is not built. No result yet.
-Registered: pending
+Registered: 5e071163ed764387c2b7c1ee0726a32e2bafb460
 
 Question: does a headless read with a fixed input find the defects Havne's coordinator found by hand, so that it can take over the routine hand checks? [M-86](measurements-80-on.md#m-86-a-headless-hand-check-beside-the-coordinators) asks it live on LLMOrchestrator; this entry replays past Havne heads and leaves M-86's sample, counts and rule untouched. M-88 is held for the planted-bug pilot.
 Records at registration: 92 hand-check records (`mcp_records/pr_reviews/*havne*.hand_check.json`) on 66 pull requests, every head still in the clone, diffs of median 371 lines and p90 2,752; only 3 hold a blocker (#425, #426, #578), too few to measure recall alone.
