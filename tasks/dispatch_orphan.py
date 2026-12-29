@@ -11,6 +11,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.projects import ProjectError, load_project
 
 MODEL, EFFORT = "sonnet", "high"
+STALE_BY = "stale-fix"
 
 
 def item_id(number: int) -> str:
@@ -64,11 +65,14 @@ def lane_holding(cfg: Config, number: int, branch: str) -> Optional[str]:
         return f"the lanes could not be read ({exc}) and no lane is ruled out"
 
 
-def adopt(cfg: Config, hub: Hub, records: List[dict], number: int, write: bool = True) -> Union[dict, str, None]:
+def adopt(cfg: Config, hub: Hub, records: List[dict], number: int, write: bool = True,
+          cause: Optional[str] = None) -> Union[dict, str, None]:
     """The record that takes this open pull request, written unless `write` is false; a line saying why it is not taken
     when GitHub cannot be read, a job or a live lane holds its branch (or the lanes cannot be read), a review item cannot be read; None when no review item
-    holds at its head, so the command has nothing to adopt it for. The record is `held`, never running: the fix round that
-    follows is the job, on the pull request's own branch, and its retries and rounds count under the item `pr-<number>`."""
+    holds at its head and no `cause` is given, so the command has nothing to adopt it for. A cause (pr-watch's stale fix: a
+    hold whose reason names work, a failed check) stands in for the review item. The record is `held`, never running: the fix
+    round that follows is the job, on the pull request's own branch, and its retries and rounds count under the item
+    `pr-<number>`."""
     try:
         pull = hub.view(number)
     except HubError as exc:
@@ -84,6 +88,7 @@ def adopt(cfg: Config, hub: Hub, records: List[dict], number: int, write: bool =
         problem: Optional[str] = dispatch_end.held_problem(cfg, pull)
     except dispatch_end.ReviewUnread as exc:
         return f"#{number}: not adopted, the review items could not be read: {exc}"
+    problem = problem or (f"held: {cause}" if cause else None)
     if not problem:
         return None
     rec = dispatch_state.new_record(item_id(number), "task", f"adopted #{number} on {pull['branch']}", MODEL, EFFORT,

@@ -30,6 +30,7 @@ from tasks import (
     dispatch_late,
     dispatch_leave,
     dispatch_merge,
+    dispatch_orphan,
     dispatch_pause,
     dispatch_prepare,
     dispatch_preread,
@@ -625,6 +626,9 @@ class NotHeld(DispatchError):
 def _scope(hub: Hub, cfg: Config, rec: dict, fixes: List[dict], extra: dict) -> dict:
     """The record fields of a person's extra round, or DispatchError when it is not due or names no held item."""
     past = len(fixes) >= cfg.fix_rounds
+    if past and extra.get("by") == dispatch_orphan.STALE_BY:
+        raise DispatchError(f"#{rec['pr']} has had its {cfg.fix_rounds} fix rounds: the extra round is a person's to give, "
+                            "so pr-watch's stale fix starts none")
     if past and any(f.get("extra_round") for f in fixes):
         raise DispatchError(f"#{rec['pr']} has had its extra round: read the job log and decide")
     try:
