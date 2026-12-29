@@ -1,0 +1,75 @@
+"""coord open and coord saved (ADR-0206): the coordinator opened as a lane is, its record named to the session, and the confirm of the save the Stop hook asks for."""
+
+import sys
+from pathlib import Path
+
+from agent_tools import coord_save, lane_open, review, start
+from tasks import pr_notify
+from tasks.board import Board
+
+
+def rule_of(proj):
+    if proj.coordination is None:
+        raise coord_save.SaveError(f"project {proj.name!r} has no coordination block")
+    return proj.coordination
+
+
+def digests_for(proj, rule):
+    """The notes file's and the board's hashes, each None when it cannot be read."""
+    def read():
+        try:
+            notes = coord_save.notes_file(proj, start.config)
+        except start.StartError:
+            notes = None
+        return coord_save.digest(notes), coord_save.digest(coord_save.board_file(rule))
+    return read
+
+
+def pause_for(proj):
+    """`start --pause`'s lines for the project's checkout: empty when it passes, its error as one line when it cannot run."""
+    def read():
+        try:
+            return start.pause(Path(proj.root), proj.name)
+        except start.StartError as exc:
+            return [str(exc)]
+    return read
+
+
+def tell_for(proj):
+    """Tells a person: a line in the project's inbox and a desktop notice."""
+    def tell(key: str, text: str) -> None:
+        from plugin.hooks import common
+
+        pr_notify.note(Board(), proj.name, key, text)
+        common.desktop_notice(f"{proj.name} coordinator", text)
+    return tell
+
+
+def saved(proj, questions: list, running: list, pause=None) -> list:
+    rule = rule_of(proj)
+    where = coord_save.save_path(proj.name, rule.coordinator)
+    record = coord_save.read_json(coord_save.record_path(proj.name, rule.coordinator))
+    out = coord_save.confirm(proj, rule, record, coord_save.read_json(where), digests_for(proj, rule),
+                             pause or pause_for(proj), questions, running)
+    coord_save.write_json(where, out)
+    return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
+            f"{where}; end the turn with one short reply"]
+
+
+def main(args, load=review.project) -> int:
+    """coord open|saved: 0 done, 2 refused or not read, with the reason on stderr."""
+    try:
+        proj = load(args.project)
+        if args.action == "open":
+            missing = [f"--{n.replace('_', '-')}" for n in ("model", "effort", "start_file") if not getattr(args, n)]
+            if missing:
+                raise coord_save.SaveError(f"coord open takes {', '.join(missing)}")
+            lines = lane_open.open_lane(proj, rule_of(proj).coordinator, args.model, args.effort, args.start_file,
+                                        args.task, args.cwd, args.dry_run, coord=True)
+        else:
+            lines = saved(proj, args.question or [], args.running or [])
+    except (coord_save.SaveError, lane_open.LaneOpenError, *lane_open.ERRORS) as exc:
+        print(f"coord {args.action}: {exc}", file=sys.stderr)
+        return 2
+    print(chr(10).join(lines))
+    return 0

@@ -1,0 +1,56 @@
+"""SessionStart and Stop hook of a coordinator `coord open` started, installed only under coordination.restart (ADR-0206): the session into its record, and past the size one ask for the save."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
+sys.path.insert(0, str(_HERE.parents[1]))
+
+from plugin.hooks import common  # noqa: E402
+from tasks import projects  # noqa: E402
+
+
+def run(ns, data: dict, environ=os.environ) -> str:
+    """The text to print, "" for none."""
+    from agent_tools import coord, coord_save
+
+    rule = common.load(ns)
+    where = environ.get(coord_save.RECORD_ENV)
+    if rule.restart is None or not where or not Path(where).is_file():
+        return ""
+    record = coord_save.read_json(Path(where))
+    event = data.get("hook_event_name")
+    if event == "SessionStart":
+        sid, transcript = common.text(data.get("session_id")), common.text(data.get("transcript_path"))
+        if sid and transcript:
+            coord_save.write_json(Path(where), {**record, "session_id": sid, "transcript_path": transcript})
+        return ""
+    if event != "Stop" or record.get("session_id") != data.get("session_id"):
+        return ""
+    proj = projects.load_project(ns.project, common.projects_file(ns))
+    path = coord_save.save_path(proj.name, rule.coordinator)
+    save = coord_save.read_json(path)
+    reason, fresh = coord_save.on_stop(proj, rule, data, record, save, coord.digests_for(proj, rule),
+                                       coord.tell_for(proj))
+    if fresh is not None:
+        coord_save.write_json(path, fresh)
+    return json.dumps({"decision": "block", "reason": reason}) if reason else ""
+
+
+def main(argv=None) -> int:
+    ns = common.parse(argv)
+    data = common.stdin_json()
+    try:
+        out = run(ns, data)
+    except Exception:  # trap: a broken entry, record or transcript must never stop the session
+        return 0
+    if out:
+        print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

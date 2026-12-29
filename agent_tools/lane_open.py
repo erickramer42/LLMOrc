@@ -148,9 +148,9 @@ def launch_argv(proj, lane: str, cwd: Path, command: list, os_name: str | None =
     return out
 
 
-def session_argv(proj, record: Path, model: str, effort: str) -> list:
+def session_argv(proj, record: Path, model: str, effort: str, coord: bool = False) -> list:
     client = lane_config.launch(proj).get("client", DEFAULTS["client"])
-    return [sys.executable, str(SESSION), "--record", str(record), "--",
+    return [sys.executable, str(SESSION), "--record", str(record), *(["--coord"] if coord else []), "--",
             *(w.replace("{model}", model).replace("{effort}", effort) for w in client)]
 
 
@@ -171,8 +171,9 @@ def wait_pid(path: Path, secs: float, start_of=lane_status.start_time, sleep=tim
 
 def open_lane(proj, lane: str, model: str, effort: str, start_file: str, task: str | None = None,
               cwd: str | None = None, dry_run: bool = False, run=subprocess.run, popen=subprocess.Popen,
-              wait: float = PID_SECS) -> list[str]:
-    """Runs the start gate, sets the row, launches the session's terminal and records its pid; the lines to print."""
+              wait: float = PID_SECS, coord: bool = False) -> list[str]:
+    """Runs the start gate, sets the row, launches the session's terminal and records its pid; the lines to print.
+    coord (`coord open`) launches the session with LLMORCH_COORD_RECORD naming its record (ADR-0206)."""
     text = Path(start_file).read_text(encoding="utf-8")
     key, _ = lane_status.lane_row(proj, lane)
     path = record_path(proj, key)
@@ -183,7 +184,7 @@ def open_lane(proj, lane: str, model: str, effort: str, start_file: str, task: s
         raise LaneOpenError(why)
     edit = cells_edit(proj, key, {"model": f"{model} {effort}", "task": task or task_of(text), "status": "running"})
     where = Path(cwd) if cwd else proj.root
-    argv = launch_argv(proj, key, where, session_argv(proj, path, model, effort))
+    argv = launch_argv(proj, key, where, session_argv(proj, path, model, effort, coord))
     if dry_run:
         return ["start gate: passes", *board_rows.diff(edit), "launch: " + subprocess.list2cmdline(argv),
                 "dry run: nothing written or launched"]

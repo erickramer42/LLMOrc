@@ -1,0 +1,236 @@
+"""A coordinator's save before a restart (ADR-0206): the Stop hook's ask past the size, `coord saved`'s confirm and the check that the save still holds; no model."""
+
+import hashlib
+import json
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Optional
+
+from agent_tools import schedule_os
+from tasks import context_warn
+from tasks.board import records_dir
+
+RECORD_ENV = "LLMORCH_COORD_RECORD"
+SAVED = re.compile(r"\bcoord\s+saved\b")
+TALK = ("user", "assistant")
+
+
+class SaveError(Exception):
+    """The save cannot be confirmed or does not hold; the message names why and the fix."""
+
+
+def record_path(project: str, coordinator: str) -> Path:
+    """The coordinator's record, where `coord open` writes what `lane open` does and the SessionStart hook its session."""
+    return records_dir() / "lanes" / f"{schedule_os.slug(project)}-{schedule_os.slug(coordinator)}.json"
+
+
+def save_path(project: str, coordinator: str) -> Path:
+    return records_dir() / "coord" / f"{schedule_os.slug(project)}-{schedule_os.slug(coordinator)}-save.json"
+
+
+def read_json(path: Path) -> dict:
+    try:
+        found = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    spare = path.with_name(path.name + ".tmp")
+    spare.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    os.replace(spare, path)
+
+
+def digest(path: Optional[Path]) -> Optional[str]:
+    """The file's sha256, None when there is no file or it cannot be read."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest() if path else None
+    except OSError:
+        return None
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def session_of(record: dict) -> Path:
+    """The transcript the record's session writes; raises SaveError when the record lacks session_id or
+    transcript_path, or the transcript is not there, which refuses the save and the restart."""
+    sid, where = record.get("session_id"), record.get("transcript_path")
+    if not isinstance(sid, str) or not sid or not isinstance(where, str) or not where:
+        raise SaveError("the coordinator's record has no session_id or transcript_path: open the coordinator with "
+                        "`coord open`, whose SessionStart hook writes both")
+    if not Path(where).is_file():
+        raise SaveError(f"the record's transcript {where} does not exist")
+    return Path(where)
+
+
+def entries(path: Path) -> list:
+    """The transcript's rows; raises SaveError when it cannot be read or a line does not parse."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        rows = [json.loads(x) for x in lines if x.strip()]
+    except (OSError, ValueError) as exc:
+        raise SaveError(f"the transcript {path} cannot be read: {exc}") from None
+    if not all(isinstance(r, dict) for r in rows):
+        raise SaveError(f"the transcript {path} has a row that is not an object")
+    return rows
+
+
+def _blocks(row: dict) -> list:
+    message = row.get("message") if isinstance(row.get("message"), dict) else {}
+    content = message.get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _calls(row: dict) -> list:
+    return [b for b in _blocks(row) if b.get("type") == "tool_use"]
+
+
+def is_confirm(block: dict) -> bool:
+    """Whether a tool_use block is a shell call running `coord saved`."""
+    words = block.get("input", {}).get("command") if isinstance(block.get("input"), dict) else None
+    return isinstance(words, str) and bool(SAVED.search(words))
+
+
+def _message_id(row: dict):
+    message = row.get("message") if isinstance(row.get("message"), dict) else {}
+    return message.get("id") or row.get("uuid")
+
+
+def _talk(rows: list) -> list:
+    return [r for r in rows if r.get("type") in TALK and not r.get("isSidechain")]
+
+
+def confirm_mark(rows: list) -> str:
+    """The uuid of the transcript's last entry before the running confirm: the newest `coord saved` call with no result
+    yet, the entries of its own message skipped; raises SaveError when there is none."""
+    answered = {b.get("tool_use_id") for r in rows for b in _blocks(r) if b.get("type") == "tool_result"}
+    for at in range(len(rows) - 1, -1, -1):
+        row = rows[at]
+        if row.get("type") == "assistant" and any(is_confirm(c) and c.get("id") not in answered for c in _calls(row)):
+            mid = _message_id(row)
+            while at > 0 and rows[at - 1].get("type") == "assistant" and _message_id(rows[at - 1]) == mid:
+                at -= 1
+            before = [r.get("uuid") for r in rows[:at] if isinstance(r.get("uuid"), str)]
+            if before:
+                return before[-1]
+            break
+    raise SaveError("no running `coord saved` call in the coordinator's transcript: run it from the coordinator's session")
+
+
+def tail_problem(rows: list, mark: str) -> Optional[str]:
+    """None when, after the entry `mark`, the transcript holds nothing but the confirm's call, its result and one
+    closing reply (rows that are not user or assistant talk are not counted); else what it holds."""
+    at = next((i for i, r in enumerate(rows) if r.get("uuid") == mark), None)
+    if at is None:
+        return "the save's recorded entry is not in the transcript"
+    tail = _talk(rows[at + 1:])
+    call_rows = []
+    while tail and tail[0].get("type") == "assistant" and (not call_rows or _message_id(tail[0]) == _message_id(call_rows[0])):
+        call_rows.append(tail.pop(0))
+    calls = [c for r in call_rows for c in _calls(r)]
+    if len(calls) != 1 or not is_confirm(calls[0]):
+        return "after the save the transcript does not hold the confirm's call alone"
+    results = [b for b in _blocks(tail[0]) if b.get("type") == "tool_result"] if tail else []
+    if not tail or tail[0].get("type") != "user" or [b.get("tool_use_id") for b in results] != [calls[0].get("id")]:
+        return "after the confirm's call the transcript does not hold its result"
+    reply = tail[1:]
+    if not reply or any(r.get("type") != "assistant" or _calls(r) or _message_id(r) != _message_id(reply[0]) for r in reply):
+        return "after the confirm's result the transcript holds more than one closing reply, or none"
+    return None
+
+
+def notes_file(proj, config: Callable) -> Optional[Path]:
+    """The notes file start.notes names (ADR-0122), None when there is none."""
+    cfg = config(proj.root, proj)
+    return Path(proj.root) / cfg["notes"] if cfg.get("notes") else None
+
+
+def board_file(rule) -> Path:
+    return Path(rule.state_dir) / rule.board_file
+
+
+def ask_reason(project: str) -> str:
+    return ("prepare to clear: this coordinator is past its context size and restarts once it is idle. Write the notes "
+            "section (start.notes under start.section) and the board: every open question to the owner with its full "
+            "text and context, and every piece of running work (dispatch jobs, CI waiters, measurements, background "
+            "runs), each with how to find it. Then run `python -m agent_tools coord saved --project " + project +
+            " --question \"<text and context>\" ... --running \"<item and how to find it>\" ...` and end the turn "
+            "with one short reply; nothing else in between.")
+
+
+def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable,
+            when: Callable = now_utc) -> tuple:
+    """(the block reason or None, the save record to write or None) for one Stop: one ask per crossing of
+    context_tokens, none under min_turns, while stop_hook_active or once the session's save is confirmed, and past
+    max_asks a person is told once instead."""
+    cfg = rule.restart
+    if cfg is None or data.get("stop_hook_active"):
+        return None, None
+    try:
+        transcript = session_of(record)
+    except SaveError:
+        return None, None
+    turns, _, read = context_warn.advance(transcript)
+    sid = record["session_id"]
+    fresh = dict(save) if save.get("session_id") == sid else {"session_id": sid, "asks": 0}
+    if read["size"] < cfg.context_tokens:
+        return None, ({**fresh, "crossing_asked": False} if fresh.get("crossing_asked") else None)
+    if turns < cfg.min_turns or fresh.get("confirmed_utc") or fresh.get("crossing_asked"):
+        return None, None if fresh == save else fresh
+    if fresh.get("asks", 0) >= cfg.max_asks:
+        if fresh.get("told_asks"):
+            return None, None
+        tell(f"coord-asks-{sid}", f"{rule.coordinator} was asked to save {fresh['asks']} times past "
+                                  f"{cfg.context_tokens:,} tokens and did not confirm: nothing is restarted")
+        return None, {**fresh, "told_asks": True}
+    notes, board = digests()
+    fresh.update(asks=fresh.get("asks", 0) + 1, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,
+                 board_at_ask=board)
+    return ask_reason(proj.name), fresh
+
+
+def confirm(proj, rule, record: dict, save: dict, digests: Callable, pause: Callable, questions: list,
+            running: list, when: Callable = now_utc) -> dict:
+    """The save record `coord saved` writes; raises SaveError naming the fix when the ask is missing, the notes or the
+    board did not change since it, `start --pause` names something or the confirm's call is not in the transcript."""
+    if rule.restart is None:
+        raise SaveError("coordination.restart is not set for this project: nothing restarts, so there is nothing to save")
+    rows = entries(session_of(record))
+    if save.get("session_id") != record["session_id"] or not save.get("asked_utc"):
+        raise SaveError("no ask to confirm for this session: `coord saved` answers the Stop hook's \"prepare to clear\"")
+    notes, board = digests()
+    for name, now, then in (("notes file", notes, save.get("notes_at_ask")), ("board", board, save.get("board_at_ask"))):
+        if now is None:
+            raise SaveError(f"the {name} cannot be read: set start.notes and start.section, and keep the board in place")
+        if now == then:
+            raise SaveError(f"the {name} did not change since the ask: write it, then run `coord saved` again")
+    left = pause()
+    if left:
+        raise SaveError("`start --pause` names what the notes do not: " + "; ".join(left))
+    return {**save, "confirmed_utc": when(), "after_uuid": confirm_mark(rows), "notes_hash": notes, "board_hash": board,
+            "questions": list(questions), "running": list(running)}
+
+
+def holds(save: dict, record: dict, digests: Callable, pause: Callable) -> Optional[str]:
+    """None while the save holds: confirmed for the record's session, after its recorded uuid the transcript holds only
+    the confirm's call, its result and one closing reply, both hashes match and `start --pause` names nothing; else why."""
+    try:
+        rows = entries(session_of(record))
+    except SaveError as exc:
+        return str(exc)
+    if not save.get("confirmed_utc") or save.get("session_id") != record.get("session_id"):
+        return "no confirmed save for this session"
+    why = tail_problem(rows, save.get("after_uuid"))
+    if why:
+        return why
+    notes, board = digests()
+    if (notes, board) != (save.get("notes_hash"), save.get("board_hash")):
+        return "the notes file or the board changed since the save"
+    left = pause()
+    return "`start --pause` names: " + "; ".join(left) if left else None

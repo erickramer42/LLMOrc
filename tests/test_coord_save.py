@@ -1,0 +1,271 @@
+"""ADR-0206's save from fake transcripts and records: the config, the ask, the confirm, the hold check and the hooks."""
+
+import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from agent_tools import coord, coord_save
+from plugin import settings_hooks
+from plugin.hooks import common
+from plugin.hooks import coord_restart as hook
+from tasks.coord_restart_config import RestartConfig, parse
+from tasks.projects import ProjectError, load_project
+from tests.coord_support import CoordCase
+
+CONFIRM = "python -m agent_tools coord saved --project demo --question q1"
+
+
+def said(uuid, mid, *blocks, size=0, stop="end_turn"):
+    return {"type": "assistant", "uuid": uuid, "message": {"id": mid, "role": "assistant", "content": list(blocks),
+            "stop_reason": stop, "usage": {"cache_read_input_tokens": size}}}
+
+
+def text(words):
+    return {"type": "text", "text": words}
+
+
+def call(cid, command=CONFIRM):
+    return {"type": "tool_use", "id": cid, "name": "Bash", "input": {"command": command}}
+
+
+def result(uuid, cid):
+    return {"type": "user", "uuid": uuid, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": cid, "content": "ok"}]}}
+
+
+def talk(turns, size):
+    return [said(f"a{i}", f"m{i}", text("x"), size=size) for i in range(turns)]
+
+
+def saved_rows(*tail):
+    """A session whose last entry before the confirm is a4, then the confirm's call (its message split across two rows)."""
+    return [*talk(5, 10), said("c1", "mc", text("saving"), stop=None), said("c2", "mc", call("t1"), stop="tool_use"),
+            *tail]
+
+
+class SaveCase(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.tmp / "records")}))
+        self.transcript = self.tmp / "t.jsonl"
+        self.record = {"session_id": "s1", "transcript_path": str(self.transcript)}
+        self.told = []
+        self.hashes = ("n1", "b1")
+
+    def rule(self, **knobs):
+        return SimpleNamespace(restart=RestartConfig(**knobs), coordinator="coord1")
+
+    def write(self, rows, raw=""):
+        self.transcript.write_text("".join(json.dumps(r) + "\n" for r in rows) + raw, encoding="utf-8")
+
+    def stop(self, rule, save=None, data=None, record=None):
+        return coord_save.on_stop(SimpleNamespace(name="demo"), rule, {"session_id": "s1", **(data or {})},
+                                  self.record if record is None else record, save or {}, lambda: self.hashes,
+                                  lambda key, line: self.told.append(line), when=lambda: "T")
+
+
+class ConfigTests(unittest.TestCase):
+
+    def test_absent_is_off_an_empty_block_takes_the_defaults_and_a_bad_value_names_the_fix(self):
+        self.assertIsNone(parse(None, "demo"))
+        self.assertEqual(parse({}, "demo"), RestartConfig())
+        self.assertEqual((RestartConfig().context_tokens, RestartConfig().max_asks, RestartConfig().min_turns),
+                         (150_000, 2, 20))
+        self.assertEqual(parse({"context_tokens": 90_000, "quiet": ["01:00-07:00"]}, "demo").context_tokens, 90_000)
+        for bad, named in (({"context_tokens": 0}, "context_tokens"), ({"max_asks": True}, "max_asks"),
+                           ({"start_file": ""}, "start_file"), ({"other": 1}, "takes an object"), ([], "takes an object")):
+            with self.subTest(bad=bad), self.assertRaises(ProjectError) as why:
+                parse(bad, "demo")
+            self.assertIn(named, str(why.exception))
+
+
+class AskTests(SaveCase):
+
+    def test_the_size_is_read_against_the_projects_context_tokens_and_its_default(self):
+        for knobs, size, asks in (({}, 150_000, True), ({}, 149_999, False), ({"context_tokens": 5_000}, 5_000, True),
+                                  ({"context_tokens": 5_000}, 4_999, False)):
+            with self.subTest(knobs=knobs, size=size):
+                self.write(talk(25, size))
+                reason, _ = self.stop(self.rule(**knobs))
+                self.assertEqual(reason is not None, asks)
+
+    def test_the_ask_names_the_save_and_the_confirm_and_marks_the_crossing(self):
+        self.write(talk(25, 200_000))
+        reason, fresh = self.stop(self.rule())
+        for part in ("prepare to clear", "open question", "full text and context", "running work", "coord saved"):
+            self.assertIn(part, reason)
+        self.assertEqual(fresh, {"session_id": "s1", "asks": 1, "crossing_asked": True, "asked_utc": "T",
+                                 "notes_at_ask": "n1", "board_at_ask": "b1"})
+
+    def test_no_ask_while_a_row_holds_it_back(self):
+        self.write(talk(25, 200_000))
+        asked = self.stop(self.rule())[1]
+        for name, rule, kw in (("key absent", SimpleNamespace(restart=None), {}),
+                               ("stop_hook_active", self.rule(), {"data": {"stop_hook_active": True}}),
+                               ("under min_turns", self.rule(min_turns=30), {}),
+                               ("same crossing", self.rule(), {"save": asked}),
+                               ("confirmed", self.rule(), {"save": {**asked, "crossing_asked": False, "confirmed_utc": "T"}}),
+                               ("no session_id", self.rule(), {"record": {"transcript_path": str(self.transcript)}}),
+                               ("no transcript", self.rule(), {"record": {**self.record, "transcript_path": str(self.tmp / "x")}})):
+            with self.subTest(name):
+                self.assertIsNone(self.stop(rule, **kw)[0])
+        self.assertEqual(self.told, [])
+
+    def test_a_fall_under_the_size_opens_a_new_crossing_and_past_max_asks_a_person_is_told_once(self):
+        self.write(talk(25, 200_000))
+        _, save = self.stop(self.rule())
+        self.write(talk(25, 10))
+        _, save = self.stop(self.rule(), save)
+        self.assertFalse(save["crossing_asked"])
+        self.write(talk(25, 200_000))
+        reason, save = self.stop(self.rule(), save)
+        self.assertEqual((reason is not None, save["asks"]), (True, 2))
+        save = {**save, "crossing_asked": False}
+        self.assertEqual(self.stop(self.rule(), save)[0], None)
+        save = self.stop(self.rule(), save)[1]
+        self.assertEqual((len(self.told), self.stop(self.rule(), save)), (1, (None, None)))
+        self.assertIn("asked to save 2 times", self.told[0])
+        self.assertEqual(self.stop(self.rule(), {**save, "session_id": "old"})[1]["asks"], 1)
+
+
+class ConfirmTests(SaveCase):
+
+    def confirm(self, rule=None, save=None, pause=(), now=("n2", "b2")):
+        self.hashes = now
+        asked = {"session_id": "s1", "asks": 1, "asked_utc": "T", "notes_at_ask": "n1", "board_at_ask": "b1"}
+        return coord_save.confirm(None, rule or self.rule(), self.record, asked if save is None else save,
+                                  lambda: self.hashes, lambda: list(pause), ["q1 full text"], ["job j1: run_tasks"],
+                                  when=lambda: "U")
+
+    def test_a_confirm_records_the_entry_before_its_own_call_the_hashes_and_both_lists(self):
+        self.write(saved_rows())
+        out = self.confirm()
+        self.assertEqual((out["after_uuid"], out["notes_hash"], out["board_hash"], out["confirmed_utc"]),
+                         ("a4", "n2", "b2", "U"))
+        self.assertEqual((out["questions"], out["running"]), (["q1 full text"], ["job j1: run_tasks"]))
+
+    def test_each_refusal_names_its_cause(self):
+        self.write(saved_rows())
+        for name, kw, cause in (("key absent", {"rule": SimpleNamespace(restart=None)}, "not set"),
+                                ("no ask", {"save": {"session_id": "s1"}}, "no ask"),
+                                ("other session", {"save": {"session_id": "s0", "asked_utc": "T"}}, "no ask"),
+                                ("notes same", {"now": ("n1", "b2")}, "notes file did not change"),
+                                ("board same", {"now": ("n2", "b1")}, "board did not change"),
+                                ("notes unread", {"now": (None, "b2")}, "notes file cannot be read"),
+                                ("pause names", {"pause": ["worktree w1"]}, "worktree w1")):
+            with self.subTest(name), self.assertRaises(coord_save.SaveError) as why:
+                self.confirm(**kw)
+            self.assertIn(cause, str(why.exception))
+        for rows, cause in ((talk(5, 10), "no running"), (saved_rows(result("r1", "t1")), "no running")):
+            self.write(rows)
+            with self.subTest(cause), self.assertRaises(coord_save.SaveError) as why:
+                self.confirm()
+            self.assertIn(cause, str(why.exception))
+
+
+class HoldsTests(SaveCase):
+
+    SAVE = {"session_id": "s1", "confirmed_utc": "U", "after_uuid": "a4", "notes_hash": "n1", "board_hash": "b1"}
+
+    def holds(self, save=None, pause=(), record=None):
+        return coord_save.holds(save or self.SAVE, record or self.record, lambda: self.hashes, lambda: list(pause))
+
+    def test_after_the_uuid_only_the_call_its_result_and_one_closing_reply_pass(self):
+        reply = said("z1", "mz", text("saved"))
+        note = {"type": "system", "uuid": "s9", "subtype": "stop_hook_summary"}
+        for name, tail, why in (("pass", [result("r1", "t1"), reply], None),
+                                ("other rows are not talk", [result("r1", "t1"), note, reply, note], None),
+                                ("no reply", [result("r1", "t1")], "none"),
+                                ("two replies", [result("r1", "t1"), reply, said("z2", "my", text("more"))], "more than one"),
+                                ("a call after", [result("r1", "t1"), said("z1", "mz", call("t2", "git status"))], "more than one"),
+                                ("no result", [reply], "its result"),
+                                ("a person typed", [result("r1", "t1"), {"type": "user", "uuid": "u1", "message": {
+                                    "role": "user", "content": "wait"}}, reply], "more than one")):
+            with self.subTest(name):
+                self.write(saved_rows(*tail))
+                found = self.holds()
+                self.assertTrue(found is None if why is None else why in found, found)
+        self.write([*talk(5, 10), said("c2", "mc", call("t1"), call("t3", "ls")), result("r1", "t1"), reply])
+        self.assertIn("confirm's call alone", self.holds())
+
+    def test_a_changed_hash_a_pause_line_another_session_or_an_unreadable_transcript_refuses(self):
+        self.write(saved_rows(result("r1", "t1"), said("z1", "mz", text("saved"))))
+        self.assertIsNone(self.holds())
+        for name, kw, why in (("notes changed", {}, "changed since the save"), ("pause", {"pause": ["branch b"]}, "branch b"),
+                              ("other session", {"save": {**self.SAVE, "session_id": "s0"}}, "no confirmed save"),
+                              ("uuid gone", {"save": {**self.SAVE, "after_uuid": "nope"}}, "not in the transcript"),
+                              ("no record", {"record": {"session_id": "s1"}}, "no session_id or transcript_path")):
+            with self.subTest(name):
+                if name == "notes changed":
+                    self.hashes = ("n9", "b1")
+                self.assertIn(why, self.holds(**kw))
+                self.hashes = ("n1", "b1")
+        self.write(saved_rows(), raw="{not json\n")
+        self.assertIn("cannot be read", self.holds())
+
+
+class HookTests(CoordCase):
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.tmp / "records")}))
+        self.record = self.tmp / "records" / "lanes" / "demo-lane1.json"
+        self.record.parent.mkdir(parents=True)
+        self.record.write_text(json.dumps({"pid": 7}), encoding="utf-8")
+        self.transcript = self.tmp / "t.jsonl"
+        self.transcript.write_text("".join(json.dumps(r) + "\n" for r in talk(25, 200_000)), encoding="utf-8")
+        self.env = {coord_save.RECORD_ENV: str(self.record)}
+
+    def restart_on(self, block):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **block})
+
+    def run_hook(self, event, **data):
+        return hook.run(common.parse(self.argv()), {"hook_event_name": event, "session_id": "s1",
+                                                    "transcript_path": str(self.transcript), **data}, self.env)
+
+    def test_with_the_key_absent_neither_event_writes_or_says_anything(self):
+        self.restart_on({})
+        before = self.record.read_text(encoding="utf-8")
+        self.assertEqual((self.run_hook("SessionStart"), self.run_hook("Stop")), ("", ""))
+        self.assertEqual(self.record.read_text(encoding="utf-8"), before)
+        self.assertFalse((self.tmp / "records" / "coord").exists())
+        hooks = {h.script for h in settings_hooks.wanted("/r", "--project demo", False, False)}
+        self.assertNotIn("coord_restart", hooks)
+        self.assertEqual([h.event for h in settings_hooks.wanted("/r", "--project demo", False, False, restart=True)
+                          if h.script == "coord_restart"], ["SessionStart", "Stop"])
+
+    def test_session_start_fills_the_record_and_stop_past_the_size_asks_once(self):
+        self.restart_on({"restart": {}})
+        self.assertEqual(self.run_hook("Stop"), "")
+        self.assertEqual(self.run_hook("SessionStart"), "")
+        record = json.loads(self.record.read_text(encoding="utf-8"))
+        self.assertEqual((record["pid"], record["session_id"], record["transcript_path"]), (7, "s1", str(self.transcript)))
+        out = json.loads(self.run_hook("Stop"))
+        self.assertEqual(out["decision"], "block")
+        self.assertTrue(out["reason"].startswith("prepare to clear"))
+        self.assertEqual(json.loads(coord_save.save_path("demo", "lane1").read_text(encoding="utf-8"))["asks"], 1)
+        self.assertEqual((self.run_hook("Stop"), self.run_hook("Stop", session_id="s2")), ("", ""))
+        self.env = {}
+        self.assertEqual(self.run_hook("SessionStart", session_id="s3"), "")
+        self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["session_id"], "s1")
+
+    def test_coord_saved_refuses_on_stderr_with_no_ask(self):
+        self.restart_on({"restart": {}})
+        self.run_hook("SessionStart")
+        args = Namespace(action="saved", project="demo", question=None, running=None)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(coord.main(args, load=lambda name: load_project(name, self.projects)), 2)
+        self.assertIn("no ask to confirm", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -271,6 +271,20 @@ class SessionAndCommandTests(OpenCase):
             self.assertEqual(lane_session.main(["--record", str(record)]), 2)
         self.assertIn("usage:", err.getvalue())
 
+    def test_coord_names_the_record_to_the_client_and_a_lane_does_not(self):
+        record = self.dir / "rec.json"
+        record.write_text(json.dumps({"start_file": str(self.start_file)}), encoding="utf-8")
+        for words, named in ((["--coord"], str(record.resolve())), ([], None)):
+            with self.subTest(words=words), mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch.object(lane_session, "WINDOWS", True), \
+                    mock.patch.object(lane_session.subprocess, "call", return_value=0) as call:
+                os.environ.pop(lane_session.COORD_ENV, None)
+                self.assertEqual(lane_session.main(["--record", str(record), *words, "--", "agent"]), 0)
+                self.assertEqual(os.environ.get(lane_session.COORD_ENV), named)
+            call.assert_called_once_with(["agent", START])
+        self.assertIn("--coord", lane_open.session_argv(self.proj, record, "m", "e", coord=True))
+        self.assertNotIn("--coord", lane_open.session_argv(self.proj, record, "m", "e"))
+
     def test_the_start_time_reads_proc_on_linux_and_ps_where_there_is_no_proc(self):
         proc = self.dir / "proc"
         (proc / "42").mkdir(parents=True)
