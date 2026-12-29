@@ -641,6 +641,15 @@ def _add_verify_commands(sub) -> None:
     an.add_argument("--branch", help="the branch whose ADRs are taken (default: the project's dispatch trunk, else main)")
     an.add_argument("--dir", action="append", help="a folder of ADR files, repeatable (default docs/decisions and "
                                                "docs/adr)")
+    ar = sub.add_parser("adr-reserve", help="Reserve the job's own ADR number: the next free on the trunk, on every "
+                                            "dispatch branch and in the dispatch state folder's reservations, taken under "
+                                            "a lock; the same item asking again gets the same number")
+    ar.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ar.add_argument("--repo", help="the checkout whose branches are read (default: the current folder)")
+    ar.add_argument("--item", help="who the number is for (default: the checkout's branch)")
+    ar.add_argument("--branch", help="the trunk branch (default: the project's dispatch trunk, else main)")
+    ar.add_argument("--state-dir", help="the folder holding the reservations (default: the project's dispatch state_dir)")
+    ar.add_argument("--no-fetch", action="store_true", help="read the branches this clone has, without a git fetch first")
     ur = sub.add_parser("ui-run", help="Build an app tree in its worktree, run its desktop app offscreen or its CLI on "
                                        "mock:// and replay:// (never a real adapter), with per-worktree settings, "
                                        "stopped by PID")

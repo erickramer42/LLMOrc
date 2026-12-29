@@ -12,6 +12,7 @@ from agent_tools import (
     parity,
     parity_config,
     precheck,
+    precheck_adr,
     precheck_caps,
     precheck_hook,
     precheck_known,
@@ -61,6 +62,7 @@ def precheck_command(args) -> int:
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
                                       screens=section.get("screens"), caps=precheck_caps.options(section))
             results += extra(repo, spec, results) if extra else []
+            results += precheck_adr.results(repo, spec)
             results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
             results += _blast_radius(repo, spec, proj)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
@@ -111,10 +113,17 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
 
     def checked(pushed):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
-                                      generated=generated, checks=section.get("checks"), extra=extra, ui_sources=ui,
+                                      generated=generated, checks=section.get("checks"), extra=with_adr(extra), ui_sources=ui,
                                       ui_flows=flows, screens=section.get("screens"), caps=precheck_caps.options(section))
 
     return scope, checked
+
+
+def with_adr(extra):
+    """`extra` (or nothing) followed by the new-ADR-number check, so the pre-push run names adr-reserve too."""
+    def both(r, spec, prior):
+        return (extra(r, spec, prior) if extra else []) + precheck_adr.results(r, spec)
+    return both
 
 
 def _reuse(repo: str, scope: dict, remote: str = "", records: list | None = None) -> int:

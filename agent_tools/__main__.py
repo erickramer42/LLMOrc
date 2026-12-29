@@ -15,6 +15,7 @@ sys.path.insert(0, str(_PACKAGE.parent))
 
 from agent_tools import (  # noqa: E402
     VERSION,
+    adr_reserve,
     affected,
     backup_remote,
     build_log,
@@ -47,6 +48,7 @@ from agent_tools import (  # noqa: E402
     ninja_state,
     open_claims,
     outcome_report,
+    precheck,
     preland,
     prs,
     pytest_log,
@@ -840,6 +842,25 @@ def adr_next_command(args) -> int:
     return status
 
 
+def adr_reserve_command(args) -> int:
+    try:
+        proj = review.project(args.project)
+        repo = args.repo or os.getcwd()
+        state = Path(args.state_dir) if args.state_dir else dispatch_config.load(proj.name).state_dir
+        branch = args.branch or trunk_branch(proj)
+        note = "" if args.no_fetch else adr_reserve.fetch(repo)
+        found = adr_reserve.reserve(repo, adr_reserve.item_of(precheck.run_process, repo, args.item), f"origin/{branch}",
+                                    state)
+    except (adr_reserve.ReserveError, dispatch_config.DispatchError, review.ReviewError, OSError, ValueError,
+            KeyError) as exc:
+        print(f"cannot reserve an ADR number: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(adr_reserve.as_json(found, note) | {"digest": adr_reserve.describe(found, note)}, 0)
+    print("\n".join(adr_reserve.describe(found, note)))
+    return 0
+
+
 def parse(argv=None) -> argparse.Namespace:
     return build_parser()[0].parse_args(argv)
 
@@ -872,7 +893,7 @@ def dispatch(args) -> int:
             "flake-history": flake_history_command, "restack": restack_command, "land": land.main,
             "followups": followups_command,
             "brief": brief_command, "board": board_command,
-            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command,
+            "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command, "adr-reserve": adr_reserve_command,
             "lane-gate": lane_gates.main, "lane": lane_open.main, "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
             "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
