@@ -113,22 +113,46 @@ def read_config(profile: Optional[Path]) -> Optional[Config]:
     return config(data.get(SECTION) if isinstance(data, dict) else None)
 
 
-def merged_tree(proj: Project, where: Path, trunk: str, head: str) -> List[str]:
-    """The head merged with the trunk, checked out in a scratch repo at where over the clone's objects; the conflicted
-    files, empty when it merged. ProjectError when git cannot make the tree."""
-    main_precheck.scratch(proj, where)
-    code, out = main_precheck._git(where, "merge-tree", "--write-tree", "--name-only", "--no-messages", trunk, head,
+def _merge(where: Path, ours: str, theirs: str) -> Tuple[str, List[str]]:
+    """git merge-tree of the two in the scratch repo at where: the tree and the conflicted files, empty when it merged.
+    ProjectError when git gives no tree."""
+    code, out = main_precheck._git(where, "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs,
                                    ok=(0, 1))
     rows = out.splitlines()
     if not rows or not pr_ci.SHA.match(rows[0]):
         raise ProjectError(f"git merge-tree gave no tree: {out[:200]}")
     if code == 1:
-        return list(dict.fromkeys(r for r in rows[1:] if r.strip())) or ["(git named no file)"]
-    _, commit = main_precheck._git(where, "commit-tree", rows[0], "-p", trunk, "-p", head, "-m", "ready check")
+        return rows[0], list(dict.fromkeys(r for r in rows[1:] if r.strip())) or ["(git named no file)"]
+    return rows[0], []
+
+
+def merged_tree(proj: Project, where: Path, trunk: str, head: str) -> List[str]:
+    """The head merged with the trunk, checked out in a scratch repo at where over the clone's objects; the conflicted
+    files, empty when it merged. ProjectError when git cannot make the tree."""
+    main_precheck.scratch(proj, where)
+    tree, conflicts = _merge(where, trunk, head)
+    if conflicts:
+        return conflicts
+    _, commit = main_precheck._git(where, "commit-tree", tree, "-p", trunk, "-p", head, "-m", "ready check")
     main_precheck._git(where, "update-ref", "HEAD", commit)
     main_precheck._git(where, "read-tree", commit)
     main_precheck._git(where, "checkout-index", "--all", "--force")
     return []
+
+
+def pair_conflicts(proj: Project, trunk: str, earlier: str, head: str) -> List[str]:
+    """The files where head conflicts with the trunk once the earlier pull request's head has landed on it, as a squash
+    lands it (git merge-tree in a scratch repo over the clone's objects); empty when the two merge clean on the trunk.
+    ProjectError when that cannot be read: a commit the clone lacks, or an earlier head that conflicts with the trunk,
+    so what it lands as is not known yet."""
+    with tempfile.TemporaryDirectory(prefix="ready_pair_", ignore_cleanup_errors=True) as tmp:
+        where = Path(tmp)
+        main_precheck.scratch(proj, where)
+        tree, conflicts = _merge(where, trunk, earlier)
+        if conflicts:
+            raise ProjectError(f"{earlier[:7]} itself conflicts with the trunk at {trunk[:7]} in {conflicts[0]}")
+        _, landed = main_precheck._git(where, "commit-tree", tree, "-p", trunk, "-m", "earlier landed")
+        return _merge(where, landed, head)[1]
 
 
 def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, step=preland.run_step,

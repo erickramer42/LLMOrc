@@ -217,6 +217,7 @@ class Project:
     sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
     generated: Tuple[str, ...] = ()
+    order_bound: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
 
     def lease(self, worker: str) -> int:
@@ -401,6 +402,11 @@ class Project:
                 out.append({"rule": rule, "read_from": str(self.root / rule), "paths": hit})
         return out
 
+    def order_bound_of(self, paths: List[str]) -> List[str]:
+        """The paths an order_bound glob matches ('**' any depth, '*' and '?' within one path part): files whose merge
+        can be clean and still wrong, so of two open pull requests that change one the later waits for the earlier."""
+        return [p for p in paths if any(_glob(g).fullmatch(p) for g in self.order_bound)]
+
     def read_working(self, path: str) -> Tuple[str, str]:
         """A working-tree file of the main clone, and its SHA-256."""
         data = (self.root / path).read_bytes()
@@ -527,6 +533,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    split=_split_rule(entry.get("split"), name),
                    moves=_moves_rule(entry.get("moves", {}), name),
                    generated=_generated(entry.get("review"), name),
+                   order_bound=_texts(entry.get("order_bound", []), "order_bound", name),
                    profile=profile_pin.copy_of(name, live) or live, live_profile=live,
                    claim_minutes=_claim_minutes(entry.get("claim_minutes", CLAIM_MINUTES), name),
                    worker_claim_minutes=_worker_leases(entry.get("worker_claim_minutes", {}), name),

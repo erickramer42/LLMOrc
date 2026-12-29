@@ -1,13 +1,13 @@
 """A draft pull request of a project that keeps drafts until a clean review: the one move to ready (ADR-0135)."""
 
 import json
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import dispatch_acts, pr_open_items, pr_ready_merge, pr_review, stop_writes
 from tasks.board import Board, TaskError, _now
 from tasks.dispatch_config import DispatchError
 from tasks.pr_github import Checks, GitHub
-from tasks.projects import Project
+from tasks.projects import Project, ProjectError
 
 
 def skips(proj: Project, pull: dict, drafts: bool) -> bool:
@@ -42,14 +42,26 @@ def light_why(checks: Checks, light: Tuple[Tuple[str, bool], ...]) -> Optional[s
     return None
 
 
-def overlap_why(gh: GitHub, number: int, base_ref: Optional[str]) -> Optional[str]:
+def _more(paths: List[str]) -> str:
+    return paths[0] + (f" and {len(paths) - 1} more" if len(paths) > 1 else "")
+
+
+def overlap_why(gh: GitHub, proj: Project, pull: dict,
+                trunk_of: Callable[[Project, str], str] = pr_ready_merge.trunk_sha) -> Optional[str]:
     """Why an earlier open pull request holds the ready back, or None: merge order is kept only among
-    pull requests into the same base branch that change one of the same files, so a draft waits for the
-    lower-numbered open pull request (draft or ready) into its base that shares a file with it, and for
-    one whose files cannot be listed."""
+    pull requests into the same base branch that change one of the same files and would land wrong in
+    the other order, so a draft waits for a lower-numbered open pull request (draft or ready) into its
+    base that shares a file with it when the shared file is one the project lists as order_bound, when
+    the draft conflicts with the earlier one landed on the base's current head
+    (pr_ready_merge.pair_conflicts) or when that merge cannot be read; and for one whose files cannot be
+    listed. A clean overlap holds nothing: once the earlier one lands, the ready check (ADR-0193) and CI
+    read the later one on the new trunk."""
+    number, base_ref = pull["number"], pull.get("base_ref")
+    base = base_ref or "main"
     mine = gh.pull_files(number)
     if mine is None:
         return f"the changed files of #{number} could not be listed"
+    trunk = ""
     for other in gh.pulls():
         if other["number"] >= number or other.get("base_ref") != base_ref:
             continue
@@ -57,9 +69,24 @@ def overlap_why(gh: GitHub, number: int, base_ref: Optional[str]) -> Optional[st
         if theirs is None:
             return f"the changed files of #{other['number']} could not be listed"
         shared = sorted(set(mine) & set(theirs))
-        if shared:
-            return f"waits for #{other['number']}, open before it and changing {shared[0]}" + (
-                f" and {len(shared) - 1} more" if len(shared) > 1 else "")
+        if not shared:
+            continue
+        waits = f"waits for #{other['number']}, open before it and changing "
+        bound = proj.order_bound_of(shared)
+        if bound:
+            return waits + f"{_more(bound)}, which the project lists as order-bound"
+        try:
+            if not other.get("head"):
+                raise ProjectError(f"the head of #{other['number']} is not known")
+            trunk = trunk or trunk_of(proj, base)
+            if not trunk:
+                raise ProjectError(f"{base}'s head could not be read")
+            conflicts = pr_ready_merge.pair_conflicts(proj, trunk, other["head"], pull["head"])
+        except ProjectError as exc:
+            return waits + (f"{_more(shared)}, and the merge of the two on {base} could not be read: "
+                            f"{' '.join(str(exc).split())[:200]}")
+        if conflicts:
+            return waits + f"{_more(conflicts)}, where the two conflict on {base} at {trunk[:7]}"
     return None
 
 
@@ -71,7 +98,8 @@ def _record(board: Board, proj: Project, pull: dict):
 def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     """The pass's suffix for a draft whose review at the head stands clean: one ready move under the
     user's own login once the writes switch is off, the light checks passed, no earlier open pull
-    request shares a changed file with it (overlap_why) and no must-fix item is open at the head
+    request that shares a changed file with it conflicts with it or changes an order-bound file
+    (overlap_why) and no must-fix item is open at the head
     (pr_open_items.refusal; a safety or abi pull request is made ready too, its owner arms it) and, with the project's
     ready_check on, the head merged with the trunk passes its commands (pr_ready_merge.refusal), recorded so it is
     never made twice and, for a project with a dispatcher, on its action record first, so the
@@ -96,7 +124,7 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         why = light_why(gh.checks(head, proj.unrun_cancels), proj.light_checks)
         if why:
             return f"; not ready: {why}"
-        why = overlap_why(gh, number, pull.get("base_ref"))
+        why = overlap_why(gh, proj, pull)
         if why:
             return f"; not ready: {why}"
         why = pr_open_items.refusal(board, proj, gh, number, head)
