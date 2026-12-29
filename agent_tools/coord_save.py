@@ -191,7 +191,15 @@ def ask_reason(project: str) -> str:
             "text and context, and every piece of running work (dispatch jobs, CI waiters, measurements, background "
             "runs), each with how to find it. Then run `python -m agent_tools coord saved --project " + project +
             " --question \"<text and context>\" ... --running \"<item and how to find it>\" ...` and end the turn "
-            "with one short reply; nothing else in between.")
+            "with the one reply it prints; nothing else in between.")
+
+
+def closing_reply(cfg) -> str:
+    """The one reply after a confirmed save. Machine-wide input idle does not see a person typing over SSH, so the
+    reply tells that person when the session restarts and that a message keeps it: a user entry after the confirm
+    makes the save stale."""
+    wait = max(cfg.idle_s, cfg.input_idle_s)
+    return f"Saved. This session restarts once it has been idle for {wait} s; any message to it cancels this restart."
 
 
 def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable, pause: Callable,
@@ -199,7 +207,8 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     """(the block reason or None, the save record to write or None) for one Stop: one ask per crossing of
     context_tokens, none under min_turns, while stop_hook_active or while the session's confirmed save holds (one that
     no longer holds is dropped, so the next Stop asks again), and past max_asks a person is told once instead: tell
-    returns whether the line went out, and one that did not is tried again on the next Stop."""
+    returns whether the line went out, and one that did not is tried again on the next Stop. No size or ask count
+    confirms a save: only `coord saved` does, and the restart runs only on a confirmed save that holds."""
     cfg = rule.restart
     if cfg is None or data.get("stop_hook_active"):
         return None, None
@@ -223,7 +232,8 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
         if fresh.get("told_asks"):
             return None, None
         if not tell(f"coord-asks-{sid}", f"{rule.coordinator} was asked to save {fresh['asks']} times past "
-                                         f"{cfg.context_tokens:,} tokens and did not confirm: nothing is restarted"):
+                                         f"{cfg.context_tokens:,} tokens and holds no confirmed save: nothing is "
+                                         "restarted"):
             return None, None if fresh == save else fresh
         return None, {**fresh, "told_asks": True}
     notes, board = digests()

@@ -62,7 +62,7 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ) 
                              pause or pause_for(proj), questions, running)
     coord_save.write_json(where, out)
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
-            f"{where}; end the turn with one short reply"]
+            f"{where}; end the turn with this one reply, word for word: {coord_save.closing_reply(rule.restart)}"]
 
 
 def main(args, load=review.project) -> int:

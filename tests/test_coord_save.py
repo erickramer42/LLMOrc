@@ -85,9 +85,10 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(parse({}, "demo"), RestartConfig())
         self.assertEqual((RestartConfig().context_tokens, RestartConfig().max_asks, RestartConfig().min_turns),
                          (150_000, 2, 20))
-        self.assertEqual(parse({"context_tokens": 90_000, "quiet": ["01:00-07:00"]}, "demo").context_tokens, 90_000)
+        self.assertEqual(parse({"context_tokens": 90_000}, "demo").context_tokens, 90_000)
         for bad, named in (({"context_tokens": 0}, "context_tokens"), ({"max_asks": True}, "max_asks"),
-                           ({"start_file": ""}, "start_file"), ({"other": 1}, "takes an object"), ([], "takes an object")):
+                           ({"start_file": ""}, "start_file"), ({"other": 1}, "takes an object"), ([], "takes an object"),
+                           ({"quiet": ["01:00-07:00"]}, "takes an object")):
             with self.subTest(bad=bad), self.assertRaises(ProjectError) as why:
                 parse(bad, "demo")
             self.assertIn(named, str(why.exception))
@@ -144,17 +145,50 @@ class AskTests(SaveCase):
         self.assertIn("asked to save 2 times", self.told[0])
         self.assertEqual(self.stop(self.rule(), {**save, "session_id": "old"})[1]["asks"], 1)
 
-    def test_a_confirmed_save_holds_the_ask_back_only_while_it_holds_and_a_stale_one_is_asked_again(self):
-        self.write(saved_rows(result("r1", "t1"), said("z1", "mz", text("saved"), size=200_000)))
+    def test_a_message_after_the_confirm_or_a_changed_note_cancels_the_save_and_the_next_ask_stays_within_max_asks(self):
+        """The restart's request is the confirmed save, so a stale one cancels it; the next Stop past the size, or the
+        next crossing, asks for a new save, and past max_asks a person is told instead of a third ask."""
+        def rows(size, person):
+            later = [{"type": "user", "uuid": "u1", "message": {"role": "user", "content": "one more thing"}},
+                     said("z2", "my", text("ok"), size=size)] if person else []
+            return saved_rows(result("r1", "t1"), said("z1", "mz", text("saved"), size=size), *later)
+
         rule = self.rule(min_turns=1)
         save = {"session_id": "s1", "asks": 1, "crossing_asked": True, "asked_utc": "T", "confirmed_utc": "U",
                 "after_uuid": "a4", "notes_hash": "n1", "board_hash": "b1"}
+        self.write(rows(200_000, False))
         self.assertEqual(self.stop(rule, save), (None, None))
-        self.hashes = ("n9", "b1")
-        reason, dropped = self.stop(rule, save)
-        self.assertEqual((reason, "confirmed_utc" in dropped, dropped["crossing_asked"]), (None, False, False))
-        reason, asked = self.stop(rule, dropped)
-        self.assertEqual((reason is not None, asked["asks"], asked["notes_at_ask"]), (True, 2, "n9"))
+        for cause, person, hashes in (("a message", True, ("n1", "b1")), ("notes changed", False, ("n9", "b1"))):
+            for step, sizes in (("next stop past the size", (200_000,)), ("next crossing", (10, 200_000))):
+                with self.subTest(cause=cause, step=step):
+                    self.hashes, self.told = hashes, []
+                    self.write(rows(200_000, person))
+                    self.assertIsNotNone(coord_save.holds(save, self.record, lambda: self.hashes, lambda: []))
+                    reason, now = self.stop(rule, save)
+                    self.assertEqual((reason, "confirmed_utc" in now, now["crossing_asked"]), (None, False, False))
+                    for size in sizes:
+                        self.write(rows(size, person))
+                        reason, fresh = self.stop(rule, now)
+                        now = fresh or now
+                    self.assertEqual((reason is not None, now["asks"], now["notes_at_ask"]), (True, 2, hashes[0]))
+                    again = self.stop(rule, {**now, "crossing_asked": False, "confirmed_utc": "V"})[1]
+                    self.assertEqual((self.stop(rule, again)[0], len(self.told)), (None, 1))
+
+    def test_far_past_the_size_no_stop_makes_a_save_hold_without_its_confirm(self):
+        """No lost state comes first: however far past context_tokens and however many asks, a Stop only asks or
+        tells, and a save holds, so a restart may run, only once `coord saved` confirmed it."""
+        rule = self.rule(min_turns=1)
+        self.write(saved_rows(result("r1", "t1"), said("z1", "mz", text("saved"), size=100 * 150_000)))
+        save, reasons = {}, []
+        for _ in range(6):
+            reason, fresh = self.stop(rule, save)
+            reasons.append(reason)
+            save = {**(fresh or save), "crossing_asked": False, "after_uuid": "a4", "notes_hash": "n1", "board_hash": "b1"}
+            self.assertNotIn("confirmed_utc", save)
+            self.assertEqual(coord_save.holds(save, self.record, lambda: self.hashes, lambda: []),
+                             "no confirmed save for this session")
+        self.assertEqual([r.split(":")[0] for r in reasons if r], ["prepare to clear"] * rule.restart.max_asks)
+        self.assertEqual(len(self.told), 1)
 
 
 class ConfirmTests(SaveCase):
@@ -312,6 +346,15 @@ class HookTests(CoordCase):
                     os.environ.pop(coord_save.RECORD_ENV, None)
                 self.assertEqual(coord.main(args, load=lambda name: load_project(name, self.projects)), 2)
             self.assertIn(cause, err.getvalue())
+
+    def test_the_confirm_gives_the_closing_reply_naming_the_wait_and_that_a_message_cancels_the_restart(self):
+        for block, wait in (({}, 600), ({"idle_s": 900}, 900)):
+            with self.subTest(block=block):
+                self.restart_on({"restart": block})
+                with mock.patch.object(coord_save, "confirm", return_value={}):
+                    line = coord.saved(load_project("demo", self.projects), [], [], environ=self.env)[0]
+                self.assertTrue(line.endswith(f"word for word: Saved. This session restarts once it has been idle for "
+                                              f"{wait} s; any message to it cancels this restart."), line)
 
     def test_tell_is_false_only_when_the_inbox_lines_send_failed(self):
         tell = coord.tell_for(SimpleNamespace(name="demo"))

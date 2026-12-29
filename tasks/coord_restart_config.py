@@ -7,11 +7,9 @@ COUNTS = (("context_tokens", 150_000, 1), ("idle_s", 300, 0), ("input_idle_s", 6
 
 
 class RestartConfig(NamedTuple):
-    """The size a coordinator restarts past (context_tokens, a token count, not a share of the window), the quiet window
-    (local "HH:MM-HH:MM" ranges, kept as written: one that is unset or does not parse refuses the restart when read), the
-    start file the fresh session opens with, and the waits and caps of ADR-0206."""
+    """The size a coordinator restarts past (context_tokens, a token count, not a share of the window), the start file
+    the fresh session opens with, and the waits and caps of ADR-0206; the restart runs at any hour."""
     context_tokens: int = 150_000
-    quiet: object = None
     start_file: Optional[str] = None
     idle_s: int = 300
     input_idle_s: int = 600
@@ -31,7 +29,7 @@ def parse(value, name: str) -> Optional[RestartConfig]:
     """The block, None when absent; raises ProjectError naming the fix for a value that is not one."""
     if value is None:
         return None
-    keys = ("quiet", "start_file", *(k for k, _, _ in COUNTS))
+    keys = ("start_file", *(k for k, _, _ in COUNTS))
     if not isinstance(value, dict) or set(value) - set(keys):
         raise _error(f"project {name!r}: coordination.restart takes an object of {', '.join(keys)}, each optional")
     out = {}
@@ -44,4 +42,4 @@ def parse(value, name: str) -> Optional[RestartConfig]:
     start = value.get("start_file")
     if start is not None and (not isinstance(start, str) or not start.strip()):
         raise _error(f"project {name!r}: coordination.restart.start_file takes the path of the fresh session's start text")
-    return RestartConfig(quiet=value.get("quiet"), start_file=start, **out)
+    return RestartConfig(start_file=start, **out)
