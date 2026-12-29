@@ -212,6 +212,7 @@ class WriteSites(Switch):
                 mock.patch.object(pr_watch, "_withdraw_old_shadows", return_value=[]), \
                 mock.patch.object(pr_watch, "_merged_told", return_value=[]), \
                 mock.patch.object(pr_watch, "repros", return_value=[]), \
+                mock.patch.object(pr_watch.pr_check_pass, "send_owed", return_value=[]), \
                 mock.patch.object(pr_watch.pr_review, "prune_worktrees", return_value=[]), \
                 mock.patch.object(pr_watch.pr_settle, "prune", return_value=[]):
             lines = pr_watch.watch_once(board, "widgets", gh)
