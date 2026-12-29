@@ -1,10 +1,10 @@
-"""A coordinator passes one of LLMOrc's own checks for one non-safety pull request at one head over a wrong refusal, with a reason: logged, shown in the pull request's status and sent to the LLMOrc coordinator as a bug report (ADR-0204)."""
+"""A coordinator passes one of LLMOrc's own checks for one non-safety pull request at one head over a wrong refusal, with a reason: logged, shown in the pull request's status and sent to the LLMOrc coordinator as a bug report, owed until its inbox takes it (ADR-0204)."""
 
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from tasks import job_guard, post_text, pr_notify
 from tasks.board import Board, TaskError
@@ -13,6 +13,8 @@ from tasks.projects import ProjectError, load_project
 LOG = "check_passes.jsonl"
 LLMORC = "llmorch"
 SHORT = 7
+OWED = "bug report owed"
+LATER = "the next pr-watch pass or pr-check-pass sends it"
 PASSABLE: Dict[str, str] = {
     "ready-check": "the ready check, the head merged with the trunk and run through ready_check's commands (ADR-0193)",
     "text-check": "the text check, the review rules that held a review text at the head (ADR-0150); the pass releases "
@@ -39,8 +41,8 @@ def log_path(records: Path) -> Path:
 
 
 def _read(records: Path) -> List[dict]:
-    """The log's entries; a line that is not a JSON object with a string check, head and reason is skipped, so it
-    passes nothing."""
+    """The log's entries; a line that is not a JSON object with a string project, check, head, reason and time and a
+    number pr is skipped, so it passes nothing and owes no report."""
     try:
         text = log_path(records).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -51,8 +53,49 @@ def _read(records: Path) -> List[dict]:
             found = json.loads(line)
         except ValueError:
             continue
-        if isinstance(found, dict) and all(isinstance(found.get(k), str) for k in ("check", "head", "reason")):
+        if isinstance(found, dict) and isinstance(found.get("pr"), int) \
+                and all(isinstance(found.get(k), str) for k in ("project", "check", "head", "reason", "utc")):
             out.append(found)
+    return out
+
+
+def _key(entry: dict) -> str:
+    return f"check-pass {entry['project']} #{entry['pr']} {entry['check']} {entry['head']} {entry['utc']}"
+
+
+def told(records: Path, entry: dict) -> bool:
+    """Whether the pass's bug report reached the LLMOrc coordinator: pr_notify.note keeps its key in the llmorch
+    project's noted store once it is sent, so it is never sent twice."""
+    return pr_notify.told(Board(records / "tasks"), LLMORC, _key(entry))
+
+
+def _send(board: Board, entry: dict) -> Tuple[bool, str]:
+    """Sends the pass's bug report to the LLMOrc coordinator's inbox (the llmorch project's notify entry): (True, note's
+    line) when it was taken, (False, why) when it is still owed: no inbox, an inbox file missing, a pipe closed."""
+    text = (f"bug report: {entry['check']} refused {entry['project']} #{entry['pr']} at {entry['head'][:12]} wrongly, and "
+            f"it was passed by hand at that head: {entry['reason']}. Fix the check; the pass ends when the head moves.")
+    try:
+        line = pr_notify.note(board, LLMORC, _key(entry), text)
+    except OSError as exc:
+        return False, f"the bug report could not be sent: {exc}"
+    if line.startswith(("noted:", pr_notify.KEPT)):
+        return True, line
+    return False, line or f"the LLMOrc coordinator has no inbox (the {LLMORC} project's notify entry)"
+
+
+def send_owed(board: Board, project: Optional[str] = None) -> List[str]:
+    """Sends each logged pass's bug report still owed, of the project when one is named, once: one line per report
+    sent now. A report the inbox still does not take stays owed, and the pass's status says so."""
+    records = board.dir.parent
+    try:
+        entries = _read(records)
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"check passes: {log_path(records)} cannot be read, so no owed bug report was sent: {exc}"]
+    out = []
+    for e in entries:
+        if project in (None, e["project"]) and not told(records, e) and _send(board, e)[0]:
+            out.append(f"check pass: the owed bug report on {e['project']} #{e['pr']} {e['check']} at {e['head'][:12]} "
+                       "was sent to the LLMOrc coordinator")
     return out
 
 
@@ -70,11 +113,13 @@ def standing(records: Path, project: str, number: int, check: str, head: Optiona
 
 
 def shown(records: Path, project: str, number: int, head: Optional[str]) -> str:
-    """The status suffix naming each check passed by hand at this head with its reason, or ""."""
+    """The status suffix naming each check passed by hand at this head with its reason, and OWED while its bug report
+    has not reached the LLMOrc coordinator, or ""."""
     found = [e for e in (standing(records, project, number, c, head) for c in PASSABLE) if e]
     if not found:
         return ""
-    return f"; passed by hand at {head[:SHORT]}: " + "; ".join(f"{e['check']} ({e['reason']})" for e in found)
+    return f"; passed by hand at {head[:SHORT]}: " + "; ".join(
+        f"{e['check']} ({e['reason']})" + ("" if told(records, e) else f", {OWED}") for e in found)
 
 
 def _pull(github: str, number: int) -> dict:
@@ -97,28 +142,15 @@ def _held_text(board: Board, project: str, number: int, head: str) -> None:
         raise PassError(f"#{number} has no text the text check held at {head[:12]}, so there is nothing to pass")
 
 
-def _report(board: Board, entry: dict) -> str:
-    """The bug report sent to the LLMOrc coordinator's inbox (the llmorch project's notify entry); PassError when it was
-    not taken (unsent, no inbox, or kept by the project's low notify level), so no pass stands that the coordinator was
-    not told of."""
-    key = f"check-pass {entry['project']} #{entry['pr']} {entry['check']} {entry['head']} {entry['utc']}"
-    text = (f"bug report: {entry['check']} refused {entry['project']} #{entry['pr']} at {entry['head'][:12]} wrongly, and "
-            f"it was passed by hand at that head: {entry['reason']}. Fix the check; the pass ends when the head moves.")
-    line = pr_notify.note(board, LLMORC, key, text)
-    if not line:
-        raise PassError(f"the LLMOrc coordinator has no inbox (the {LLMORC} project's notify entry), so nothing passed")
-    if not line.startswith("noted:"):
-        raise PassError(f"the bug report to the LLMOrc coordinator was not sent, so nothing passed: {line}")
-    return line
-
-
 def grant(board: Board, project: str, number: int, check: str, reason: str, head: str,
           pull: Optional[dict] = None) -> dict:
     """Passes the named check for the pull request at the given head, its first 7 or more characters: refused to a
     dispatcher job, for a check NEVER names or PASSABLE does not, for a pull request that is not open, a safety one (its
-    label or a changed file matching safety_globs) and a head that is not the pull request's own. The bug report is sent
-    first; a text-check pass then releases the held text, and the pass is logged, with a note in the log line and the
-    result when that release failed and the text is still held. The pass stands at that head only."""
+    label or a changed file matching safety_globs) and a head that is not the pull request's own. The pass is logged
+    first, and a log line that cannot be written passes nothing; then the bug report is sent, told in the result, or
+    owed when the LLMOrc coordinator's inbox does not take it (send_owed sends it later); once one is taken, any other
+    owed report is sent too. A text-check pass then releases the held text, with a note in the result when that release
+    failed and the text is still held. The pass stands at that head only."""
     job_guard.refuse("a check pass")
     reason = reason.strip()
     if not reason or "\n" in reason:
@@ -147,16 +179,23 @@ def grant(board: Board, project: str, number: int, check: str, reason: str, head
         _held_text(board, project, number, at)
     entry = {"project": project, "pr": number, "check": check, "head": at, "reason": reason,
              "utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    entry["told"] = _report(board, entry)
+    where = log_path(board.dir.parent)
+    try:
+        where.parent.mkdir(parents=True, exist_ok=True)
+        with where.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        raise PassError(f"the pass could not be logged in {where}, so nothing passed: {exc}") from None
+    sent, line = _send(board, entry)
+    out = {**entry, **({"told": line} if sent else {"owed": f"{OWED}: {line}; {LATER}"})}
+    earlier = send_owed(board) if sent else []
+    if earlier:
+        out["owed_sent"] = earlier
     if check == "text-check":
         from tasks import pr_watch
         try:
             pr_watch.hold(board, project, number, None)
         except TaskError as exc:
-            entry["note"] = (f"the pass is recorded but the text is not released: {exc}; release it with "
-                             "pr-hold --release")
-    where = log_path(board.dir.parent)
-    where.parent.mkdir(parents=True, exist_ok=True)
-    with where.open("a", encoding="utf-8") as out:
-        out.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    return entry
+            out["note"] = (f"the pass is recorded but the text is not released: {exc}; release it with "
+                           "pr-hold --release")
+    return out

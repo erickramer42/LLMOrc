@@ -425,7 +425,8 @@ class DraftFlowTests(PullTestCase):
                 record = self.record()
                 record.pop("made_ready", None)
                 pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
-                log.write_text(json.dumps({"project": "demo", "pr": 5, "check": passed, "head": at, "reason": "r"}) + "\n",
+                log.write_text(json.dumps({"project": "demo", "pr": 5, "check": passed, "head": at, "reason": "r",
+                                          "utc": "2026-12-28T00:00:00+00:00"}) + "\n",
                                encoding="utf-8")
                 with self.subTest(check=check, at=at[:7], passed=passed), \
                         mock.patch.object(*refuses, return_value="wrongly refused"):

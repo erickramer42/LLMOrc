@@ -192,8 +192,9 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
                steps: Optional[Dict[int, dict]] = None,
                say: Callable[[List[str]], None] = lambda lines: None) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
-    what was done or what it waits on, one per merged or closed pull request
-    whose board work was withdrawn, then one per worktree pruned. With
+    what was done or what it waits on, one per owed check-pass bug report
+    sent now (ADR-0204), one per merged or closed pull request whose board
+    work was withdrawn, then one per worktree pruned. With
     fetch, the heads and bases the clone lacks are fetched first. steps, when
     given, gets each pull request's head, draft flag and step text; say gets
     each step's lines as the step ends, every line returned among them."""
@@ -220,6 +221,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step,
                                      "branch": pull.get("branch") or ""}
+    add(pr_check_pass.send_owed(board, project))
     add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_withdraw_old_shadows(board, proj))
     add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
