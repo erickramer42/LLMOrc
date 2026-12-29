@@ -28,8 +28,10 @@ def push(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> 
     to origin's branch from the worktree with no --no-verify, as the job's own `git push` goes, so the job's push guard and
     the repository's pre-push hook run, under the hook limit with the runner's tries (dispatch_push.push);
     `round_pushed` (the sha) and `round_pushed_at` once origin holds it. A push git refuses (the hook, a head that is no
-    fast-forward of origin's branch) or that does not finish is blocked with git's reason and `round_push_failed` (the
-    sha), never a draft. Nothing for a report job or a batch member, whose ends keep their own push rules; a tree with
+    fast-forward of origin's branch) or that does not finish gives `round_push_failed` (the sha) and `round_push_note`
+    (git's reason), kept on the record whatever the end, and blocked with that reason as the note, never a draft, which
+    dispatch_run._exit takes only for a round that ended by itself: a client stop, its cost cap or its outage keeps its
+    own end. Nothing for a report job or a batch member, whose ends keep their own push rules; a tree with
     changed paths or a WIP stop commit at HEAD, whose WIP save and rescue push keep that end; a HEAD the round did not
     move, or origin holds, or git cannot read; a HEAD off the job's branch (_on_branch: a detached or other checkout, whose
     commit the round did not make on its branch); and while the stop-writes switch is on, whose stop keeps its end."""
@@ -45,6 +47,6 @@ def push(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> 
     argv = ["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{rec['branch']}"]
     _, failed = dispatch_push.push(tree, argv, rec["branch"], head, dispatch_push.limit_in(tree, run), run)
     if failed:
-        return {"state": "blocked", "round_push_failed": head,
-                "note": f"unpushed: the round's commit {head[:7]} did not reach origin/{rec['branch']}: {failed[:SHOWN]}"}
+        why = f"unpushed: the round's commit {head[:7]} did not reach origin/{rec['branch']}: {failed[:SHOWN]}"
+        return {"state": "blocked", "round_push_failed": head, "round_push_note": why, "note": why}
     return {"round_pushed": head, "round_pushed_at": dispatch_state.stamp()}

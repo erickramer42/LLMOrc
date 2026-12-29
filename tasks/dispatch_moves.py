@@ -158,7 +158,8 @@ MOVES: Tuple[Move, ...] = (
          (DISARM, PUSH), (STOP_WRITES,)),
     Move(("running",), "blocked", RUNNER, "dispatch_run._left", "a run_in clone holds work origin's branch lacks", (DISARM,)),
     Move(("running",), "blocked", RUNNER, "dispatch_round_push.push",
-         "the hook-on push of a commit the round made that origin's branch lacks failed", (PUSH,), (STOP_WRITES,)),
+         "the hook-on push of a commit the round made that origin's branch lacks failed and the round ended by itself "
+         "(a client stop, its cost cap and its outage keep their own end)", (PUSH,), (STOP_WRITES,)),
     Move(("running",), "stopped", RUNNER, "dispatch_pause.ended", "a told job ended on its `RESUME:` line"),
     Move(("running",), "blocked", RUNNER, "dispatch_docs._blocked", "a docs job whose diff the docs rule does not pass"),
     Move(("running",), "blocked", RUNNER, "dispatch_end.open_safety", "a safety job's draft could not be opened as a labeled draft",
