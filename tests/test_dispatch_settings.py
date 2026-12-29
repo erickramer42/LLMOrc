@@ -23,7 +23,7 @@ PROJECT = {
     "root": "repo", "github": "o/demo", "profile": "prof", "order_bound": ["scripts/*.json"],
     "dispatch": {
         "client": "agent", "settings_flag": "--settings", "worktree_root": "trees", "state_dir": "state", "max_jobs": 2,
-        "arm": "hold", "pre_read": {"on": True, "model": "fable"}, "quiet_hours": ["01:00-02:00"],
+        "arm": "hold", "pre_read": {"on": True, "model": "fable"}, "quiet_hours": ["01:00-02:00"], "hand_read": {"on": True},
     },
 }
 LANES = {
@@ -103,6 +103,7 @@ class Settable(Base):
             ("pre_read", "false", lambda s: (s.reread().pre_read.on, s.reread().pre_read.model), (False, "fable")),
             ("safety_read", "true", lambda s: s.reread().safety_read.on, True),
             ("budgets", '{"max_cost_usd": 3}', lambda s: s.reread().budget("max_cost_usd"), 3.0),
+            ("headless_check", '{"model": "opus", "one_in": 4}', lambda s: tuple(s.reread().headless_check), ("opus", 4, 20)),
             ("order_bound", '["gen/**"]', lambda s: projects.load_project("demo", s.projects).order_bound, ("gen/**",)),
             ("slots.build.count", "3", lambda s: s.lane_rules()["build"].count, 3),
             ("slots.build.idle_count", "4", lambda s: s.lane_rules()["build"].idle_count, 4),
@@ -303,7 +304,7 @@ class Callers(Base):
     def test_a_dispatcher_job_is_refused_and_a_listing_is_not(self):
         with mock.patch.dict(os.environ, {job_guard.ENV: "dispatch1"}):
             before = self.bytes()
-            for words in (("set", "max_jobs", "3"), ("set-undo",)):
+            for words in (("set", "max_jobs", "3"), ("set", "headless_check", '{"model": "opus"}'), ("set-undo",)):
                 with self.subTest(words), self.assertRaisesRegex(SettingsError, "never a dispatcher job's"):
                     self.run_set(*words)
             self.assertEqual((self.bytes(), self.log(), self.backups()), (before, [], []))

@@ -60,6 +60,7 @@ SETTABLE = {s.key: s for s in (
     _dispatch("min_free_gb", "a number of GB, 0 or more", "0"),
     _dispatch("pre_read", "true or false: the read of each job pull request while its CI runs", "off when the block is absent", True),
     _dispatch("safety_read", "true or false: the delta read of a safety pull request at each push", "off", False),
+    _dispatch("headless_check", 'an object {"model": "opus", "one_in": n, "first": n}: that model\'s clean read counts as a non-safety pull request\'s hand check (needs dispatch.arm hold and hand_read); null removes it', "off"),
     _dispatch("budgets", "an object of numbers above 0 for max_tokens, max_wall_min, max_cost_usd, stall_min, max_tool_min", "none"),
 )}
 

@@ -94,8 +94,9 @@ def add_parser(sub) -> None:
     d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest)")
     d.add_argument("--findings-file", help="hand-read-record: the coordinator's findings, JSON: a list of {file, line, claim, fix, severity}, [] for none")
     d.add_argument("--cost-usd", type=float, help="hand-read-record: what the coordinator's hand check cost, priced as the client prices tokens")
+    d.add_argument("--finding", type=int, help="hand-read-miss: the number (from 1) of the serious finding in the coordinator's record at --head that the headless read did not make")
     d.add_argument("--labels", help="hand-read-report: the labels file (finding id to serious, minor or false, or {\"label\": ..., \"same\": id}); without it the list is printed for labeling")
-    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds; set: why the key changes, kept in the settings log (set-undo: optional)")
+    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds; hand-read-miss: why the finding counts as a miss; set: why the key changes, kept in the settings log (set-undo: optional)")
     d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
     d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief; on a running job it waits for its next round")
@@ -481,7 +482,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
-    for line in dispatch_hold.lines(cfg) + dispatch_settings.lines(cfg):
+    for line in dispatch_hold.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
         say(line)
     for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
         say(line)
@@ -573,6 +574,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
             dispatch_state.write(cfg.state_dir, rec)
         if changes.get("cold_wait"):
             notify(f"dispatch:{rec['item']}:{rec['round']}:cold-wait", f"{rec['item']} #{number} draft: {rec['note']}")
+        dispatch_hand_read.tell_sampled(rec, changes, notify)
         say(f"#{number}: {rec['state']}" + (f" ({rec['note']})" if rec.get("note") else ""))
     else:
         say(f"#{number}: nothing to do")
@@ -799,7 +801,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             return pre_read(cfg, int(args.target or 0), say, args.dry_run)
         elif args.action in dispatch_hand_read.ACTIONS:
             return dispatch_hand_read.command(cfg, args.action, int(args.target or 0), args.head, say, args.findings_file,
-                                              args.cost_usd, args.labels, notifier(cfg))
+                                              args.cost_usd, args.labels, notifier(cfg), finding=args.finding, why=args.why or "")
         elif args.action == "built-on":
             return dispatch_built_on.command(cfg, args.target or "", say)
         elif args.action == "canary":

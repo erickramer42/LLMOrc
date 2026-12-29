@@ -511,9 +511,18 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     why = None if passed else overlap_why(cfg, pull, others)
     if why:
         return {"state": "held", "note": f"overlap: {why}"}
-    held = dispatch_hold.arm_held(cfg)
+    held, by_read = dispatch_hold.arm_held(cfg), None
     if held:
-        return {"state": "ready", "note": _held_note(held)}
+        # trap: dispatch_hand_read imports dispatch_safety_read, which imports this module
+        from tasks import dispatch_hand_read
+        is_default_hold = held == dispatch_hold.DEFAULT["arm"]
+        by_read = dispatch_hand_read.hand_check(cfg, pull["number"], pull["head"], safety) if is_default_hold else None
+        if by_read is None or by_read.kind != dispatch_hand_read.PASS:
+            out = {"state": "ready", "note": _held_note(held)}
+            if by_read is not None and by_read.kind == dispatch_hand_read.HOLD:
+                out["note"] += f"; headless hand check: {by_read.why}"
+                out["headless"] = {"verdict": "sampled" if by_read.sampled else "held", "why": by_read.why, "head": pull["head"]}
+            return out
     held = pr_sweep_hold.why(records_dir(), cfg.github, cfg.project, pull)
     if held:
         return {"state": "held", "note": held}
@@ -523,7 +532,11 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
     except (HubError, WritesStopped) as exc:
         return {"state": "blocked", "note": f"no auto-merge: {exc}"}
-    return {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "")}
+    out = {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "")}
+    if by_read is not None:
+        out["note"] += f"; hand check: {by_read.why}" + (f"; {len(by_read.follow_ups)} follow-up(s) recorded" if by_read.follow_ups else "")
+        out["headless"] = {"verdict": "passed", "why": by_read.why, "head": pull["head"], "follow_ups": list(by_read.follow_ups)}
+    return out
 
 
 def _held_note(held: str) -> str:
