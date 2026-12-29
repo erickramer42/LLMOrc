@@ -186,11 +186,12 @@ lost, with only a summary row per read left. Those 27 reads are
 taken again, once, as the three models' smoke: the new reads alone decide their drop and count toward the 45, whatever the
 summaries say, and the lost ones enter no figure. A third amendment the same day (owner's ask 2026-12-28), before any read of the
 ten models it names, caps their CPU threads (CPU threads, below). A fourth amendment, made after reads were seen, lets a model over
-the smoke's drop line skip its other smoke reads (Skip over the line, below); the other six models have no read.
+the smoke's drop line skip its other smoke reads (Skip over the line, below); of the other six models, `gpt-oss:20b` and `qwen3-coder:30b` have only their lost smoke, not yet taken again, and the other four have no read.
 Registered: 13f2ac57cd0b282721155e381b5ebe8002031063
 Amended: 1f93c5268afe93b0f2500088da8b5b3b19a1531f
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
+Amended: pending
 
 Question: does any local model that fits a 12 GB GPU beat laguna-xs-2.1, the current reviewer, on corpus v2 under the combined local
 reader, at a lower wall time? Laguna's baseline is the control below (M-76's records). For scale only,
