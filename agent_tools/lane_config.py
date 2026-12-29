@@ -191,10 +191,8 @@ def launch(proj) -> dict:
     """The project's optional launch section for `lane open`: windows, linux and macos, each the terminal command (a list of
     words; {project}, {lane} and {cwd} are filled, {pos} becomes --pos x,y or nothing, {command} becomes the session's
     command) that opens a tab, client, the session's program and its first words ({model} and {effort} filled; the
-    defaults are in agent_tools/lane_launch.json), resume, the words that resume a coordinator's old session after a
-    failed restart ({session} filled; default the client's words with --resume {session}, ADR-0206), and pos, a
-    window's x,y."""
-    section = _paths(proj, "launch", "pos", lists=(*LAUNCH_OS, "client", "resume"))
+    defaults are in agent_tools/lane_launch.json), and pos, a window's x,y."""
+    section = _paths(proj, "launch", "pos", lists=(*LAUNCH_OS, "client"))
     if "pos" in section and not POS.match(section["pos"]):
         raise LaneConfigError(f"lanes.json: launch.pos is x,y in whole numbers, not {section['pos']!r}")
     bad = next((k for k in LAUNCH_OS if k in section and section[k].count("{command}") != 1), None)

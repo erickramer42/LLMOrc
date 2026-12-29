@@ -1,4 +1,4 @@
-"""coord open, coord saved and coord restart (ADR-0206): the coordinator opened as a lane is, its record named to the session, the confirm of the save the Stop hook asks for, and the restart (coord_run)."""
+"""coord open and coord saved (ADR-0206): the coordinator opened as a lane is, its record named to the session, and the confirm of the save the Stop hook asks for."""
 
 import os
 import sys
@@ -69,11 +69,7 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
 
 
 def main(args, load=review.project) -> int:
-    """coord open|saved|restart: 0 done, 2 refused or not read, with the reason on stderr."""
-    if args.action == "restart":
-        from agent_tools import coord_run
-
-        return coord_run.main(args, load)
+    """coord open|saved: 0 done, 2 refused or not read, with the reason on stderr."""
     try:
         proj = load(args.project)
         if args.action == "open":

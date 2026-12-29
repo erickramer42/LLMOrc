@@ -52,7 +52,6 @@ JOBS: Dict[str, Job] = {
     "state-backup": _job("state-backup", "state-backup", "--project", P, "--apply", at="01:15", module="agent_tools"),
     "weekly-cleanup": _job("drift-prs", "weekly-cleanup", P, "--days", "1", "--pr", at="02:00",
                            module="agent_tools"),
-    "coord restart": _job("coord-restart", "coord", "restart", "--project", P, every=10, module="agent_tools"),
 }
 COMMANDS = ("pr-watch-service", "pr-watch-health", "worker-pool", "worker-pool-health", "tribunal-worker",
             "merge-review", "ci-watch", "escape-loop")
