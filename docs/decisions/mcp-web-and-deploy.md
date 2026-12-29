@@ -1,40 +1,6 @@
 # MCP Deployment and Web API
 
-How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, the job leases that let several servers share one store, and how one command installs LLMOrc into another repository with its coordination hooks.
-
-## ADR-0014: Containers, Probes and Example Deployment
-
-Status: Accepted
-Date: 2026-12-02
-
-Running the server for several teams needs an image, probes and a model server
-reached by name. Nothing here is run on a cluster.
-
-- **One image** (`deploy/Dockerfile`): a pinned Python base, git for the task board,
-  the server with the tracing extra, an unprivileged user (uid 10001).
-  Records, indexes and the token file live in the `/data` volume. It serves
-  HTTP on all interfaces with `--insecure-http`: TLS ends at the ingress or
-  the compose host, and `deploy/compose.yaml` publishes the port on loopback only.
-- **Model server by name.** `LLMORCH_OLLAMA_URL` points the Ollama provider
-  at another host (`http://ollama:11434/api/chat` in compose); the default is
-  unchanged.
-- **Probes without a token.** `GET /healthz` answers while the process
-  serves. `GET /readyz` answers 503, one line per problem, when the job store
-  cannot be read or a role's provider does not answer its model listing
-  (`agent_client.provider_ready`, so the network rule holds); 200 otherwise.
-  Neither reveals review data, and both sit outside the Host check so an
-  orchestrator can call them by pod address. A deployment that must hide its
-  provider's reachability puts them behind the ingress.
-- **Compose** (`deploy/compose.yaml`): the server, Ollama with the GPU, and Jaeger
-  under the `tracing` profile. **Kubernetes** (`deploy/k8s/llmorch.yaml`): one
-  replica with the `Recreate` strategy (the job store is SQLite on one volume
-  and one worker drives one GPU), a read-only root filesystem, the token file
-  from a Secret, the probes above. More than one replica needs the leases of
-  ADR-0009.
-- **CI** builds the image, runs the MCP tests inside it, and starts it to
-  check that `/healthz` answers and `/readyz` reports the missing model
-  server. The compose file and manifests are examples: CI checks the image,
-  not a cluster.
+The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs LLMOrc into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
 
 ## ADR-0015: A Web API and Dashboard Beside the MCP Endpoint
 
@@ -298,3 +264,35 @@ A deny rule anchored where a command starts guesses that start from the text: `^
 - **The reader.** `plugin/hooks/shell_commands.py` reads each live text of the command (ADR-0138's readings) into one line per simple command. It splits where a command ends or starts: `;`, `&`, `|`, a newline, and outside quotes a parenthesis, a backtick in bash or a brace in PowerShell; an escaped `\;` does not split. It peels the keywords `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!` and `{`, assignment prefixes (a quoted value too), leading redirects, and each wrapper in `WRAPPERS` with its options and operands. A wrapper inside a wrapper is peeled too, and `find -exec`, `-execdir`, `-ok` and `-okdir` give the find line and one line per command they run. The command word is unquoted and made canonical: no path, lower case, no `.exe`, and in PowerShell an alias read as its full name (`spps` as `stop-process`). A word whose quotes do not pair is a piece of a longer quoted string, so it stays as written. The arguments stay as written. `slots(line)` reads a git or gh line into its subcommand (`push`, or gh's group and command such as `pr create`), its options and its operands, with the global options before the subcommand skipped; no rule reads it yet.
 - **The wrappers are data.** `WRAPPERS` lists `sudo`, `doas`, `env`, `timeout`, `stdbuf`, `nice`, `nohup`, `xargs`, `time`, `command`, `exec`, `setsid`, `ionice`, `flock`, `winpty` and `unbuffer`. Each entry has the options that take a value, the operands read before the command (`timeout`'s duration, `flock`'s lock file) and the options after which it runs no command (`sudo -l`, `command -v`). Each entry and each keyword has a test row, and a test fails when the list and the rows differ.
 - **Only widening.** A rule whose pattern holds `^` outside a character class, or `\A`, is matched on these lines as well as on today's texts, and a hit in any text counts. Other rules never see the lines. So every refusal of today stays, and the tests check that across the shell-text and spelling corpora. `grep -rn pkill docs`, a quoted message and a quoted grep pattern still pass. On 12-26 the 9,794 distinct shell calls in the dispatcher's job logs for both projects, and the 62,510 in the owner's session transcripts, were read against every shipped rule. No refusal was lost, and no job-log call is newly refused. The first transcript replay found 5 newly refused calls, all from a split inside a quoted grep pattern or a piece of a quoted string read as a command word; quote-aware splitting and the unpaired-quote rule fixed those before landing. ADR-0186 (in [Dispatch](dispatch.md)) extends the lines to every rule.
+
+## ADR-0206: A Coordinator Session Past Its Context Size Saves Its State, Then Restarts Only When Idle
+
+Status: Proposed
+Date: 2026-12-29
+
+A coordinator session runs for days, and past about 150,000 tokens every message re-reads the whole context from cache. `context_size_warn` (ADR-0138) only tells the session to write its notes and clear, which waits on the owner. Closing it and opening a fresh one saves tokens only when nothing the session holds is lost, so the restart is a save the session confirms, then checks that each refuse when they cannot be read, then the stop and open of ADR-0180. Nothing here is built.
+
+- **Trigger.** `python -m agent_tools coord restart --project P` (no model) runs from a `Stop` hook, which fires as the session goes idle, and from the scheduled sweep of ADR-0174 every 10 minutes, for a session whose hook did not run. The size is the last assistant message's input, cache-creation and cache-read tokens, read from the transcript as `context_size_warn` reads it, against `coordination.restart.context_tokens` (150000). The coordinator is a session `coord open` started, the coordinator's form of `lane open`, whose record (`<records>/lanes/<project>-<coordinator>.json`) holds its pid, the pid's start time, the session id and the transcript path; a coordinator opened by hand has no record and never restarts.
+- **Save first.** Past the size and idle, the hook answers the `Stop` with `decision: block` and the reason "prepare to clear": write the notes section (`start.notes` under `start.section`, ADR-0122) and the board, every open question to the owner and every piece of running work (dispatch jobs, CI waiters, measurements, background runs, each with how to find it) included, then run `coord saved`. That command checks that the notes file and the board changed since the ask and that `start --pause` exits 0 (every open worktree and unlanded branch named), then writes `<records>/coord/<project>-<coordinator>-save.json`: the ask's and the confirm's times, the uuid of the transcript's last entry before the confirm, the notes and board hashes, and the session's lists of open questions and running work. The restart takes the save only when it is newer than the session's last turn (after that uuid the transcript holds only the confirm's call, its result and the closing reply), both hashes still match and `start --pause` still exits 0. With no confirmed save, a stale one or a failed check, it closes nothing and tells a person.
+- **Never while** (each read with no model; one that cannot be read refuses the restart and names itself, and every one is read again just before the stop, so a call that started after the save refuses):
+  - *a tool call is open*: the last assistant entry has a `tool_use` with no `tool_result`, as `agent_tools round` reads it; a transcript that does not parse is unreadable.
+  - *a helper runs*: a call of the client's helper tool with no result, or a helper's transcript under the session's folder written within `idle_s`.
+  - *a background command runs*: a `run_in_background` call with no completion notice, or any process in the client's tree but its MCP servers and hooks (Windows a toolhelp snapshot by parent pid, Linux `/proc/*/stat`, macOS `ps` as `posix_ps` reads it); a tree that cannot be listed is unreadable.
+  - *a measurement runs*: a run marker naming a live process (`gpu_level`, ADR-0168) whose parent chain reaches the client, or that the save does not list; a marker folder that cannot be read is unreadable.
+  - *a question to the owner is unanswered*: the last reply after the last user entry holds a question (a `? lean` or `QUESTION:` line, or a closing `?`), an `AskUserQuestion` call has no answer, or the save lists a question the owner owes.
+  - *a person is typing*: a user entry within `input_idle_s` (600), or machine-wide input idle under it: Windows `GetLastInputInfo` through ctypes, macOS `HIDIdleTime` from `ioreg -c IOHIDSystem`, Linux under X11 `xprintidle`; Wayland, a machine with no display or a missing tool is unreadable.
+  - *the session is busy*: the last entry is not an assistant reply that ended its turn, or the transcript changed within `idle_s` (300).
+- **Background runs.** A run started in the session's shell is in the client's tree and dies with it, so it blocks the restart until it ends. A run meant to outlive the session starts outside the tree with a record of its own (a dispatch job, a dispatcher-held `ci-wait`, a measurement's marker), the save lists it, and the fresh session picks it up from that list. Nothing is reparented.
+- **Restart.** The stop is `lane close`'s: only the recorded pid with its recorded start time (Windows `taskkill /T`, else SIGTERM to the client). The open is `lane open`'s, from `launch.<os>` and `launch.client` in `lanes.json` (Windows Terminal, `x-terminal-emulator`, macOS Terminal through `osascript`), with the start text of `coordination.restart.start_file`, the coordinator's name filled: run `agent_tools start`, read the notes section, the board and the save's two lists, and resume watching each running item. No project name is in code; names, paths and launch and client words come from `projects.json` and `lanes.json`.
+- **A failed start** (the launcher fails, no pid lands in the record within 60 s, or the session exits within 120 s) leaves the old transcript untouched; the save record keeps the old session id and the resume command (`launch.resume`, default the client words with `--resume <session id>`), a hold stops further restarts, and a person gets a line in the coordinator's inbox and `prompt_alert`'s desktop notice. Two coordinators never run at once, so the inbox and the board have one writer.
+- **The loop is bounded.** One ask per crossing (the `Stop` input's `stop_hook_active` and a mark in the save record stop a second block), at most `max_asks` (2) asks before a person is told, at most `max_per_day` (3) restarts per coordinator, none for a session under `min_turns` (20), and none when the fresh session's fixed context (ADR-0145) and notes already pass the size, which would restart it at its first idle; the last tells a person. A hold stays until a person runs `coord restart --clear-hold`.
+
+A trial, registered as a measurement before its first sample, runs two weeks on one project and counts: restarts asked, saved, done and refused by condition; state lost, as items of the save's lists the fresh session did not carry in its first day (a question asked again, a running item not watched, a branch not named) and the owner's reports of a forgotten item; and tokens saved, the cache-read tokens per message before and after each restart times the messages until the next, against a fresh start's cost (the save turn, the new session's cache-creation tokens and the reads of its first turns). Tests, when it is built, pin each condition's pass, refuse and unreadable rows from fake transcripts, trees, markers and idle readings, the save's newer-than check, the stop of only a matching pid, the failed start's hold and resume line, each loop cap, and each OS's launch and idle reader.
+
+Open choices:
+
+- Does the fresh session open before the old one stops, so a failed start costs no time, or after, so two coordinators never overlap? Lean after.
+- Is machine-wide input idle enough to say no person is typing, when a person on SSH or in another window does not show? Lean idle plus an owner-set quiet window.
+- Does a standing question to the owner block the restart until it is answered, or pass once the save lists it for the fresh session to ask again? Lean block, with a notice after `max_asks`.
+- Is the size a token count per project or a share of the model's window? Lean a count per project.
+- Does the trigger run from the `Stop` hook, the sweep, or both? Lean both.
