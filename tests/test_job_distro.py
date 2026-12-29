@@ -101,7 +101,7 @@ class SetUp(unittest.TestCase):
 OFF = "[automount]\nenabled=false\n[interop]\nenabled=false\n[user]\ndefault=job\n"
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "the script runs only inside a WSL distro (Linux) and reads owner and mode with GNU stat, which macOS lacks")
+@unittest.skipUnless(sys.platform.startswith("linux"), "the script runs only inside a WSL distro (Linux) and reads a file's owner with GNU stat -c, which macOS lacks")
 @unittest.skipUnless(os.name == "posix" and shutil.which("sh") and shutil.which("awk"), "needs POSIX owners and modes, sh and awk")
 @unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "root can write any file")
 class InteropCheck(unittest.TestCase):
