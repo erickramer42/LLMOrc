@@ -1,15 +1,34 @@
 """A job's work is never left only in its worktree: commits (and, for a lost job, a tree with changes) are pushed to its own dispatch branch on origin when the job ends, and again by a sweep for a job found dead later (ADR-0143)."""
 
+import contextlib
+import os
+import shlex
 import subprocess
+import sys
+from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Iterator, List, Optional
 
-from tasks import dispatch_end, dispatch_state, dispatch_unpushed, dispatch_wip, stop_writes
+from agent_tools import precheck_hook
+from tasks import (
+    client_adapter,
+    dispatch_end,
+    dispatch_job,
+    dispatch_pause,
+    dispatch_push_guard,
+    dispatch_state,
+    dispatch_unpushed,
+    dispatch_wip,
+    stop_writes,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 
 STRAND = ("stopped", "held", "blocked", "failed", "unfinished", "lost", "question")
 SHOWN = 300
+READ_S = 30.0
+SHELL_JOIN = frozenset("|;&<>`$")
+PUSH_FLAGS = ("-u", "--set-upstream")
 
 
 def _git(tree: Path, run: Callable, *args: str):
@@ -69,6 +88,134 @@ def _origin(cfg: Config, hub: Optional[Hub], rec: dict, tree: Path, run: Callabl
         except (HubError, stop_writes.WritesStopped) as exc:
             out["rescue_draft_failed"] = str(exc)
     return out
+
+
+def tree_head(tree: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """The worktree's HEAD sha, None when git cannot say."""
+    return _out(tree, run, "rev-parse", "HEAD") or None
+
+
+def _made(rec: dict, head: str) -> bool:
+    """Whether the round moved its worktree's HEAD off the head it started at, `start_head`, which the runner records just
+    before the client starts (a fix round's pull request head, the earlier round's head for a retry, answer or resume, the
+    base for a new task); false when the record holds no start, as when the runner died before the client started or a
+    runner older than the field ran the round."""
+    start = rec.get("start_head")
+    return bool(start) and head != start
+
+
+def _same_tree(path: str, tree: Path) -> bool:
+    """Whether a `git -C` path, read from the worktree as the client's call is, names the worktree."""
+    def norm(p: str) -> str:
+        return os.path.normcase(os.path.abspath(p))
+    return norm(os.path.join(str(tree), path)) == norm(str(tree))
+
+
+def own_push(command: str, tree: Path, branch: str) -> bool:
+    """Whether the shell command is the push of the job's own branch and nothing more: `git [-C <its worktree>] push
+    [-u | --set-upstream] origin <ref>`, the ref HEAD, the branch or HEAD:<branch>; false for one joined with another
+    command, a redirect or substitution, or naming another remote, ref, tree or git option."""
+    try:
+        words = shlex.split(command.replace("\\", "/"))
+    except ValueError:
+        return False
+    if not words or any(SHELL_JOIN & set(w) for w in words) or words[0].rsplit("/", 1)[-1].lower() not in ("git", "git.exe"):
+        return False
+    rest = words[1:]
+    while rest[:1] == ["-C"] and len(rest) > 1:
+        if not _same_tree(rest[1], tree):
+            return False
+        rest = rest[2:]
+    named = [w for w in rest[1:] if w not in PUSH_FLAGS]
+    refs = {"HEAD", branch, f"refs/heads/{branch}", f"HEAD:{branch}", f"HEAD:refs/heads/{branch}"}
+    return bool(branch) and rest[:1] == ["push"] and len(named) == 2 and named[0] == "origin" and named[1] in refs
+
+
+def _at_end(rec: dict, tree: Path) -> bool:
+    """Whether the lost round's stream log shows the round was at its end: its stream closed in a clean result
+    (dispatch_job.clean_end) whose final message does not end on a `RESUME:` line (dispatch_pause.left: a round told its
+    budget is ending commits, pushes and ends cleanly on one with work left; the lost record cannot show whether it was
+    told, so the line alone decides), or its own last tool call (none nested under another call) has no result and is the
+    push of the job's own branch (own_push), the brief's last step. False for anything else: a pending edit, test or build
+    call after a pass of a first item, a last call with its result, no call, no log on the record or one that cannot be
+    read."""
+    if not rec.get("log"):
+        return False
+    log = Path(rec["log"])
+    if dispatch_job.clean_end(log):
+        return dispatch_pause.left(log) is None
+    client, last, done = client_adapter.of(), None, set()
+    for event in client.events(log):
+        if event.get("parent_tool_use_id"):
+            continue
+        for block in client.blocks(event):
+            if block.get("type") == "tool_use":
+                last = block
+            elif block.get("type") == "tool_result":
+                done.add(block.get("tool_use_id"))
+    args = last.get("input") if last is not None and isinstance(last.get("input"), dict) else {}
+    return (last is not None and last.get("id") not in done and last.get("name") == "Bash"
+            and own_push(str(args.get("command") or ""), tree, str(rec.get("branch") or "")))
+
+
+@contextlib.contextmanager
+def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
+    """The runner's untracked body file moved into the worktree's git folder while the block runs, then back, since
+    precheck's read of a clean tree counts any untracked file where dispatch_unpushed.changed skips this one; false when it
+    is there and cannot be moved."""
+    body = tree / dispatch_unpushed.BODY_FILE
+    if not body.is_file() or _out(tree, run, "ls-files", "--", dispatch_unpushed.BODY_FILE):
+        yield True
+        return
+    folder = _out(tree, run, "rev-parse", "--absolute-git-dir")
+    aside = Path(folder) / f"aside{dispatch_unpushed.BODY_FILE}" if folder else None
+    try:
+        if aside is None or aside.exists():
+            raise OSError("no free place to set the body file aside")
+        os.replace(body, aside)
+    except OSError:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        os.replace(aside, body)
+
+
+def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
+    """The worktree's HEAD when the lost round `rec` made it and precheck checked it: its tree is clean (no change, no WIP
+    stop commit at HEAD; the runner's untracked body file set aside for the read), the round moved HEAD off its recorded
+    start (_made), its stream log shows it was at its end (_at_end: a pass of a head the round made does not show it
+    finished, as a round that checked its first of several items and died has not), and the repository's own pre-push
+    hook is precheck's (precheck_hook.installed) whose `--reuse-only --kept` step, run from the hook's root so the job's
+    own tree never decides its own pass, with no remote and `--since` the round's start, finds a pass of this HEAD and
+    base under the hook's check set stamped since then, or a sha the project records as passed. None otherwise, also when
+    the hook, the log or git cannot be read; origin holding the head never counts, since the sweep's push of it checks
+    nothing."""
+    if dispatch_unpushed.dirty(tree, run):
+        return None
+    tip = tree_head(tree, run)
+    if not tip or not _made(rec, tip) or not _at_end(rec, tree):
+        return None
+    try:
+        since = datetime.fromisoformat(str(rec["started"])).timestamp()
+        hook = dispatch_push_guard.own_hooks(cfg.repo, run) / "pre-push"
+        found = precheck_hook.installed(hook.read_text(encoding="utf-8", errors="replace"))
+    except (KeyError, ValueError, dispatch_push_guard.GuardError, OSError):
+        return None
+    if found is None:
+        return None
+    root, project = os.environ.get("LLMORC_DIR") or found[0], found[1]
+    argv = [sys.executable, "-m", "agent_tools", "precheck", "--pre-push", "--reuse-only", "--kept", "--since",
+            str(int(since)), "--project", project, "--repo", str(tree)]
+    try:
+        with _body_aside(tree, run) as aside:
+            out = aside and run(argv, input=f"HEAD {tip} refs/heads/{rec['branch']} {precheck_hook.ZERO}\n",
+                                capture_output=True, text=True, encoding="utf-8", check=False, timeout=READ_S,
+                                cwd=root, env={**os.environ, "PYTHONPATH": root})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return tip if out and out.returncode == 0 else None
 
 
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[str], object], run: Callable = subprocess.run) -> List[dict]:

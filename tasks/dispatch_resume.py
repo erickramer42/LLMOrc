@@ -111,11 +111,60 @@ def resume_one(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: di
     return line
 
 
+def _pulled(hub: Hub, rec: dict) -> bool:
+    """Whether the lost round's branch has the open pull request its end reads: the record's own, which `refusal` read
+    open, or one GitHub lists for the branch; false when it lists none or cannot be read."""
+    if rec.get("pr"):
+        return True
+    try:
+        return bool(hub.for_branch(rec["branch"]))
+    except HubError:
+        return False
+
+
+def end_one(cfg: Config, hub: Hub, rec: dict, popen: Callable, run: Callable) -> str:
+    """The lost round's end with no model round when its worktree is clean, the round moved HEAD off the head it started
+    at and precheck passed that HEAD after its start (dispatch_strand.kept_pass), and its branch has an open pull request
+    (_pulled): the head pushed to origin when origin lacks it, then the record running again with `pass_end` the head
+    under a runner of its own (dispatch_run.launch), whose run_job starts no client and ends the round through the end a
+    client's exit gives (dispatch_run._end_round), outside the start lock, so a pre-read due there, minutes of a paid
+    client, holds no start and no other lost job of this pass. Empty when it holds no such pass, its start is unread or the
+    branch has no open pull request or GitHub cannot be read (a first task round that died in its push, before the job
+    opened its pull request), so it resumes as before; the failure when the push fails, the record staying lost with
+    `pass_end_failed`, so the next pass resumes it as before (and resume_max, the one retry and the block bound it), or
+    when the runner cannot start (launch ends the record blocked). A record lost again after its pass end's runner
+    started (`pass_end` on it) resumes as before too. No batch member or report job ends so, nor one whose record on disk
+    holds a person's late notes, which its resume brief carries. Each write keeps a mark `dispatch mark` set on the file
+    meanwhile (dispatch_state.keep_marks), as a runner's close does. The caller holds the start lock and has passed the
+    start gate: the runner holds a job slot while it runs."""
+    if rec.get("batch") or rec.get("report") or not rec.get("worktree") or rec.get("pass_end_failed") or rec.get("pass_end"):
+        return ""
+    if (dispatch_state.on_disk(cfg.state_dir, rec) or rec).get("late_notes"):
+        return ""
+    tree = Path(rec["worktree"])
+    head = dispatch_strand.kept_pass(cfg, tree, rec, run)
+    if not head or not _pulled(hub, rec):
+        return ""
+    sent = dispatch_strand.push(cfg, hub, rec, tree, run)
+    dispatch_state.keep_marks(cfg.state_dir, rec)
+    if sent.get("rescue_failed"):
+        dispatch_end.update(cfg.state_dir, rec, {**sent, "pass_end_failed": head})
+        return (f"{rec['item']}: not ended at its precheck pass of {head[:7]}: {sent['rescue_failed']}; "
+                "the next pass resumes it")
+    rec.pop("rescue_failed", None)
+    rec.update(sent, state="running", fault=None, ended=None, pass_end=head,
+               note=f"its runner died after a precheck pass of {head[:7]}: it ends with no model round")
+    if not dispatch_run.launch(cfg, rec, popen):
+        return f"{rec['item']}: not ended at its precheck pass of {head[:7]}: {rec['note']}"
+    return f"{rec['item']}: its runner died after a precheck pass of {head[:7]}: its runner ends it with no model round"
+
+
 def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.Notify, say: Say,
                popen: Callable = subprocess.Popen, run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb,
                machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> Set[str]:
-    """Resumes each lost job the pass takes while the start gate is open; returns the items it took, resumed or waiting on
-    the gate, which the one-retry pass leaves alone. The caller holds the start lock."""
+    """Resumes each lost job the pass takes while the start gate is open, or starts the runner that ends one whose clean
+    HEAD precheck passed with no model round (end_one); returns the items it took, resumed, ended or waiting on the gate,
+    which the one-retry pass leaves alone. The caller holds the start lock."""
     taken: Set[str] = set()
     for rec in lost(records):
         if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
@@ -131,7 +180,7 @@ def resume_all(cfg: Config, hub: Hub, records: List[dict], notify: dispatch_run.
         if waits:
             say(f"{rec['item']}: its resume waits: {waits}")
             continue
-        say(resume_one(cfg, hub, rec, records, notify, popen))
+        say(end_one(cfg, hub, rec, popen, run) or resume_one(cfg, hub, rec, records, notify, popen))
     return taken
 
 

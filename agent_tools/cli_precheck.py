@@ -39,7 +39,8 @@ def precheck_command(args) -> int:
         compile_db = args.compile_db or section.get("compile_db", "")
         if args.pre_push and args.reuse_only:
             scope, _ = pre_push_check(proj, repo, args.compile_db)
-            return _reuse(repo, scope, args.remote or "", section.get("passed_records", []))
+            return _reuse(repo, scope, args.remote or "", section.get("passed_records", []), getattr(args, "kept", False),
+                          getattr(args, "since", None) or 0)
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         if args.parity_report:
@@ -153,16 +154,21 @@ def with_adr(extra, trunk: str = ""):
     return both
 
 
-def _reuse(repo: str, scope: dict, remote: str = "", records: list | None = None) -> int:
+def _reuse(repo: str, scope: dict, remote: str = "", records: list | None = None, kept: bool = False,
+           since: float = 0) -> int:
+    """0 when the pushed refs need no check: known (precheck_known) or a pass of them in the window, which `kept` widens
+    from 15 minutes to any pass still kept (a day), stamped at or after `since` (epoch seconds); else 1."""
     lines = precheck_hook.main_stdin()
     shown = Path(repo).resolve().as_posix()
     why = precheck_known.known(repo, lines, remote, records or [])
     if why:
         return _print_unless_closed(f"repo: {shown}\nprecheck: not run, {why}", 0)
-    if not precheck_pass.reuse(repo, lines, scope=scope):
+    if not precheck_pass.reuse(repo, lines, scope=scope, window=precheck_pass.KEEP if kept else precheck_pass.WINDOW,
+                               since=since):
         return 1
-    return _print_unless_closed(f"repo: {shown}\nprecheck: this HEAD passed at this base and check set in the last "
-                                "15 minutes (a precheck or an earlier push); not checked again", 0)
+    since = "the last day" if kept else "the last 15 minutes"
+    return _print_unless_closed(f"repo: {shown}\nprecheck: this HEAD passed at this base and check set in {since} "
+                                "(a precheck or an earlier push); not checked again", 0)
 
 
 def _blast_radius(repo: str, spec: str, proj) -> list:

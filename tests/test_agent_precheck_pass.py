@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -221,11 +222,11 @@ class ServesThePush(Repo):
         self.calls += 1
         return [precheck.Result("nobad", "fail" if self.fail else "pass", [])]
 
-    def command(self, range_=None, push_line=None):
+    def command(self, range_=None, push_line=None, kept=False, since=0):
         args = SimpleNamespace(project="p", repo=self.repo, install_hook=False, owner_skip=None,
                                owner_skip_clear=False, why=None, compile_db=None, pre_push=push_line is not None,
                                reuse_only=push_line is not None, remote="origin", parity_report=False,
-                               fix_round_report=False, range=range_, json=False)
+                               fix_round_report=False, range=range_, json=False, kept=kept, since=since)
         with mock.patch.object(precheck_hook, "main_stdin", lambda: [push_line]), \
                 contextlib.redirect_stdout(io.StringIO()):
             return cli_precheck.precheck_command(args)
@@ -262,6 +263,22 @@ class ServesThePush(Repo):
                 between()
                 self.assertEqual(self.command(push_line=line), want)
                 (Path(self.repo) / "untracked").unlink(missing_ok=True)
+
+    def test_kept_reads_a_pass_past_the_window_while_it_is_kept_and_since_one_stamped_at_or_after_it(self):
+        """The last column reads with --since 30 seconds ago: a lost round's start, which an older pass never serves."""
+        folder = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) / precheck_pass.FOLDER
+        line = f"HEAD {self.head} refs/heads/feat {ZERO}"
+        cases = [("in the window, after since", 10, 0, 0, 0), ("in the window, before since", 60, 0, 0, 1),
+                 ("past the window", precheck_pass.WINDOW + 60, 1, 0, 1), ("past the keep", precheck_pass.KEEP + 60, 1, 1, 1)]
+        for name, age, plain, kept, since in cases:
+            with self.subTest(name):
+                shutil.rmtree(folder, ignore_errors=True)
+                self.command()
+                (stored,) = list(folder.iterdir())
+                now = time.time()
+                precheck_pass._keep(stored, now - age)
+                self.assertEqual((self.command(push_line=line), self.command(push_line=line, kept=True),
+                                  self.command(push_line=line, kept=True, since=now - 30)), (plain, kept, since))
 
     def test_a_pass_under_block_serves_a_push_that_warns_and_never_the_reverse(self):
         """An auto parity mode past its warn days: the side that reads its evidence blocks, the side that cannot warns."""

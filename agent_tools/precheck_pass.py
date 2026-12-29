@@ -173,10 +173,11 @@ def fresh(path: Path, now: float, window: int = WINDOW) -> bool:
 
 
 def reuse(repo: str, lines: List[str], run: precheck.Runner = precheck.run_process, clock: Clock = time.time,
-          scope: Optional[dict] = None) -> bool:
-    """Whether a pass of every pushed ref under `scope`, or under a stricter one that serves it, is in the window."""
+          scope: Optional[dict] = None, window: int = WINDOW, since: float = 0) -> bool:
+    """Whether a pass of every pushed ref under `scope`, or under a stricter one that serves it, is in the window (KEEP
+    reads any pass still kept) and stamped at or after `since`."""
     paths = (where(repo, lines, run, checker) for checker in serving(scope))
-    return any(path is not None and fresh(path, clock()) for path in paths)
+    return any(path is not None and fresh(path, clock(), window) and (stamp(path) or 0) >= since for path in paths)
 
 
 def guarded(repo: str, lines: List[str], pre_push: PrePush, run: precheck.Runner = precheck.run_process,

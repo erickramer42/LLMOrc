@@ -116,6 +116,9 @@ MOVES: Tuple[Move, ...] = (
              (DISARM, START), (*GATED,), by=(FILL, EVENT)),
     Move(("lost",), "running", PERSON, "dispatch_resume.resume_one", "`dispatch resume-lost` (or its logon task)", (DISARM, START),
          (*GATED, FILL_HOLD), True, True),
+    *(Move(("lost",), "running", b, "dispatch_resume.end_one", "a lost round whose clean head, which it moved, precheck passed "
+           "since its start runs again under a runner of its own that ends it with no model round (pass_end)", (PUSH, START),
+           (*GATED, FILL_HOLD), False, True) for b in (FILL, EVENT, PERSON)),
     *_starts(("blocked",), "dispatch_reprepare._again", "a prepare restart after the canary passed, or a memory restart once the "
              "GB the build needs is free", (DISARM, START), (*GATED, CANARY), by=(FILL,)),
     Move(RESUMABLE + ("question",), "running", PERSON, "dispatch_retry._round", "`dispatch resume` or `dispatch answer` with the "
@@ -127,7 +130,7 @@ MOVES: Tuple[Move, ...] = (
          "while another live runner holds it"),
     Move(("running",), "blocked", FILL, "dispatch_run.launch", "a fix round of a lineage at its round cap, or a runner that could "
          "not spawn", (), (ROUND_CAP,)),
-    Move(("running",), "failed", RUNNER, "dispatch_run.run_job", "the client exited non-zero with no result"),
+    Move(("running",), "failed", RUNNER, "dispatch_run._exit", "the client exited non-zero with no result"),
     Move(("running",), "waiting", RUNNER, "dispatch_run._waiting", "the client ended on an authentication, usage, rate or server "
          "error: no retry is spent, the worktree is kept, and a fill's resume pass starts the next round once the window resets or "
          "a cheap check passes, never while the breaker is open (dispatch_wait.resume)"),
@@ -135,10 +138,10 @@ MOVES: Tuple[Move, ...] = (
          "held with the round kept (fix_due) for the start gate, which holds it under the usage hold"),
     Move(("running",), "failed", RUNNER, "dispatch_run._waiting", "the item's rounds ended on such an error more than "
          "dispatch_usage.WAITS_MAX times: it fails and report_to is told, so no round waits for good"),
-    Move(("running",), "done", RUNNER, "dispatch_run.run_job", "nothing changed and nothing pushed (dispatch_done.no_change)"),
-    Move(("running",), "blocked", RUNNER, "dispatch_run.run_job", "the job could not run: a passing cause, a config or environment "
+    Move(("running",), "done", RUNNER, "dispatch_run._exit", "nothing changed and nothing pushed (dispatch_done.no_change)"),
+    Move(("running",), "blocked", RUNNER, "dispatch_run._unrun", "the job could not run: a passing cause, a config or environment "
          "fault, a failed prepare"),
-    Move(("running",), "unfinished", RUNNER, "dispatch_run.run_job", "the branch's base predates the trunk's prepare files"),
+    Move(("running",), "unfinished", RUNNER, "dispatch_run._unrun", "the branch's base predates the trunk's prepare files"),
     Move(("running",), "done", RUNNER, "dispatch_run._finish", "an answered round that changed nothing"),
     Move(("running",), "blocked", RUNNER, "dispatch_run._finish", "the branch head moved off the job's last push"),
     Move(("running",), "draft", RUNNER, "dispatch_run._finish", "a fix round whose pull request the handler leaves as it was"),

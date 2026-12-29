@@ -751,7 +751,7 @@ def asked(log: Path, report_to: Optional[str] = None, branch: str = "") -> Optio
     last = _closing(final(log), branch)
     if last:
         return last
-    return _sent_question(log, report_to) if report_to and _clean_end(log) else None
+    return _sent_question(log, report_to) if report_to and clean_end(log) else None
 
 
 def _closing(message: List[str], branch: str = "") -> Optional[str]:
@@ -781,7 +781,8 @@ def lean_of(question: Optional[str]) -> Optional[str]:
     return found.group(1) if found else None
 
 
-def _clean_end(log: Path) -> bool:
+def clean_end(log: Path) -> bool:
+    """Whether the stream's last result is a clean end, not an error; false when the log holds none or cannot be read."""
     ends = client_adapter.of().results(log)
     return bool(ends) and client_adapter.of().ended_clean(ends[-1])
 
