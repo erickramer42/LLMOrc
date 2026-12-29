@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_env, dispatch_state, dispatch_usage
+from tasks import client_adapter, dispatch_env, dispatch_saver, dispatch_state, dispatch_usage
 from tasks.dispatch_config import Config, DispatchError, PreRead
 from tasks.dispatch_hub import HubError
 
@@ -45,12 +45,12 @@ def run_dir(cfg: Config, pr: int, head: str) -> Path:
     return cfg.state_dir / FOLDER / f"pr-{pr}" / f"{head[:12]}.run"
 
 
-def argv(cfg: Config, pre: PreRead, settings: Path) -> List[str]:
+def argv(cfg: Config, pre: PreRead, settings: Path, effort: str = "") -> List[str]:
     """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
     denied, pre_read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
-    folder, the worktree."""
+    folder, the worktree. `effort` is the saver's, when it names one (no effort flag otherwise)."""
     return client_adapter.of(cfg).read_argv(cfg.client, pre.model, READ_TOOLS, NO_TOOLS, pre.max_cost_usd,
-                                            (cfg.settings_flag, settings))
+                                            (cfg.settings_flag, settings), effort)
 
 
 def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
@@ -140,6 +140,8 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     """One read of the pull request at `head` in the job's worktree: the record kept under the job record's `pre_read`;
     `web` is the round's web-use line (dispatch_web.line), said in the brief before the task when the job used the web."""
     pre = cfg.pre_read or PreRead()
+    saved_model, effort = dispatch_saver.step(cfg, bool(rec.get("safety")))
+    pre = pre._replace(model=saved_model or pre.model)
     out = {"model": pre.model, "pr": pr, "head": head, "at": dispatch_state.stamp(), "findings": [], "dropped": 0,
            "cost": 0.0, "secs": 0.0}
     if (_git(run, tree, "rev-parse", "HEAD") or "").strip() != head:
@@ -157,7 +159,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
     started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
     try:
-        obj = (client or run_client)(argv(cfg, pre, settings), prompt, tree, pre.timeout_min * 60.0)
+        obj = (client or run_client)(argv(cfg, pre, settings, effort), prompt, tree, pre.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)
