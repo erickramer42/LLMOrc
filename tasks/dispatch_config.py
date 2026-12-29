@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import dispatch_iso, dispatch_quiet, profile_pin
+from tasks import dispatch_iso, dispatch_quiet, dispatch_rerun, profile_pin
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
@@ -620,6 +620,11 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
     rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
+    unrunnable = dispatch_rerun.clone_problem(rerun) if run_in and rerun else ""
+    if unrunnable:
+        raise DispatchError(f"project {name!r}: dispatch.rerun runs in the job's Linux clone under run_in, which cannot run its "
+                            f"command: {unrunnable}. Only a leading `python` is read as `python3`; write the command for a "
+                            "POSIX shell (a bare program name or a path in the clone)")
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
@@ -697,9 +702,24 @@ def load(name: str, path: Optional[Path] = None) -> Config:
 
 def runs_in(name: str, path: Optional[Path] = None) -> bool:
     """Whether the project's dispatch block sets run_in (ADR-0184), read from the projects file with no other check of the
-    block; a file, project or block that is not there says no, as the dispatcher then starts no job."""
+    block; a project or block that is not there says no, as the dispatcher then starts no job. A file that cannot be read or
+    parsed, or whose top level, "projects" or project entry is no object, is a DispatchError naming why, never no: the caller
+    would run the merged tree on the host on that answer."""
+    where = Path(path or projects_path())
     try:
-        entry = json.loads(profile_pin.read_path(Path(path or projects_path())).read_text(encoding="utf-8"))["projects"][name].get("dispatch")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        data = json.loads(profile_pin.read_path(where).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DispatchError(f"the projects file {where} cannot be read, so whether project {name!r} runs its jobs under run_in is "
+                            f"not known: {' '.join(str(exc).split())[:200]}") from None
+    projects = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(projects, dict):
+        raise DispatchError(f"the projects file {where} cannot be read, so whether project {name!r} runs its jobs under run_in is "
+                            f"not known: it is not a JSON object with a \"projects\" object")
+    project = projects.get(name)
+    if project is None:
         return False
+    if not isinstance(project, dict):
+        raise DispatchError(f"the projects file {where} cannot be read, so whether project {name!r} runs its jobs under run_in is "
+                            f"not known: the entry of {name!r} is not an object")
+    entry = project.get("dispatch")
     return isinstance(entry, dict) and entry.get("run_in") is not None

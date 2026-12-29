@@ -11,6 +11,8 @@ from tasks.dispatch_push_guard import GATE
 MARK = ": dispatch rerun gate"
 SAY = "dispatch push gate"
 CLONE_PYTHON = "python3"
+WINDOWS_PROGRAMS = (".exe", ".bat", ".cmd", ".com", ".ps1")
+WINDOWS_LAUNCHERS = ("py", "pwsh", "powershell", "cmd")
 
 
 def here(platform: str = sys.platform) -> str:
@@ -65,9 +67,21 @@ def script(command: Sequence[str], jobs: Iterable[ci.Job], local: str, cwd: str 
 
 
 def for_clone(command: Sequence[str]) -> Tuple[str, ...]:
-    """The rerun command as a run_in clone runs it: a leading `python`, as a command written for the host names it, is
-    `python3`, the one Python the job distro's setup installs (ADR-0184)."""
+    """The rerun command as a run_in clone runs it: a leading bare `python`, as a command written for the host names it, is
+    `python3`, the one Python the job distro's setup installs, and nothing else is mapped (ADR-0184)."""
     return tuple(CLONE_PYTHON if i == 0 and word == "python" else word for i, word in enumerate(command))
+
+
+def clone_problem(command: Sequence[str]) -> str:
+    """Why a run_in clone (Linux, with a POSIX shell, git and `python3`) cannot run the rerun command, empty when it can:
+    for_clone maps only a bare leading `python`, so a first word that is a Windows path, a Windows program (.exe, .bat,
+    .cmd, .com, .ps1) or a Windows launcher or shell (py, pwsh, powershell, cmd) is refused; it is read as written otherwise."""
+    first = command[0] if command else ""
+    if "\\" in first or ":" in first:
+        return f"{first!r} is a Windows path"
+    if first.lower().endswith(WINDOWS_PROGRAMS) or first.lower() in WINDOWS_LAUNCHERS:
+        return f"{first!r} is a Windows program"
+    return ""
 
 
 def write(cfg, rec: dict, folder: Optional[Path], run: Optional[Callable] = None, local: Optional[str] = None,

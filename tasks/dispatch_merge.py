@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from tasks import dispatch_end, dispatch_state, stop_writes
+from tasks import dispatch_end, dispatch_state, git_seal, stop_writes
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 
@@ -34,24 +34,27 @@ def behind(cfg: Config, branch: str, run: Callable = subprocess.run) -> bool:
 def merge(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
     """The trunk merged into the job's pull request branch in a scratch worktree and pushed, no model, and a line saying so;
     None when the branch is not behind, the merge conflicts (a fix round resolves it), the pull request cannot be unarmed, or
-    git refuses. The merge is recorded on the record (`merged_main`) and is no fix round. The caller asks `clean` first."""
+    git refuses. The merge is recorded on the record (`merged_main`) and is no fix round. The caller asks `clean` first.
+    Under dispatch.run_in the branch holds the job's commits, so the scratch worktree is checked out and every git call in
+    it runs sealed (git_seal): --no-verify skips no post-merge, post-commit or reference-transaction hook, and a
+    core.hooksPath that names a folder of the tree would run the branch's own (ADR-0184)."""
     branch = rec["branch"]
     if not behind(cfg, branch, run):
         return None
     scratch = Path(tempfile.mkdtemp(prefix="merge-main-", dir=_root(cfg)))
     try:
-        if _git(cfg.repo, run, "worktree", "add", "--detach", str(scratch), f"origin/{branch}").returncode != 0:
-            return None
-        if _git(scratch, run, "merge", "--no-edit", "--no-verify", f"origin/{cfg.trunk}").returncode != 0:
-            _git(scratch, run, "merge", "--abort")
-            return None
-        stop_writes.check("dispatch merge main", repo=str(cfg.repo))
-        dispatch_end.disarm_confirmed(hub, rec["pr"])
-        sent = _git(scratch, run, "push", "--no-verify", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
-        if sent.returncode != 0:
-            return None
-        sha = (_git(scratch, run, "rev-parse", "HEAD").stdout or "").strip()
-    except (stop_writes.WritesStopped, dispatch_end.NotUnarmed):
+        git_seal.add_worktree(git_seal.raising(run), cfg.repo, scratch, f"origin/{branch}", "--detach", on=bool(cfg.run_in))
+        with git_seal.options(bool(cfg.run_in)) as sealed:
+            if _git(scratch, run, *sealed, "merge", "--no-edit", "--no-verify", f"origin/{cfg.trunk}").returncode != 0:
+                _git(scratch, run, *sealed, "merge", "--abort")
+                return None
+            stop_writes.check("dispatch merge main", repo=str(cfg.repo))
+            dispatch_end.disarm_confirmed(hub, rec["pr"])
+            sent = _git(scratch, run, *sealed, "push", "--no-verify", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
+            if sent.returncode != 0:
+                return None
+            sha = (_git(scratch, run, "rev-parse", "HEAD").stdout or "").strip()
+    except (git_seal.GitFailed, stop_writes.WritesStopped, dispatch_end.NotUnarmed):
         return None
     finally:
         _git(cfg.repo, run, "worktree", "remove", "--force", str(scratch))
