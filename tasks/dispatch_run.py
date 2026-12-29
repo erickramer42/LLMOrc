@@ -60,6 +60,8 @@ REPORTED = ("merge-ready", "blocked", "stopped", "unfinished", "question", "done
 MERGEABLE = ("conflict", "red")
 KEEPS = ("draft", "ready", "held", "armed", "merge-ready")
 Notify = Callable[[str, str], str]
+NO_CLIENT = dispatch_job.Client(0, None, 0)
+UNRUN = (dispatch_job.Transient, OSError, dispatch_prepare.Stale, JobError, dispatch_env.EnvError, dispatch_iso.IsoError)
 
 
 def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess.Popen, root: Optional[Path] = None) -> int:
@@ -206,17 +208,6 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
     look = bool(tree) and not rec.get("report") and dispatch_job.dirty(Path(tree), run)
     return {"note": None, **({"merge_main": True} if merged else {}),
             **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
-
-
-def pushed_end(cfg: Config, hub: Hub, rec: dict, tree: Path, run: Callable = subprocess.run) -> dict:
-    """The change of a round that ends with no client, its work committed and on origin: the end a client's exit gives
-    (_finish, its denials unknown), a no-pull block's next step named, then what it left in its worktree (_kept)."""
-    pushed = _pushed(tree, rec["branch"], run)
-    changes = _finish(cfg, hub, rec, pushed, run)
-    if changes.get("state") == "blocked" and changes.get("note") == dispatch_done.NO_PULL:
-        changes["note"] = dispatch_done.no_pull_hint(cfg, rec, pushed, tree, run)
-    changes.update(_kept(cfg, hub, rec, changes, tree, run))
-    return changes
 
 
 def _reported(cfg: Config, rec: dict, tree: Path, log: Path, run: Callable) -> dict:
@@ -546,12 +537,16 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
             popen: Callable = subprocess.Popen, contain: Callable = lambda proc: None,
             fill: Callable[[], object] = lambda: None) -> dict:
     """One job from worktree to the end check; the record is claimed first (claim: RunnerTaken while another live runner
-    runs the round), written at each step, and the next item is filled last."""
+    runs the round), written at each step, and the next item is filled last. A lost round's pass end (`pass_end`, which
+    dispatch_resume.end_one set when it started this runner) starts no client: its end is read from the lost round's stream
+    log in its worktree (_end_round)."""
     started, tree = time.monotonic(), None
     claim(cfg, rec)
     gone = _gone(hub, rec) if rec["kind"] == "fix" else None
     if gone:
         return _close(cfg, rec, gone, started, notify, fill)
+    if rec.get("pass_end"):
+        return _end_round(cfg, proj, hub, rec, Path(rec["worktree"]), Path(rec["log"]), None, notify, run, popen, fill, started)
     log = cfg.state_dir / "logs" / f"{rec['item']}-{rec['round']}.stream.log"
     try:
         _memory_gate(cfg)
@@ -577,24 +572,50 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))
-        changes = _exit(cfg, proj, hub, rec, tree, log, client, pause, iso, notify, run)
-    except (dispatch_job.Transient, OSError) as exc:
-        changes = {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
-    except dispatch_prepare.Stale as exc:
+    except UNRUN as exc:
+        return _close(cfg, rec, _ending(cfg, hub, rec, _unrun(cfg, exc, tree, run), tree, run), started, notify, fill, hub, popen)
+    return _end_round(cfg, proj, hub, rec, tree, log, client, notify, run, popen, fill, started, pause, iso)
+
+
+def _unrun(cfg: Config, exc: Exception, tree: Optional[Path], run: Callable) -> dict:
+    """The change of a round that could not run or end for `exc`, one of UNRUN: blocked, as transient for a Transient or
+    OSError and as a config cause for an EnvError, or unfinished with its worktree kept when its prepare went stale."""
+    if isinstance(exc, (dispatch_job.Transient, OSError)):
+        return {"state": "blocked", "note": f"the job could not run: {exc}", "transient": True}
+    if isinstance(exc, dispatch_prepare.Stale):
         dispatch_job.keep_worktree(cfg, tree, run)
-        changes = {"state": "unfinished", "note": str(exc), "prepare_stale": True}
-    except (JobError, dispatch_env.EnvError, dispatch_iso.IsoError) as exc:
-        changes = {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError), **dispatch_prepare.failed_fields(exc)}
+        return {"state": "unfinished", "note": str(exc), "prepare_stale": True}
+    return {"state": "blocked", "note": f"the job could not run: {exc}", "config": isinstance(exc, dispatch_env.EnvError),
+            **dispatch_prepare.failed_fields(exc)}
+
+
+def _end_round(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path, client: Optional[dispatch_job.Client],
+               notify: Notify, run: Callable, popen: Callable, fill: Callable[[], object], started: float, pause=None,
+               iso=None) -> dict:
+    """The end of a round from its client's exit to the record's write, the one end of a client's round and of a lost
+    round's pass end (client None, no model round, ADR-0143): the exit read from the round's stream log and its worktree
+    (_exit), the last change (_ending: the web fields under dispatch.web_guard, the settle of a pull request merged or
+    closed meanwhile, else the pre-read when one is due) and the close (_close: the marks kept, the update, the settle of a
+    no-pull end, the notice, the write, the late round and the fill), so a step added to any of them reaches both. A pass
+    end's `client_started` reads true from the lost round's client pid, so the round counts as spent, and its wall time is
+    this runner's, since the lost round's died with its runner; what its exit reads differently is named in _exit."""
+    try:
+        changes = _exit(cfg, proj, hub, rec, tree, log, client, pause, iso, notify, run)
+    except UNRUN as exc:
+        changes = _unrun(cfg, exc, tree, run)
     return _close(cfg, rec, _ending(cfg, hub, rec, changes, tree, run), started, notify, fill, hub, popen)
 
 
-def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path, client, pause, iso, notify: Notify,
-          run: Callable) -> dict:
+def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path, client: Optional[dispatch_job.Client],
+          pause, iso, notify: Notify, run: Callable) -> dict:
     """The record's change at the client's exit: its usage, denials and end read from its stream log, then what it left in
-    its worktree (_kept)."""
+    its worktree (_kept). A pass end (client None) reads as a client that exited 0 with nothing of its own (NO_CLIENT), told
+    no pause, and its log's usage windows and outage streak are not observed (only its outage is read): the dead round's
+    events would put older windows over newer ones and clear a streak counted since."""
     dispatch_job.restore_mutants(tree)
     tokens, cache, cost, done = dispatch_job.usage(log)
-    outage = _observed(cfg, log)
+    outage = _observed(cfg, log) if client is not None else dispatch_job.outage(log)
+    client = client or NO_CLIENT
     changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
     changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
     changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
@@ -611,7 +632,7 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
         changes.update(_waiting(cfg, rec, outage, notify))
     elif client.code != 0 and not done:
         changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
-    elif pause.told and dispatch_pause.left(log):
+    elif pause is not None and pause.told and dispatch_pause.left(log):
         changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log), _pushed(tree, rec["branch"], run)))
     elif rec.get("report"):
         changes.update(_reported(cfg, rec, tree, log, run))

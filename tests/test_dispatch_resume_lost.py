@@ -1,6 +1,7 @@
 """The resume pass of a job whose runner died, and the runner's start outside the caller's process tree (ADR-0143)."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
 import json
 import os
 import subprocess
@@ -29,6 +30,7 @@ from tasks import (  # noqa: E402
     dispatch_strand,
     dispatch_unpushed,
 )
+from tasks.dispatch_config import PreRead  # noqa: E402
 from tests.dispatch_fakes import FakeHub, assistant, completed, make_config, raw_pull, result, tool_done  # noqa: E402
 
 
@@ -219,9 +221,26 @@ class PassEnd(Base):
         return run
 
     def resume(self, run, hub=None):
-        dispatch_resume.resume_all(self.cfg, hub or FakeHub(raw_pull(draft=True)), dispatch_state.read_all(self.cfg.state_dir),
-                                   self.notify, self.said.append, self.popen, run, lambda: 64.0, lambda cfg: None)
+        """The resume pass, then the runner it started for a pass end (end), as `dispatch job` runs it."""
+        hub = hub or FakeHub(raw_pull(draft=True))
+        dispatch_resume.resume_all(self.cfg, hub, dispatch_state.read_all(self.cfg.state_dir), self.notify,
+                                   self.said.append, self.popen, run, lambda: 64.0, lambda cfg: None)
+        self.end(hub, run)
         return dispatch_state.read_all(self.cfg.state_dir)
+
+    def end(self, hub, run):
+        """The runner of the item's newest record when it is a running pass end, read from disk as `dispatch job` reads
+        it; a client start in it fails the test."""
+        rec = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+        if rec["state"] != "running" or not rec.get("pass_end"):
+            return
+        with mock.patch("tasks.dispatch_state.runner_alive", return_value=False), \
+                mock.patch("tasks.dispatch_job.run_client", side_effect=AssertionError("a pass end started a client")):
+            dispatch_run.run_job(self.cfg, None, rec, hub, self.notify, run=run, popen=self.popen)
+
+    def runners(self):
+        """The `dispatch job <item>` runners the pass started, by their arguments."""
+        return [list(c.args[0][-4:-2]) for c in self.popen.call_args_list]
 
     def test_a_clean_tree_with_a_kept_pass_ends_at_its_draft_with_no_client(self):
         cases = [("origin holds the head", True, False), ("origin lacks the head", False, True)]
@@ -233,7 +252,7 @@ class PassEnd(Base):
                 with mock.patch.dict(os.environ):
                     os.environ.pop("LLMORC_DIR", None)
                     (rec,) = self.resume(self.end_run(origin_has=origin_has))
-                self.popen.assert_not_called()
+                self.assertEqual(self.runners(), [["job", "x"]])
                 self.assertEqual((rec["state"], rec["pr"], rec["head"], rec["fault"], rec["pass_end"]),
                                  ("draft", 7, self.HEAD, None, self.HEAD))
                 at = next(i for i, c in enumerate(self.calls) if "precheck" in c)
@@ -289,7 +308,7 @@ class PassEnd(Base):
                 self.lost(events)
                 recs = self.resume(self.end_run())
                 self.assertEqual([r["state"] for r in recs], ["draft"] if ends else ["lost", "running"])
-                self.assertEqual(self.popen.called, not ends)
+                self.assertEqual("pass_end" in recs[-1], ends)
 
     def test_the_jobs_own_push_is_a_git_push_of_its_branch_to_origin_and_nothing_more(self):
         tree = self.tree
@@ -327,8 +346,55 @@ class PassEnd(Base):
     def test_a_fix_round_that_moved_its_head_ends_with_no_client(self):
         self.lost(kind="fix", round=1, pr=7, head="b" * 40)
         (rec,) = self.resume(self.end_run())
-        self.popen.assert_not_called()
+        self.assertEqual(self.runners(), [["job", "x"]])
         self.assertEqual((rec["fault"], rec["pass_end"]), (None, self.HEAD))
+
+    def test_a_pass_end_reads_its_pre_read_in_its_own_runner_while_running_with_the_start_lock_free(self):
+        """The pre-read, a paid client run of minutes, runs in the runner the pass started, after the pass let go of the
+        start lock, and before the record leaves running, so the report has it."""
+        self.cfg = make_config(self.root, pre_read=PreRead())
+        self.lost()
+        held, seen, real = [], [], dispatch_state.start_lock
+
+        @contextlib.contextmanager
+        def lock(*args, **kw):
+            with real(*args, **kw):
+                held.append(True)
+                try:
+                    yield
+                finally:
+                    held.pop()
+
+        def read(cfg, rec, pr, head, tree, run, client=None, web=""):
+            seen.append((bool(held), dispatch_state.on_disk(cfg.state_dir, rec)["state"]))
+            return {"state": "clean", "pr": pr, "head": head, "findings": [], "cost": 0.0}
+        run, hub = self.end_run(), FakeHub(raw_pull(draft=True))
+        with mock.patch("tasks.dispatch_state.start_lock", lock), mock.patch("tasks.dispatch_preread.read", read):
+            dispatch_resume.command(self.cfg, self.said.append, hub=hub, notify=self.notify, popen=self.popen, run=run,
+                                    free=lambda: 64.0, machine=lambda cfg: None)
+            self.assertEqual((seen, self.runners()), ([], [["job", "x"]]))
+            self.end(hub, run)
+        (rec,) = dispatch_state.read_all(self.cfg.state_dir)
+        self.assertEqual((seen, rec["state"], rec["pre_read"]["state"]), ([(False, "running")], "draft", "clean"))
+
+    def test_a_pass_end_under_web_guard_keeps_the_rounds_web_use(self):
+        self.cfg = make_config(self.root, web_guard=True)
+        self.lost((self.call(1, "", tool="WebSearch"), tool_done("c1"), self.call(2, self.CHECK), tool_done("c2"),
+                   self.call(3, self.PUSH), tool_done("c3"), result()))
+        (rec,) = self.resume(self.end_run())
+        self.assertEqual((rec["state"], rec["web"]["count"]), ("draft", 1))
+
+    def test_a_pull_request_merged_after_the_pass_read_it_open_settles_the_pass_end(self):
+        hub = FakeHub(raw_pull(draft=True))
+        self.lost(pr=7)
+        run = self.end_run()
+
+        def merged(cmd, **kw):
+            if "precheck" in cmd:
+                hub.pulls[7]["state"] = "MERGED"
+            return run(cmd, **kw)
+        (rec,) = self.resume(merged, hub)
+        self.assertEqual((rec["state"], rec.get("undisposed"), rec["pass_end"]), ("merged", True, self.HEAD))
 
     def test_a_failed_push_keeps_it_lost_with_no_client_once_then_the_next_pass_resumes_it(self):
         self.lost()
