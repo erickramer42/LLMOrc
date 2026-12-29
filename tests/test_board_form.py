@@ -61,6 +61,12 @@ class NumberTests(LargeDiffTestCase):
             "an item of the wrong shape with no number takes none": (
                 [[dict(UNNUMBERED, severity="minor"), UNNUMBERED], []],
                 [[(None, "rejected", False), (0, "passed", True)], []], [], [0], []),
+            "an item whose number is a list, then its retry": (
+                [[finding(finding=[0])], [finding()]],
+                [[([0], "rejected", False)], [(0, "passed", False)]], [0], [], []),
+            "an item whose number is an object, then its retry": (
+                [[finding(finding={"n": 0})], [finding()]],
+                [[({"n": 0}, "rejected", False)], [(0, "passed", False)]], [0], [], []),
         }
         for name, (answers, outcomes, blockers, concerns, unverified) in cases.items():
             with self.subTest(name):
@@ -68,6 +74,7 @@ class NumberTests(LargeDiffTestCase):
                 for items in answers:
                     out = self.board.submit_result(task_id, "lumo", items, note=READ)
                 self.assertEqual(self.outcomes(task_id), outcomes)
+                self.assertEqual(out["state"], "done")
                 self.assertEqual(tuple([f["finding"] for f in out["result"][k]]
                                        for k in ("blockers", "concerns", "unverified")),
                                  (blockers, concerns, unverified))

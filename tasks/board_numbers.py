@@ -9,7 +9,7 @@ def _free_numbers(task: dict, items: list):
     """The finding numbers, lowest first, that no earlier attempt's outcome
     and no item of this answer holds: what the board gives an item that
     gives no number, or reuses one for another finding."""
-    used = {o["finding"] for a in task["attempts"] for o in a["outcomes"]}
+    used = {o["finding"] for a in task["attempts"] for o in a["outcomes"] if isinstance(o["finding"], int)}
     used |= {i["finding"] for i in items if isinstance(i, dict) and isinstance(i.get("finding"), int)}
     return (n for n in range(kinds.MAX_FINDINGS) if n not in used)
 
