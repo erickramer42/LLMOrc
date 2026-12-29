@@ -130,9 +130,9 @@ class AskTests(SaveCase):
         reason, save = self.stop(self.rule(), save)
         self.assertEqual((reason is not None, save["asks"]), (True, 2))
         save = {**save, "crossing_asked": False}
-        self.assertEqual(self.stop(self.rule(), save)[0], None)
-        save = self.stop(self.rule(), save)[1]
-        self.assertEqual((len(self.told), self.stop(self.rule(), save)), (1, (None, None)))
+        reason, save = self.stop(self.rule(), save)
+        self.assertEqual((reason, len(self.told)), (None, 1))
+        self.assertEqual((self.stop(self.rule(), save), len(self.told)), ((None, None), 1))
         self.assertIn("asked to save 2 times", self.told[0])
         self.assertEqual(self.stop(self.rule(), {**save, "session_id": "old"})[1]["asks"], 1)
 
