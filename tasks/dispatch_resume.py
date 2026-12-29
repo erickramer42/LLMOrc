@@ -130,7 +130,10 @@ def end_one(cfg: Config, hub: Hub, rec: dict, popen: Callable, run: Callable) ->
     """The lost round's end with no model round when its worktree is clean, the round moved HEAD off the head it started
     at and precheck passed that HEAD after its start (dispatch_strand.kept_pass), and its branch has an open pull request
     (_pulled): the head pushed to origin when origin lacks it, then the record running again with `pass_end` the head
-    and `log_at` its stream log's change time before the end runner's beat (dispatch_usage.recent_logs) under a runner of its own (dispatch_run.launch), whose run_job starts no client and ends the round through the end a
+    and `log_at` the time its round's client exit wrote when the record has one, else its stream log's change time
+    (dispatch_usage.recent_logs), the log touched at once after that, since between launch writing the new pid and the end
+    runner's beat the old log is stale and a caller refused that pid would read the runner as dead, under a runner of its
+    own (dispatch_run.launch), whose run_job starts no client and ends the round through the end a
     client's exit gives (dispatch_run._end_round), outside the start lock, so a pre-read due there, minutes of a paid
     client, holds no start and no other lost job of this pass. Empty when it holds no such pass, its start is unread or the
     branch has no open pull request or GitHub cannot be read (a first task round that died in its push, before the job
@@ -157,7 +160,9 @@ def end_one(cfg: Config, hub: Hub, rec: dict, popen: Callable, run: Callable) ->
                 "the next pass resumes it")
     rec.pop("rescue_failed", None)
     with contextlib.suppress(OSError):
-        rec["log_at"] = os.path.getmtime(rec["log"])
+        if not isinstance(rec.get("log_at"), (int, float)):
+            rec["log_at"] = os.path.getmtime(rec["log"])
+        os.utime(rec["log"])
     rec.update(sent, state="running", fault=None, ended=None, pass_end=head,
                note=f"its runner died after a precheck pass of {head[:7]}: it ends with no model round")
     if not dispatch_run.launch(cfg, rec, popen):
