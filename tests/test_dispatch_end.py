@@ -24,7 +24,11 @@ from tasks import (  # noqa: E402
     dispatch_job,
     dispatch_run,
     dispatch_state,
+    post_text,
+    pr_hand_check,
+    pr_sweep_hold,
 )
+from tasks.board import Board  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, good_evidence, make_config, raw_pull  # noqa: E402
@@ -57,6 +61,28 @@ class Settle(unittest.TestCase):
         hub = FakeHub(raw_pull())
         self.assertEqual(self.run_settle(hub)["state"], "armed")
         self.assertEqual(hub.calls[-2:], ["arm 7", "view 7"])
+
+    def test_a_held_pull_request_is_not_armed_and_a_sweeps_waits_for_its_hand_check(self):
+        sweep = "Nightly sweep branch `chore/llmorch-prune-tests-2026-12-29`.\n\n- test: fold"
+        records = Path(self.tmp.name) / "records"
+        records.mkdir()
+        holds = records / post_text.HOLDS
+        holds.write_text('{"demo": {"7": "owner reads it first"}}', encoding="utf-8")
+        cases = [
+            ("a person's hold", "", lambda: None, "held", "held: owner reads it first"),
+            ("a sweep's pull request", sweep, lambda: holds.write_text("{}", encoding="utf-8"),
+             "held", f"held: {pr_sweep_hold.SWEEP}"),
+            ("a sweep's pull request hand-checked at its head", sweep,
+             lambda: pr_hand_check.record(Board(records / "tasks"), "o/demo", 7, HEAD, "read it", []),
+             "armed", "auto-merge armed"),
+        ]
+        for name, body, setup, state, note in cases:
+            with self.subTest(name), mock.patch.object(dispatch_end, "records_dir", return_value=records):
+                setup()
+                hub = FakeHub(raw_pull(body=body))
+                out = self.run_settle(hub)
+                self.assertEqual((out["state"], out["note"]), (state, note))
+                self.assertEqual("arm 7" in hub.calls, state == "armed")
 
     def test_the_project_merge_method_reaches_the_arm_call(self):
         self.cfg = make_config(Path(self.tmp.name), merge_method="squash")

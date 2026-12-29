@@ -2,8 +2,18 @@
 
 import contextlib
 import json
+from typing import Callable
 
-from tasks import dispatch_acts, dispatch_config, dispatch_hold, pr_open_items, pr_review, stop_writes, text_stand_in
+from tasks import (
+    dispatch_acts,
+    dispatch_config,
+    dispatch_hold,
+    pr_open_items,
+    pr_review,
+    pr_sweep_hold,
+    stop_writes,
+    text_stand_in,
+)
 from tasks.board import Board, TaskError, _now
 from tasks.dispatch_config import Config, DispatchError, NoDispatch
 from tasks.pr_github import GitHub
@@ -39,6 +49,9 @@ def _why_not(board: Board, proj: Project, gh: GitHub, cfg: Config, pull: dict, r
     number, head = pull["number"], pull["head"]
     if pull["draft"]:
         return "a draft"
+    held = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull)
+    if held:
+        return held
     held = dispatch_hold.arm_held(cfg)
     if held:
         return f"arming {held}"
@@ -76,10 +89,15 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     dispatcher whose arm is not held, the pull request is no draft and no safety one, every check passed and no review
     item is open, recorded on the dispatcher's action record and on the head's review record so it is never armed twice;
     merges it now instead when GitHub refuses the arm as clean (_merge_now); says nothing for a project with no dispatcher, an armed pull request or a head the reviewer account does not
-    approve."""
+    approve. The hold of pr_sweep_hold (a person's, or a sweep's pull request with no hand check at its head) is read
+    again from the files just before the arm and before the merge, on the pull request GitHub shows then, so a hold set
+    since the pass began stops them."""
     if pull.get("auto_merge"):
         return ""
     number, head = pull["number"], pull["head"]
+
+    def still(now: dict) -> str:
+        return pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, now)
     path = pr_review.record_path(board, proj.github, number, head)
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get("attribution_hold") \
@@ -101,19 +119,22 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         fresh = gh.pull(number)
         if fresh["state"] != "open" or fresh["draft"] or fresh["head"] != head or fresh["auto_merge"]:
             return "; not armed: the pull request moved while it was checked"
+        held = still(fresh)
+        if held:
+            return f"; not armed: {held}"
         _arm(gh, cfg, number, head)
     except stop_writes.WritesStopped as exc:
         return f"; not armed: writes stopped: {exc}"
     except OSError as exc:
         return f"; not armed: the arm could not be put on the dispatcher's action record: {exc}"
     except TaskError as exc:
-        return _merge_now(gh, cfg, number, head, path, record) if CLEAN in str(exc) else f"; not armed: {exc}"
+        return _merge_now(gh, cfg, number, head, path, record, still) if CLEAN in str(exc) else f"; not armed: {exc}"
     record["armed_on_approval"] = {"utc": _now(), "head": head}
     pr_review._save(path, record)
     return f"; armed: auto-merge armed at {head[:12]} on approval"
 
 
-def _merge_now(gh: GitHub, cfg: Config, number: int, head: str, path, record: dict) -> str:
+def _merge_now(gh: GitHub, cfg: Config, number: int, head: str, path, record: dict, still: Callable[[dict], str]) -> str:
     """GitHub refused the arm because every requirement is already met (clean status) after every check above passed at
     this head, so the pull request merges now with the project's merge method, only while the head is still the one checked,
     the merge on the dispatcher's action record first like an arm. A head that moved since, or any gh error, merges
@@ -125,6 +146,9 @@ def _merge_now(gh: GitHub, cfg: Config, number: int, head: str, path, record: di
         fresh = gh.pull(number)
         if fresh["state"] != "open" or fresh["draft"] or fresh["head"] != head or fresh["auto_merge"]:
             return f"; not merged: {refused}, and the pull request moved while it was checked"
+        held = still(fresh)
+        if held:
+            return f"; not merged: {refused}, and the pull request is {held}"
         with dispatch_acts.arm_lock(cfg.state_dir, number):
             mark = dispatch_acts.record(cfg.state_dir, number, head, dispatch_acts.MERGE)
             try:

@@ -22,11 +22,13 @@ from tasks import (  # noqa: E402
     main_precheck,
     pr_check_pass,
     pr_github,
+    pr_hand_check,
     pr_open_items,
     pr_ready,
     pr_ready_merge,
     pr_review,
     pr_rules,
+    pr_sweep_hold,
     pr_watch,
     stop_writes,
 )
@@ -501,6 +503,17 @@ class DraftFlowTests(PullTestCase):
         line, = self.watch()
         self.assertEqual(line, "#5 held: owner reads it first")
         self.assertEqual((self.posted_events(), self.fake.readied), ([], []))
+
+    def test_a_sweeps_draft_is_no_ready_until_a_hand_check_stands_at_its_head(self):
+        self.read_answered()
+        self.fake.pull["body"] = "Nightly sweep branch `chore/llmorch-prune-tests-2026-12-29`.\n\n- test: fold"
+        line, = self.watch()
+        self.assertIn(f"; not ready: held: {pr_sweep_hold.SWEEP}", line)
+        self.assertEqual(self.fake.readied, [])
+        pr_hand_check.record(self.board, "owner/demo", 5, self.head, "read it", [])
+        line, = self.watch()
+        self.assertIn(f"; ready: made ready for review at {self.head[:12]}", line)
+        self.assertEqual(len(self.fake.readied), 1)
 
     def test_the_zero_writes_stop_blocks_the_ready_until_it_is_off(self):
         self.read_answered()

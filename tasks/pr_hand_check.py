@@ -22,9 +22,22 @@ def _own(blocker: dict) -> dict:
     return {k: blocker[k] for k in HELD_KEYS}
 
 
+def _file(records: Path, repo: str, number: int, head: str) -> Path:
+    return records / "pr_reviews" / f"{repo.replace('/', '__')}_pr{number}_{head[:12]}.hand_check.json"
+
+
 def path(board: Board, repo: str, number: int, head: str) -> Path:
-    name = f"{repo.replace('/', '__')}_pr{number}_{head[:12]}.hand_check.json"
-    return board.dir.parent / "pr_reviews" / name
+    return _file(board.dir.parent, repo, number, head)
+
+
+def recorded(records: Path, repo: str, number: int, head: str) -> bool:
+    """Whether pr-hand-check recorded a hand check, with its body, at exactly head under the records folder; a file
+    that cannot be read, or holds no body (the blockers pr-watch holds there are written before any check), is none."""
+    try:
+        out = json.loads(_file(records, repo, number, head).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(out, dict) and out.get("head") == head and bool(str(out.get("body") or "").strip())
 
 
 def _write(board: Board, out: dict) -> dict:
