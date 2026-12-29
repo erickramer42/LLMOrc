@@ -2,9 +2,9 @@
 
 One section per measurements file: its scope line and one bullet `- <title> (M-NN)` per entry, read by `scripts/adr_check.py` with this folder's README.
 
-## [Measurements 1 to 12](measurements-01-12.md)
+## [Measurements 1 to 12, and 88](measurements-01-12.md)
 
-The review pipeline's measurements M-01 to M-12: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-01 to M-12 and M-88: each prediction as registered, the result and the decision.
 
 - Blocker Triage (M-01)
 - Re-Measurement After v1 (M-02)
