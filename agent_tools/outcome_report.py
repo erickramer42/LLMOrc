@@ -136,19 +136,19 @@ def _cause_lines(part: dict) -> List[str]:
     causes = part.get("causes")
     if not causes or not part["wait"].get("n"):
         return []
-    out = [f"Wait by cause, hours per pull request (each minute under the first of: {', '.join(outcome_wait.ORDER)}; "
+    minutes = [name + (" (its time before the pull request was opened)" if name == outcome_wait.NOT_OPENED else "")
+               for name in outcome_wait.ORDER if name != outcome_wait.ROUND]
+    out = [f"Wait by cause, hours per pull request (each minute outside the job rounds under the first of: "
+           f"{', '.join(minutes)}; {outcome_wait.ROUND}: the rounds' time less model, build, queue and the CI wait; "
            f"{part['wait']['n']} pull requests, wait total {part['wait']['mean'] * part['wait']['n']:.2f} h):"]
+    width = max(len(name) for name in outcome_wait.NAMES)
     for name in outcome_wait.NAMES:
         stat = causes[name]
         if not stat.get("n"):
-            out.append(f"  {name:<18} n/a (not read)")
+            out.append(f"  {name:<{width}} n/a (not read)")
         else:
-            out.append(f"  {name:<18} median {fmt(stat['median'])}, p90 {fmt(stat['p90'])}, total {fmt(stat['total'])}")
-    before = causes.get(outcome_wait.BEFORE_PR, {})
-    if before.get("n"):
-        out.append(f"    of which before the pull request was opened: median {fmt(before['median'])}, "
-                   f"p90 {fmt(before['p90'])}, total {fmt(before['total'])}")
-    out += [f"  {count} pull requests: {why}" for why, count in part.get("cause_notes", {}).items()]
+            out.append(f"  {name:<{width}} median {fmt(stat['median'])}, p90 {fmt(stat['p90'])}, total {fmt(stat['total'])}")
+    out +=[f"  {count} pull requests: {why}" for why, count in part.get("cause_notes", {}).items()]
     return out
 
 

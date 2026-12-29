@@ -23,6 +23,11 @@ RED = ("2026-12-25T{}-06:00 #551 checks failed, the approval is not posted: ci-r
        "clang-tidy=failure")
 RUNNING = "2026-12-25T{}-06:00 #551 waiting on checks for the approval: 2 in progress"
 OTHER = "2026-12-25T{}-06:00 #486 reviewed: COMMENT at 9d943fdc3d58"
+MANUAL = ("2026-12-25T{}-06:00 #537 reviewed: APPROVE at b59ae66af0a1; ready: manual merge (auto-merge not set); dispatch #537: "
+          "blocked: a person or the retry decides, no fix job; `dispatch fix 537 --project havne` takes it")
+HAND_DECIDES = ("2026-12-25T{}-06:00 #468 waiting: hand check of 1 blockers at ddbff07bed98 (findings 0); dispatch #468: stopped: "
+                "a person or the retry decides, no fix job")
+NOTHING = "2026-12-25T{}-06:00 #552 reviewed: COMMENT at 638cb572710f; dispatch #552: nothing to do"
 
 
 def at(clock: str) -> float:
@@ -31,15 +36,15 @@ def at(clock: str) -> float:
     return datetime(2026, 12, 25, hour, minute, second, tzinfo=ZONE).timestamp()
 
 
-def row(start: str, merged: str, rounds=(), created=None):
-    """A merged pull request #551 whose job rounds ran in the given (start, end) clock times."""
+def row(start: str, merged: str, rounds=(), created=None, number=551):
+    """A merged pull request whose job rounds ran in the given (start, end) clock times."""
     recs = [{"item": "a", "round": n, "started": datetime.fromtimestamp(at(a), ZONE).isoformat(),
              "ended": datetime.fromtimestamp(at(b), ZONE).isoformat()} for n, (a, b) in enumerate(rounds)]
     made = {"created": datetime.fromtimestamp(at(created), ZONE)} if created else {}
-    return {"number": 551, "pr": {"merged": datetime.fromtimestamp(at(merged), ZONE), **made}, "items": {"a": recs}}
+    return {"number": number, "pr": {"merged": datetime.fromtimestamp(at(merged), ZONE), **made}, "items": {"a": recs}}
 
 
-def cut(lines, start, merged, wait_s, ci_s=0.0, rounds=(), pushes=(), early=True, created=None):
+def cut(lines, start, merged, wait_s, ci_s=0.0, rounds=(), pushes=(), early=True, created=None, number=551):
     """The split of a wait of `wait_s` seconds over the pass lines given, after a first pass of the log at midnight (with
     `early`) so the log does not start after the pull request."""
     def pushes_of(number):
@@ -47,7 +52,8 @@ def cut(lines, start, merged, wait_s, ci_s=0.0, rounds=(), pushes=(), early=True
             raise Unread("gh api timeline of #551 failed (exit 1)")
         return [at(p) for p in pushes]
     lines = ([OTHER.format("00:00:00"), PASS.format("00:00:05")] if early else []) + lines
-    got, notes = wait.split_wait(row(start, merged, rounds, created), at(start), wait_s / 3600, ci_s / 3600, wait.parse_watch(lines), pushes_of)
+    got, notes = wait.split_wait(row(start, merged, rounds, created, number), at(start), wait_s / 3600, ci_s / 3600,
+                                 wait.parse_watch(lines), pushes_of)
     return {k: round(v * 3600) for k, v in got.items() if v}, notes
 
 
@@ -56,9 +62,9 @@ class LineTest(unittest.TestCase):
         cases = [
             ("#551 waiting: hand check of 1 blockers at d527d6b520b7 (findings 0)", (wait.HAND_CHECK,)),
             ("#468 waiting: hand check of 1 blockers at ddbff07bed98 (findings 0); dispatch #468: stopped: a person or the retry "
-             "decides, no fix job", (wait.HAND_CHECK,)),
+             "decides, no fix job", (wait.HAND_CHECK, wait.PERSON)),
             ("#510 reviewed: APPROVE at 670401e82052; ready: manual merge (auto-merge not set); dispatch #510: ready (arm held: "
-             "check it, then arm it)", (wait.HAND_CHECK,)),
+             "check it, then arm it)", (wait.HAND_CHECK, wait.PERSON)),
             ("#595 held: waits on one lane: regenerate mut_suite_map.json, merge the dead-code sweep in, then havne1's hand "
              "check of the cut cases", (wait.LANE,)),
             ("#594 held: merge order: after #592, which gives Python candidate=; test_recovery_parity.py looks for a parameter "
@@ -66,7 +72,7 @@ class LineTest(unittest.TestCase):
             ("#561 reviewed: COMMENT at f6491bf04191; not ready: waits for #554, open before it and changing cli/commands.h "
              "and 5 more; dispatch #561: its job is still running", (wait.MERGE_ORDER,)),
             ("#545 reviewed: APPROVE at e43858316280; ready: manual merge (auto-merge not set); dispatch #545: held (overlap: "
-             "shares files with #523, held until it merges)", (wait.MERGE_ORDER,)),
+             "shares files with #523, held until it merges)", (wait.MERGE_ORDER, wait.PERSON)),
             ("#537 checks failed, the approval is not posted: ci-result=failure, mutation-judge=failure; dispatch #537 is a "
              "safety pull request: reported, never auto-fixed", (wait.OWNER, wait.RED)),
             ("#551 checks failed, the approval is not posted: ci-result=failure, ci-fast=failure, clang-tidy=failure",
@@ -83,8 +89,22 @@ class LineTest(unittest.TestCase):
             ("#579 waiting on checks for a re-approval: ci-fast: 1 in progress", (wait.CHECKS,)),
             ("#512 merge-ready (arm it): cold read task_20261226_101010_a1b2c3 at 3f9e2d1, Design intent matches", (wait.OWNER,)),
             ("#551 settling: 89eb1054881c waits for its checks (1 in progress) or 15 more quiet minutes", (wait.CHECKS,)),
+            ("#537 reviewed: APPROVE at b59ae66af0a1; ready: manual merge (auto-merge not set); dispatch #537: blocked: a person "
+             "or the retry decides, no fix job; `dispatch fix 537 --project havne` takes it", (wait.PERSON,)),
+            ("#551 posted: APPROVE at 6333cc99d5f0; commit messages not checked: only squash merges, titled PR_TITLE with message "
+             "PR_BODY; ready: manual merge (auto-merge not set); not armed: gh api graphql arm #551 failed: gh: Pull request Pull "
+             "request is in clean status", (wait.PERSON,)),
+            ("#509 reviewed: REQUEST_CHANGES at 9346e270e6de; dispatch #509: blocked: a person decides, no fix job", (wait.PERSON,)),
+            ("#560 held: text check: the APPROVE review at e6a35e978344 held for a person, nothing posted: 1 text findings, line 7 "
+             "non-keyboard character; the text is in text_holds.json", (wait.PERSON,)),
+            ("#281 held: for the owner: changes were requested at 2 earlier heads; review 6323981340 at e6fa71de482d lists the "
+             "items", (wait.PERSON,)),
+            ("#486 held: havne1 07:1x: pool reads passed the 25 USD day line (26.92) while the owner is away; #486 is "
+             "hand-checked, items decided, and only the owner can arm it. Owner: release with pr-hold --release to finish the "
+             "full read.", (wait.PERSON,)),
             ("#486 reviewed: COMMENT at 9d943fdc3d58", ()),
             ("#554 reviewed: COMMENT at da68458d901d; dispatch #554: its job is still running", ()),
+            ("#552 reviewed: COMMENT at 638cb572710f; dispatch #552: nothing to do", ()),
         ]
         for text, tags in cases:
             found = wait.observed(text)
@@ -97,65 +117,71 @@ class LineTest(unittest.TestCase):
 
 
 class SplitTest(unittest.TestCase):
-    def test_a_stand_of_passes_is_held_until_the_next_pass_and_the_rest_is_unexplained(self):
-        lines = [HAND.format("20:59:18"), PASS.format("20:59:25"), HAND.format("21:04:19"), PASS.format("21:04:24"),
-                 HAND.format("21:09:17"), PASS.format("21:09:21"), OTHER.format("21:14:06"), PASS.format("21:14:09")]
-        got, notes = cut(lines, "20:50:00", "21:12:00", wait_s=22 * 60 - 300, rounds=[("20:50:00", "20:55:00")])
-        self.assertEqual(got, {wait.HAND_CHECK: 12 * 60 + 42, wait.UNEXPLAINED: 258})
-        self.assertEqual(notes, [])
-
-    def test_a_minute_counts_once_under_the_first_cause_in_order(self):
-        lines = [RUNNING.format("21:00:00") + "; dispatch #551: ready (arm held: check it, then arm it)", PASS.format("21:00:05"),
-                 RUNNING.format("21:05:00"), PASS.format("21:05:05"), OTHER.format("21:10:00")]
-        got, _ = cut(lines, "20:55:00", "21:10:00", wait_s=15 * 60)
-        self.assertEqual(got, {wait.HAND_CHECK: 300, wait.CHECKS: 300, wait.UNEXPLAINED: 300})
-
-    def test_time_inside_a_job_round_is_no_cause(self):
-        lines = [HAND.format("21:00:00"), PASS.format("21:00:05"), OTHER.format("21:10:00")]
-        got, _ = cut(lines, "21:00:00", "21:10:00", wait_s=420, rounds=[("21:02:00", "21:05:00")])
-        self.assertEqual(got, {wait.HAND_CHECK: 420})
-
-    def test_the_causes_never_add_up_to_more_than_the_wait_and_the_lowest_in_order_is_cut_first(self):
-        lines = [HAND.format("21:00:00"), PASS.format("21:00:05"), RUNNING.format("21:05:00"), PASS.format("21:05:05"),
-                 OTHER.format("21:10:00")]
-        got, _ = cut(lines, "21:00:00", "21:10:00", wait_s=400)
-        self.assertEqual(got, {wait.HAND_CHECK: 300, wait.CHECKS: 100})
-
-    def test_the_ci_wait_in_the_rounds_is_checks_running(self):
-        lines = [HAND.format("21:00:00"), PASS.format("21:00:05"), OTHER.format("21:05:00")]
-        got, _ = cut(lines, "21:00:00", "21:10:00", wait_s=600, ci_s=120, rounds=[("21:06:00", "21:08:00")])
-        self.assertEqual(got, {wait.HAND_CHECK: 300, wait.CHECKS: 120, wait.UNEXPLAINED: 180})
-
-    def test_a_stretch_the_log_does_not_cover_is_unexplained_not_held_for_the_whole_gap(self):
-        lines = [HAND.format("21:00:00"), PASS.format("21:00:05"), OTHER.format("22:00:00")]
-        got, _ = cut(lines, "21:00:00", "22:00:00", wait_s=3600)
-        self.assertEqual(got, {wait.HAND_CHECK: 1800, wait.UNEXPLAINED: 1800})
-
-    def test_red_stands_until_the_next_push_over_a_rerun_and_ends_at_it(self):
-        lines = [RED.format("21:00:00"), PASS.format("21:00:05"), RUNNING.format("21:05:00"), PASS.format("21:05:05"),
-                 RUNNING.format("21:30:00"), PASS.format("21:30:05"), OTHER.format("21:35:00")]
-        got, notes = cut(lines, "21:00:00", "21:35:00", wait_s=35 * 60, pushes=["21:20:00"])
-        self.assertEqual(got, {wait.RED: 20 * 60, wait.CHECKS: 15 * 60})
-        self.assertEqual(notes, [])
-
-    def test_with_no_timeline_red_ends_with_its_last_line_and_the_note_says_so(self):
-        lines = [RED.format("21:00:00"), PASS.format("21:00:05"), RUNNING.format("21:05:00"), PASS.format("21:05:05"),
-                 OTHER.format("21:10:00")]
-        got, notes = cut(lines, "21:00:00", "21:10:00", wait_s=600, pushes=None)
-        self.assertEqual(got, {wait.RED: 300, wait.CHECKS: 300})
-        self.assertEqual(notes, ["red CI ends at the last red line, not the next push: gh api timeline of #551 failed (exit 1)"])
-
-    def test_a_log_that_starts_after_the_pull_request_says_so(self):
-        lines = [HAND.format("21:00:00"), PASS.format("21:00:05"), OTHER.format("21:05:00")]
-        got, notes = cut(lines, "20:00:00", "21:05:00", wait_s=3900, early=False)
-        self.assertEqual(got, {wait.HAND_CHECK: 300, wait.UNEXPLAINED: 3600})
-        self.assertEqual(notes, ["the pr-watch log starts after the pull request's start"])
-
-    def test_the_unexplained_before_the_pull_request_was_opened_is_a_part_of_it_not_a_cause(self):
-        lines = [HAND.format("21:08:00"), PASS.format("21:08:05"), OTHER.format("21:10:00")]
-        got, _ = cut(lines, "21:00:00", "21:10:00", wait_s=480, rounds=[("21:00:00", "21:02:00")], created="21:06:00")
-        self.assertEqual(got, {wait.HAND_CHECK: 120, wait.UNEXPLAINED: 360, wait.BEFORE_PR: 240})
-        self.assertNotIn(wait.BEFORE_PR, wait.NAMES)
+    def test_each_wait_splits_by_cause_and_the_causes_add_up_to_it(self):
+        def passes(*stamps, text=HAND, last=OTHER):
+            """`text` at each stamp but the last, each closing its pass, then `last` opening the pass after."""
+            return [line for clock in stamps[:-1] for line in (text.format(clock), PASS.format(clock[:-2] + "05"))] + [
+                last.format(stamps[-1])]
+        no_timeline = "red CI ends at the last red line, not the next push: gh api timeline of #551 failed (exit 1)"
+        cases = [
+            ("a stand of passes is held until the next pass and the rest is unexplained",
+             [HAND.format("20:59:18"), PASS.format("20:59:25"), HAND.format("21:04:19"), PASS.format("21:04:24"),
+              HAND.format("21:09:17"), PASS.format("21:09:21"), OTHER.format("21:14:06"), PASS.format("21:14:09")],
+             ("20:50:00", "21:12:00", 22 * 60 - 300), {"rounds": [("20:50:00", "20:55:00")]},
+             {wait.HAND_CHECK: 12 * 60 + 42, wait.UNEXPLAINED: 258}, []),
+            ("a minute counts once under the first cause in order",
+             [RUNNING.format("21:00:00") + "; dispatch #551: ready (arm held: check it, then arm it)", PASS.format("21:00:05"),
+              RUNNING.format("21:05:00"), PASS.format("21:05:05"), OTHER.format("21:10:00")],
+             ("20:55:00", "21:10:00", 15 * 60), {}, {wait.HAND_CHECK: 300, wait.CHECKS: 300, wait.UNEXPLAINED: 300}, []),
+            ("a minute inside a job round is no log line's",
+             passes("21:00:00", "21:10:00"), ("21:00:00", "21:10:00", 420), {"rounds": [("21:02:00", "21:05:00")]},
+             {wait.HAND_CHECK: 420}, []),
+            ("the causes never add up to more than the wait and the lowest in order is cut first",
+             [HAND.format("21:00:00"), PASS.format("21:00:05"), RUNNING.format("21:05:00"), PASS.format("21:05:05"),
+              OTHER.format("21:10:00")], ("21:00:00", "21:10:00", 400), {}, {wait.HAND_CHECK: 300, wait.CHECKS: 100}, []),
+            ("the ci wait in the rounds is checks running",
+             passes("21:00:00", "21:05:00"), ("21:00:00", "21:10:00", 600), {"ci_s": 120, "rounds": [("21:06:00", "21:08:00")]},
+             {wait.HAND_CHECK: 300, wait.CHECKS: 120, wait.UNEXPLAINED: 180}, []),
+            ("a stretch the log does not cover is unexplained, not held for the whole gap",
+             passes("21:00:00", "22:00:00"), ("21:00:00", "22:00:00", 3600), {},
+             {wait.HAND_CHECK: 1800, wait.UNEXPLAINED: 1800}, []),
+            ("red stands until the next push over a rerun and ends at it",
+             [RED.format("21:00:00"), PASS.format("21:00:05"), RUNNING.format("21:05:00"), PASS.format("21:05:05"),
+              RUNNING.format("21:30:00"), PASS.format("21:30:05"), OTHER.format("21:35:00")],
+             ("21:00:00", "21:35:00", 35 * 60), {"pushes": ["21:20:00"]}, {wait.RED: 20 * 60, wait.CHECKS: 15 * 60}, []),
+            ("with no timeline red ends with its last line and the note says so",
+             [RED.format("21:00:00"), PASS.format("21:00:05"), RUNNING.format("21:05:00"), PASS.format("21:05:05"),
+              OTHER.format("21:10:00")], ("21:00:00", "21:10:00", 600), {"pushes": None},
+             {wait.RED: 300, wait.CHECKS: 300}, [no_timeline]),
+            ("a log that starts after the pull request says so",
+             passes("21:00:00", "21:05:00"), ("20:00:00", "21:05:00", 3900), {"early": False},
+             {wait.HAND_CHECK: 300, wait.UNEXPLAINED: 3600}, ["the pr-watch log starts after the pull request's start"]),
+            ("the minutes outside the rounds before the pull request was opened are its own cause",
+             passes("21:08:00", "21:10:00"), ("21:00:00", "21:10:00", 480),
+             {"rounds": [("21:00:00", "21:02:00")], "created": "21:06:00"},
+             {wait.NOT_OPENED: 240, wait.HAND_CHECK: 120, wait.UNEXPLAINED: 120}, []),
+            ("a line that says a person has to act, and no cause above claims, is waiting on a person",
+             passes("21:00:00", "21:05:00", text=MANUAL), ("21:00:00", "21:10:00", 600), {"number": 537},
+             {wait.PERSON: 300, wait.UNEXPLAINED: 300}, []),
+            ("a hand check is above waiting on a person",
+             passes("21:00:00", "21:05:00", text=HAND_DECIDES), ("21:00:00", "21:05:00", 300), {"number": 468},
+             {wait.HAND_CHECK: 300}, []),
+            ("a stretch with only nothing to do stays unexplained",
+             passes("21:00:00", "21:05:00", "21:10:00", text=NOTHING), ("21:00:00", "21:10:00", 600), {"number": 552},
+             {wait.UNEXPLAINED: 600}, []),
+            ("the rounds' span less model, build, queue and the ci wait is inside a round",
+             passes("21:06:00", "21:10:00"), ("21:00:00", "21:10:00", 480), {"ci_s": 60, "rounds": [("21:00:00", "21:06:00")]},
+             {wait.HAND_CHECK: 240, wait.CHECKS: 60, wait.ROUND: 180}, []),
+            ("inside a round is not below zero",
+             passes("21:02:00", "21:05:00"), ("21:00:00", "21:10:00", 480), {"ci_s": 60, "rounds": [("21:00:00", "21:02:00")]},
+             {wait.HAND_CHECK: 180, wait.CHECKS: 60, wait.UNEXPLAINED: 240}, []),
+        ]
+        for name, lines, (start, merged, wait_s), extra, want, said in cases:
+            with self.subTest(name):
+                got, notes = cut(lines, start, merged, wait_s, **extra)
+                self.assertEqual(got, want)
+                self.assertEqual(sum(got.values()), wait_s)
+                self.assertEqual(notes, said)
 
     def test_a_log_that_cannot_be_read_leaves_every_minute_unexplained_and_no_cause_a_figure(self):
         got, notes = wait.split_wait(row("21:00:00", "21:10:00"), at("21:00:00"), 0.5, 0.0, Unread("no pr-watch log at x"), None)
@@ -190,18 +216,17 @@ class PartTest(unittest.TestCase):
         self.assertAlmostEqual(metrics["time.wait.hand_check.total_h"], 762 / 3600)
         self.assertAlmostEqual(metrics["time.wait.unexplained.total_h"], (1020 - 762) / 3600)
         self.assertEqual(metrics["time.wait.owner_merge.median_h"], 0.0)
+        self.assertEqual(metrics["time.wait.not_opened.total_h"], 0.0)
+        self.assertNotIn("time.wait.unexplained_before_pr.total_h", metrics)
         text = "\n".join(outcome_report._time_lines(part))
-        self.assertIn("Wait by cause, hours per pull request (each minute under the first of: held for a lane, merge order, "
-                      "hand check, owner's merge, red CI, conflict, review read, checks running", text)
-        self.assertIn("  hand check         median 0.21, p90 0.21, total 0.21", text)
-        self.assertIn("  unexplained        median 0.07, p90 0.07, total 0.07", text)
-
-    def test_the_part_before_the_pull_request_was_opened_is_printed_under_unexplained(self):
-        part = self.part(wait.parse_watch([HAND.format("20:59:18"), PASS.format("20:59:25"), OTHER.format("21:14:06")]))
-        part["causes"][wait.BEFORE_PR] = calc.cause_spread([0.1, 0.3])
-        lines = outcome_report._time_lines(part)
-        at_unexplained = next(n for n, line in enumerate(lines) if line.startswith("  unexplained"))
-        self.assertEqual(lines[at_unexplained + 1], "    of which before the pull request was opened: median 0.20, p90 0.30, total 0.40")
+        self.assertIn("Wait by cause, hours per pull request (each minute outside the job rounds under the first of: batch or "
+                      "pull request not opened (its time before the pull request was opened), held for a lane, merge order, hand check, owner's merge, red CI, conflict, review "
+                      "read, checks running, waiting on a person; inside a round: the rounds' time less model, build, queue and "
+                      "the CI wait; 1 pull requests, wait total 0.28 h):", text)
+        self.assertIn("  hand check                       median 0.21, p90 0.21, total 0.21", text)
+        self.assertIn("  inside a round                   median 0.00, p90 0.00, total 0.00", text)
+        self.assertIn("  unexplained                      median 0.07, p90 0.07, total 0.07", text)
+        self.assertNotIn("of which", text)
 
     def test_a_log_that_cannot_be_read_shows_no_cause_as_zero(self):
         part = self.part(Unread("no pr-watch log at x"))
@@ -213,7 +238,7 @@ class PartTest(unittest.TestCase):
         self.assertIsNone(metrics["time.wait.hand_check.median_h"])
         self.assertAlmostEqual(metrics["time.wait.unexplained.median_h"], 17 / 60)
         text = "\n".join(outcome_report._time_lines(part))
-        self.assertIn("  hand check         n/a (not read)", text)
+        self.assertIn("  hand check                       n/a (not read)", text)
         self.assertIn("  1 pull requests: no cause split: no pr-watch log at x", text)
 
 

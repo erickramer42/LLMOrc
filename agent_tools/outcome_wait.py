@@ -1,4 +1,4 @@
-"""The outcome report's wait split by cause, no model: pr-watch's log (and its rotated files), the job records' round spans and the pull request's GitHub timeline give each minute of a merged pull request's wait one cause, the first in ORDER that holds at that minute; what none holds is `unexplained`, kept apart."""
+"""The outcome report's wait split by cause, no model: pr-watch's log (and its rotated files), the job records' round spans and the pull request's GitHub timeline give each minute of a merged pull request's wait outside the job rounds one cause, the first in ORDER that holds at that minute; the rounds' time less model, build, queue and the CI wait is `inside a round`; what none holds is `unexplained`, kept apart."""
 
 import bisect
 import re
@@ -8,15 +8,15 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from agent_tools.outcome_read import Unread, stamp
 
-LANE, MERGE_ORDER, HAND_CHECK, OWNER, RED, CONFLICT, READ, CHECKS = (
-    "held for a lane", "merge order", "hand check", "owner's merge", "red CI", "conflict", "review read", "checks running")
+NOT_OPENED, LANE, MERGE_ORDER, HAND_CHECK, OWNER, RED, CONFLICT, READ, CHECKS, PERSON, ROUND = (
+    "batch or pull request not opened", "held for a lane", "merge order", "hand check", "owner's merge", "red CI", "conflict",
+    "review read", "checks running", "waiting on a person", "inside a round")
 UNEXPLAINED = "unexplained"
-ORDER = (LANE, MERGE_ORDER, HAND_CHECK, OWNER, RED, CONFLICT, READ, CHECKS)
-BEFORE_PR = "unexplained before the pull request was opened"
+ORDER = (NOT_OPENED, LANE, MERGE_ORDER, HAND_CHECK, OWNER, RED, CONFLICT, READ, CHECKS, PERSON, ROUND)
 NAMES = ORDER + (UNEXPLAINED,)
-SLUGS = {LANE: "lane", MERGE_ORDER: "merge_order", HAND_CHECK: "hand_check", OWNER: "owner_merge", RED: "red_ci",
-         CONFLICT: "conflict", READ: "review_read", CHECKS: "checks_running", UNEXPLAINED: "unexplained",
-         BEFORE_PR: "unexplained_before_pr"}
+SLUGS = {NOT_OPENED: "not_opened", LANE: "lane", MERGE_ORDER: "merge_order", HAND_CHECK: "hand_check", OWNER: "owner_merge",
+         RED: "red_ci", CONFLICT: "conflict", READ: "review_read", CHECKS: "checks_running", PERSON: "person",
+         ROUND: "inside_round", UNEXPLAINED: "unexplained"}
 GAP_S = 1800.0
 LAST_PASS_S = 300.0
 
@@ -33,6 +33,8 @@ TAGS = (
     (CONFLICT, re.compile(r"(?:started|blocked): conflict\b")),
     (READ, re.compile(r"^waiting: (?:full |re-)?read task_\S+ is (?:open|claimed)|^submitted: (?:full |re-|resolution )?read task_")),
     (CHECKS, re.compile(r"^waiting on checks for (?:the approval|a re-approval)|^settling: \S+ waits for its checks")),
+    (PERSON, re.compile(r"\bready: manual merge \(auto-merge not set\)|: a person (?:or the retry )?decides, no fix job"
+                        r"|\bheld: text check: .* held for a person\b|\bheld: for the owner:|\bonly the owner can arm it\b")),
 )
 
 Span = Tuple[float, float]
@@ -158,11 +160,11 @@ def cause_spans(watch: Watch, number: int, pushes: Optional[List[float]]) -> Dic
 def split_wait(row: dict, start: float, wait_h: float, ci_h: float, watch: object,
                pushes_of: Callable[[int], List[float]]) -> Tuple[Dict[str, float], List[str]]:
     """One merged pull request's wait in hours by cause, adding up to `wait_h`, and the notes on what was not read. The
-    minutes outside the job rounds go to the first cause in ORDER that holds at them; the CI wait inside rounds (`ci_h`,
-    from the stream logs) is checks running; the rest, and any minute the cap of `wait_h` cuts off, is unexplained. A log
-    that cannot be read leaves every minute unexplained and no cause a figure. BEFORE_PR is how much of the unexplained
-    lies before the pull request was opened (outside the rounds, as a batch's finished member waits for its siblings): a
-    part of `unexplained`, not a cause of its own and not added to it."""
+    minutes outside the job rounds go to the first cause in ORDER that holds at them, those before the pull request was
+    opened (a batch's finished member waiting for its siblings, a branch waiting for its pull request) to NOT_OPENED; the
+    CI wait inside rounds (`ci_h`, from the stream logs) is checks running; the rounds' span less model, build and queue
+    (the start to merge less `wait_h`) and less `ci_h`, not below zero, is ROUND; the rest, and any minute the cap of
+    `wait_h` cuts off, is unexplained. A log that cannot be read leaves every minute unexplained and no cause a figure."""
     if isinstance(watch, Unread) or watch is None:
         return {UNEXPLAINED: wait_h}, [f"no cause split: {watch if watch is not None else 'the pr-watch log was not read'}"]
     notes = []
@@ -176,18 +178,19 @@ def split_wait(row: dict, start: float, wait_h: float, ci_h: float, watch: objec
         except Unread as exc:
             notes.append(f"red CI ends at the last red line, not the next push: {exc}")
     spans = cause_spans(watch, number, pushes)
-    free = minus([(start, merged)], round_spans(row))
+    opened = row["pr"].get("created")
+    spans[NOT_OPENED] = [(start, opened.timestamp())] if opened is not None and opened.timestamp() > start else []
+    rounds = inside(round_spans(row), [(start, merged)])
+    free = minus([(start, merged)], rounds)
+    busy = merged - start - wait_h * 3600.0
+    more = {CHECKS: ci_h * 3600.0, ROUND: max(seconds(rounds) - busy - ci_h * 3600.0, 0.0)}
     out: Dict[str, float] = {}
     left, taken = wait_h * 3600.0, []
     for cause in ORDER:
         mine = minus(inside(spans[cause], free), taken)
         taken = merge(taken + mine)
-        found = seconds(mine) + (ci_h * 3600.0 if cause == CHECKS else 0.0)
+        found = seconds(mine) + more.get(cause, 0.0)
         out[cause] = min(found, left) / 3600.0
         left -= min(found, left)
     out[UNEXPLAINED] = left / 3600.0
-    opened = row["pr"].get("created")
-    if opened is not None and opened.timestamp() > start:
-        before = seconds(minus(inside(free, [(start, opened.timestamp())]), taken))
-        out[BEFORE_PR] = min(before, left) / 3600.0
     return out, notes
