@@ -458,6 +458,18 @@ def _add_report_commands(sub) -> None:
     rc.add_argument("--commits", help="commit-subject: the git range to read (default: origin/main..HEAD)")
 
 
+def _add_asks_command(sub) -> None:
+    ac = sub.add_parser("asks-count", help="What a project still needs its outside coordinator for, counted with no model: the messages "
+                                           "its coordinator session sent that coordinator and the commands that coordinator's sessions ran "
+                                           "on the project's pull requests over a window, by kind, each with the self-serve command that "
+                                           "answers it or none, and the total; a source that cannot be read says so, never zero")
+    ac.add_argument("--project", help="the projects.json project with a coordination.ask_first block (default: the one with github)")
+    ac.add_argument("--days", type=float, default=14.0, help="the window's length in days, ending now (default 14)")
+    ac.add_argument("--since", metavar="TIME", help="the window's start instead of --days: YYYY-MM-DD, 'YYYY-MM-DD HH:MM' or Nd")
+    ac.add_argument("--from-transcripts", action="append", metavar="DIR", help="the project's coordinator sessions' transcripts, a folder or glob, repeatable (default: its task_tokens block); replaces only the block's transcripts, so the block's opener and coordinator are still needed")
+    ac.add_argument("--peer-transcripts", action="append", metavar="DIR", help="the outside coordinator's sessions' transcripts, a folder or glob, repeatable (default: the task_tokens block of the project with that coordinator)")
+
+
 def _add_project_commands(sub) -> None:
     """The roadmap to features: roadmap, measurements, docs and features."""
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
@@ -715,6 +727,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_lane_commands(sub)
     _add_lane_open_command(sub)
     _add_report_commands(sub)
+    _add_asks_command(sub)
     _add_project_commands(sub)
     _add_board_commands(sub)
     _add_verify_commands(sub)

@@ -301,4 +301,8 @@ def metrics(parts: Dict[str, dict]) -> Dict[str, Optional[float]]:
             out[f"refused.per_round.id.{rule}"] = count / rounds
     out["agent_tools.exit2_share"] = parts["usage"].get("share") if parts["usage"].get("ok") else None
     out["agent_tools.exit2_share_project"] = parts["usage"].get("own_share") if parts["usage"].get("ok") else None
+    asks = parts.get("asks")
+    if asks is not None:
+        total = asks.get("totals") or {}
+        out["asks.total"], out["asks.without_self_serve"] = total.get("total"), total.get("without")
     return out

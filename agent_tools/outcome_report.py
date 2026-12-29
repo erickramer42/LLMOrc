@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from agent_tools import asks_count, outcome_install, outcome_read, outcome_wait, review, schedule_os, usage_log
 from agent_tools import outcome_calc as calc
-from agent_tools import outcome_install, outcome_read, outcome_wait, review, schedule_os, usage_log
 from agent_tools.outcome_read import Unread
 from tasks.board import records_dir
 
@@ -38,6 +38,7 @@ def gather(proj, since: datetime, until: datetime, args, run=outcome_read.defaul
                Path(args.transcripts) if args.transcripts else outcome_read.sessions_folder(proj.root), since, until)),
            "usage": _source(lambda: outcome_read.usage_calls(usage_log.log_path(), since, until)),
            "watch": _source(lambda: outcome_wait.parse_watch(outcome_read.watch_lines(proj.name))),
+           "asks": _source(lambda: asks_count.read(proj, since, until)) if getattr(proj.coordination, "ask_first_to", None) else None,
            "github": proj.github, "repo": repo, "own": Path(proj.root).resolve().name}
 
 
@@ -105,6 +106,9 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
     parts["refused"] = (calc.unread(str(jobs)) if isinstance(jobs, Unread) else
                         calc.refused_part(jobs, since, until, denials_of))
     parts["usage"] = calc.usage_part(got["usage"], got["own"])
+    asks = got.get("asks")
+    if asks is not None:
+        parts["asks"] = calc.unread(str(asks)) if isinstance(asks, Unread) else asks
     return parts
 
 
@@ -219,11 +223,21 @@ def _usage_lines(part: dict) -> List[str]:
     return [f"agent_tools exit-2 share: {100 * part['share']:.1f}% ({part['misuse']} of {part['calls']} calls{mine}; by caller {who})"]
 
 
+def _asks_lines(part: Optional[dict]) -> List[str]:
+    """The asks of the project's outside coordinator in the window, when the project names one: the total (asks-count has the kinds)."""
+    if part is None:
+        return []
+    if "to" not in part:
+        return [f"Asks of the outside coordinator: cannot read: {part['why']}"]
+    return [asks_count.summary_line(part)]
+
+
 def describe(row: dict) -> List[str]:
     parts = row["parts"]
     out = [f"Outcome report {row['project']}, {row['since'][:16]} to {row['until'][:16]}"]
     for lines in (_time_lines(parts["time"]), _cost_lines(parts["cost"]), _fix_lines(parts["fix"]), _scope_lines(parts["scope"]),
-                  _escape_lines(parts["escape"]), _refused_lines(parts["refused"]), _usage_lines(parts["usage"])):
+                  _escape_lines(parts["escape"]), _refused_lines(parts["refused"]), _usage_lines(parts["usage"]),
+                  _asks_lines(parts.get("asks"))):
         out += lines
     return out
 
