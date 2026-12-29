@@ -114,7 +114,7 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 - Tenancy for the MCP Server (0012)
 - Containers, Probes and Example Deployment (0014)
 
-## [MCP Deployment and Web API](mcp-web-and-deploy.md)
+## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
 
 The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs LLMOrc into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
 
