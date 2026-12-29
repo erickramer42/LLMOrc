@@ -470,6 +470,18 @@ def _add_asks_command(sub) -> None:
     ac.add_argument("--peer-transcripts", action="append", metavar="DIR", help="the outside coordinator's sessions' transcripts, a folder or glob, repeatable (default: the task_tokens block of the project with that coordinator)")
 
 
+def _add_notes_sweep_command(sub) -> None:
+    ns = sub.add_parser("notes-sweep", help="Moves the coordinator's finished notes lines to a dated archive file: a list line "
+                                            "ending (until #N), (until item:ID), (until YYYY-MM-DD HH:MM) or (until pid:N) moves, with "
+                                            "the lines nested under it, once the pull request merged or closed, the roadmap item is "
+                                            "done, the time passed or the process is gone; nothing is deleted and an unread fact moves "
+                                            "nothing. Also lists untagged lines that name a finished fact and each line or file over "
+                                            "its limit. A dry run unless --apply; exits 1 on findings, 2 on a bad config")
+    ns.add_argument("--project", help="the projects.json project with a coordination block (default: the one with github)")
+    ns.add_argument("--apply", action="store_true", help="make the moves (default: only say them)")
+    ns.add_argument("--json", action="store_true", help="print the result as JSON")
+
+
 def _add_gpu_command(sub) -> None:
     gs = sub.add_parser("gpu-stop", help="Who holds the GPU now: each run marker in <temp>/gpu-run with its pid, start time and "
                                          "process tree, and each Ollama model loaded; a dry run unless --apply, which with --reason "
@@ -763,6 +775,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_coord_command(sub)
     _add_report_commands(sub)
     _add_asks_command(sub)
+    _add_notes_sweep_command(sub)
     _add_gpu_command(sub)
     _add_project_commands(sub)
     _add_board_commands(sub)

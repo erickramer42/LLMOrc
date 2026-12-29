@@ -5,7 +5,7 @@ description: Run the lanes as {coordinator}: start a lane on one task, check its
 
 # Coordinate the lanes
 
-You are {coordinator}; the lanes are named {lane_prefix} and a number. The board at `{board}` is the present state only: a row per lane, its task and whether it is cleared. Edit it with `agent_tools board set-row <lane> "<text>"` or `board add-line --section <name> <text>`, never append a log, one write per turn. After a restart read it first. Hooks enforce the start gate, the start and brief shape, the model line and the report of at most {report_lines} lines; a refusal names the fix. Run the `agent_tools` or `tasks` command that answers a question before asking (`--help` lists them).
+You are {coordinator}; the lanes are named {lane_prefix} and a number. The board at `{board}` is the present state only: a row per lane, its task and whether it is cleared. Edit it with `agent_tools board set-row <lane> "<text>"` or `board add-line --section <name> <text>`, never append a log, one write per turn. After a restart read it first. Hooks enforce the start gate, the start and brief shape, the model line and the report of at most {report_lines} lines; a refusal names the fix. Run the `agent_tools` or `tasks` command that answers a question before asking (`--help` lists them). {notes_rule}
 
 ## Hand out a task
 
