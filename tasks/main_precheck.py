@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import lane_config, precheck, precheck_caps
-from tasks import pr_ci, pr_review
+from tasks import dispatch_config, pr_ci, pr_review
 from tasks.board import Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
@@ -19,7 +19,9 @@ FIXES = (("docs_size", "cut the file named or merge it into another doc"),
          ("filelength", "split the file named by purpose"),
          ("docs_lint", "fix the line named"),
          ("docs_only", "fix the line named"),
-         ("comment_check", "remove the comment named or make it a trap line"))
+         ("comment_check", "fix the line named: remove the comment or make it a trap line, or space the = or comma as the message shows"),
+         ("adr_check", "fix the line named in docs/decisions: a Status line, a supersede link, a registered sha or the README index row"),
+         ("prose", "reword each refused line named; its fix is on the line"))
 FALLBACK = "merge main into the branch and rerun python -m agent_tools precheck origin/main..HEAD"
 Checker = Callable[[str, str], List[precheck.Result]]
 
@@ -90,13 +92,25 @@ def judge(main: str, head: str, check: Checker, proj: Project) -> Optional[List[
         return check(str(where), main)
 
 
+def trunk_sha(proj: Optional[Project]) -> str:
+    """The commit of origin's copy of the project's dispatch trunk in its clone (the scratch repo reads the clone's
+    objects, not its refs); empty when the trunk is main or unnamed, or the clone has no such ref."""
+    if proj is None:
+        return ""
+    try:
+        name = dispatch_config.load(proj.name).trunk
+        return proj.git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}^{{commit}}", ok=(0, 1)).strip() if name != "main" else ""
+    except (dispatch_config.DispatchError, ProjectError, OSError, KeyError, AttributeError):
+        return ""
+
+
 def cheap(repo: str, main: str, proj: Optional[Project] = None) -> List[precheck.Result]:
     section = lane_config.precheck(proj) if proj else {}
     generated = None if section.get("parity") else section.get("generated")
     return precheck.check(repo, f"{main}..HEAD", tidy=False, test_paths=tuple(section.get("test_paths", ())),
                           generated=generated, checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj) if proj else [],
                           ui_flows=lane_config.ui_flows(proj) if proj else [],
-                          screens=section.get("screens"), caps=precheck_caps.options(section))
+                          screens=section.get("screens"), caps=precheck_caps.options(section), trunk=trunk_sha(proj))
 
 
 def checker_for(proj: Project) -> Checker:

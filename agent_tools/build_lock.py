@@ -170,7 +170,7 @@ def _test_holder(q: test_lock.Queue, tree: str, now: float, is_alive, windows: b
     held = ", ".join(text for text in (lane_status.build_holder(q.root, now, f.name) for f in q.locks()) if text)
     if held:
         return held
-    for name in q.listed(q.queue):
+    for name in test_lock.in_line(q.listed(q.queue), now):
         path = q.queue / name
         ahead = test_lock.file_text(path)
         if normal(ahead) == normal(tree):
@@ -256,7 +256,7 @@ class BuildLock:
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
                             room=lambda: rule.room(tests.clock(), rule.leveled and gpu().idle),
-                            start_of=tests.start_of, seed=tests.seed)
+                            start_of=tests.start_of, seed=tests.seed, for_release=tests.for_release)
         pool = cls.of(tests, 0.0, environ, pool_rule, **readers) if rule.counts_in and pool_rule else None
         return cls(q, min_free_gb, environ, rule=rule, pool=pool, **readers)
 

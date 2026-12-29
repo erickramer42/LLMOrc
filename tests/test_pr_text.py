@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import pr_create, prose_check, prose_tells  # noqa: E402
-from tasks import stop_writes  # noqa: E402
+from tasks import job_guard, stop_writes  # noqa: E402
 from tests.test_agent_unslop import call  # noqa: E402
 
 TITLE = "feat(x): add a thing"
@@ -135,6 +135,77 @@ class PrCreateTest(unittest.TestCase):
             run.assert_not_called()
             self.assertIn("attribution line", err)
             self.assertEqual(call("pr-create", "--title", TITLE, "--body-file", str(Path(tmp) / "none.md"))[0], 2)
+
+
+class JobBaseTest(unittest.TestCase):
+    """pr-create in a dispatcher job posts only to the job's own base, its project's trunk or its batch branch."""
+
+    JOB = {job_guard.ENV: "deny.json"}
+
+    def create(self, env, gh_args, edit=None):
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, b"https://example.test/pull/9\n", b""))
+        err = io.StringIO()
+        with mock.patch.dict(os.environ), mock.patch.object(stop_writes, "reason", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                mock.patch.object(pr_create, "docs_refusal", return_value=[]) as docs:
+            for name in (job_guard.ENV, job_guard.BASES_ENV):
+                os.environ.pop(name, None)
+            os.environ.update(env)
+            status = pr_create.create(str(REPO_ROOT), TITLE, CLEAN, list(gh_args), run=run, edit=edit)
+        return status, run, err.getvalue(), docs
+
+    def test_a_base_outside_the_jobs_own_is_refused_in_every_spelling_naming_the_right_one(self):
+        env = {**self.JOB, job_guard.BASES_ENV: "dev"}
+        for args in (["--base", "main"], ["--base=main"], ["-B", "main"], ["-Bmain"], ["-B=main"], ["-dBmain"], ["-d", "-B", "main"],
+                     ["--draft", "--base", "dev", "--base", "main"], ["-Bdev", "--base=main"]):
+            for edit in (None, "7", ""):
+                with self.subTest(args=args, edit=edit):
+                    status, run, err, docs = self.create(env, args, edit)
+                    self.assertEqual(status, 1)
+                    run.assert_not_called()
+                    docs.assert_not_called()
+                    self.assertIn("--base main: a dispatcher job's pull request targets dev, never main", err)
+                    self.assertIn("fix: pass --base dev, or leave --base out", err)
+                    self.assertIn("nothing posted", err)
+
+    def test_a_create_with_no_base_gets_the_right_one_and_an_allowed_base_posts_as_given(self):
+        batch = {**self.JOB, job_guard.BASES_ENV: "dispatch/batch-3 dev"}
+        trunk = {**self.JOB, job_guard.BASES_ENV: "dev"}
+        cases = (("no base", trunk, ["--draft"], ["--draft", "--base", "dev"]),
+                 ("the trunk", trunk, ["--base", "dev", "--draft"], ["--base", "dev", "--draft"]),
+                 ("a short flag group", trunk, ["-dBdev"], ["-dBdev"]),
+                 ("a batch job with no base", batch, ["--draft"], ["--draft", "--base", "dispatch/batch-3"]),
+                 ("the batch branch", batch, ["--base", "dispatch/batch-3"], ["--base", "dispatch/batch-3"]),
+                 ("the trunk of a batch job", batch, ["--base=dev"], ["--base=dev"]))
+        for name, env, args, posted in cases:
+            with self.subTest(name):
+                status, run, _, _ = self.create(env, args)
+                self.assertEqual(status, 0)
+                self.assertEqual(run.call_args.args[0], ["gh", "pr", "create", "--title", TITLE, "--body-file", "-", *posted])
+
+    def test_an_edit_that_names_no_base_keeps_the_pull_requests_and_one_that_names_an_allowed_base_posts(self):
+        env = {**self.JOB, job_guard.BASES_ENV: "dev"}
+        for edit, args, posted in (("7", [], []), ("", [], []), ("7", ["--base", "dev"], ["--base", "dev"])):
+            with self.subTest(edit=edit, args=args):
+                status, run, _, _ = self.create(env, args, edit)
+                self.assertEqual(status, 0)
+                self.assertEqual(run.call_args.args[0],
+                                 ["gh", "pr", "edit", *([edit] if edit else []), "--title", TITLE, "--body-file", "-", *posted])
+
+    def test_outside_a_job_and_in_one_whose_runner_named_no_base_pr_create_reads_as_before(self):
+        cases = (("outside a job", {job_guard.BASES_ENV: "dev"}), ("no bases named", self.JOB), ("blank", {**self.JOB, job_guard.BASES_ENV: " "}))
+        for name, env in cases:
+            for args in (["--base", "main"], ["--draft"]):
+                with self.subTest(name, args=args):
+                    status, run, _, _ = self.create(env, args)
+                    self.assertEqual(status, 0)
+                    self.assertEqual(run.call_args.args[0], ["gh", "pr", "create", "--title", TITLE, "--body-file", "-", *args])
+
+    def test_every_base_a_command_names_is_read_in_order(self):
+        for args, bases in ((["--base", "a", "-Bb", "-dB=c", "--base=d", "-dB", "e"], ["a", "b", "c", "d", "e"]),
+                            (["-H", "x", "-lbug", "--draft"], []), (["-B"], [])):
+            with self.subTest(args):
+                self.assertEqual(pr_create.bases_of(args), bases)
 
 
 NARRATED = "Adds a thing.\n\nI wrote the check and then I ran it twice.\n"

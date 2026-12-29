@@ -2,7 +2,10 @@
 import clean_env  # noqa: F401  # isort: skip
 import importlib.util
 import io
+import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -93,6 +96,60 @@ class SetUp(unittest.TestCase):
             self.assertIn(part, text)
         self.assertNotIn(" gh ", text)
         self.assertNotIn("usermod", text)
+
+
+OFF = "[automount]\nenabled=false\n[interop]\nenabled=false\n[user]\ndefault=job\n"
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "the script runs only inside a WSL distro (Linux) and reads a file's owner with GNU stat -c, which macOS lacks")
+@unittest.skipUnless(os.name == "posix" and shutil.which("sh") and shutil.which("awk"), "needs POSIX owners and modes, sh and awk")
+@unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "root can write any file")
+class InteropCheck(unittest.TestCase):
+    """The interop line of `llmorc-job check`, over a copy of the script that reads a wsl.conf of the test's own.
+
+    The test cannot make a file of root's, so in the copy its own user stands for root, but for the row about the owner.
+    """
+
+    CASES = (
+        ("off", OFF, 0o444, 0o555, "", "ok"),
+        ("off in other case and spacing", "  [InterOp]  # c\r\n  Enabled = FALSE  # off\r\n", 0o444, 0o555, "", "ok"),
+        ("on", "[interop]\nenabled=true\n", 0o444, 0o555, "", "missing"),
+        ("no file", None, 0o444, 0o555, "", "missing"),
+        ("no enabled key", "[interop]\nappendWindowsPath=false\n", 0o444, 0o555, "", "missing"),
+        ("in another section", "[interop]\n[automount]\nenabled=false\n", 0o444, 0o555, "", "missing"),
+        ("commented out", "[interop]\n# enabled=false\n", 0o444, 0o555, "", "missing"),
+        ("set twice, once on", OFF + "[interop]\nenabled=true\n", 0o444, 0o555, "", "missing"),
+        ("text after a header", OFF + "[interop] enabled=true\n", 0o444, 0o555, "", "missing"),
+        ("spaces inside a header", "[ interop ]\nenabled=false\n", 0o444, 0o555, "", "missing"),
+        ("a continued line", "[interop]\nx=a\\\nenabled=false\n", 0o444, 0o555, "", "missing"),
+        ("a file the job user can write", OFF, 0o644, 0o555, "", "missing"),
+        ("a folder the job user can write", OFF, 0o444, 0o755, "", "missing"),
+        ("a read-only file the job user owns", OFF, 0o444, 0o555, "", "missing"),
+        ("WSL_INTEROP set", OFF, 0o444, 0o555, "/run/WSL/1_interop", "missing"),
+    )
+
+    def test_interop_is_ok_only_when_the_setting_says_off_and_the_job_user_cannot_change_it(self):
+        script = (ROOT / "deploy" / "llmorc-job.sh").read_text(encoding="utf-8")
+        self.assertEqual((script.count("conf=/etc/wsl.conf\n"), script.count("owner=0\n")), (1, 1))
+        for name, content, mode, folder_mode, interop, verdict in self.CASES:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                folder, copy = Path(tmp) / "etc", Path(tmp) / "llmorc-job.sh"
+                folder.mkdir()
+                conf = folder / "wsl.conf"
+                text = script.replace("conf=/etc/wsl.conf\n", f"conf='{conf.as_posix()}'\n")
+                if name != "a read-only file the job user owns":
+                    text = text.replace("owner=0\n", f"owner={os.getuid()}\n")
+                copy.write_bytes(text.encode("utf-8"))
+                if content is not None:
+                    conf.write_bytes(content.encode("utf-8"))
+                    conf.chmod(mode)
+                folder.chmod(folder_mode)
+                out = subprocess.run(["sh", str(copy), "check", Path(tmp).as_posix()], capture_output=True, text=True, check=False,
+                                     env={**os.environ, "WSL_INTEROP": interop})
+                folder.chmod(0o755)  # trap: a folder with no write bit keeps the temporary folder from being removed
+                said = [x for x in out.stdout.splitlines() if "no Windows interop" in x]
+                why = "interop off in /etc/wsl.conf, root's file, which the job user cannot write or replace"
+                self.assertEqual(said, [f"{verdict}: no Windows interop ({why})"], out.stderr)
 
 
 class Check(unittest.TestCase):

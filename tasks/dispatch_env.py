@@ -157,6 +157,21 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     return files
 
 
+def bases_value(cfg: Config, rec: dict) -> str:
+    """The job's BASES_ENV value: the branches its pull request may target, the right one first (job_guard.job_bases)."""
+    # trap: dispatch_batch reaches this module through dispatch_done, so a top-level import is a cycle
+    from tasks import dispatch_batch
+
+    batch = dispatch_batch.branch(rec["batch"]) if rec.get("batch") else None
+    return " ".join(job_guard.job_bases(cfg.trunk, rec.get("base"), batch))
+
+
+def release_of(cfg: Config, rec: dict) -> str:
+    """The current release a job works for: dispatch.release when the job's roadmap item carries its tag
+    `release:<name>`, else empty (no release named, another release's item, or an untagged one)."""
+    return cfg.release if cfg.release and rec.get("release") == cfg.release else ""
+
+
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
     (a report job's pushes nothing; every job's refuses a push while the project's stop-writes switch is on), written; the
@@ -172,7 +187,8 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     matcher = settings_hooks.EDITS + (WEB_MATCHER if getattr(cfg, "web_guard", False) else "")
     data, _ = settings_hooks.merge({}, settings_hooks.job_wanted(root.as_posix(), args, matcher=matcher))
     ms = str(CLIENT_TOOL_CEILING_MIN * 60_000)
-    data["env"] = {job_guard.ENV: str(files.deny), "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
+    data["env"] = {job_guard.ENV: str(files.deny), job_guard.BASES_ENV: bases_value(cfg, rec),
+                   "BASH_MAX_TIMEOUT_MS": ms, "BASH_DEFAULT_TIMEOUT_MS": ms}
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
     dispatch_deny.write(cfg, files.deny, rec["safety"], bool(rec.get("report")), bool(rec.get("batch")), rec.get("branch") or "")

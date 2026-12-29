@@ -102,6 +102,26 @@ class Parse(unittest.TestCase):
         with self.assertRaisesRegex(DispatchError, "project 'demo': dispatch.run_in takes"):
             dispatch_config.parse({**base, "run_in": {"docker": {}}}, proj, root, root)
 
+    def test_a_rerun_command_the_linux_clone_cannot_run_is_refused_at_the_load_only_under_run_in(self):
+        proj = mock.Mock(github="o/r", coordination=None, owner=None)
+        proj.name = "demo"
+        root = Path(tempfile.gettempdir())
+        base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}
+        runs_in = docker_block(self.secrets)
+        for command, refused in ((["python", "-m", "unittest"], False), (["python3", "-m", "unittest"], False),
+                                 (["sh", "tests/run.sh"], False), (["./run_tests.sh"], False),
+                                 (["python.exe", "-m", "unittest"], True), (["C:/Python/python", "-m", "unittest"], True),
+                                 ([".venv\\Scripts\\python", "-m", "unittest"], True), (["py", "-3", "-m", "unittest"], True),
+                                 (["pwsh", "-File", "t.ps1"], True), (["run_tests.BAT"], True), ([".venv/Scripts/python.exe"], True)):
+            with self.subTest(command=command):
+                entry = {**base, "rerun": command}
+                self.assertEqual(dispatch_config.parse(entry, proj, root, root).rerun, tuple(command))
+                if refused:
+                    with self.assertRaisesRegex(DispatchError, "project 'demo': dispatch.rerun runs in the job's Linux clone"):
+                        dispatch_config.parse({**entry, "run_in": runs_in}, proj, root, root)
+                else:
+                    self.assertEqual(dispatch_config.parse({**entry, "run_in": runs_in}, proj, root, root).rerun, tuple(command))
+
 
 class Isolated(unittest.TestCase):
     def setUp(self):
@@ -386,7 +406,7 @@ class JobScript(unittest.TestCase):
         return out.stdout.decode("utf-8")
 
     def test_prepare_from_a_bundle_the_bundle_out_the_refusals_and_the_requests(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             seed, clone = root / "seed", (root / "clones" / "dispatch-pool.0").as_posix()
             subprocess.run(["git", "init", "-q", "-b", "dev", str(seed)], check=True)
@@ -434,10 +454,10 @@ class JobScript(unittest.TestCase):
                 self.assertEqual(self.step("prepare", clone, "dispatch/w", head, TRUNK, trunk, "Owner", "owner@example.com").returncode, 4)
 
     def test_ask_waits_for_the_runner_answer_and_ends_with_its_verdict(self):
-        env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "60"}
-        with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, **clean_env.GIT_WITHOUT_BACKGROUND_WORK, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "60"}
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             clone = Path(tmp) / "c"
-            subprocess.run(["git", "init", "-q", str(clone)], check=True)
+            subprocess.run(["git", "init", "-q", str(clone)], check=True, env=env)
             script = str(REPO_ROOT / "deploy" / "llmorc-job.sh")
             for verdict, code in (("ok", 0), ("refused", 1)):
                 with self.subTest(verdict=verdict):

@@ -27,13 +27,13 @@ BEGUN, ARMED_AT, PERSON_AT = "2026-12-23T00:00:00Z", "2026-12-24T00:00:00Z", "20
 
 
 def raw_pull(number=7, head="a" * 40, draft=False, armed=False, files=("src/a.py",), labels=(), body="",
-             state="OPEN", mergeable="MERGEABLE", review="", rollup=None, branch="dispatch/x", author="job") -> dict:
+             state="OPEN", mergeable="MERGEABLE", review="", rollup=None, branch="dispatch/x", author="job", base="main") -> dict:
     ok = [{"status": "COMPLETED", "conclusion": "SUCCESS"}] if rollup is None else rollup
     return {"number": number, "state": state, "isDraft": draft, "headRefOid": head, "headRefName": branch,
             "files": [{"path": f} for f in files], "labels": [{"name": n} for n in labels], "body": body,
             "autoMergeRequest": {"enabledBy": {"login": armed if isinstance(armed, str) else "x"}, "enabledAt": PERSON_AT} if armed else None,
             "mergeable": mergeable,
-            "reviewDecision": review, "statusCheckRollup": ok, "author": {"login": author}}
+            "reviewDecision": review, "statusCheckRollup": ok, "author": {"login": author}, "baseRefName": base}
 
 
 class FakeHub:
@@ -50,6 +50,7 @@ class FakeHub:
         self.commit_lists: Dict[int, list] = {}
         self.create_fails, self.label_works, self.head = False, True, "a" * 40
         self.text_check = False
+        self.base_works, self.base_error = True, ""
         self.person: Dict[int, List[dict]] = {}
         self.changes: Dict[int, List[str]] = {}
         self.readied: Dict[int, list] = {}
@@ -146,6 +147,13 @@ class FakeHub:
     def edit_body(self, number: int, body: str) -> None:
         self.calls.append(f"body {number}")
         self.pulls[number]["body"] = body
+
+    def set_base(self, number: int, base: str) -> None:
+        self.calls.append(f"base {number} {base}")
+        if self.base_error:
+            raise HubError(f"gh pr edit failed: {self.base_error}")
+        if self.base_works:
+            self.pulls[number]["baseRefName"] = base
 
     def draft(self, number: int) -> None:
         self.calls.append(f"draft {number}")

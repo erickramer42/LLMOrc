@@ -91,6 +91,17 @@ class Runs(unittest.TestCase):
         done = self.go(make_config(self.root / "b", prices=PRICES), [message("m1", output_tokens=10), result_event(cost=0.4)])
         self.assertEqual((done["cost"], done["cost_est"]), (0.4, False))
 
+    def test_the_round_records_its_worktree_head_as_its_start_before_the_client_starts(self):
+        cfg = make_config(self.root)
+        real, seen = dispatch_job.run_client, []
+
+        def client(*args, **kw):
+            seen.append(dispatch_state.read_all(cfg.state_dir)[-1].get("start_head"))
+            return real(*args, **kw)
+        with mock.patch("tasks.dispatch_job.run_client", client):
+            out = self.go(cfg, [message("m1", output_tokens=10), result_event()])
+        self.assertEqual((seen, out["start_head"]), ([HEAD], HEAD))
+
     def test_a_cost_trip_stops_the_job_on_the_estimate(self):
         cfg = make_config(self.root, budgets=(("max_cost_usd", 0.1),), prices=PRICES)
         out = self.go(cfg, [message("m1", cache_read_input_tokens=1_000_000)])
@@ -171,6 +182,30 @@ class Resume(unittest.TestCase):
         self.assertIn("resumed", said)
         with mock.patch.object(dispatch_retry, "unpushed", return_value=False), self.assertRaises(JobError):
             dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
+
+    def test_a_round_paused_on_cost_with_all_its_work_pushed_resumes_with_the_line_it_left_and_no_other_cost_stop_does(self):
+        tree = self.root / "trees" / "dispatch-x-1"
+        tree.mkdir(parents=True)
+        left = "write the test for b"
+        paused = dict(self.record("stopped", tree), stop="cost", paused=True, resume_note=left, pr=7)
+        cases = (("paused on cost", paused, True), ("a pull request-less one", {**paused, "pr": None}, True),
+                 ("a hard cost stop", {**paused, "paused": False, "resume_note": None}, False),
+                 ("paused on the wall", {**paused, "stop": "wall"}, False))
+        for name, rec, resumes in cases:
+            with self.subTest(name), mock.patch.object(dispatch_retry, "unpushed", return_value=False):
+                self.popen.reset_mock()
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                self.assertEqual("dispatch resume x" in dispatch_retry.restart_command(self.cfg, rec), resumes)
+                if not resumes:
+                    with self.assertRaises(JobError):
+                        dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
+                    self.popen.assert_not_called()
+                    continue
+                dispatch_state.write(self.cfg.state_dir, rec)
+                dispatch_retry.resume(self.cfg, "x", [rec], self.popen)
+                new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                self.assertEqual((new["retry"], new["prev_worktree"], new["state"]), ("reuse", str(tree), "running"))
+                self.assertIn(left, new["block_note"])
 
     def test_status_names_the_restart_command_of_a_blocked_or_stopped_job(self):
         pr = dict(self.record("blocked"), pr=7)

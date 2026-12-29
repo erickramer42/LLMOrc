@@ -222,6 +222,8 @@ def carry(new: dict, rec: dict) -> dict:
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
     if rec.get("urgent"):
         new["urgent"] = True
+    if rec.get("release"):
+        new["release"] = rec["release"]
     if rec.get("docs_turned"):
         new["docs_turned"] = True
     if rec.get("late_notes"):
@@ -309,7 +311,8 @@ def refused(pid: int) -> bool:
 
 
 def beating(rec: dict, clock: Callable[[], float] = time.time) -> bool:
-    """Whether the job's stream log, which its runner touches while the client runs, changed within BEAT_FRESH_S."""
+    """Whether the job's stream log, which its runner touches every BEAT_S from its claim to its close (dispatch_job.Beat),
+    changed within BEAT_FRESH_S."""
     try:
         return clock() - os.path.getmtime(rec["log"]) <= BEAT_FRESH_S
     except (OSError, KeyError, TypeError):
@@ -364,9 +367,11 @@ def spent(rec: dict) -> bool:
 def fix_rounds_run(records: List[dict], item: str) -> int:
     """The fix rounds the item's lineage ran, whatever started them (an event, a hand check, a retry, a restart, a resume or a
     person): each spent fix record of the item id once, so a requeued item, whose old records take another id, starts at 0; a
-    round that only merged the trunk (`merge_main`) is not counted."""
+    round that only merged the trunk (`merge_main`) or went on from a fresh-context handover (`continued` is `fresh`) is not
+    counted."""
     seen = {r["round"]: r for r in records if r["item"] == item}
-    return sum(1 for r in seen.values() if r["kind"] == "fix" and not r.get("config") and not r.get("merge_main") and spent(r))
+    return sum(1 for r in seen.values() if r["kind"] == "fix" and not r.get("config") and not r.get("merge_main")
+               and r.get("continued") != "fresh" and spent(r))
 
 
 def resumes_run(records: List[dict], item: str) -> int:
@@ -393,7 +398,7 @@ def _call(block: dict) -> str:
 
 def stream_end(rec: dict) -> str:
     """Where a dead runner's stream log ends: its last event's type, the tool call still pending there, and when the log was
-    last touched (the runner touches it every BEAT_S); empty when the log is gone or holds no event."""
+    last touched (the runner touches it every BEAT_S from its claim to its close); empty when the log is gone or holds no event."""
     try:
         path = Path(rec["log"])
         lines = path.read_bytes()[-STREAM_TAIL:].splitlines()

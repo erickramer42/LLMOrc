@@ -80,7 +80,7 @@ class Snapshots(unittest.TestCase):
         self.assertTrue(old.is_dir() and new.is_dir())
 
     def test_a_job_started_just_before_a_pull_keeps_its_snapshot_through_the_next_start_and_fill(self):
-        old =dispatch_runtime.pin(self.cfg, root=self.orc)
+        old = dispatch_runtime.pin(self.cfg, root=self.orc)
         before = self.job("a", old)
         before.update(runner_pid=os.getpid(), runner_start=lane_status.start_time(os.getpid()))
         self.commit("B")

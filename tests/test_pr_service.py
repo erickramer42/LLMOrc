@@ -91,7 +91,7 @@ class ServiceTests(PullTestCase):
         def board_at(minutes):
             return mock.patch("tasks.board._utc", return_value=NOW + timedelta(minutes=minutes))
         with board_at(0):
-            task_id = re.search(r"task_\w+",self.run_pass()["last_pass"]["actions"][0])[0]
+            task_id = re.search(r"task_\w+", self.run_pass()["last_pass"]["actions"][0])[0]
         with board_at(1):
             self.board.withdraw(task_id, "the branch moved on")
         with board_at(2), mock.patch.object(self.board, "list", side_effect=OSError("disk")):

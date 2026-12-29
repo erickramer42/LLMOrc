@@ -11,6 +11,9 @@ if sys.platform == "darwin":
 for _name in [n for n in os.environ if n.startswith(("LLMORCH_", "LLMORC_"))]:
     del os.environ[_name]
 
+GIT_WITHOUT_BACKGROUND_WORK = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0",
+                               "GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false"}
+
 STOP_LOG = Path(__file__).resolve().parent.parent / "mcp_records" / "stop_writes.log"
 
 

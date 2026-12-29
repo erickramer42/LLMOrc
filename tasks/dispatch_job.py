@@ -26,6 +26,8 @@ from tasks import (
     dispatch_readback,
     dispatch_state,
     dispatch_state_table,
+    git_seal,
+    job_guard,
     scratch_run,
 )
 from tasks.dispatch_config import Config
@@ -95,6 +97,11 @@ RUNNER_DIED = ("The last round of this task ended when its runner died (the mach
 CONTINUED = ("The last round of this task stopped at its {stop} budget, and this worktree holds what it did: its commits and "
              "any uncommitted files. Read its commits and the changed files first, do only what is left, and do not redo a "
              "build or a check the last round passed unless a file under it changed. This is the one continued round.")
+FRESH_STOP = "fresh"
+FRESH_ROUND = ("The last round of this task ran long and handed over to you in a fresh context, and this worktree holds what it "
+               "did: its commits and any uncommitted files. Read its commits and the changed files first, do only what is left, "
+               "and do not redo a build or a check the last round passed unless a file under it changed. Its note below lists what "
+               "is done, what is left and the open work: carry each open piece on and drop none.")
 ENDED = ("The last round of this task ended with no result ({how}), and this worktree holds what it did: its commits and "
          "any uncommitted files. Read its commits and the changed files first, finish what is left and commit it. This is "
          "the one continued round.")
@@ -127,6 +134,7 @@ LEANED = ("No one answered your question ({question}) in time, so go on with you
 QUESTION_LINE = re.compile(r"^QUESTION:\s*(\S.*)$", re.M)
 QUESTION_CAP = 300
 QUESTION_TAIL = 1
+PUSH_REPORT = re.compile(r"^reported to\b|\S@[0-9a-f]{7,40}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", re.I)
 QUESTION_TEMPLATE = "X or Y? lean X"
 LEAN = re.compile(r".*\blean\s+(\S.*?)[\s.]*$", re.I)
 LOG_CAP = 2_000_000
@@ -210,8 +218,15 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
                                            cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
-def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> dict:
+def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "") -> dict:
+    """The client's environment; a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
+    build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
     out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
+    out.pop(test_lock.RELEASE_ENV, None)
+    if release:
+        out[test_lock.RELEASE_ENV] = release
+    if bases:
+        out[job_guard.BASES_ENV] = bases
     if cfg.role_env:
         out[cfg.role_env] = lane
     out[DENY_ENV] = str(files.deny)
@@ -222,11 +237,32 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None) -> di
 
 
 def _git(cwd: Path, *args: str, run: Callable = subprocess.run) -> str:
-    """One git call, a worktree add or remove run again on a busy repository config (dispatch_git); a failure is Transient."""
+    """One git call, a worktree add or remove run again on a busy repository config (dispatch_git); a failure is Transient,
+    named by its subcommand."""
     out = dispatch_git.call(cwd, args, run)
     if out.returncode != 0:
-        raise Transient(f"git {args[0]} failed: {(out.stderr or '').strip()[:300]}")
+        raise Transient(f"git {' '.join(git_seal.command(args)[:1])} failed: {(out.stderr or '').strip()[:300]}")
     return out.stdout or ""
+
+
+def _add(cfg: Config, path: Path, start: str, *how: str, run: Callable) -> None:
+    """A worktree added at `start` (`how` the add's -b, -B or --detach), whose start holds a job's commits: under
+    dispatch.run_in it is added with no checkout and checked out sealed (git_seal.add_worktree), so no hook of a
+    core.hooksPath the tree names and no filter or diff driver the branch's .gitattributes names runs on the host, and a
+    failed checkout leaves no worktree registered (ADR-0184)."""
+    git_seal.add_worktree(lambda cwd, *args: _git(cwd, *args, run=run), cfg.repo, path, start, *how, on=bool(cfg.run_in))
+
+
+def _moved(cfg: Config, tree: Path, *args: str, run: Callable) -> str:
+    """One checkout or merge that moves a worktree holding a job's commits, sealed under dispatch.run_in (git_seal.options):
+    a tree whose round never reached the guard holds no guard in its config, so its own hooks would run (ADR-0184)."""
+    with git_seal.options(bool(cfg.run_in)) as sealed:
+        return _git(tree, *sealed, *args, run=run)
+
+
+def _branch_tree(cfg: Config, rec: dict, path: Path, start: str, run: Callable) -> None:
+    """A worktree on the job's branch at `start`, made with `worktree add -B`, sealed under dispatch.run_in (see _add)."""
+    _add(cfg, path, start, "-B", rec["branch"], run=run)
 
 
 def fetch(cfg: Config, branch: Optional[str] = None, run: Callable = subprocess.run) -> None:
@@ -242,8 +278,8 @@ def _warm(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
         if _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() != rec["branch"]:
             if not rec.get("batch"):
                 return False
-            _git(tree, "checkout", "-B", rec["branch"], f"origin/{rec['branch']}", run=run)
-        _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+            _moved(cfg, tree, "checkout", "-B", rec["branch"], f"origin/{rec['branch']}", run=run)
+        _moved(cfg, tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
     except Transient:
         return False
     return True
@@ -253,13 +289,14 @@ def _forward(cfg: Config, rec: dict, tree: Path, run: Callable) -> None:
     """A continued or resumed round's worktree moved to its branch's remote head when that is a fast-forward, so a push made on
     top of the job's work (a lane's commit on a dispatch/* branch) is under the round; a branch with no remote head yet or an
     unreachable remote leaves the tree as it is, and a tree that has diverged from the remote head is left as it is with
-    one line on stderr, since its later push will not be a fast-forward."""
+    one line on stderr, since its later push will not be a fast-forward. Under dispatch.run_in the merge is sealed (see
+    _moved): a resumed round's worktree has no guard in its config yet."""
     try:
         fetch(cfg, rec["branch"], run)
     except Transient:
         return
     try:
-        _git(tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
+        _moved(cfg, tree, "merge", "--ff-only", f"origin/{rec['branch']}", run=run)
     except Transient as exc:
         print(f"dispatch: {tree} could not be moved to origin/{rec['branch']} ({exc}): its push may not fast-forward",
               file=sys.stderr)
@@ -332,7 +369,7 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     if rec["kind"] == "fix" and _warm(cfg, rec, Path(before), run):
         return Path(before)
     if kept_tree(cfg, before):
-        _git(Path(before), "checkout", "--detach", run=run)
+        _moved(cfg, Path(before), "checkout", "--detach", run=run)
         return None
     if dispatch_pool.slot_of(cfg, before) is not None:
         give_back(cfg, rec, Path(before), run)
@@ -453,7 +490,7 @@ def give_back(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run
     """A pool slot returned at its job's end: detached while it still stands on the job's branch and its lock released, its build
     folders kept; a slot a later job took is left as it is."""
     if _git(tree, "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == rec["branch"]:
-        _git(tree, "checkout", "--detach", run=run)
+        _moved(cfg, tree, "checkout", "--detach", run=run)
     dispatch_pool.release(cfg, rec, dispatch_pool.slot_of(cfg, tree))
 
 
@@ -465,7 +502,7 @@ def _joined(cfg: Config, rec: dict, tree: Path, run: Callable) -> bool:
             return False
         if _git(tree, "rev-parse", "HEAD", run=run).strip() != _git(tree, "rev-parse", f"origin/{rec['base']}", run=run).strip():
             return False
-        _git(tree, "checkout", "-b", rec["branch"], run=run)
+        _moved(cfg, tree, "checkout", "-b", rec["branch"], run=run)
     except Transient:
         return False
     return True
@@ -496,7 +533,7 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         fetch(cfg, rec["base"], run)
         if before and _joined(cfg, rec, Path(before), run):
             return Path(before)
-        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(path), start, run=run)
+        _add(cfg, path, start, "-b", rec["branch"], run=run)
         return path
     if before and Path(before).exists() and Path(before) != path:
         warm = _retire(cfg, rec, before, run)
@@ -504,13 +541,13 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
             return warm
     if rec["kind"] == "fix":
         fetch(cfg, rec["branch"], run)
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), f"origin/{rec['branch']}", run=run)
+        _branch_tree(cfg, rec, path, f"origin/{rec['branch']}", run)
     elif rec.get("retry") == "resume":
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), rec["branch"], run=run)
+        _branch_tree(cfg, rec, path, rec["branch"], run)
         _forward(cfg, rec, path, run)
     elif rec.get("retry") == "fresh":
         fetch(cfg, rec.get("base"), run)
-        _git(cfg.repo, "worktree", "add", "-B", rec["branch"], str(path), start, run=run)
+        _add(cfg, path, start, "-B", rec["branch"], run=run)
     else:
         fetch(cfg, run=run)
         path, taken = _area_start(cfg, rec, path, run)
@@ -532,11 +569,12 @@ def remove_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> N
     if leftover(Path(tree), run):
         aside(cfg, rec, tree)
         return
-    if dirty(Path(tree), run):
-        raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
+    with git_seal.options(bool(cfg.run_in)) as sealed:
+        if dirty(Path(tree), run, sealed):
+            raise JobError(f"{tree} has uncommitted work: finish it there, nothing was removed")
     if kept_tree(cfg, tree):
         if _git(Path(tree), "rev-parse", "--abbrev-ref", "HEAD", run=run).strip() == rec["branch"]:
-            _git(Path(tree), "checkout", "--detach", run=run)
+            _moved(cfg, Path(tree), "checkout", "--detach", run=run)
         return
     if dispatch_pool.slot_of(cfg, tree) is not None:
         give_back(cfg, rec, Path(tree), run)
@@ -595,9 +633,11 @@ def _lock_spent(cfg: Config, rec: dict, tree: str, run: Callable) -> bool:
 
 
 def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
-    """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string."""
-    if dirty(Path(tree), run):
-        return UNCOMMITTED
+    """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string; its status is read sealed under
+    dispatch.run_in (dispatch_unpushed.changed)."""
+    with git_seal.options(bool(cfg.run_in)) as sealed:
+        if dirty(Path(tree), run, sealed):
+            return UNCOMMITTED
     return LOCKED if locked(cfg, tree, run) else ""
 
 
@@ -653,7 +693,8 @@ def continued_note(rec: dict) -> str:
     """What a continued round is told of the round before it: the budget it stopped at, that it ended with no result, or that
     it ended with uncommitted work its pull request lacks, and what that round said is left when it ended on a `RESUME:` line."""
     stop = rec["continued"]
-    text = ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else CONTINUED.format(stop=stop)
+    text = (ENDED.format(how=ENDS[stop]) if stop in ENDS else KEPT if stop == KEPT_STOP else FRESH_ROUND if stop == FRESH_STOP
+            else CONTINUED.format(stop=stop))
     text = f"{text} {WIP_NOTE}" if rec.get("wip") else text
     return f"{text} {LEFT.format(left=rec['resume_note'])}" if rec.get("resume_note") else text
 
@@ -716,23 +757,26 @@ def final(log: Path) -> List[str]:
     return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
-def asked(log: Path, report_to: Optional[str] = None) -> Optional[str]:
-    """The `QUESTION:` line that closes the client's final message (see _closing), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
-    last = _closing(final(log))
+def asked(log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
+    """The `QUESTION:` line that closes the client's final message (see _closing, with the job's `branch`), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
+    last = _closing(final(log), branch)
     if last:
         return last
-    return _sent_question(log, report_to) if report_to and _clean_end(log) else None
+    return _sent_question(log, report_to) if report_to and clean_end(log) else None
 
 
-def _closing(message: List[str]) -> Optional[str]:
-    """The last `QUESTION:` line of the message when it is the message's last line, or ends its paragraph with at most
-    QUESTION_TAIL lines after the blank line, as a report of the push does; None when the message goes on past it."""
+def _closing(message: List[str], branch: str = "") -> Optional[str]:
+    """The last `QUESTION:` line of the message when it is the message's last line, or at most QUESTION_TAIL lines
+    follow it: after a blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the
+    job's `branch`); None when the message goes on past it."""
     for i in range(len(message) - 1, -1, -1):
         hit = QUESTION_LINE.match(message[i].strip())
         if hit:
             rest = [line.strip() for line in message[i + 1:]]
             said = [line for line in rest if line]
-            return _real(hit.group(1)) if not said or (not rest[0] and len(said) <= QUESTION_TAIL) else None
+            if said and (len(said) > QUESTION_TAIL or (rest[0] and not (PUSH_REPORT.search(said[0]) or (branch and branch in said[0])))):
+                return None
+            return _real(hit.group(1))
     return None
 
 
@@ -748,7 +792,8 @@ def lean_of(question: Optional[str]) -> Optional[str]:
     return found.group(1) if found else None
 
 
-def _clean_end(log: Path) -> bool:
+def clean_end(log: Path) -> bool:
+    """Whether the stream's last result is a clean end, not an error; false when the log holds none or cannot be read."""
     ends = client_adapter.of().results(log)
     return bool(ends) and client_adapter.of().ended_clean(ends[-1])
 
@@ -809,13 +854,11 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
 
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
-           waiting: Callable[[], Optional[str]] = lambda: None,
-           beat: Callable[[], object] = lambda: None, pause=None,
+           waiting: Callable[[], Optional[str]] = lambda: None, pause=None,
            switch: Callable[[], Optional[str]] = lambda: None) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch)."""
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch). The log's beat is the runner's (Beat), not this loop's."""
     gone = 0
     checked = None
-    beaten = None
     read = None
     while True:
         try:
@@ -835,9 +878,6 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             if pause:
                 pause.feed(client_adapter.of().event(line))
         now = clock()
-        if beaten is None or now - beaten >= dispatch_state.BEAT_S:
-            beat()
-            beaten = now
         if read is None or now - read >= poll_s:
             read = now
             why = switch()
@@ -859,9 +899,46 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
 
 
 def touch(log: Path) -> None:
-    """The stream log's change time set to now: the runner's sign of life while the client prints nothing."""
+    """The stream log's change time set to now, the log made empty when it is not there yet: the runner's sign of life."""
     with contextlib.suppress(OSError):
-        os.utime(log)
+        try:
+            os.utime(log)
+        except FileNotFoundError:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.open("ab").close()
+
+
+def empty_log(log: Path) -> None:
+    """The stream log made empty, its folder made when missing: a new round's log at its claim, so a log of the same name
+    that an earlier job of the item left (a requeued item that starts at its round again) is not read as this round's."""
+    with contextlib.suppress(OSError):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.open("wb").close()
+
+
+class Beat:
+    """The round's stream log touched at once and every BEAT_S on a thread of its own from the runner's claim of the round
+    to its close, whatever the runner does meanwhile: the steps before the client, the client's run, the end check, a
+    pre-read of up to its timeout, the arm, and a pass end's whole run, whose log is the lost round's. So
+    dispatch_state.runner_alive reads a runner whose pid the caller may not open as live for the whole round (ADR-0143)."""
+
+    def __init__(self, log: Path, period: Optional[float] = None):
+        self.log, self.period = log, dispatch_state.BEAT_S if period is None else period
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        while not self._done.wait(self.period):
+            touch(self.log)
+
+    def __enter__(self) -> "Beat":
+        touch(self.log)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._done.set()
+        self._thread.join(timeout=WAIT_S)
 
 
 def _end(proc, kill: Callable) -> None:
@@ -887,18 +964,20 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
                waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None,
-               switch: Callable[[], Optional[str]] = lambda: None) -> Client:
+               switch: Callable[[], Optional[str]] = lambda: None, fresh=None) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
     call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
     `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push;
-    `switch` is the stop-writes switch read each poll."""
+    `switch` is the stop-writes switch read each poll; `fresh` is the project's fresh_context while the item has handovers left
+    (`dispatch_pause.fresh_for`), None when it is off or spent."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
-    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]))
+    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]),
+                                      cfg.cost_pause, fresh)
     with log.open("wb") as out:
-        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
             contain(proc)
@@ -910,8 +989,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
-                      dispatch_env.reported(files.deny, waiting),
-                      lambda: touch(log), pause, switch)
+                      dispatch_env.reported(files.deny, waiting), pause, switch)
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)

@@ -32,6 +32,7 @@
   "backoff_start_minutes": 15,
   "backoff_cap_minutes": 240,
   "backoff_starts": 6,
+  "new_chat_before_start": false,
   "default_line": "Continue the task. Read what you need with your tools and answer it with submit_result.",
   "classes": [
     [

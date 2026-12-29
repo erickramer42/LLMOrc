@@ -70,13 +70,14 @@ def places(rules: dict, now: float) -> dict:
 
 
 def slot_use(proj, now: float) -> tuple[Optional[int], Optional[int], Optional[float]]:
-    """(builds holding a place, places, the memory floor in GB) of a project's slots, or Nones where its turn section cannot be read."""
+    """(builds holding a place, places, the memory floor in GB) of a project's slots, or Nones where its turn section cannot be
+    read; with no status.verify_dir no build holds a place (the lock lives there), and the floor is kept."""
     try:
-        root, plan = turn.load(proj, None)
+        root, plan = turn.parse(proj, None)
     except (turn.TurnError, lane_config.LaneConfigError, AttributeError):
         return None, None, None
     room = places(plan.rules, now)
-    held = [h for h in build_lock.live_holders(root, now) if h.slot in room]
+    held = [] if root is None else [h for h in build_lock.live_holders(root, now) if h.slot in room]
     return len(held), sum(room.values()), plan.min_free_gb
 
 

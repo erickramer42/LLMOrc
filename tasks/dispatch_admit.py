@@ -1,8 +1,8 @@
-"""Admission before a queued item starts, with no model: a line short of the project's ask or claimed by an open pull request waits, and a dated line the trunk took is stale (ADR-0143)."""
+"""Admission before a queued item starts, with no model: a line short of the project's ask or claimed by an open pull request waits, and a dated line the trunk took is stale (ADR-0143); with `dispatch.premise_check` the trunk check holds the item in the plan too, and a check that could not be read holds it, never passing as clear."""
 
 import re
 from datetime import date, timedelta
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from agent_tools import followups
 from tasks.dispatch_config import SIZES, Config
@@ -11,6 +11,7 @@ from tasks.dispatch_queue import Item
 
 DONE_WHEN = re.compile(r"\bDone when:\s*\S", re.I)
 HISTORY = "trunk-history.z"
+PREMISE = "premise: "
 
 
 def shape(cfg: Config, item: Item) -> Optional[str]:
@@ -47,6 +48,9 @@ class Admission:
         self._pulls: Optional[List[dict]] = None
         self._down = ""
         self._trunk: list = []
+        self.premise = cfg.premise_check and hub is not None
+        self.held: Dict[str, str] = {}
+        self.asked: set = set()
 
     def limits(self) -> dict:
         """The project's follow-ups config (the files too ordinary to count, the window); empty when it cannot be read."""
@@ -58,8 +62,29 @@ class Admission:
         return self._limits
 
     def hold(self, item: Item, peers: Sequence[Tuple[str, str]] = ()) -> Optional[str]:
-        """Why the item waits: what its line lacks, or the open pull request or peer job that changes a file the line names."""
-        return shape(self.cfg, item) or self.claimed(item, peers)
+        """Why the item waits: what its line lacks, or the open pull request or peer job that changes a file the line names. With
+        `dispatch.premise_check` (and the reads fill makes, so a GitHub client) the trunk is asked too, an unreadable trunk
+        holds the item, and each such hold is kept in `held` by item id for fill to put in `dispatch status`; `asked` names
+        each item the plan asked, which it does only for an item with nothing else in its way."""
+        self.asked.add(item.id)
+        lacks = shape(self.cfg, item)
+        if lacks:
+            return lacks
+        why = self.claimed(item, peers) or (self.on_trunk(item) if self.premise else None)
+        if self.premise:
+            if why:
+                self.held[item.id] = why
+            else:
+                self.held.pop(item.id, None)
+        return why
+
+    def on_trunk(self, item: Item) -> Optional[str]:
+        """The premise's trunk check: that the trunk took the line already, or that it could not be read, so no pass as clear;
+        None when the trunk was read and has not, or the line names no date, file and symbol to look for."""
+        text, unread = self._look(item)
+        if text:
+            return f"{PREMISE}{text}"
+        return f"{PREMISE}not checked, {unread}, so whether {self.cfg.trunk} already has this line is not known" if unread else None
 
     def named(self, text: str) -> List[str]:
         ignore = self.limits().get("ignore_files", [])
@@ -93,19 +118,26 @@ class Admission:
         """Why the item is stale: the trunk commit after its line's date that touches a file the line names and names a symbol
         of it, and that names the item's slug or id or touches most of the files the line names (a sibling pull request of
         the same audit that touches one named file and symbol is not the item's work). A line with no date, file or symbol is never read against the trunk, and an unreadable trunk says nothing."""
+        return self._look(item)[0]
+
+    def _look(self, item: Item) -> Tuple[Optional[str], Optional[str]]:
+        """(the landed text, why the trunk could not be read): at most one is set, and neither for a line with no date, file or
+        symbol or one the trunk has not taken."""
         cites, limits = followups.extract(item.text, self.today), self.limits()
-        if cites.day is None or not cites.files or not cites.symbols or not limits:
-            return None
+        if cites.day is None or not cites.files or not cites.symbols:
+            return None, None
+        if not limits:
+            return None, f"the follow-ups config of {self.cfg.project} could not be read"
         floor = self.today - timedelta(days=limits["max_days"])
         if not self._trunk:
             self._trunk.append(self.read(self.cfg, floor))
         if self._trunk[0] is None:
-            return None
+            return None, f"{self.cfg.trunk} could not be read"
         commits, tip = self._trunk[0]
         row = followups.judge(str(self.cfg.repo), item.text, cites, max(cites.day + timedelta(days=1), floor), commits, tip,
                               limits["common"], limits["ignore_files"], tuple(dict.fromkeys(i for i in (item.id, item.key) if i)))
         if row.verdict != followups.LANDED:
-            return None
+            return None, None
         hit = row.evidence[0]
         return (f"likely landed on {self.cfg.trunk} as {hit.sha}{f' (#{hit.pr})' if hit.pr else ''}, which {hit.why} after the line's "
-                f"date {cites.day.isoformat()} (a line that still holds takes a new slug and today's date)")
+                f"date {cites.day.isoformat()} (a line that still holds takes a new slug and today's date)"), None

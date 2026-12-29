@@ -17,7 +17,28 @@ if [ "${1:-}" = check ]; then
     need "$(if sudo -n true >/dev/null 2>&1; then echo no; else echo ok; fi)" "no sudo for the job user"
     # trap: WSL2 keeps its own 9p mount (/usr/lib/wsl/drivers) with automount off, and the binfmt entry is kernel-wide
     need "$(if awk '$3=="drvfs" || ($3=="9p" && ($2 ~ /^\/mnt\/[a-zA-Z](\/|$)/ || $4 ~ /aname=drvfs/)) {f=1} END {exit !f}' /proc/mounts 2>/dev/null; then echo no; else echo ok; fi)" "no Windows drive mounted (automount off in /etc/wsl.conf)"
-    need "$(if [ -n "${WSL_INTEROP:-}" ] || ls /run/WSL/*_interop >/dev/null 2>&1; then echo no; else echo ok; fi)" "no Windows interop (interop off in /etc/wsl.conf)"
+    # trap: WSL leaves the /run/WSL/1_interop socket in a distro with interop off, so the setting is read, not the socket (ADR-0184)
+    conf=/etc/wsl.conf
+    owner=0
+    # trap: -w alone passes a mode 0444 file its owner can chmod, and any file in a folder the job user can write can be replaced
+    fixed() { [ "$(stat -Lc %u "$1" 2>/dev/null)" = "$owner" ] && [ ! -w "$1" ]; }
+    off() {
+        # trap: WSL may read a continued line, text after a header or a space inside one otherwise than this does, so each is not ok
+        # trap: mawk 1.3.3 reads no [[:space:]], so the blanks are written out
+        awk '{ line = tolower($0); gsub(/^[ \t\r]+|[ \t\r]+$/, "", line) }
+            line ~ /^#/ { next }
+            line ~ /\\$/ { bad = 1 }
+            line ~ /^\[/ {
+                interop = line ~ /^\[interop\][ \t\r]*(#.*)?$/
+                if (line !~ /^\[[^] \t\r]*\][ \t\r]*(#.*)?$/) bad = 1
+                next
+            }
+            interop && line ~ /^enabled[ \t\r]*=/ {
+                if (line ~ /^enabled[ \t\r]*=[ \t\r]*false([ \t\r]*#.*)?$/) found = 1; else bad = 1
+            }
+            END { exit !(found && !bad) }' "$conf" 2>/dev/null
+    }
+    need "$(if [ -z "${WSL_INTEROP:-}" ] && [ -f "$conf" ] && fixed "$conf" && fixed "${conf%/*}" && off; then echo ok; else echo no; fi)" "no Windows interop (interop off in /etc/wsl.conf, root's file, which the job user cannot write or replace)"
     need "$(if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || [ -e "$HOME/.config/gh/hosts.yml" ]; then echo no; else echo ok; fi)" "no GitHub login or token for the job user"
     need "$(if [ -n "$(git config --global --get-regexp '^credential\.' 2>/dev/null || true)" ]; then echo no; else echo ok; fi)" "no git credential helper for the job user"
     need "$([ -d "$root" ] && [ -w "$root" ] && echo ok || echo no)" "the clones folder $root there and writable by the job user"
@@ -154,8 +175,9 @@ inside)
     fi
     cd "$dir"
     mkdir -p .git/llmorc
-    script=.git/llmorc/inside.sh
-    out=.git/llmorc/inside.out
+    # trap: a fixed name (not mktemp) lets two runs at once, even from two containers that share the clone, end one another's output
+    script=$(mktemp .git/llmorc/inside.XXXXXX)
+    out=$(mktemp .git/llmorc/inside-out.XXXXXX)
     trap 'rm -f "$script" "$out"' EXIT
     cat > "$script"
     set +e

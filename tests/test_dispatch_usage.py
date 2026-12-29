@@ -402,15 +402,21 @@ class Hold(Base):
         self.assertIn("share 0.97", line)
 
     def test_a_bad_shape_is_refused_at_load_with_the_fix_named(self):
-        for bad in ({"seven_day": 1.5}, {"seven_day": "0.9"}, {"seven_day": True}, {"default": -0.1}, {"": 0.5}, {"default": None},
-                    [0.9], ["seven_day"], "seven_day"):
+        for bad, key in (({"seven_day": 1.5}, "'seven_day'"), ({"seven_day": "0.9"}, "'seven_day'"), ({"seven_day": True}, "'seven_day'"),
+                         ({"default": -0.1}, "'default'"), ({"": 0.5}, "''"), ({"default": None}, "'default'"),
+                         ([0.9], None), (["seven_day"], None), ("seven_day", None)):
             with self.subTest(bad=bad), self.assertRaises(DispatchError) as caught:
                 dispatch_config._usage({"usage_hold": bad}, "demo")
-            self.assertIn("dispatch.usage_hold", str(caught.exception))
-            self.assertIn("seven_day", str(caught.exception))
-        for bad in ({"seven_day": 1.5}, {"seven_day": "0.9"}, {"": 0.5}):
-            with self.subTest(windows=bad), self.assertRaises(DispatchError):
+            message = str(caught.exception)
+            self.assertIn("dispatch.usage_hold", message)
+            if key:
+                self.assertTrue(message.endswith(f"; {key}: each takes a share from 0 to 1 (a window kind as the client reports it, or default)"), message)
+        for bad, key in (({"seven_day": 1.5}, "'seven_day'"), ({"five_hour": "0.9", "seven_day": 0.5}, "'five_hour'"),
+                         ({"": 0.5}, "''"), ({"default": None}, "'default'")):
+            with self.subTest(windows=bad), self.assertRaises(DispatchError) as caught:
                 dispatch_config._usage_windows({"usage_hold": bad}, "demo")
+            message = str(caught.exception).rsplit("; ", 1)[1]
+            self.assertTrue(message.startswith(key + ": each takes a share from 0 to 1"), message)
         self.assertEqual(dispatch_config._usage({"usage_hold": {"seven_day": 0.97}}, "demo"), 0.9)
         self.assertEqual(dispatch_config._usage({"usage_hold": {"default": 0.8}}, "demo"), 0.8)
         self.assertEqual(dispatch_config._usage_windows({"usage_hold": {"seven_day": 0.97, "default": 0.8}}, "demo"),

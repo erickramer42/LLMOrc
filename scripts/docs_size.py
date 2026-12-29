@@ -1,14 +1,30 @@
 #!/usr/bin/env python3
-"""Committed Markdown: a file-count cap, a line cap per file and a ratchet on the files already over it."""
+"""Committed Markdown: a file-count cap, a line cap per file, a ratchet on the files over it, and the BUDGETS table."""
+import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 FILES = 40
 LINES = 300
 EXEMPT = ("docs/fixtures/", "plugin/skills/", "plugin/output-styles/", "third_party/", "vendor/")
 RATCHET = {}
 ADVICE = "split by purpose, trim, or fold it into the owning doc"
+
+
+class Budget(NamedTuple):
+    """A file's size budget: its bytes (LF line ends), and for one `## ` section the characters of each bullet and the
+    words no bullet there may use."""
+    bytes: int
+    section: str = ""
+    bullet: int = 0
+    refused: tuple = ()
+
+
+BUDGETS = {
+    "STATUS.md": Budget(bytes=13_000, section="In progress", bullet=300, refused=("recorded",)),
+}
 
 
 def counted(path):
@@ -102,6 +118,59 @@ def conflict_markers(root):
     return out
 
 
+def section_bullets(text, section):
+    """The `- ` bullets under `## <section>` up to the next `## ` heading, each as (line number, its text with indented
+    continuation lines joined by a space)."""
+    out, inside, open_bullet = [], False, False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            inside, open_bullet = line[3:].strip() == section, False
+        elif not inside:
+            continue
+        elif line.startswith("- "):
+            out.append([number, line])
+            open_bullet = True
+        elif open_bullet and line[:1] in (" ", "\t") and line.strip():
+            out[-1][1] += " " + line.strip()
+        else:
+            open_bullet = False
+    return [(number, line) for number, line in out]
+
+
+def budget_problems(path, text, budget):
+    out = []
+    size = len(text.replace("\r\n", "\n").encode("utf-8"))
+    if size > budget.bytes:
+        out.append(f"{path}: {size:,} bytes, over its {budget.bytes:,}-byte budget: cut what repeats the owning doc, "
+                   f"or move the fact there and link it")
+    if not budget.section:
+        return out
+    if not re.search(rf"^## {re.escape(budget.section)}\s*$", text, re.M):
+        out.append(f"{path}: no `## {budget.section}` section, which BUDGETS caps: restore the heading or fix its "
+                   f"BUDGETS entry in scripts/docs_size.py")
+    for number, bullet in section_bullets(text, budget.section):
+        if budget.bullet and len(bullet) > budget.bullet:
+            out.append(f"{path}:{number}: {budget.section} bullet of {len(bullet)} characters, over {budget.bullet}: "
+                       f"keep its number, the question in a few words, its state, the next step and the link to its "
+                       f"entry; the rest belongs in the entry")
+        for word in budget.refused:
+            if re.search(rf"\b{re.escape(word)}\b", bullet, re.I):
+                out.append(f"{path}:{number}: {budget.section} bullet says {word}: a {word} measurement leaves "
+                           f"{budget.section}; check that its result is in its entry, then delete the bullet")
+    return out
+
+
+def budgets(root, table=None):
+    out = []
+    for path, budget in sorted((BUDGETS if table is None else table).items()):
+        file = root / path
+        if not file.is_file():
+            out.append(f"{path}: in BUDGETS but not a file: remove its entry in scripts/docs_size.py")
+            continue
+        out += budget_problems(path, file.read_text(encoding="utf-8", errors="replace"), budget)
+    return out
+
+
 def summary(sizes):
     over = sum(1 for n in sizes.values() if n > LINES)
     return f"{len(sizes)} files, {sum(sizes.values())} lines, {over} over {LINES}"
@@ -118,7 +187,7 @@ def main(argv=None):
     if command == "count":
         print(summary(sizes))
         return 0
-    found = problems(sizes) + conflict_markers(root)
+    found = problems(sizes) + conflict_markers(root) + budgets(root)
     for line in found:
         print(line)
     print(f"docs size: {summary(sizes)}, {len(found)} problem(s)")

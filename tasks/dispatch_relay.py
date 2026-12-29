@@ -125,6 +125,7 @@ class Relay:
         self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks = cfg, rec, tree, job, hub, run, hooks
         self.start = dispatch_readback.head_of(tree, run)
         self._lock = threading.Lock()
+        self._inside_lock = threading.Lock()
         self._skipped = ""
 
     def _step(self, step: str, *args: str, data: Optional[bytes] = None, timeout: float = STEP_S):
@@ -134,10 +135,13 @@ class Relay:
     def inside(self, script: str, *args: str, timeout: float = READ_S) -> Tuple[int, str]:
         """The shell script run in the job's clone (`llmorc-job inside`) with no stdin, and ended there with all it started
         INSIDE_SPARE_S before the host's timeout, which ends only the wsl or docker process: its exit code and the end of its
-        output, never more; a run that cannot start or ends at the host's timeout is a Refused naming that."""
+        output, never more; a run that cannot start or ends at the host's timeout is a Refused naming that. One run at a time:
+        the docs map check of a text request and the rerun gate of a sync run in the clone from different threads, and a
+        second waits for the first (the script's own files are unique to each run besides)."""
         limit = max(1, int(timeout - INSIDE_SPARE_S))
         try:
-            out = self._step("inside", str(limit), *args, data=script.encode("utf-8"), timeout=timeout)
+            with self._inside_lock:
+                out = self._step("inside", str(limit), *args, data=script.encode("utf-8"), timeout=timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Refused(f"the check in the clone did not finish: {' '.join(str(exc).split())[:300]}") from None
         return out.returncode, dispatch_iso.said(out, OUT_MAX)
@@ -309,18 +313,20 @@ class Relay:
     def _table_body(self) -> None:
         """In the state table's body mode, the clone's body file written into the host tree before a push, since the
         state-table gate in the guard folder reads it at the tree's root (ADR-0187), never through a link there
-        (dispatch_iso.write_body); a clone with none leaves the tree as it is, for the gate to refuse."""
+        (dispatch_iso.write_body); a clone with none has the tree's file of an earlier push removed (dispatch_iso.clear_body),
+        for the gate to refuse."""
         if not (self.hooks and (self.hooks / dispatch_push_guard.TABLE_GATE).is_file()
                 and dispatch_state_table.body_mode(self.cfg)):
             return
         out = self._step("body", BODY_FILE)
-        data = out.stdout if out.returncode == 0 else ""
-        if not (data or "").strip():
-            return
+        data = (out.stdout if out.returncode == 0 else "") or ""
         if len(data.encode("utf-8")) > BODY_MAX:
             raise Refused(f"{BODY_FILE} is over {BODY_MAX} bytes")
         try:
-            dispatch_iso.write_body(self.tree, data)
+            if data.strip():
+                dispatch_iso.write_body(self.tree, data)
+            else:
+                dispatch_iso.clear_body(self.tree)
         except dispatch_iso.IsoError as exc:
             raise Refused(str(exc)) from None
 

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
+from llmorch.diff_reader import diff_paths
 from tasks import kinds
 from tasks.projects import worker_matches
 
@@ -13,7 +14,7 @@ FINISHED = (DONE, FAILED, WITHDRAWN)
 CLAIM_WORKTREE = "board-claim-{head}"
 POSTED_BY_PR = re.compile(r"pr-(\d+)")
 SHADOW_CALLER = re.compile(r"shadow-pr-\d+|pr-\d+-shadow|pr-shadow-\d+")
-STAMP ="%Y-%m-%dT%H:%M:%SZ"
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
 AGING_MINUTES = 240
 RETRY = ("Fix or drop each rejected item and call submit_result again with those items only; "
          "items that passed stand.")
@@ -117,15 +118,29 @@ def _spec(task: dict) -> dict:
     return kinds.spec(task["kind"], task.get("kind_version"))
 
 
+def changed_files(task: dict, directory: Path) -> List[str]:
+    """The changed files the claim listed, in the diff's order."""
+    if not task.get("diff"):
+        return []
+    listed = {f["path"] for f in task["claim"]["files"]}
+    text = (directory / task["diff"]["path"]).read_text(encoding="utf-8")
+    return [p for p in diff_paths(text) if p in listed]
+
+
 def _bundle(task: dict, directory: Path) -> dict:
     kind = _spec(task)
+    facts = task["claim"].get("facts") if kind.get("facts") else None
     bundle = {"task_id": task["task_id"], "kind": task["kind"], "kind_version": kind["version"],
-              "instructions": kind["instructions"]
+              "instructions": kind["instructions"] + (kinds.FACTS_PARAGRAPH if facts else "")
               + (kinds.NO_COMMENTS if task.get("comments") == "forbidden" else ""), "commit": task["commit"],
               "checkout": task["claim"]["checkout"]}
     if task.get("diff"):
         bundle["diff"] = {"read_from": str(directory / task["diff"]["path"]),
                           **_diff_stats(task["diff"])}
+    if facts:
+        bundle["facts"] = {"read_from": str(directory / facts["path"]), "lines": facts["lines"]}
+    if kind.get("prefill"):
+        bundle["note"] = kinds.prefill(changed_files(task, directory))
     shared = (task.get("part") or {}).get("shared") or []
     indexed = set((task.get("context") or {}).get("files") or [])
     bundle["files"] = [{**f, "context": True} if f["path"] in indexed else f
@@ -157,15 +172,17 @@ def _bundle(task: dict, directory: Path) -> dict:
 
 def _rejected(attempt: dict) -> List[dict]:
     """The attempt's rejected outcomes, each with the item as sent when it
-    answered one: an item's outcome sits at the item's place in the answer,
-    and a note's or the whole answer's rejection after them or alone."""
+    answered one, under the number the board gave it if it gave it one: an
+    item's outcome sits at the item's place in the answer, and a note's or
+    the whole answer's rejection after them or alone."""
     sent = attempt["items"] if isinstance(attempt["items"], list) else []
     out = []
     for place, o in enumerate(attempt["outcomes"]):
         if o["outcome"] == "rejected":
             row = {"finding": o["finding"], "why": o["why"]}
             if place < len(sent):
-                row["item"] = sent[place]
+                row["item"] = ({**sent[place], "finding": o["finding"]} if o.get("numbered")
+                               else sent[place])
             out.append(row)
     return out
 

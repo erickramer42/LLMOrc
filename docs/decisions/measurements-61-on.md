@@ -212,9 +212,12 @@ them stored mean recall would be 0.345, still under 0.35.
 ## M-87: The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out
 
 Status: Registered 2026-12-28, before any sample and before any read of corpus v3's diffs, indexes, proposals or known-bug text; the
-design is the owner's, approved 2026-12-28. The 240 reads wait on a free GPU, at any hour, after M-79's smoke and after this entry
-lands; the squash commit on origin/dev that lands it is cited on the Registered line in a follow-up.
+design is the owner's, approved 2026-12-28. 4 of the 240 reads are taken; the rest run whenever the GPU is free, at any hour, after
+M-79's smoke. The squash commit on origin/dev that landed this entry is cited on the Registered line. Amendment 2026-12-29 (owner
+decision), made after 4 of the 240 reads, their finds not looked at, and before any sample was scored or labeled: a first attempt
+that Ollama ends itself counts as one that fails closed (Order, below).
 Registered: 94f4be45f242ac983e7ecb7e9705485f57bebce0
+Amended: 96976f88739dda8ad8d53c3c37a4611f65cfde2f
 
 Question: does [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)'s
 combined reader hold up on diffs nothing was tuned on, and does it beat the facts-on default there? Both settings were fitted on corpus
@@ -242,7 +245,12 @@ control here. All 240 reads run at one dev commit and one Ollama model digest, b
 each start; a record at another commit, digest, prompt, pack or judge label, or with gates other than thread and claim, is not kept.
 Order: by fixture, and within each fixture the combined and facts reads alternate, so a window that closes early leaves the arms
 matched by fixture. A first attempt that fails closed or hits the `NUM_PREDICT` cap stays in its arm's 120 as a zero-find run, and the
-count is reported per arm.
+count is reported per arm. Ended by Ollama (amendment 2026-12-29): a first attempt that Ollama ends itself, its request failing with
+`prediction aborted` because the token repeat limit is reached, counts as one that fails closed: a zero-find run in its arm's 120 and
+in that count, whatever its retry finds. No code under `llmorch/` matches that error, so it is recognized by hand: the read's failed
+request carries Ollama's error text, and an attempt whose text holds `prediction aborted` is the one this names. Its error text is kept
+with the result and named in the count; its retry, if one ran, is kept and reported but enters no measure. Any other failed request
+stops the run (this amendment states that rule; the entry had none before it).
 
 Labels: as M-81. One listing of both arms' first attempts, taken after all 240 reads, shuffled and stripped of arm, prompt, pack, time
 and record name; an Opus-family labeler and a blind Sonnet-family second labeler, each given only that listing, the fixtures' known

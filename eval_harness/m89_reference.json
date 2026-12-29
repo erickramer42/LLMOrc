@@ -1,0 +1,817 @@
+{
+ "entry": "M-89",
+ "doc": "docs/decisions/measurements-13-24.md#m-89",
+ "heads": [
+  {
+   "pr": 435,
+   "round": 1,
+   "blocker": false,
+   "head": "284bf8a79851a552b86ad203ba101e839b68eba6",
+   "safety": false,
+   "item": "public-roadmap",
+   "defects": [
+    {
+     "text": "docs/architecture.md's last sentence does not point to the README's documentation table, adr/ and roadmap.md."
+    },
+    {
+     "text": "docs/roadmap.md 'What Havne is for' says 'It is software, methods and designs for these areas:' where it should say 'It covers these areas:'."
+    }
+   ]
+  },
+  {
+   "pr": 459,
+   "round": 2,
+   "blocker": false,
+   "head": "73ab8effd6ed7b3a0f424f3199b71e8f19de5fea",
+   "safety": false,
+   "item": "plugin-howto-data",
+   "defects": [
+    {
+     "text": "The plugin how-to's 'Don't sign it' bullet is glued to the next bullet and has lost its sentence about the signature."
+    },
+    {
+     "text": "docs/plugins.md:168 gives a signals:42 count that drifts, where the rule should be given."
+    }
+   ]
+  },
+  {
+   "pr": 462,
+   "round": 1,
+   "blocker": false,
+   "head": "4c2475a2427c3fe113dce1231772d96ee19b3d95",
+   "safety": false,
+   "item": "close-ki-51",
+   "defects": [
+    {
+     "text": "docs/adr/writes.md:179 cites KI-51, which this pull request closes."
+    },
+    {
+     "text": "The KI-51 close note rests the no-filter case on no car run having met one, not on dump 5, where 10 81 returned every module."
+    }
+   ]
+  },
+  {
+   "pr": 490,
+   "round": 2,
+   "blocker": false,
+   "head": "fedcac149261ef814e365803b2e246de99b08d5a",
+   "safety": false,
+   "item": "format4-verify-adr",
+   "defects": [
+    {
+     "text": "Where only the module's own check routine ran, the end words do not say 'the module's check passed; not read back', though such a check can pass whatever was written."
+    }
+   ]
+  },
+  {
+   "pr": 509,
+   "round": 3,
+   "blocker": false,
+   "head": "9346e270e6dee8b2b0c4f3e71bb2c4eb42be1e33",
+   "safety": false,
+   "item": "uds-response-id-detect-r3",
+   "defects": [
+    {
+     "text": "core/src/uds_generic.cpp add_item matches a repeat on rx and DID only, so of two requests with different tx and the same rx and DID the second is dropped."
+    },
+    {
+     "text": "core/src/uds_generic.cpp parse_request_key derives rx equal to tx for a 29-bit tx whose low two bytes are equal (18DA1010) and does not refuse it with kTxShape."
+    }
+   ]
+  },
+  {
+   "pr": 510,
+   "round": 4,
+   "blocker": false,
+   "head": "f9b7907d57ed6caa929d6d0348d585ce39ade54a",
+   "safety": false,
+   "item": "release-ci-hardening-r2",
+   "defects": [
+    {
+     "text": "release.yml's header comment and docs/packaging.md say a manual rerun adds the files the release lacks, but publish refuses on any clash, so a rerun refuses whenever the release has an asset."
+    }
+   ]
+  },
+  {
+   "pr": 516,
+   "round": 2,
+   "blocker": false,
+   "head": "8dd298d6fc8d8cd7c0d61f57631d69ce24859604",
+   "safety": false,
+   "item": "scripts-mutequiv-stdin",
+   "defects": [
+    {
+     "text": "enclosing() does not accept an indented definition line whose next non-blank line is the opening brace, the repository's style for an indented method."
+    },
+    {
+     "text": "The roadmap item's stdin=subprocess.DEVNULL for every scripts/*.py subprocess that land.sh pr and precheck reach is missing."
+    }
+   ]
+  },
+  {
+   "pr": 519,
+   "round": 1,
+   "blocker": false,
+   "head": "d1e3c1fe4b4ec7c1e699fd314b5b8a71faca0f92",
+   "safety": false,
+   "item": "dashedit-slide-flake",
+   "defects": [
+    {
+     "text": "The test helper snaps the view (positionViewAtIndex) when the page never slides in, which would hide a real app bug where the strip stays at a deleted page."
+    }
+   ]
+  },
+  {
+   "pr": 552,
+   "round": 2,
+   "blocker": false,
+   "head": "638cb572710f2b500f3a87ef78c80f56e159d1f8",
+   "safety": false,
+   "item": "elm-socketcan-test-gaps",
+   "defects": [
+    {
+     "text": "tests/core/transports/test_vcan_probe.cpp waits with fixed sleep_for(100ms) sleeps, so one test can flake and the other can pass by slowness."
+    }
+   ]
+  },
+  {
+   "pr": 561,
+   "round": 1,
+   "blocker": false,
+   "head": "3acfe2d2b120916c932fb16f70179b099bb14fd4",
+   "safety": false,
+   "item": "pr-561",
+   "defects": [
+    {
+     "text": "cli/cmd_info.cpp:111 leaves st at ECUIO_ERR_UNKNOWN_PROFILE when the recording's own signals.json is chosen but load_signal_file refuses it, so the loader's status is lost."
+    }
+   ]
+  },
+  {
+   "pr": 570,
+   "round": 4,
+   "blocker": false,
+   "head": "c20a61b9d9ebdeb6ada76cee422ec3eff85a5a62",
+   "safety": false,
+   "item": "docs-caps-and-claims",
+   "defects": [
+    {
+     "text": "README.md:23 links ADR-0025 to docs/adr/j2534.md, though it now lives in docs/adr/j2534-backend.md."
+    },
+    {
+     "text": "docs/addresses-options.md:83 sends app streams to adr/elm327.md, though ADR-0028 now lives in docs/adr/app-streams.md."
+    },
+    {
+     "text": "docs/addresses-options.md:82 links SocketCAN to adr/transports.md, though ADR-0032 and ADR-0040 now live in adr/socketcan.md."
+    }
+   ]
+  },
+  {
+   "pr": 572,
+   "round": 1,
+   "blocker": false,
+   "head": "10fa9776c604c9c25c0dc0ef9173b11bd54e645a",
+   "safety": false,
+   "item": "disclaimer-refresh",
+   "defects": [
+    {
+     "text": "DISCLAIMER.md names the OBDX Pro over dvi:// among three adapters run on one vehicle, then says dvi:// has run only against a fake adapter."
+    }
+   ]
+  },
+  {
+   "pr": 581,
+   "round": 2,
+   "blocker": false,
+   "head": "68505e95759c76314008e0487be11761497267bd",
+   "safety": false,
+   "item": "obd2-service01-gaps",
+   "defects": [
+    {
+     "text": "ECUIO_OBD2_PID_BYTES gives PIDs 06-09 two bytes, so in a packed reply with nothing learned a one-byte trim takes the next PID's bytes as its data and RPM is lost."
+    }
+   ]
+  },
+  {
+   "pr": 581,
+   "round": 5,
+   "blocker": false,
+   "head": "4deb3c747b6bb4d786884b0f43888534d61fb3dd",
+   "safety": false,
+   "item": "obd2-service01-gaps",
+   "defects": [
+    {
+     "text": "core/src/obd2_reply.h split_from tries two bytes first for an unlearned 06-09 trim, so a one-byte car's packed reply at idle reads as bank 3's trim and a speed and RPM is lost, which main reads right."
+    }
+   ]
+  },
+  {
+   "pr": 581,
+   "round": 6,
+   "blocker": false,
+   "head": "42d5996752b49643d36c9fdd2b717c8ee38f0415",
+   "safety": false,
+   "item": "obd2-service01-gaps",
+   "defects": [
+    {
+     "text": "The gates that hide a reading J1979 marks unused (65 and A9 in pid_support.h, 66-68 and 14-1B in obd2_reply.h) also drop a plugin's or user file's own definition of the same bytes."
+    },
+    {
+     "text": "changelog.d/obd2-trim-banks-3-4.txt says 65's recommended gear is read as words, though it is read as a number."
+    }
+   ]
+  },
+  {
+   "pr": 585,
+   "round": 1,
+   "blocker": false,
+   "head": "f1400a77c101b19753887f28a7776bd32c7efa98",
+   "safety": false,
+   "item": "two-suites-side-by-side",
+   "defects": [
+    {
+     "text": "tests/bench/bench_timing.cpp calls GetCurrentProcessId() outside a _WIN32 block while it is built on every platform, so GCC and AppleClang fail to compile it."
+    }
+   ]
+  },
+  {
+   "pr": 593,
+   "round": 2,
+   "blocker": false,
+   "head": "5930b269e168fbffcfa173e6aba23cbf3b56af29",
+   "safety": false,
+   "item": "mobile-fixes-2",
+   "defects": [
+    {
+     "text": "app/qml/DashTopBar.qml:15 centers the bar on the page's full width while its width leaves out the side column, so on its side the end of a log notice and its button lie under dashSideTools and cannot be tapped."
+    },
+    {
+     "text": "app/qml/Theme.qml:368 lost one space of its column alignment."
+    }
+   ]
+  },
+  {
+   "pr": 596,
+   "round": 2,
+   "blocker": false,
+   "head": "f169f5a41d497010485f7120914a197a3449308c",
+   "safety": false,
+   "item": "panes-drag-and-count",
+   "defects": [
+    {
+     "text": "docs/guides/user-guide.md still says the chart has one pane for each unit, which the shared panes, the drag and the pane menu no longer bear out."
+    }
+   ]
+  },
+  {
+   "pr": 598,
+   "round": 2,
+   "blocker": false,
+   "head": "923b2cc70c34c45492df88766c8c2e22bdf73f4f",
+   "safety": false,
+   "item": "hostile-plugin-1223",
+   "defects": [
+    {
+     "text": "cli/common.cpp is_plain_file_under and python/havne/signals.py _plain_file_under refuse every Windows reparse point, so a cloud placeholder (OneDrive) is refused as a link."
+    }
+   ]
+  },
+  {
+   "pr": 602,
+   "round": 2,
+   "blocker": false,
+   "head": "ec50e1a6d68deb0ce93de02bfeebc350aba4e150",
+   "safety": false,
+   "item": "recording-audit-1226",
+   "defects": [
+    {
+     "text": "docs/guides/user-guide.md's Export step does not say that a log imported from another tool keeps its security-access and module-memory frames in a scrubbed export."
+    }
+   ]
+  },
+  {
+   "pr": 425,
+   "round": null,
+   "blocker": true,
+   "head": "0746b091e2a6042205c5211aa9548e0d2c97433a",
+   "safety": false,
+   "item": "review-docs-v092-r2",
+   "defects": [
+    {
+     "text": "docs/adr/writes.md:253: a dated note lost its clause on always showing the clear line (ECUIO_CONFIRM_CLEAR_CAUSED) among the write's confirmation lines; a dated note is amended, never rewritten."
+    }
+   ]
+  },
+  {
+   "pr": 426,
+   "round": null,
+   "blocker": true,
+   "head": "90ab1efd428fe9bb6713fd2c374955e68a7d61c1",
+   "safety": false,
+   "item": "workflow-scripts-llmorc",
+   "defects": [
+    {
+     "text": "scripts/verify-turn.sh drops the run setup the turn call does not supply: noerrdlg.exe around the run, the Idle priority class and the memory-cap environment."
+    }
+   ]
+  },
+  {
+   "pr": 578,
+   "round": null,
+   "blocker": true,
+   "head": "e63f19999ba17b4d9c0eb3d5688e90ce5135ad9a",
+   "safety": false,
+   "item": "app-audit-1224",
+   "defects": [
+    {
+     "text": "scripts/tidy-size-baseline.txt keeps a stale app/bridge/bridge_sessioninfo.cpp sessionInfoText line that fails clang-tidy."
+    }
+   ]
+  },
+  {
+   "pr": 554,
+   "round": 1,
+   "blocker": false,
+   "head": "da68458d901d20b8309ed9ba678086a11addb2d6",
+   "safety": true,
+   "item": "flash-audit-fixes-1225",
+   "defects": [
+    {
+     "text": "cli/operation/operation_run.cpp:209 gives flash words (the plan's clear of trouble codes) at a dump or read plan's ignition-off question, where nothing was written."
+    },
+    {
+     "text": "core/src/operation/operation_flash.h:431 ends an empty journal sector list through refuse_unsent, whose words say a sector is not the plan's or the map refuses it."
+    }
+   ]
+  },
+  {
+   "pr": 554,
+   "round": 3,
+   "blocker": false,
+   "head": "c4b931221e0add0d4f7d636d6b9cb12ba0bbb90a",
+   "safety": true,
+   "item": "flash-audit-fixes-1225",
+   "defects": [
+    {
+     "text": "Under bind_answered, mark_of (request_flash.h:292-294) copies the old journal's mark, so the new journal records the old ids and a later recovery of an interrupted flash can end IDENTITY_UNMATCHED, a dead end."
+    }
+   ]
+  },
+  {
+   "pr": 554,
+   "round": 4,
+   "blocker": false,
+   "head": "0401e566c25cabcb4e79bf1aed14703197eee113",
+   "safety": true,
+   "item": "flash-audit-fixes-1225",
+   "defects": [
+    {
+     "text": "The mutant 'bool bind_answered = true;' (operation_session.h:142) survives: no test pins that a recover run keeps the old journal's mark and judges by it."
+    }
+   ]
+  },
+  {
+   "pr": 554,
+   "round": 5,
+   "blocker": false,
+   "head": "f6551ee5f3ecea8f57016d3e53f2472166a812cb",
+   "safety": true,
+   "item": "flash-audit-fixes-1225",
+   "defects": [
+    {
+     "text": "Only havne-cli can give SAME_CAR: the app and Python lost the flash-over-journal path and have no confirm, and no machine-readable flag says a journal needs it.",
+     "model": true
+    },
+    {
+     "text": "The refusal at operation_identity.cpp:186 lacks the confirm words where SAME_CAR would help, and havne-cli does not name --same-car in the command it prints after it.",
+     "model": true
+    },
+    {
+     "text": "A same-image flash over a journal naming no sector does not take the plan's sectors as recovery_by::other does, and the recover refusal does not say to do that.",
+     "model": true
+    },
+    {
+     "text": "SAME_CAR is accepted where neither a flash nor a recovery is asked and is not shown among havne-cli's confirm lines, and docs/adr/flash.md has no dated note for it.",
+     "model": true
+    },
+    {
+     "text": "recover --journal that ends IDENTITY_UNMATCHED with nothing erased does not exit 4 and names the same command again.",
+     "model": true
+    },
+    {
+     "text": "Under bind_answered, m.matched does not come from this run's verdict.",
+     "model": true
+    },
+    {
+     "text": "No test covers --same-car through havne-cli, SAME_CAR against a differing pinned id, a session recovery from a no-sector journal, or the app's and Python's confirm paths.",
+     "model": true
+    }
+   ]
+  },
+  {
+   "pr": 554,
+   "round": 6,
+   "blocker": false,
+   "head": "1765948159781cd75d3fb75b428daf9e4ca3a3a6",
+   "safety": true,
+   "item": "flash-audit-fixes-1225",
+   "defects": [
+    {
+     "text": "cli/usage.cpp:399 and docs/reference/cli.md say '(for flash too); else nothing is sent', which is false.",
+     "model": true
+    },
+    {
+     "text": "The app's Flash and flash_file over a held journal flagged sameCar do not ask the confirm question and cannot pass SAME_CAR.",
+     "model": true
+    },
+    {
+     "text": "ECUIO_RECOVERY_SAME_CAR is set for a recover only, behind the overwrite_safe and plan-found gates, and flips after a failed flash, where it should follow the journal's placement alone.",
+     "model": true
+    }
+   ]
+  },
+  {
+   "pr": 554,
+   "round": 7,
+   "blocker": false,
+   "head": "0394485791cdbf6bb5ac5dc8c92a0615ff5bef55",
+   "safety": true,
+   "item": "flash-audit-fixes-1225",
+   "defects": [
+    {
+     "text": "On a plan not overwrite-safe the app's Recover asks the car question and its No says nothing is sent, yet core writes by the journal's ids.",
+     "model": true
+    },
+    {
+     "text": "flash_over_command for a copy's restore journal names the refused restore, not a flash of the person's own file with its SHA-256.",
+     "model": true
+    },
+    {
+     "text": "A flash over a held module that ends IDENTITY_UNMATCHED does not name flash_over_command, and OUTSIDE_PLAN names a flash where it does not work.",
+     "model": true
+    },
+    {
+     "text": "judge_identity's words lose the unanswered id's role and DID with the confirm hint, are built with strstr on English and an append at 0, and may not fit the buffer.",
+     "model": true
+    },
+    {
+     "text": "No test covers the bridge's sameCar flags for flash and flash_file, a held row's sameCar once the VIN is read, or a recover refused for another plugin naming the flash.",
+     "model": true
+    },
+    {
+     "text": "Words say 'nothing was sent' where ids were asked; that holds only for a start refusal, elsewhere nothing is erased or written.",
+     "model": true
+    },
+    {
+     "text": "ECUIO_OPERATION_SAME_CAR and ECUIO_RECOVERY_SAME_CAR in operation.h lack the one-line comment their siblings have.",
+     "model": true
+    }
+   ]
+  },
+  {
+   "pr": 592,
+   "round": 3,
+   "blocker": false,
+   "head": "f364a0de4138706a02c0324d47ab763263a682d0",
+   "safety": true,
+   "item": "unpinned-candidate-recovery",
+   "defects": [
+    {
+     "text": "python/havne/_operation.py:540 recover() with image= and candidate= returns through _restore or _file before q.candidate is set, so the request goes with candidate 0.",
+     "model": true
+    },
+    {
+     "text": "python/tests/test_operation.py:225 accepts an identity_unmatched end or any error saying nothing was sent, so it does not pin which gate stopped the run.",
+     "model": true
+    },
+    {
+     "text": "docs/adr/flash.md's 2026-12-27 dated note lost its 'Owner's calls' sentence: a dated note is amended by a new one, never rewritten."
+    }
+   ]
+  },
+  {
+   "pr": 592,
+   "round": 4,
+   "blocker": false,
+   "head": "80ec5bb0b04b8048e612d57f2af2de51f7585ce7",
+   "safety": true,
+   "item": "unpinned-candidate-recovery",
+   "defects": [
+    {
+     "text": "core/src/core_recovery.cpp:114 takes the candidate's file from j.head.path, so a plan-image flash begun with the person's own restore file shows that backup as the journal's file while Yes writes the plan's images."
+    },
+    {
+     "text": "python/tests/test_operation.py does not recover the listed candidate with the copy its journal names, nor refuse one given a file the journal does not name."
+    }
+   ]
+  },
+  {
+   "pr": 599,
+   "round": 2,
+   "blocker": false,
+   "head": "9e7bedc42c5aa8227d4df01aac73560e5ae56e31",
+   "safety": true,
+   "item": "format4-followups",
+   "defects": [
+    {
+     "text": "tests/core/operation/test_session_flash_map.cpp:532, the journal's file gone, does not assert ECUIO_ERR_INVALID_ARGUMENT and the refusal's exact words."
+    },
+    {
+     "text": "TheGatesRefuseARecoveryBeforeItsJournalIsRead (test_session_flash_map.cpp:582) lacks the consent-off and dvi:// cases with an unreadable journal, so a gate run after the journal's read would pass it."
+    }
+   ]
+  },
+  {
+   "pr": 603,
+   "round": 1,
+   "blocker": false,
+   "head": "d6c36f3967791d8ddc5fd3c20e7d39b6c74f2e7a",
+   "safety": true,
+   "item": "write-verified-field",
+   "defects": [
+    {
+     "text": "python/tests/test_operation.py:89 repeats the expression at python/havne/_operation.py:313, so it cannot catch a wrong verified bit.",
+     "model": true
+    },
+    {
+     "text": "tests/cli_write.py has no run of the real havne-cli that checks the new verified key.",
+     "model": true
+    },
+    {
+     "text": "The pull request body does not mark it a safety pull request with a Design intent line, though it changes cli/operation/write_lines.h."
+    }
+   ]
+  }
+ ],
+ "controls": [
+  {
+   "pr": 368,
+   "head": "7d9d2c7459d0861756389e66b89d81ae57dc9d04",
+   "safety": false
+  },
+  {
+   "pr": 229,
+   "head": "9cfd78140510195d8643f0571e09e481a55ecd21",
+   "safety": false
+  },
+  {
+   "pr": 489,
+   "head": "0fe8f2f26b46e1a285c9f660a9ee2902dd2fec7c",
+   "safety": false
+  },
+  {
+   "pr": 247,
+   "head": "ac8546a21ff1e1313e795c06e09dc8034fcdd272",
+   "safety": false
+  },
+  {
+   "pr": 329,
+   "head": "a749a84b9dd85881aea2da493287d5723de7e6e9",
+   "safety": false
+  },
+  {
+   "pr": 450,
+   "head": "74297711f8dd210aa5122f5ad70013063b359f02",
+   "safety": false
+  },
+  {
+   "pr": 251,
+   "head": "7e661ef24939b8951dc8a03eb1e9cfc14e317ebe",
+   "safety": false
+  },
+  {
+   "pr": 292,
+   "head": "a6bae395af3fb555fb86ca52e35f7407d11b8b56",
+   "safety": false
+  },
+  {
+   "pr": 413,
+   "head": "19600bfdc082c5abd7b3c9f79c107da083617d9d",
+   "safety": false
+  },
+  {
+   "pr": 574,
+   "head": "2b7ff8acef6b5f9acdad9de776eaa67f93d21be5",
+   "safety": false
+  },
+  {
+   "pr": 482,
+   "head": "bb31c6016b070c936f1fa0115d38430f7a8a1662",
+   "safety": false
+  },
+  {
+   "pr": 244,
+   "head": "89b7cb531cc487734bfcd5f733630416d2069443",
+   "safety": false
+  },
+  {
+   "pr": 338,
+   "head": "198cdb4efcda9e84d76264db639644d086a1d3bb",
+   "safety": false
+  },
+  {
+   "pr": 234,
+   "head": "716067f2f08d082b6fb96adaf2b69697cdde69f8",
+   "safety": false
+  },
+  {
+   "pr": 374,
+   "head": "d536dbcd681fffe6bae0e3d81fc30074d2953c2b",
+   "safety": false
+  },
+  {
+   "pr": 245,
+   "head": "3097926a38b88b9f53f2af8014f4b548c2eb3660",
+   "safety": false
+  },
+  {
+   "pr": 526,
+   "head": "ddc3d1c530d249c4b47ba4e763f29babc4e3743b",
+   "safety": false
+  },
+  {
+   "pr": 468,
+   "head": "ddbff07bed9813c09f7f59776fe446b110c67b09",
+   "safety": false
+  },
+  {
+   "pr": 486,
+   "head": "1d69c645fe618169b2c67724b585756cfb35608e",
+   "safety": false
+  },
+  {
+   "pr": 512,
+   "head": "6a2dd20396e4df07e1be05744dfd9fa9085763cb",
+   "safety": false
+  },
+  {
+   "pr": 481,
+   "head": "69a3ff21ebe942696e09a0c95b1aa05f3905adc8",
+   "safety": false
+  },
+  {
+   "pr": 522,
+   "head": "22f7b1c0782e88f7336bf8fd84573a8d3f3a65ae",
+   "safety": false
+  },
+  {
+   "pr": 297,
+   "head": "a0c2c7aef11731b4528ceedccafedd2f01a68944",
+   "safety": false
+  },
+  {
+   "pr": 246,
+   "head": "6ed05b39f1097a7b2b7d516b7a4be486a920561d",
+   "safety": false
+  },
+  {
+   "pr": 449,
+   "head": "a5e2907c51c268afe816c2735ecd47bc8505ac90",
+   "safety": false
+  },
+  {
+   "pr": 362,
+   "head": "74f7affc5962abe49c2d0f2852e9201b67b9b549",
+   "safety": false
+  },
+  {
+   "pr": 323,
+   "head": "72f31b3ee3b0a089c27c7590449d10939af21248",
+   "safety": false
+  },
+  {
+   "pr": 330,
+   "head": "6bd394c2f3e14929d89ea8a980a72647f9b1f513",
+   "safety": false
+  },
+  {
+   "pr": 488,
+   "head": "abcfdbc4b16c8d5e0156b720581a00b05608fb67",
+   "safety": false
+  },
+  {
+   "pr": 328,
+   "head": "43ed1a77dbff299c12be625256b6b8fb89dec9c2",
+   "safety": false
+  },
+  {
+   "pr": 248,
+   "head": "386f8c887b710d0cb7213ca57663580204cce19c",
+   "safety": false
+  },
+  {
+   "pr": 476,
+   "head": "81c534684c6a09cb5a91bbdfae17472546d80424",
+   "safety": false
+  },
+  {
+   "pr": 422,
+   "head": "4b170c982984785a869b7055959c0abec41f9161",
+   "safety": false
+  },
+  {
+   "pr": 379,
+   "head": "1f005b4821a8627a92939800a890927ee0cbe89b",
+   "safety": false
+  },
+  {
+   "pr": 298,
+   "head": "66c9adf864026648e17b2a707ee315f08c089ead",
+   "safety": false
+  },
+  {
+   "pr": 442,
+   "head": "3923d125d32efaa4ce96db50dc5d40d8d4e6fac5",
+   "safety": false
+  },
+  {
+   "pr": 595,
+   "head": "5539ce63e1f104dd7a48853176767c68571f1937",
+   "safety": false
+  },
+  {
+   "pr": 499,
+   "head": "bea1f870f3f3a7940ad40a0060724328f0de1e05",
+   "safety": false
+  },
+  {
+   "pr": 406,
+   "head": "7aaf6b68fc18533e28794854cb9f87252eb7bbaa",
+   "safety": false
+  },
+  {
+   "pr": 301,
+   "head": "eaf5dc49bb40c8bdd8e496095d64468036f8d722",
+   "safety": false
+  },
+  {
+   "pr": 487,
+   "head": "85e3d1296c24397db45201a72965ea6897323395",
+   "safety": false
+  },
+  {
+   "pr": 560,
+   "head": "d5f90323ea3d1949a5fd18f81128c6418f2ac40f",
+   "safety": false
+  },
+  {
+   "pr": 319,
+   "head": "5cdcb3850d0aea55df3fdfad9541632f35777cd4",
+   "safety": false
+  },
+  {
+   "pr": 464,
+   "head": "ea3ff16c25a62831329ad796d971b9cec00310f0",
+   "safety": false
+  },
+  {
+   "pr": 427,
+   "head": "3cc768fa53075999a89fe9614619a0492414ac5d",
+   "safety": false
+  },
+  {
+   "pr": 252,
+   "head": "51bf7b0c048f021ed2224dce32bf194027effa2f",
+   "safety": false
+  },
+  {
+   "pr": 436,
+   "head": "fa76f5dd5c6559415cef9d72a1eb7f24094447f7",
+   "safety": false
+  },
+  {
+   "pr": 306,
+   "head": "304dff053941dcf529a26e050770077bd030ab15",
+   "safety": false
+  },
+  {
+   "pr": 250,
+   "head": "0b2c8e6eb0d71302512002cb59b953df3cd5c9a7",
+   "safety": false
+  },
+  {
+   "pr": 249,
+   "head": "cb9774c1fb01cb9e287f63a07d7ee7e6218f56e4",
+   "safety": false
+  },
+  {
+   "pr": 421,
+   "head": "d191af19fb6433b1d1b50303fce0ad3ed050fa9d",
+   "safety": false
+  },
+  {
+   "pr": 551,
+   "head": "d527d6b520b73324cffa83866d663d0013cc2348",
+   "safety": false
+  },
+  {
+   "pr": 536,
+   "head": "30bc96638399c961771861272e18df1fce7f19c1",
+   "safety": false
+  }
+ ],
+ "left_out": [
+  508,
+  523
+ ]
+}

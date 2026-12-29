@@ -14,17 +14,21 @@ from typing import Dict, List, Optional, Tuple
 from agent_tools import outcome_read, review, task_tokens
 from agent_tools.outcome_read import Unread
 from plugin.hooks import self_serve
-from tasks import profile_pin
+from tasks import dispatch_settings, profile_pin
 from tasks.projects import projects_path
 
 DAYS = 14.0
 NONE = "none"
 OTHER = "anything else"
+SETTINGS_ASK = re.compile(
+    r"\b(?:" + "|".join(map(re.escape, dispatch_settings.SETTABLE)) + r")\b|\bdispatch\.max_\w+\b|\bdispatch (?:settings?|block|config)\b|"
+    r"\b(?:build slots?|test lines?|test places?) (?:count|floor)|\b(?:idle floor|min_idle_pct)\b|\bturn\.(?:slots|queues)\b", re.I)
 
 MESSAGES = (
     ("an owner decision on a review item", re.compile(r"owner[- ](?:decision|decided)|\bpr-decide\b", re.I), "tasks pr-decide"),
     ("an approval carried across a merge", re.compile(r"re-?approv|\bcarr(?:y|ied)\b[^.\n]{0,30}approv|approv\w*[^.\n]{0,30}\b(?:merge of main|rebase)", re.I),
      "tasks pr-reapprove"),
+    ("a change of the dispatch settings", SETTINGS_ASK, "tasks dispatch set"),
     ("a change or a feature asked for", re.compile(r"(?<!pull )(?<!pull-)\brequests?\b|\bfeature\b|\bnew command\b|\bplease add\b", re.I), NONE),
     ("an extra round, resume or drop of a job", re.compile(r"extra[- ]round|\bresume\b|\bdrop\b|\bblocked job\b|\bdispatch(?:er)? (?:job|status)", re.I),
      "tasks dispatch"),

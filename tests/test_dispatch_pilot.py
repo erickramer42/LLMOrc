@@ -709,7 +709,7 @@ class Events(unittest.TestCase):
         proj.name = "demo"
         quiet = {name: mock.Mock(return_value="") for name in ("_ready", "_signed", "_armed", "_arm_approved")}
         with mock.patch.multiple(pr_watch, _withdraw_superseded=mock.Mock(return_value=[]), _next=mock.Mock(return_value="next"),
-                                 **quiet),                 mock.patch.object(pr_watch.pr_ready, "skips", return_value=False),                 mock.patch.object(pr_watch.pr_ready, "after_ready"),                 mock.patch.object(pr_watch.pr_ready, "step", return_value=""),                 mock.patch.object(pr_watch.pr_lane, "step", return_value=""),                 mock.patch.object(dispatch_event, "step", return_value="; dispatch #7: armed") as step:
+                                 **quiet),                 mock.patch.object(pr_watch.pr_ready, "skips", return_value=False),                 mock.patch.object(pr_watch.pr_ready, "after_ready"),                 mock.patch.object(pr_watch.pr_ready, "step", return_value=""),                 mock.patch.object(pr_watch.pr_check_pass, "taken", return_value=None),                 mock.patch.object(pr_watch.pr_check_pass, "shown", return_value=""),                 mock.patch.object(pr_watch.pr_lane, "step", return_value=""),                 mock.patch.object(dispatch_event, "step", return_value="; dispatch #7: armed") as step:
             line = pr_watch._step_after(mock.Mock(), proj, mock.Mock(), {"number": 7, "head": HEAD}, {}, False)
         self.assertEqual(line, "next; dispatch #7: armed")
         self.assertEqual(step.call_args.args[1:], ("demo", 7))

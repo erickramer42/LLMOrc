@@ -12,6 +12,7 @@ ENDS = ("stopped", "held", "blocked", "failed", "unfinished", "lost", "question"
 MIRROR_KEY = "precheck.mirror"
 SUBJECT = "wip({item}): stopped at {kind}"
 SHOWN = 300
+SCRATCH_GLOB = ".dispatch-*"
 
 
 def _git(tree: Path, run: Callable, *args: str):
@@ -45,7 +46,10 @@ def save(cfg: Config, rec: dict, changes: dict, tree: Path, run: Callable = subp
     kind = stop if stop in KINDS else (stop or state) if state in ENDS else None
     if not kind or rec.get("report") or not dispatch_unpushed.changed(tree, run):
         return {}
-    added = _git(tree, run, "add", "-A", "--", ".", f":(exclude){dispatch_job.BODY_FILE}")
+    # trap: -A leaves an untracked root scratch file out (clear may not have run or removed it); add -u stages a tracked one changed
+    added = _git(tree, run, "add", "-A", "--", ".", f":(exclude,glob){SCRATCH_GLOB}")
+    if added.returncode == 0:
+        added = _git(tree, run, "add", "-u", "--", ".", f":(exclude){dispatch_job.BODY_FILE}")
     done = added if added.returncode != 0 else _git(tree, run, "commit", "--quiet", "-m", SUBJECT.format(item=rec["item"], kind=kind))
     if done.returncode != 0:
         why = _said(done)

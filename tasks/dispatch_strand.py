@@ -1,15 +1,35 @@
 """A job's work is never left only in its worktree: commits (and, for a lost job, a tree with changes) are pushed to its own dispatch branch on origin when the job ends, and again by a sweep for a job found dead later (ADR-0143)."""
 
+import contextlib
+import os
+import shlex
 import subprocess
+import sys
+import time
+from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Iterator, List, Optional
 
-from tasks import dispatch_end, dispatch_state, dispatch_unpushed, dispatch_wip, stop_writes
+from agent_tools import precheck_hook
+from tasks import (
+    client_adapter,
+    dispatch_end,
+    dispatch_job,
+    dispatch_pause,
+    dispatch_push_guard,
+    dispatch_state,
+    dispatch_unpushed,
+    dispatch_wip,
+    stop_writes,
+)
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError
 
 STRAND = ("stopped", "held", "blocked", "failed", "unfinished", "lost", "question")
 SHOWN = 300
+READ_S = 30.0
+SHELL_JOIN = frozenset("|;&<>`$")
+PUSH_FLAGS = ("-u", "--set-upstream")
 
 
 def _git(tree: Path, run: Callable, *args: str):
@@ -71,10 +91,172 @@ def _origin(cfg: Config, hub: Optional[Hub], rec: dict, tree: Path, run: Callabl
     return out
 
 
+def tree_head(tree: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """The worktree's HEAD sha, None when git cannot say."""
+    return _out(tree, run, "rev-parse", "HEAD") or None
+
+
+def made(rec: dict, head: str) -> bool:
+    """Whether the round moved its worktree's HEAD off the head it started at, `start_head`, which the runner records just
+    before the client starts (a fix round's pull request head, the earlier round's head for a retry, answer or resume, the
+    base for a new task); false when the record holds no start, as when the runner died before the client started or a
+    runner older than the field ran the round."""
+    start = rec.get("start_head")
+    return bool(start) and head != start
+
+
+def _same_tree(path: str, tree: Path) -> bool:
+    """Whether a `git -C` path, read from the worktree as the client's call is, names the worktree."""
+    def norm(p: str) -> str:
+        return os.path.normcase(os.path.abspath(p))
+    return norm(os.path.join(str(tree), path)) == norm(str(tree))
+
+
+def own_push(command: str, tree: Path, branch: str) -> bool:
+    """Whether the shell command is the push of the job's own branch and nothing more: `git [-C <its worktree>] push
+    [-u | --set-upstream] origin <ref>`, the ref HEAD, the branch or HEAD:<branch>; false for one joined with another
+    command, a redirect or substitution, or naming another remote, ref, tree or git option."""
+    try:
+        words = shlex.split(command.replace("\\", "/"))
+    except ValueError:
+        return False
+    if not words or any(SHELL_JOIN & set(w) for w in words) or words[0].rsplit("/", 1)[-1].lower() not in ("git", "git.exe"):
+        return False
+    rest = words[1:]
+    while rest[:1] == ["-C"] and len(rest) > 1:
+        if not _same_tree(rest[1], tree):
+            return False
+        rest = rest[2:]
+    named = [w for w in rest[1:] if w not in PUSH_FLAGS]
+    refs = {"HEAD", branch, f"refs/heads/{branch}", f"HEAD:{branch}", f"HEAD:refs/heads/{branch}"}
+    return bool(branch) and rest[:1] == ["push"] and len(named) == 2 and named[0] == "origin" and named[1] in refs
+
+
+def _at_end(rec: dict, tree: Path) -> bool:
+    """Whether the lost round's stream log shows the round was at its end: its stream closed in a clean result
+    (dispatch_job.clean_end) whose final message does not end on a `RESUME:` line (dispatch_pause.left: a round told its
+    budget is ending commits, pushes and ends cleanly on one with work left; the lost record cannot show whether it was
+    told, so the line alone decides), or its own last tool call (none nested under another call) has no result and is the
+    push of the job's own branch (own_push), the brief's last step. False for anything else: a pending edit, test or build
+    call after a pass of a first item, a last call with its result, no call, no log on the record or one that cannot be
+    read."""
+    if not rec.get("log"):
+        return False
+    log = Path(rec["log"])
+    if dispatch_job.clean_end(log):
+        return dispatch_pause.left(log) is None
+    client, last, done = client_adapter.of(), None, set()
+    for event in client.events(log):
+        if event.get("parent_tool_use_id"):
+            continue
+        for block in client.blocks(event):
+            if block.get("type") == "tool_use":
+                last = block
+            elif block.get("type") == "tool_result":
+                done.add(block.get("tool_use_id"))
+    args = last.get("input") if last is not None and isinstance(last.get("input"), dict) else {}
+    return (last is not None and last.get("id") not in done and last.get("name") == "Bash"
+            and own_push(str(args.get("command") or ""), tree, str(rec.get("branch") or "")))
+
+
+def _move(src: Path, dst: Path) -> None:
+    """`src` moved to `dst`, tried again a short while (dispatch_state.REPLACE_TRIES) while Windows refuses it, as it does
+    while a reader holds either file; the last refusal raised."""
+    for attempt in range(dispatch_state.REPLACE_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError:
+            if attempt == dispatch_state.REPLACE_TRIES - 1:
+                raise
+            time.sleep(dispatch_state.REPLACE_WAIT_S)
+
+
+def _put_back(aside: Path, body: Path, when: str) -> None:
+    """The body file moved from the git folder back into the worktree; a move that still fails is said on stderr, the file
+    left in the git folder for the next read to put back."""
+    try:
+        _move(aside, body)
+    except OSError as exc:
+        print(f"dispatch: {body} not put back from {aside} {when}: {exc}; the next read of the tree puts it back",
+              file=sys.stderr)
+
+
+@contextlib.contextmanager
+def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
+    """The runner's untracked body file moved into the worktree's git folder while the block runs, then back, since
+    precheck's read of a clean tree counts any untracked file where dispatch_unpushed.changed skips this one; each move
+    tried again a short while, and a put-back that still fails said on stderr. A body file an earlier read left in the git
+    folder is put back first when the worktree has none, and is replaced by the worktree's when the worktree has one, a
+    later round's runner having written it since. False when the body file is there and cannot be moved aside."""
+    body = tree / dispatch_unpushed.BODY_FILE
+    folder = _out(tree, run, "rev-parse", "--absolute-git-dir")
+    aside = Path(folder) / f"aside{dispatch_unpushed.BODY_FILE}" if folder else None
+    if aside is not None and aside.is_file() and not body.exists():
+        _put_back(aside, body, "where an earlier read left it")
+    if not body.is_file() or _out(tree, run, "ls-files", "--", dispatch_unpushed.BODY_FILE):
+        yield True
+        return
+    try:
+        if aside is None:
+            raise OSError("no git folder to set the body file aside in")
+        if aside.exists():
+            print(f"dispatch: {aside}, a body file an earlier read left, is replaced by the worktree's newer {body}",
+                  file=sys.stderr)
+        _move(body, aside)
+    except OSError as exc:
+        print(f"dispatch: {body} not set aside for the read of a kept pass: {exc}", file=sys.stderr)
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        _put_back(aside, body, "after the read of a kept pass")
+
+
+def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
+    """The worktree's HEAD when the lost round `rec` made it and precheck checked it: its tree is clean (no change, no WIP
+    stop commit at HEAD; the untracked `.dispatch-*` files a dead job left at the root do not count), the round moved HEAD
+    off its recorded start (made), its stream log shows it was at its end (_at_end: a pass of a head the round made does
+    not show it finished, as a round that checked its first of several items and died has not), those files removed then,
+    before the read, but the runner's body file, which is set aside for it, and the repository's own pre-push
+    hook is precheck's (precheck_hook.installed) whose `--reuse-only --kept` step, run from the hook's root so the job's
+    own tree never decides its own pass, with no remote and `--since` the round's start, finds a pass of this HEAD and
+    base under the hook's check set stamped since then, or a sha the project records as passed. None otherwise, also when
+    the hook, the log or git cannot be read; origin holding the head never counts, since the sweep's push of it checks
+    nothing."""
+    if dispatch_unpushed.dirty(tree, run):
+        return None
+    tip = tree_head(tree, run)
+    if not tip or not made(rec, tip) or not _at_end(rec, tree):
+        return None
+    dispatch_unpushed.clear(tree, run)
+    try:
+        since = datetime.fromisoformat(str(rec["started"])).timestamp()
+        hook = dispatch_push_guard.own_hooks(cfg.repo, run) / "pre-push"
+        found = precheck_hook.installed(hook.read_text(encoding="utf-8", errors="replace"))
+    except (KeyError, ValueError, dispatch_push_guard.GuardError, OSError):
+        return None
+    if found is None:
+        return None
+    root, project = os.environ.get("LLMORC_DIR") or found[0], found[1]
+    argv = [sys.executable, "-m", "agent_tools", "precheck", "--pre-push", "--reuse-only", "--kept", "--since",
+            str(int(since)), "--project", project, "--repo", str(tree)]
+    try:
+        with _body_aside(tree, run) as aside:
+            out = aside and run(argv, input=f"HEAD {tip} refs/heads/{rec['branch']} {precheck_hook.ZERO}\n",
+                                capture_output=True, text=True, encoding="utf-8", check=False, timeout=READ_S,
+                                cwd=root, env={**os.environ, "PYTHONPATH": root})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return tip if out and out.returncode == 0 else None
+
+
 def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[str], object], run: Callable = subprocess.run) -> List[dict]:
     """No model: each item's latest record that ended with its process dead (not running, no live record of the item) and a
     worktree whose commits origin lacks is pushed as a job's end pushes; a lost job's tree with changes is committed first.
-    Each rescue is recorded on the record and said; a worktree seen at the same head is not read again."""
+    Each rescue is recorded on the record and said; a worktree seen at the same head is not read again, and a head whose
+    hook-on push at the round's end failed (`round_push_failed`, dispatch_round_push) is never pushed past its hook."""
     saved = []
     for rec in dispatch_state.latest_per_item(records):
         tree = Path(rec["worktree"]) if rec.get("worktree") else None
@@ -83,7 +265,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
         if any(r["item"] == rec["item"] and dispatch_state.live(r) for r in records):
             continue
         head = _out(tree, run, "rev-parse", "HEAD")
-        if not head or rec.get("rescue_seen") == head:
+        if not head or rec.get("rescue_seen") == head or rec.get("round_push_failed") == head:
             continue
         changes = {}
         if rec["state"] == "lost":

@@ -41,7 +41,7 @@ TIME_TRIGGER = """    <TimeTrigger>
       <Enabled>true</Enabled>
     </TimeTrigger>"""
 
-DAILY_TRIGGER ="""    <CalendarTrigger>
+DAILY_TRIGGER = """    <CalendarTrigger>
       <StartBoundary>2026-01-01T{at}:00</StartBoundary>
       <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
       <Enabled>true</Enabled>

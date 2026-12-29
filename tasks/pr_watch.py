@@ -16,6 +16,7 @@ from tasks import (
     pr_actions,
     pr_arm_approved,
     pr_armed_approval,
+    pr_check_pass,
     pr_dismiss,
     pr_full_read,
     pr_hosted,
@@ -36,6 +37,7 @@ from tasks import (
     pr_review,
     pr_settle,
     pr_shadow,
+    pr_sweep_hold,
     pr_verify,
     stop_writes,
     text_release,
@@ -191,8 +193,9 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
                steps: Optional[Dict[int, dict]] = None,
                say: Callable[[List[str]], None] = lambda lines: None) -> List[str]:
     """One pass over the open pull requests: one line per pull request saying
-    what was done or what it waits on, one per merged or closed pull request
-    whose board work was withdrawn, then one per worktree pruned. With
+    what was done or what it waits on, one per owed check-pass bug report
+    sent now (ADR-0204), one per merged or closed pull request whose board
+    work was withdrawn, then one per worktree pruned. With
     fetch, the heads and bases the clone lacks are fetched first. steps, when
     given, gets each pull request's head, draft flag and step text; say gets
     each step's lines as the step ends, every line returned among them."""
@@ -219,6 +222,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
         if steps is not None:
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step,
                                      "branch": pull.get("branch") or ""}
+    add(pr_check_pass.send_owed(board, project))
     add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_withdraw_old_shadows(board, proj))
     add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
@@ -368,6 +372,9 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
     line += pr_ready.step(board, proj, gh, pull)
+    records = board.dir.parent
+    line += pr_check_pass.shown(records, proj.name, number, head, checks=[
+        c for c in pr_check_pass.PASSABLE if pr_check_pass.taken(records, proj, gh, pull, c)])
     arm = _arm_approved(board, proj, gh, pull)
     ready = "" if any(mark in arm for mark in ("; armed:", "; merged:", "; merge unread:")) else _ready(board, proj, gh, pull)
     return (line + ready + after + pr_lane.step(board, proj, pull)
@@ -405,6 +412,8 @@ def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get(
             "attribution_hold") or text_stand_in.held(record):
+        return ""
+    if pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull):
         return ""
     try:
         return READY if gh.checks(pull["head"], proj.unrun_cancels).green else ""

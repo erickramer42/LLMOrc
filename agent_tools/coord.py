@@ -1,0 +1,93 @@
+"""coord open and coord saved (ADR-0206): the coordinator opened as a lane is, its record named to the session, and the confirm of the save the Stop hook asks for."""
+
+import os
+import sys
+from pathlib import Path
+
+from agent_tools import coord_save, lane_open, review, start
+from tasks import pr_notify
+from tasks.board import Board
+
+
+def rule_of(proj):
+    if proj.coordination is None:
+        raise coord_save.SaveError(f"project {proj.name!r} has no coordination block")
+    return proj.coordination
+
+
+def digests_for(proj, rule):
+    """The notes file's and the board's hashes, each None when it cannot be read."""
+    def read():
+        try:
+            notes = coord_save.notes_file(proj, start.config)
+        except start.StartError:
+            notes = None
+        return coord_save.digest(notes), coord_save.digest(coord_save.board_file(rule))
+    return read
+
+
+def pause_for(proj):
+    """`start --pause`'s lines for the project's checkout: empty when it passes, its error as one line when it cannot run."""
+    def read():
+        try:
+            return start.pause(Path(proj.root), proj.name)
+        except start.StartError as exc:
+            return [str(exc)]
+    return read
+
+
+def tell_for(proj, projects_file=None):
+    """Tells a person: a line in the inbox of the project as projects_file (the hook's --projects-file, None for the
+    default) names it and a desktop notice; True unless the inbox line's send failed (pr_notify.note's "notify:"
+    reason), which is then tried again. With no inbox configured the notice alone tells."""
+    def tell(key: str, text: str, note=pr_notify.note) -> bool:
+        from plugin.hooks import common
+
+        out = note(Board(projects_file=projects_file), proj.name, key, text)
+        common.desktop_notice(f"{proj.name} coordinator", text)
+        return not out.startswith("notify:")
+    return tell
+
+
+def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None) -> list:
+    """The confirm, run from the coordinator's session: its record is the one LLMORCH_COORD_RECORD names, as the hook
+    reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote."""
+    rule = rule_of(proj)
+    where = coord_save.save_path(proj.name, rule.coordinator)
+    named = environ.get(coord_save.RECORD_ENV)
+    if not named:
+        raise coord_save.SaveError(f"{coord_save.RECORD_ENV} is not set: run `coord saved` from the coordinator's "
+                                   "session, which `coord open` starts with it")
+    record = coord_save.load_record(Path(named))
+    out = coord_save.confirm(proj, rule, record, coord_save.read_json(where), digests_for(proj, rule),
+                             pause or pause_for(proj), questions, running)
+    from agent_tools import coord_checks
+
+    coord_save.write_json(where, {**out, "tree": (tree or coord_checks.tree_now)(record.get("pid"), os.getpid())})
+    return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
+            f"{where}; end the turn with this one reply, word for word: {coord_save.closing_reply(rule.restart)}"]
+
+
+def main(args, load=review.project) -> int:
+    """coord open|saved: 0 done, 2 refused or not read, with the reason on stderr."""
+    try:
+        proj = load(args.project)
+        if args.action == "open":
+            rule = rule_of(proj)
+            if rule.restart is None:
+                raise coord_save.SaveError(f"project {proj.name!r} sets no coordination.restart, so no hook saves or "
+                                           "restarts the coordinator: set coordination.restart in projects.json and "
+                                           "apply the hooks with python plugin hooks <repo> --apply, or open it "
+                                           "with `lane open`")
+            missing = [f"--{n.replace('_', '-')}" for n in ("model", "effort", "start_file") if not getattr(args, n)]
+            if missing:
+                raise coord_save.SaveError(f"coord open takes {', '.join(missing)}")
+            lines = lane_open.open_lane(proj, rule.coordinator, args.model, args.effort, args.start_file,
+                                        args.task, args.cwd, args.dry_run, coord=True)
+        else:
+            lines = saved(proj, args.question or [], args.running or [])
+    except (coord_save.SaveError, lane_open.LaneOpenError, *lane_open.ERRORS) as exc:
+        print(f"coord {args.action}: {exc}", file=sys.stderr)
+        return 2
+    print(chr(10).join(lines))
+    return 0

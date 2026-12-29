@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_event, flake_rerun, infra_rerun, lane_route, no_runner, pr_ci, pr_notify
+from tasks import ci_read, dispatch_event, flake_rerun, infra_rerun, lane_route, no_runner, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
@@ -67,6 +67,7 @@ def line(github: Callable[[], GitHub], run: Run, again: bool = False) -> Tuple[s
     if conclusion in PASSED_CHECKS:
         return head + "green", False
     jobs = _jobs(github, number)
+    ci_read.keep(sha, jobs)
     stuck = no_runner.not_judged(jobs or [])
     if stuck:
         return f"{head}not judged, no runner took {', '.join(stuck)}: gh run rerun {number} --failed", True
@@ -177,7 +178,7 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
         where = key(run)
         if pr_notify.told(board, project, where):
             return []
-    got =dispatch_event.report_line(board, project, run[1], where, said)
+    got = dispatch_event.report_line(board, project, run[1], where, said)
     if got is None:
         got = to_lane(board, project, run, said, where)
     return [got] if got else []

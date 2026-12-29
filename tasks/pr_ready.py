@@ -3,7 +3,7 @@
 import json
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import dispatch_acts, pr_open_items, pr_ready_merge, pr_review, stop_writes
+from tasks import dispatch_acts, pr_check_pass, pr_open_items, pr_ready_merge, pr_review, pr_sweep_hold, stop_writes
 from tasks.board import Board, TaskError, _now
 from tasks.dispatch_config import DispatchError
 from tasks.pr_github import Checks, GitHub
@@ -55,39 +55,56 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
     the earlier one landed on the base's current head brings in a conflict with the draft
     (pr_ready_merge.pair_conflicts: a file the draft conflicts in with the base alone is left to the
     ready check) or when that merge cannot be read (an earlier head the clone lacks is fetched once
-    first, so one the remote does not give, and git or the scratch repo failing too); and for one
+    first, as is the draft's own head, so one the remote does not give, and git or the scratch repo failing too); and for one
     whose files cannot be listed. A clean overlap holds nothing. The ready check
     (ADR-0193), when on, reads only a draft, on the trunk as it stands then; once the earlier one lands,
-    the later one is covered only by GitHub's mergeability and whatever CI runs again."""
+    the later one is covered only by GitHub's mergeability and whatever CI runs again. The rule is earlier_why's,
+    which the dispatcher's arm reads too."""
+    return earlier_why(pull, gh.pull_files(pull["number"]), gh.pulls(), lambda other: gh.pull_files(other["number"]),
+                       lambda: proj, trunk_of)
+
+
+def earlier_why(pull: dict, mine: Optional[List[str]], others: List[dict],
+                files_of: Callable[[dict], Optional[List[str]]], proj_of: Callable[[], Project],
+                trunk_of: Optional[Callable[[Project, str], str]] = None) -> Optional[str]:
+    """The one overlap rule, read by pr-watch's ready (overlap_why) and the dispatcher's arm (dispatch_end.settle,
+    ADR-0143): why a lower-numbered pull request of others into pull's base holds pull back, or None. pull and each
+    other are dicts with number, base_ref and head; mine is pull's changed files and files_of(other) the other's, None
+    when they cannot be listed, which holds. A shared file holds when an order_bound glob names it, when the two
+    conflict on the base's current head or when that merge cannot be read, the project (proj_of, read once the first
+    file is shared) included; either head the clone lacks is fetched from the remote first, since a job's head may be
+    one a person pushed or one made in another clone. A clean overlap and one into another base hold nothing."""
     number, base_ref = pull["number"], pull.get("base_ref")
     base = base_ref or "main"
     trunk_of = trunk_of or pr_ready_merge.trunk_sha
-    mine = gh.pull_files(number)
     if mine is None:
         return f"the changed files of #{number} could not be listed"
-    trunk = ""
-    for other in gh.pulls():
+    trunk, proj = "", None
+    for other in sorted(others, key=lambda o: o["number"]):
         if other["number"] >= number or other.get("base_ref") != base_ref:
             continue
-        theirs = gh.pull_files(other["number"])
+        theirs = files_of(other)
         if theirs is None:
             return f"the changed files of #{other['number']} could not be listed"
         shared = sorted(set(mine) & set(theirs))
         if not shared:
             continue
         waits = f"waits for #{other['number']}, open before it and changing "
-        bound = proj.order_bound_of(shared)
-        if bound:
-            return waits + f"{_more(bound)}, which the project lists as order-bound"
         try:
-            if not other.get("head"):
-                raise ProjectError(f"the head of #{other['number']} is not known")
+            proj = proj or proj_of()
+            bound = proj.order_bound_of(shared)
+            if bound:
+                return waits + f"{_more(bound)}, which the project lists as order-bound"
+            for which in (other, pull):
+                if not which.get("head"):
+                    raise ProjectError(f"the head of #{which['number']} is not known")
             trunk = trunk or trunk_of(proj, base)
             if not trunk:
                 raise ProjectError(f"{base}'s head could not be read")
             pr_ready_merge.fetched(proj, other["head"])
+            pr_ready_merge.fetched(proj, pull["head"])
             conflicts = pr_ready_merge.pair_conflicts(proj, trunk, other["head"], pull["head"])
-        except (ProjectError, OSError) as exc:
+        except (ProjectError, OSError, ValueError) as exc:
             return waits + (f"{_more(shared)}, and the merge of the two on {base} could not be read: "
                             f"{' '.join(str(exc).split())[:200]}")
         if conflicts:
@@ -106,7 +123,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     request that shares a changed file with it brings in a conflict with it or changes a file the draft
     also changes and an order_bound glob names (overlap_why) and no must-fix item is open at the head
     (pr_open_items.refusal; a safety or abi pull request is made ready too, its owner arms it) and, with the project's
-    ready_check on, the head merged with the trunk passes its commands (pr_ready_merge.refusal), recorded so it is
+    ready_check on, the head merged with the trunk passes its commands (pr_ready_merge.refusal); a coordinator's pass of
+    the overlap or the ready check at this head (pr_check_pass, ADR-0204) skips that one; the ready is recorded so it is
     never made twice and, for a project with a dispatcher, on its action record first, so the
     dispatcher never reads it as a person's; a project that only reviews its drafts gets no suffix
     and no ready."""
@@ -126,21 +144,29 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return f"; ready: made ready at {head[:12]} once already, left alone"
     try:
         stop_writes.check("pr ready", proj.name, proj.github)
+        why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull)
+        if why:
+            return f"; not ready: {why}"
         why = light_why(gh.checks(head, proj.unrun_cancels), proj.light_checks)
         if why:
             return f"; not ready: {why}"
-        why = overlap_why(gh, proj, pull)
+        records = board.dir.parent
+        why = None if pr_check_pass.taken(records, proj, gh, pull, "overlap") else overlap_why(gh, proj, pull)
         if why:
             return f"; not ready: {why}"
         why = pr_open_items.refusal(board, proj, gh, number, head)
         if why:
             return f"; not ready: {why}"
-        why = pr_ready_merge.refusal(board, proj, pull)
+        passed = pr_check_pass.taken(records, proj, gh, pull, "ready-check")
+        why = None if passed else pr_ready_merge.refusal(board, proj, pull)
         if why:
             return f"; not ready: {why}"
         fresh = gh.pull(number)
         if fresh["state"] != "open" or not fresh["draft"] or fresh["head"] != head:
             return "; not ready: the pull request moved while it was checked"
+        why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, fresh)
+        if why:
+            return f"; not ready: {why}"
         where = dispatch_acts.state_dir(proj.name, board.projects_file)
         if where:
             dispatch_acts.record(where, number, head, dispatch_acts.READY)

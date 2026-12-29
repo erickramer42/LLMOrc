@@ -428,7 +428,7 @@ class ImportTests(CoordCase):
     ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
                "tasks.skills_config", "tasks.sweeps_rule", "tasks.hidden_console", "tasks.lane_docs", "tasks.profile_pin",
-               "tasks.projects_ask", "tasks.projects_coordination", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.shell_scan", "plugin.hooks.shell_code", "plugin.hooks.shell_commands","plugin.hooks.last_good", "plugin.hooks.start_gate",
+               "tasks.projects_ask", "tasks.projects_coordination", "tasks.coord_restart_config", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.shell_scan", "plugin.hooks.shell_code", "plugin.hooks.shell_commands", "plugin.hooks.last_good", "plugin.hooks.start_gate",
                "plugin.hooks.deny_rules", "plugin.hooks.deny_commands", "plugin.hooks.deny_hook", "deny_hook_entry",
                "plugin.hooks.dispatch_live", "plugin.hooks.notice_cmd", "plugin.hooks.pr_text_ok",
                "plugin.hooks.web_mark"}
@@ -454,6 +454,30 @@ class ImportTests(CoordCase):
                 self.assertEqual(loaded - baseline - self.ALLOWED, set(), script)
         self.assertTrue((self.tmp / "box.json").exists())
         self.assertEqual(len(list((self.tmp / ".claude" / "demo-inbox").glob("*.json"))), 1)
+
+    def test_the_coordinator_hook_loads_its_heavy_modules_only_once_the_variable_and_coordination_restart_pass(self):
+        """Every lane's SessionStart and Stop runs coord_restart: with no LLMORCH_COORD_RECORD, or one set under a project
+        without coordination.restart, it loads only the light modules; with both it loads agent_tools.coord_save."""
+        record = self.tmp / "record.json"
+        record.write_text("{}", encoding="utf-8")
+        path = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / "coord_restart.py"
+        env = {k: v for k, v in os.environ.items() if k != "LLMORCH_COORD_RECORD"}
+        env.update(HOME=str(self.tmp), USERPROFILE=str(self.tmp), LLMORCH_NO_DESKTOP_NOTICE="1")
+        baseline = set(json.loads(subprocess.run([sys.executable, "-I", "-c", self.BASELINE], capture_output=True,
+                                                 text=True, env=env, cwd=self.tmp).stdout.splitlines()[-1]))
+        for name, block, named, heavy in (("no variable", {"restart": {}}, {}, False),
+                                          ("no coordination.restart", {}, {"LLMORCH_COORD_RECORD": str(record)}, False),
+                                          ("both", {"restart": {}}, {"LLMORCH_COORD_RECORD": str(record)}, True)):
+            with self.subTest(name):
+                self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", **block})
+                done = subprocess.run([sys.executable, "-I", "-c", self.PROBE, str(path), *self.argv()],
+                                      input=json.dumps({"hook_event_name": "Stop", "session_id": "s1"}),
+                                      capture_output=True, text=True, env={**env, **named}, cwd=self.tmp)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                extra = set(json.loads(done.stdout.splitlines()[-1])) - baseline - self.ALLOWED
+                self.assertEqual("agent_tools.coord_save" in extra, heavy, extra)
+                if not heavy:
+                    self.assertEqual(extra, set())
 
 
 if __name__ == "__main__":

@@ -15,7 +15,15 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools.followups import Commit  # noqa: E402
-from tasks import dispatch, dispatch_admit, dispatch_config, dispatch_hub, dispatch_queue, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_admit,
+    dispatch_config,
+    dispatch_fill_holds,
+    dispatch_hub,
+    dispatch_queue,
+    dispatch_state,
+)
 from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
 
 TODAY = date(2026, 12, 23)
@@ -299,6 +307,91 @@ class Landed(Base):
         for line in (BOUND, BOUND.replace("slug=bound", "slug=again")):
             self.assertTrue(admission.landed(item(line)))
         self.assertEqual(self.reads, [date(2026, 10, 24)])
+
+
+class Premise(Base):
+    LANDED = "premise: likely landed on main as abc1234 (#437), which touches core/src/a.cpp and names parse_frame after the line's date 2026-12-20"
+    UNREAD_TRUNK = "premise: not checked, main could not be read, so whether main already has this line is not known"
+    UNREAD_CONFIG = "premise: not checked, the follow-ups config of demo could not be read, so whether main already has this line is not known"
+
+    def asked(self, line, on=True, hub=True, read=None, limits=LIMITS, pull=None):
+        """The hold of one line under a project with premise_check on or off, and whether the trunk was read for it."""
+        cfg = make_config(Path(self.tmp.name), premise_check=on)
+        reads = []
+
+        def trunk(cfg, since):
+            reads.append(since)
+            return read(cfg, since)
+        admission = dispatch_admit.Admission(cfg, (FakeHub(*([pull] if pull else [])) if hub else None), trunk, TODAY, limits)
+        return admission.hold(item(line)), bool(reads), admission
+
+    def test_the_trunk_holds_an_item_in_the_plan_only_when_the_key_is_on_and_an_unread_trunk_never_passes_as_clear(self):
+        landed, clear = (lambda cfg, since: ([commit(date(2026, 12, 21))], "f" * 40)), (lambda cfg, since: ([], "f" * 40))
+        cases = [("key off", dict(on=False, read=landed), None, False),
+                 ("key on, the trunk took it", dict(read=landed), self.LANDED, True),
+                 ("key on, the trunk has not", dict(read=clear), None, True),
+                 ("key on, the trunk cannot be read", dict(read=lambda cfg, since: None), self.UNREAD_TRUNK, True),
+                 ("key on, the follow-ups config cannot be read", dict(read=landed, limits={}), self.UNREAD_CONFIG, False),
+                 ("key on, no GitHub client: the reads are fill's", dict(read=landed, hub=False), None, False),
+                 ("key on, a line that names nothing to look for", dict(read=landed, line=CACHE), None, False),
+                 ("key on, an open pull request on its file", dict(read=clear, pull=raw_pull(9, files=("core/src/a.cpp",), branch="lane/x")),
+                  "waits for #9 (lane/x): it changes core/src/a.cpp, which the line names", False)]
+        for name, args, want, read in cases:
+            with self.subTest(name):
+                got, did, _ = self.asked(args.pop("line", BOUND), **args)
+                self.assertEqual(got, None) if want is None else self.assertIn(want, got)
+                self.assertEqual(did, read)
+
+    def test_fill_starts_no_job_on_a_held_premise_and_status_lists_the_hold_until_the_item_is_clear(self):
+        landed = lambda cfg, since: ([commit(date(2026, 12, 21))], "f" * 40)  # noqa: E731
+        self.cfg = make_config(Path(self.tmp.name), premise_check=True)
+        held = dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS)
+        self.assertEqual(self.fill(held), 1)
+        self.assertEqual(self.states(), {"cache": "running"})
+        self.assertTrue(any(s.startswith(f"bound: sonnet low -> blocked: {self.LANDED}") for s in self.said), self.said)
+        self.assertEqual(self.sent, [f"demo: fills start no job for bound: its premise check holds it: "
+                                     f"{held.held['bound']}"])
+        shown = dispatch_fill_holds.lines(self.cfg)
+        self.assertEqual(len(shown), 1)
+        self.assertIn("fills start no job for bound", shown[0])
+        self.assertIn(self.LANDED, shown[0])
+        clear = dispatch_admit.Admission(self.cfg, FakeHub(), lambda cfg, since: ([], "f" * 40), TODAY, LIMITS)
+        with mock.patch("agent_tools.lane_status.alive", return_value=True):
+            self.assertEqual(self.fill(dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS)), 0)
+            self.assertEqual(len(self.sent), 1)
+            self.assertEqual(self.fill(clear), 1)
+        self.assertEqual((dispatch_fill_holds.read(self.cfg), self.states()), ({}, {"cache": "running", "bound": "running"}))
+
+    def test_a_fill_the_job_slots_stop_before_the_premise_is_asked_keeps_the_hold_and_tells_nothing_again(self):
+        landed = lambda cfg, since: ([commit(date(2026, 12, 21))], "f" * 40)  # noqa: E731
+        self.cfg = make_config(Path(self.tmp.name), premise_check=True, max_jobs=1)
+        self.assertEqual(self.fill(dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS)), 1)
+        self.assertEqual((list(dispatch_fill_holds.read(self.cfg)), len(self.sent)), (["premise:bound"], 1))
+        with mock.patch("agent_tools.lane_status.alive", return_value=True):
+            full = dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS)
+            self.assertEqual(self.fill(full), 0)
+            self.assertIn("all 1 job slots are in use", " ".join(self.said))
+            self.assertEqual(full.asked, set())
+            self.assertEqual(list(dispatch_fill_holds.read(self.cfg)), ["premise:bound"])
+            self.fill(dispatch_admit.Admission(self.cfg, FakeHub(), landed, TODAY, LIMITS))
+        self.assertEqual((list(dispatch_fill_holds.read(self.cfg)), len(self.sent)), (["premise:bound"], 1))
+
+    def test_a_premise_hold_of_an_item_that_left_the_queue_ends(self):
+        self.cfg = make_config(Path(self.tmp.name), premise_check=True)
+        dispatch_fill_holds.premise(self.cfg, {"bound": "why", "gone": "why"}, lambda key, text: text)
+        dispatch_fill_holds.premise(self.cfg, {}, lambda key, text: text, frozenset({"bound"}))
+        self.assertEqual(list(dispatch_fill_holds.read(self.cfg)), ["premise:bound"])
+
+    def test_the_config_takes_premise_check_as_true_or_false_and_an_absent_key_is_off(self):
+        proj = mock.Mock(github="o/r", coordination=None, owner=None)
+        proj.name = "demo"
+        base, root = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}, Path(self.tmp.name)
+        for extra, want in (({}, False), ({"premise_check": False}, False), ({"premise_check": True}, True)):
+            with self.subTest(extra=extra):
+                self.assertIs(dispatch_config.parse({**base, **extra}, proj, root, root).premise_check, want)
+        for bad in ("yes", 1, None, {"on": True}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(dispatch_config.DispatchError, "dispatch.premise_check takes true"):
+                dispatch_config.parse({**base, "premise_check": bad}, proj, root, root)
 
 
 class DeadWait(unittest.TestCase):

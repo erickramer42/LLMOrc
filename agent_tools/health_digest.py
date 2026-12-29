@@ -14,31 +14,16 @@ from typing import Callable, Dict, List, Optional
 from agent_tools import health, health_report, schedule_os
 from agent_tools.health import FAIL, OK, WARN, Problem
 from plugin.hooks import lane_session
-from tasks import context_warn, pipe_inbox, pr_notify, stop_writes
+from tasks import context_warn, pipe_inbox, pr_notify, service_restart, stop_writes
 from tasks.projects import ProjectError
 
 STATE_NAME = "health_digest.json"
 LOG_NAME = "health_digest.log.jsonl"
 HOST = "host"
 GLOBAL = (health.KEEPER, health.MCP)
-PREFIX = "llmorch "
 PER_ENTRY = 6
 HEX_ID = re.compile(r"(?<![0-9a-z])(?=[0-9a-f]*[0-9])[0-9a-f]{6,}(?![0-9a-z])", re.I)
-TASKS = {
-    health.PR_WATCH: ("pr-watch {p}",),
-    health.POOL: ("worker-pool {p}",),
-    health.TRIBUNAL: ("tribunal-worker {p}",),
-    health.CI_WATCH: ("ci-watch {p}",),
-    health.WEBHOOK: ("gh-webhook {p}", "gh-webhook-repeat {p}"),
-    health.KEEPER: ("lumo-keeper",),
-    health.MCP: ("mcp-http",),
-}
-FIX = {
-    health.WEBHOOK: "python scripts/run_tasks.py gh-webhook-service --project {p} --install --apply",
-    health.KEEPER: "python -m tasks services-install --apply",
-    health.MCP: "python -m tasks services-install --apply",
-}
-FIX_DEFAULT = "register the scheduled job for it in docs/usage.md (Scheduled tasks)"
+task_names = health.task_names
 
 
 @dataclass
@@ -61,12 +46,14 @@ def fingerprint(problem: Problem) -> str:
     return f"{problem.level} {problem.where} {re.sub(r'[0-9]+', '#', HEX_ID.sub('#', problem.text))}"
 
 
-def registered_tasks(run: Callable = subprocess.run) -> Optional[set]:
-    """The lower-cased names of the registered scheduled jobs (Windows tasks; elsewhere systemd user timers, crontab
-    lines and launch agents through schedule_os), or None when they cannot be listed here."""
+def task_states(run: Callable = subprocess.run) -> Optional[Dict[str, bool]]:
+    """Each registered scheduled job's lower-cased name with whether it is disabled (Windows tasks, named by schtasks
+    and read as disabled from PowerShell's Get-ScheduledTask State, which schtasks' localized status column is not;
+    elsewhere systemd user timers, crontab lines and launch agents through schedule_os, which list no disabled
+    ones), or None when they cannot be listed here. When PowerShell cannot list the states, none reads disabled."""
     if os.name != "nt":
         try:
-            return {name.lower() for name in schedule_os.default_scheduler(run=run).tasks()}
+            return {name.lower(): False for name in schedule_os.default_scheduler(run=run).tasks()}
         except schedule_os.ScheduleError:
             return None
     try:
@@ -75,12 +62,32 @@ def registered_tasks(run: Callable = subprocess.run) -> Optional[set]:
         return None
     if got.returncode:
         return None
-    return {row[0].lstrip("\\").lower() for row in csv.reader(io.StringIO(got.stdout)) if row}
+    off = _disabled_on_windows(run)
+    return {row[0].lstrip("\\").lower(): row[0].lstrip("\\").lower() in off
+            for row in csv.reader(io.StringIO(got.stdout)) if row}
 
 
-def task_names(service: str, project: str, entry: dict) -> List[str]:
-    own = entry.get({health.PR_WATCH: "watch_task", health.TRIBUNAL: "tribunal_task"}.get(service, ""))
-    return [own] if isinstance(own, str) and own else [PREFIX + t.format(p=project) for t in TASKS[service]]
+def _disabled_on_windows(run: Callable) -> set:
+    """The full paths of the tasks whose State is Disabled (the enum's own name, the same in every language), with the
+    leading backslash stripped and lower-cased as the schtasks names are, so a task in a subfolder matches its own row."""
+    script = "Get-ScheduledTask | Where-Object { $_.State -eq 'Disabled' } | ForEach-Object { $_.TaskPath + $_.TaskName }"
+    try:
+        got = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return set() if got.returncode else {line.strip().lstrip("\\").lower() for line in got.stdout.splitlines() if line.strip()}
+
+
+def registered_tasks(run: Callable = subprocess.run) -> Optional[set]:
+    """The lower-cased names of the registered scheduled jobs, or None when they cannot be listed here."""
+    states = task_states(run)
+    return None if states is None else set(states)
+
+
+def disabled_tasks(run: Callable = subprocess.run) -> Optional[set]:
+    """The lower-cased names of the registered jobs that are disabled, or None when they cannot be listed here."""
+    states = task_states(run)
+    return None if states is None else {name for name, off in states.items() if off}
 
 
 def restart_problems(project: str, entry: dict, report: health.Report, registered: Optional[set]) -> List[Problem]:
@@ -94,14 +101,13 @@ def restart_problems(project: str, entry: dict, report: health.Report, registere
         names = task_names(row.service, project, entry)
         if any(n.lower() in registered for n in names):
             continue
-        fix = FIX.get(row.service, FIX_DEFAULT).format(p=project)
         out.append(Problem(WARN, row.service, f"no restart path: scheduled task {names[0]!r} is not registered",
-                           "Task Scheduler", fix))
+                           "Task Scheduler", service_restart.install_fix(row.service, project, entry)))
     return out
 
 
 def collect(records: Path, projects_file: Path, now: datetime, probe: Optional[Callable] = None,
-            registered: Optional[set] = None) -> List[Entry]:
+            registered: Optional[set] = None, disabled: Optional[set] = None) -> List[Entry]:
     """The host's entry (the keeper and mcp-http, once) then one entry per project with a github repository."""
     projects = json.loads(Path(projects_file).read_text(encoding="utf-8"))["projects"]
     host: Dict[str, Problem] = {}
@@ -110,7 +116,7 @@ def collect(records: Path, projects_file: Path, now: datetime, probe: Optional[C
         if not (isinstance(entry, dict) and entry.get("github")):
             continue
         try:
-            report = health_report.analyze(health.build(name, records, projects_file, now, probe))
+            report = health_report.analyze(health.build(name, records, projects_file, now, probe, disabled))
         except (ProjectError, OSError, ValueError, KeyError) as exc:
             out.append(Entry(name, [Problem(FAIL, "health", f"health could not be read: {exc}",
                                             f"python -m agent_tools start --health --project {name}", "fix the project's entry or its records")]))
@@ -234,9 +240,10 @@ def send(projects_file: Path, to: str, text: str) -> str:
 
 
 def run(records: Path, projects_file: Path, to: str, now: datetime, probe: Optional[Callable] = None,
-        registered: Optional[set] = None, dry_run: bool = False, deliver: Callable = send) -> List[str]:
+        registered: Optional[set] = None, dry_run: bool = False, deliver: Callable = send,
+        disabled: Optional[set] = None) -> List[str]:
     """The lines to print: none when nothing changed, the digest once it is sent (state and log saved), the reason too when it was not; each run records the problem set it saw."""
-    entries = collect(records, projects_file, now, probe, registered)
+    entries = collect(records, projects_file, now, probe, registered, disabled)
     state = read_state(records)
     moves = changed(entries, state)
     text = message(moves, now, coordinator_lines(projects_file)) if moves else ""

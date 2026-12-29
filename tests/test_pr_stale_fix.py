@@ -123,8 +123,9 @@ class Cases(PullTestCase):
                 before = len(self.started)
                 with mock.patch.object(pr_stale_fix.pr_review, "github_project", return_value=SimpleNamespace(github="o/r")), \
                         mock.patch.object(pr_stale_fix, "GitHub"), \
-                        mock.patch.object(pr_stale_fix.pr_open_items, "open_items", side_effect=error, return_value=items):
+                        mock.patch.object(pr_stale_fix.pr_open_items, "open_items", side_effect=error, return_value=items) as read:
                     lines = self.step(item(800 + n, comment, "author", head=head, draft=draft, since=300))
+                self.assertEqual(read.called, not draft, "candidates() leaves a draft out, so the COMMENT gate never reads it")
                 self.assertEqual(len(self.started) - before, int(starts), lines)
                 self.assertEqual(self.told(), [])
                 if starts:

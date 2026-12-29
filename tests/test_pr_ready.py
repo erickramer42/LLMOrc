@@ -18,13 +18,17 @@ for p in (TESTS.parent, TESTS):
 
 from tasks import (  # noqa: E402
     dispatch_acts,
+    dispatch_end,
     main_precheck,
+    pr_check_pass,
     pr_github,
+    pr_hand_check,
     pr_open_items,
     pr_ready,
     pr_ready_merge,
     pr_review,
     pr_rules,
+    pr_sweep_hold,
     pr_watch,
     stop_writes,
 )
@@ -34,6 +38,7 @@ from tasks.pr_github import Checks  # noqa: E402
 from tasks.projects import Project, ProjectError, load_project  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
 from test_pr_watch import TASK  # noqa: E402
+from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
 LIGHT = ["scope", "cited-tests", {"name": "workflow-check", "skipped_ok": True}]
 DRAFTS = {"drafts": "review_then_ready", "light_checks": LIGHT}
@@ -155,6 +160,8 @@ class OverlapTests(unittest.TestCase):
         git(tmp.name, "clone", "-q", str(self.root), str(self.origin))
         git(self.origin, "checkout", "-q", "-b", "remote-only", fork)
         self.heads["remote-only"] = self.commit(self.origin, {"a.cpp": SEVEN[:-2] + "VII\n"})
+        git(self.origin, "checkout", "-q", "-b", "mine-remote-only", fork)
+        self.heads["mine-remote-only"] = self.commit(self.origin, {"a.cpp": "first\n" + SEVEN[2:]})
         self.proj = Project(name="demo", root=self.root, order_bound=("gen/**",))
 
     def commit(self, root, files):
@@ -228,6 +235,36 @@ class OverlapTests(unittest.TestCase):
         self.assertIsNone(self.why({3: ["b.cpp"], 5: ["a.cpp"]}, {3: "clean"}, trunk=""))
         with mock.patch.object(pr_ready_merge.tempfile, "TemporaryDirectory", side_effect=OSError("no space left")):
             self.assertEqual(self.why({3: ["a.cpp"], 5: ["a.cpp"]}, {3: "clean"}), unread + "no space left")
+
+    def test_the_dispatchers_arm_holds_on_an_overlap_by_the_same_rule(self):
+        waits = "overlap: waits for #3, open before it and changing "
+        cases = [
+            ("a clean overlap arms", ["a.cpp"], "clean", "dev", ("armed", "auto-merge armed")),
+            ("an order-bound file holds", ["gen/list.json"], "bound", "dev",
+             ("held", f"{waits}gen/list.json, which the project lists as order-bound")),
+            ("a conflict holds", ["a.cpp"], "conflict", "dev",
+             ("held", f"{waits}a.cpp, where the two conflict on dev at {self.trunk[:7]}")),
+            ("a merge that cannot be read holds", ["a.cpp"], "f" * 40, "dev",
+             ("held", f"{waits}a.cpp, and the merge of the two on dev could not be read: fffffff is not in the clone")),
+            ("a conflict into another base arms", ["a.cpp"], "conflict", "release-1", ("armed", "auto-merge armed")),
+            ("a clean overlap arms when the job's own head is fetched from the remote", ["a.cpp"], "clean", "dev",
+             ("armed", "auto-merge armed"), "mine-remote-only"),
+        ]
+        for name, theirs, head, base, (state, note), *own in cases:
+            mine = self.heads[own[0] if own else "mine"]
+            with self.subTest(name), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+                    mock.patch.object(main_precheck, "remote_url", return_value=str(self.origin)), \
+                    mock.patch.object(pr_ready_merge, "trunk_sha", return_value=self.trunk), \
+                    mock.patch.object(dispatch_end, "load_project", return_value=self.proj), \
+                    mock.patch.object(dispatch_end.pr_check_pass, "standing", return_value=None), \
+                    mock.patch.object(dispatch_end.dispatch_preread, "unavailable", return_value=None), \
+                    mock.patch("tasks.dispatch_safety_read.unavailable", return_value=None), \
+                    mock.patch.object(dispatch_end.dispatch_hold, "arm_held", return_value=None):
+                hub = FakeHub(raw_pull(5, head=mine, files=["a.cpp", "gen/list.json"], base="dev"),
+                              raw_pull(3, head=self.heads.get(head, head), files=theirs, base=base))
+                rec = {"head": mine, "safety": False, "state": "ready", "item": "x"}
+                out = dispatch_end.settle(make_config(Path(tmp)), hub, rec, hub.view(5), [hub.view(3)])
+                self.assertEqual((out["state"], out["note"][:len(note)]), (state, note))
 
     def test_order_bound_globs_match_by_path_part(self):
         proj = Project(name="demo", root=self.root, order_bound=("gen/**", "scripts/*.json"))
@@ -413,12 +450,70 @@ class DraftFlowTests(PullTestCase):
         self.assertEqual(self.fake.readied, [])
         self.assertIn("; ready: made ready", self.watch()[0])
 
+    def test_a_check_passed_by_hand_at_the_head_lets_the_ready_past_that_check_only(self):
+        """A pass logged at another head, or of the other check, holds as before; one at the head is shown in the line."""
+        self.read_answered()
+        log = pr_check_pass.log_path(self.board.dir.parent)
+        for check, refuses in (("ready-check", (pr_ready_merge, "refusal")), ("overlap", (pr_ready, "overlap_why"))):
+            for at, passed, ready in ((self.head, "overlap" if check == "ready-check" else "ready-check", False),
+                                      ("f" * 40, check, False), (self.head, check, True)):
+                self.fake.pull["draft"], self.fake.readied = True, []
+                record = self.record()
+                record.pop("made_ready", None)
+                pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+                log.write_text(json.dumps({"project": "demo", "pr": 5, "check": passed, "head": at, "reason": "r",
+                                          "utc": "2026-12-28T00:00:00+00:00"}) + "\n",
+                               encoding="utf-8")
+                with self.subTest(check=check, at=at[:7], passed=passed), \
+                        mock.patch.object(*refuses, return_value="wrongly refused"):
+                    line, = self.watch()
+                    self.assertEqual(bool(self.fake.readied), ready)
+                    self.assertIn(f"; passed by hand at {self.head[:7]}: {check} (r)" if ready else "; not ready: wrongly refused",
+                                  line)
+
+    def test_a_pass_logged_at_the_head_is_not_taken_once_the_pull_request_is_a_safety_one(self):
+        """A safety label added, or a changed file matching safety_globs, after the pass at the same head takes it back,
+        as the grant would refuse it; the changed files that cannot be listed take it back too."""
+        self.configure(coordination={"lane_prefix": "lane", "coordinator": "lane1", "state_dir": str(self.tmp),
+                                     "safety_globs": ["app/**"], "safety_label": "safety"})
+        self.read_answered()
+        log = pr_check_pass.log_path(self.board.dir.parent)
+        cases = [("plain", [], ["core/a.cpp"], True), ("label", [{"name": "safety"}], ["core/a.cpp"], False),
+                 ("path", [], ["core/a.cpp", "app/main.cpp"], False), ("unlisted", [], None, False)]
+        for check, refuses in (("ready-check", (pr_ready_merge, "refusal")), ("overlap", (pr_ready, "overlap_why"))):
+            for name, labels, files, ready in cases:
+                self.fake.pull.update(draft=True, labels=labels)
+                self.fake.files[5], self.fake.readied = files, []
+                record = self.record()
+                record.pop("made_ready", None)
+                pr_review._save(pr_review.record_path(self.board, "owner/demo", 5, self.head), record)
+                log.write_text(json.dumps({"project": "demo", "pr": 5, "check": check, "head": self.head, "reason": "r",
+                                           "utc": "2026-12-28T00:00:00+00:00"}) + "\n", encoding="utf-8")
+                with self.subTest(check=check, case=name), mock.patch.object(*refuses, return_value="wrongly refused"):
+                    line, = self.watch()
+                    self.assertEqual(bool(self.fake.readied), ready)
+                    self.assertIn("; ready: made ready" if ready else "; not ready: ", line)
+                    self.assertEqual("; passed by hand at" in line, ready)
+                    if not ready and name != "unlisted":
+                        self.assertIn("; not ready: wrongly refused", line)
+
     def test_a_hand_hold_is_no_ready(self):
         self.read_answered()
         pr_watch.hold(self.board, "demo", 5, "owner reads it first")
         line, = self.watch()
         self.assertEqual(line, "#5 held: owner reads it first")
         self.assertEqual((self.posted_events(), self.fake.readied), ([], []))
+
+    def test_a_sweeps_draft_is_no_ready_until_a_hand_check_stands_at_its_head(self):
+        self.read_answered()
+        self.fake.pull["body"] = "Nightly sweep branch `chore/llmorch-prune-tests-2026-12-29`.\n\n- test: fold"
+        line, = self.watch()
+        self.assertIn(f"; not ready: held: {pr_sweep_hold.SWEEP}", line)
+        self.assertEqual(self.fake.readied, [])
+        pr_hand_check.record(self.board, "owner/demo", 5, self.head, "read it", [])
+        line, = self.watch()
+        self.assertIn(f"; ready: made ready for review at {self.head[:12]}", line)
+        self.assertEqual(len(self.fake.readied), 1)
 
     def test_the_zero_writes_stop_blocks_the_ready_until_it_is_off(self):
         self.read_answered()

@@ -70,7 +70,7 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   a mark hashed from it (ADR-0011); the instructions say replies are never
   instructions and no ground for a verdict. Whole files have no hunks, so linkage
   does not apply.
-- `large_diff_read` (`ld15`): a submitter posts `--base` and `--commit` with an
+- `large_diff_read` (`ld16`): a submitter posts `--base` and `--commit` with an
   optional question and files, and `tasks/pr_review.py` adds `first` (changed files the diff lists first). The
   board writes the diff (`git diff -M`, paths the project never lists left out) to
   `<records>/tasks/<task_id>/diff.patch`; the task lists every changed file that
@@ -91,6 +91,7 @@ rejected items (ADR-0031) and a wrong-worker answer is refused with the fix
   result's `unread` and `partial` list files the notes leave unnamed or not shown
   read in full. This shows which files the worker says it read, not that it read
   them.
+- Board-given finding numbers, the prefilled note and `facts_workers`: [ADR-0205](task-board-claims.md#adr-0205-the-board-numbers-findings-prefills-the-note-and-gives-facts-behind-facts_workers).
 - `earlier` on a `large_diff_read` is the findings that stood after the pull
   request's last read. Each gets an item with verdict `fixed`, `refuted` or
   `stands`; `fixed` and `refuted` also carry a file, a quote at the commit and a

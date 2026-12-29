@@ -16,7 +16,11 @@ from agent_tools import build_slots, lane_status
 POLL_S = 5.0
 WINDOWS = os.name == "nt"
 WINPID = re.compile(r"-w(\d+)-")
-TICKET = re.compile(r"^(0?)(\d+)-(?:w\d+-)?(\d+)$")
+TICKET = re.compile(r"^(0?)(\d+)-(?:r-)?(?:w\d+-)?(\d+)$")
+RANKED = re.compile(r"^(0?)(\d+)-(r-)?")
+RELEASE_MARK = "r-"
+RELEASE_ENV = "AGENT_TOOLS_TURN_RELEASE"
+RELEASE_AGE_S = 30 * 60.0
 PS_ROW = re.compile(r"^\s*[A-Za-z]?\s*(\d+)\s+\d+\s+\d+\s+(\d+)\s")
 PS_PROGRAMS = ("ps", "C:/Program Files/Git/usr/bin/ps.exe")
 TABLE_TTL_S = 2.0
@@ -64,6 +68,37 @@ def reported_wait(folder: Path | None, now: float) -> str | None:
         except OSError:
             continue
     return next((k for k in WAIT_KINDS if k in kinds), None)
+
+
+def release_of(env: dict) -> bool:
+    """Whether a run works for its project's current release: the dispatcher sets `AGENT_TOOLS_TURN_RELEASE` to the
+    release's name on a job whose roadmap item carries the tag `release:<name>` of the release `dispatch.release`
+    names, and every command of the job inherits it."""
+    return bool(str(env.get(RELEASE_ENV, "")).strip())
+
+
+def in_line(names: list[str], now: float, aged_s: float = RELEASE_AGE_S) -> list[str]:
+    """Tickets in the order a line serves them. With no release ticket (`r-` after the stamp) in line: sorted by
+    name, a priority ticket (leading 0) first, then by the time each joined, as before. With one: the priority tickets
+    first, then each release ticket and each plain ticket that has waited `aged_s` or more, by the time each joined, so
+    no plain run waits behind release runs for longer than that, then the other plain tickets; a name that does not
+    parse comes last."""
+    names = sorted(names)
+    if not any((m := RANKED.match(n)) and m.group(3) for n in names):
+        return names
+
+    def rank(name: str) -> tuple:
+        found = RANKED.match(name)
+        if found is None:
+            return 3, 0, name
+        stamp = int(found.group(2))
+        if found.group(1):
+            return 0, stamp, name
+        if found.group(3) or now - stamp / 1e9 >= aged_s:
+            return 1, stamp, name
+        return 2, stamp, name
+
+    return sorted(names, key=rank)
 
 
 def pause(sleep, kind: str) -> None:
@@ -325,6 +360,7 @@ class Queue:
     gone: list = field(default_factory=list)
     gate: object = None
     seed: object = None
+    for_release: bool = False
 
     @property
     def lock(self) -> Path:
@@ -374,12 +410,13 @@ class Queue:
             return []
 
     def first_ticket(self) -> Path | None:
-        """The oldest live ticket, a priority one (leading 0) first, this run's own counted at its place even while
-        it stands aside; a ticket in `.yield` stands in no one's way, and a dead one there or in line is removed."""
+        """The first live ticket in the order the line serves them (`in_line`), this run's own counted at its place even
+        while it stands aside; a ticket in `.yield` stands in no one's way, and a dead one there or in line is removed."""
         names = self.listed(self.queue)
         if self.ticket is not None and self.ticket.name not in names:
-            names = sorted(names + [self.ticket.name])
+            names = names + [self.ticket.name]
         now = self.clock()
+        names = in_line(names, now)
         for name in self.listed(self.yields):
             if self.ticket is None or name != self.ticket.name:
                 path = self.yields / name
@@ -515,10 +552,12 @@ class Queue:
         return next((f for f in self._open_places(places) if self._take(f, label)), None)
 
     def enter(self, priority: bool) -> None:
-        """This run's ticket, written at the end of the line (a priority one ahead of the plain ones)."""
+        """This run's ticket, written at the end of the line (a priority one ahead of the plain ones, a release one
+        marked `r-` after its stamp, `in_line`)."""
         self.queue.mkdir(parents=True, exist_ok=True)
         stamp = time.time_ns()
-        self.ticket = self.queue / f"{'0' if priority else ''}{stamp}-w{self.me.winpid}-{self.me.pid}"
+        mark = RELEASE_MARK if self.for_release else ""
+        self.ticket = self.queue / f"{'0' if priority else ''}{stamp}-{mark}w{self.me.winpid}-{self.me.pid}"
         self.ticket.write_text(f"{self.me.tree}\n", encoding="utf-8")
 
     def held_back(self, priority: bool) -> bool:

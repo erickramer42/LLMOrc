@@ -1,5 +1,6 @@
-"""A headless hand-check read beside the coordinator's, sealed until the coordinator's findings for the head are recorded (M-86, ADR-0202)."""
+"""A headless hand-check read beside the coordinator's, sealed until the coordinator's findings for the head are recorded (M-86, ADR-0202); with dispatch.headless_check its clean read counts as a non-safety pull request's hand check (M-89, ADR-0210)."""
 
+import hashlib
 import json
 import os
 import random
@@ -8,19 +9,22 @@ import subprocess
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import client_adapter, dispatch_env, dispatch_preread, dispatch_safety_read, dispatch_state
+from tasks import client_adapter, dispatch_env, dispatch_preread, dispatch_safety_read, dispatch_state, job_guard
 from tasks.dispatch_config import Config, DispatchError, HandRead
 
 FOLDER = "hand_reads"
+PASSES, MISSES = "passes", "misses"
+KEY = "headless_check"
+PASS, HOLD, OFF = "passed", "held", "off"
 SERIOUS, MINOR, FALSE = "serious", "minor", "false"
 MAX_FINDINGS = 20
 DIFF_CHARS = 120000
 CLAIM_WAIT_S = 5.0
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 RUNNING, DONE, FAILED, SKIPPED = "running", "done", "failed", "skipped"
-ACTIONS = ("hand-read", "hand-read-record", "hand-read-show", "hand-read-report")
+ACTIONS = ("hand-read", "hand-read-record", "hand-read-show", "hand-read-report", "hand-read-miss")
 OPEN = dispatch_preread.OPEN
 BRIEF = """\
 You are a second reader of pull request #{pr} (branch {branch} at {head}), reading it as a person's hand check would,
@@ -106,16 +110,41 @@ def records(cfg: Config) -> List[Tuple[dict, dict]]:
     return sorted(out, key=lambda ab: str((ab[0] or ab[1]).get("at")))
 
 
+def outside(read_: dict) -> bool:
+    """Whether a headless read was made past the sample (hand_read.after_sample): it counts in none of M-86's numbers."""
+    return bool(read_.get("outside_sample"))
+
+
+def _cost(read_: dict) -> float:
+    return float(read_.get("cost") or 0.0) + float(read_.get("earlier_cost") or 0.0)
+
+
 def spent(cfg: Config) -> float:
-    """What the headless reads cost in all, a failed one retried included."""
-    return sum(float(r.get("cost") or 0.0) + float(r.get("earlier_cost") or 0.0) for r, _ in records(cfg))
+    """What the sample's headless reads cost in all, a failed one retried included; the reads past the sample are not in it."""
+    return sum(_cost(r) for r, _ in records(cfg) if not outside(r))
+
+
+def weekly_spent(cfg: Config, now: Optional[datetime] = None) -> float:
+    """What the reads past the sample cost in the last 7 days, by the time each began."""
+    since = (now or datetime.now().astimezone()) - timedelta(days=7)
+    return sum(_cost(r) for r, _ in records(cfg) if outside(r) and r.get("at") and datetime.fromisoformat(r["at"]) > since)
+
+
+def weekly_stopped(cfg: Config, now: Optional[datetime] = None) -> str:
+    """Why no read past the sample may start now, from the weekly cap: empty when one may."""
+    hand = cfg.hand_read or HandRead()
+    week = weekly_spent(cfg, now)
+    if week + hand.max_cost_usd > hand.weekly_cap_usd:
+        return f"${week:.2f} is spent in the last 7 days of ${hand.weekly_cap_usd:.2f}, and one more read may cost ${hand.max_cost_usd:.2f}"
+    return ""
 
 
 def stopped(cfg: Config, pr: int, now: Optional[datetime] = None) -> str:
-    """Why no read of this pull request may start, from the registered stop (20 pull requests, 21 days, the spend cap):
-    empty when one may. A skipped read (the client never called) counts towards neither the pull requests nor the days."""
+    """Why no read of this pull request may start in the sample, from the registered stop (20 pull requests, 21 days, the
+    spend cap): empty when one may. A skipped read (the client never called) counts towards neither the pull requests nor the
+    days; a read past the sample counts towards none of it."""
     hand = cfg.hand_read or HandRead()
-    reads = [r for r, _ in records(cfg) if r and r.get("state") != SKIPPED]
+    reads = [r for r, _ in records(cfg) if r and r.get("state") != SKIPPED and not outside(r)]
     if pr not in {r["pr"] for r in reads} and len({r["pr"] for r in reads}) >= hand.max_pulls:
         return f"{hand.max_pulls} pull requests are read already"
     began = [datetime.fromisoformat(r["at"]) for r in reads if r.get("at")]
@@ -199,6 +228,13 @@ def read(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
     if now != head:
         return {**out, "state": SKIPPED, "note": f"skipped: {head[:7]} is not the pushed head of {rec.get('branch')} "
                                                  f"({now[:7] or 'not read'})"}
+    return at_head(cfg, rec, pr, head, out, run, client, packet)
+
+
+def at_head(cfg: Config, rec: dict, pr: int, head: str, out: dict, run: Callable = subprocess.run,
+            client: Optional[Client] = None, packet: Optional[Packet] = None) -> dict:
+    """The read itself at `head`, pushed or not: the confining settings, the detached tree at the head, the client. `out` is
+    the record's start; M-89's replay (tasks/dispatch_hand_replay.py) calls it for a past head with its own task and packet."""
     try:
         settings = settings_of(cfg, pr, head, run)
         with dispatch_safety_read.tree_at(cfg, pr, head, run, "hand-read") as tree:
@@ -248,10 +284,18 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
     if coordinator_path(cfg, pr, head).is_file():
         return None, f"the coordinator's findings at {head[:7]} are recorded: a read now would not be independent"
     why = stopped(cfg, pr)
-    if why:
+    mine = [r for r, _ in records(cfg) if r and r["pr"] == pr and r.get("state") != SKIPPED]
+    past = bool(hand.after_sample and not any(not outside(r) for r in mine) and (why or any(outside(r) for r in mine)))
+    read_outside_sample = bool(cfg.headless_check and (why or any(r["head"] != head for r in mine)))
+    past = past or read_outside_sample
+    if why and not past:
         return None, f"no read: {why}"
+    if past:
+        why = weekly_stopped(cfg)
+        if why:
+            return None, f"no read past the sample: {why}"
     mark = {"pr": pr, "head": head, "item": rec.get("item"), "state": RUNNING, "pid": os.getpid(), "at": dispatch_state.stamp(),
-            "cost": 0.0}
+            "cost": 0.0, **({"outside_sample": True} if past else {})}
     earlier = 0.0
     try:
         with dispatch_state.os_lock(path.with_suffix(".lock"), CLAIM_WAIT_S, "another read of this head is starting"):
@@ -266,6 +310,8 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
     except TimeoutError:
         return None, f"another read at {head[:7]} is starting"
     got = read(cfg, rec, pr, head, run, client, packet)
+    if past:
+        got["outside_sample"] = True
     if earlier:
         got["earlier_cost"] = round(earlier, 4)
     _write(path, got)
@@ -275,7 +321,8 @@ def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.
 def not_ready(cfg: Config, done: dict) -> str:
     """Why a job pull request is not ready for its hand check at the end of this round, or "" when it is: hand_read on, a
     non-safety pull request left open with a head, the pre-read over (clean, failed, skipped or off, or this round the fix
-    round its findings started), no read of the pull request yet."""
+    round its findings started), no read of the pull request yet, or with `after_sample` only reads outside the sample and
+    none at this head."""
     hand = cfg.hand_read
     if not (hand and hand.on):
         return "hand_read is off"
@@ -286,7 +333,10 @@ def not_ready(cfg: Config, done: dict) -> str:
     pre = done.get("pre_read") or {}
     if pre.get("state") == dispatch_preread.FINDINGS and done.get("started_by") != dispatch_preread.BY:
         return "the pre-read's fix round is not over"
-    if any(r["pr"] == done["pr"] for r, _ in records(cfg) if r and r.get("state") != SKIPPED):
+    mine = [r for r, _ in records(cfg) if r and r["pr"] == done["pr"] and r.get("state") != SKIPPED]
+    if cfg.headless_check:
+        return "this head is read already" if any(r["head"] == done["head"] for r in mine) else ""
+    if any(not outside(r) or not hand.after_sample or r["head"] == done["head"] for r in mine):
         return "this pull request is read already"
     return ""
 
@@ -304,10 +354,181 @@ def after_round(cfg: Config, done: dict, notify: Optional[Notify] = None, run: C
         got, why = None, " ".join(str(exc).split())[:200]
     if got is None:
         return f"#{done['pr']}: hand read not made: {why}"
-    line = f"#{done['pr']}: a headless hand read of {done['head'][:7]} is kept, sealed (${got['cost']:.2f}, {got['state']})"
+    line = (f"#{done['pr']}: a headless hand read of {done['head'][:7]} is kept, sealed (${got['cost']:.2f}, {got['state']}"
+            f"{', outside the sample' if outside(got) else ''})")
     if notify:
         notify(f"dispatch:{done['item']}:{done['round']}:hand-read", line)
     return line
+
+
+class Check(NamedTuple):
+    """What dispatch.headless_check makes of a head: OFF (no key: nothing changes), PASS (the clean read is its hand check) or
+    HOLD (the project's arm hold stays, `why`). `sampled` is a hold that is the one in `one_in` waiting for a person's hand
+    check; `follow_ups` the minor findings of a pass, to list."""
+    kind: str
+    why: str = ""
+    sampled: bool = False
+    follow_ups: Tuple[dict, ...] = ()
+
+
+def passes_dir(cfg: Config) -> Path:
+    return cfg.state_dir / FOLDER / PASSES
+
+
+def misses_dir(cfg: Config) -> Path:
+    """A recorded miss, one file each, apart from the reads' folders so `records` never takes it for a read."""
+    return cfg.state_dir / FOLDER / MISSES
+
+
+def sampled(pr: int, one_in: int) -> bool:
+    """Whether the pull request is one of the `one_in`: the SHA-256 of `headless-check:<number>` mod `one_in` is 0, so anyone can
+    check it from the number alone."""
+    return int(hashlib.sha256(f"headless-check:{pr}".encode()).hexdigest(), 16) % one_in == 0
+
+
+def _by_time(rows_: List[dict]) -> List[datetime]:
+    out = []
+    for r in rows_:
+        try:
+            out.append(datetime.fromisoformat(str(r.get("at"))))
+        except ValueError:
+            continue
+    return out
+
+
+def misses(cfg: Config) -> List[dict]:
+    """The recorded misses, oldest first; a file that cannot be read is skipped."""
+    got = [_load(p) for p in sorted(misses_dir(cfg).glob("*.json"))]
+    return sorted((m for m in got if isinstance(m.get("pr"), int) and m.get("at")), key=lambda m: str(m["at"]))
+
+
+def effect_off(cfg: Config) -> str:
+    """Why the key's effect is off now, "" when it is not: a recorded miss that no later `dispatch set headless_check` (a log
+    line with a value, not null) has followed. A change of projects.json by hand leaves no such line, so it does not turn the
+    effect back on."""
+    found = misses(cfg)
+    if not found:
+        return ""
+    from tasks import dispatch_settings  # trap: it imports tasks.board, which a read's imports leave out
+    last = max(_by_time(found), default=None)
+    again = _by_time([r for r in dispatch_settings.rows(cfg) if r.get("key") == KEY and r.get("new") is not None])
+    if last is not None and any(t > last for t in again):
+        return ""
+    m = found[-1]
+    return (f"off since the miss recorded at #{m['pr']} {str(m.get('head'))[:7]} ({m.get('at')}); a person sets it again: "
+            f"`dispatch set {KEY} null`, then `dispatch set {KEY} '<json>'`, each with --why")
+
+
+def _count(cfg: Config, pr: int, head: str, key, found: List[dict]) -> dict:
+    """The pull request's pass, written once on its first (its place in the key's count and whether it is sampled) and kept up
+    to date at each head: under a lock, so two passes never take the same place."""
+    where = passes_dir(cfg) / f"pr-{pr}.json"
+    with dispatch_state.os_lock(passes_dir(cfg) / "count.lock", CLAIM_WAIT_S, "another pass is being counted"):
+        was = _load(where)
+        if not was:
+            n = len(list(passes_dir(cfg).glob("pr-*.json"))) + 1
+            was = {"pr": pr, "n": n, "sampled": n <= key.first and sampled(pr, key.one_in), "first": key.first,
+                   "one_in": key.one_in, "at": dispatch_state.stamp()}
+        got = {**was, "head": head, "model": key.model, "follow_ups": found}
+        _write(where, got)
+    return got
+
+
+def hand_check(cfg: Config, pr: int, head: str, safety: bool = False) -> Check:
+    """Whether the headless read at the pull request's head counts as its hand check (dispatch.headless_check). It holds
+    unless the read is of the key's model, made at this exact head, done, with no malformed finding dropped and no serious
+    finding, no person's record at the head holds a serious finding, the key's effect is not off after a miss, and the pull
+    request is not one of the sampled. The seal stays: a hold
+    names how many serious findings, not what they are. A safety pull request is never passed."""
+    key = cfg.headless_check
+    if key is None:
+        return Check(OFF)
+    if safety:
+        return Check(HOLD, "a safety pull request keeps a person's hand check")
+    if (why := effect_off(cfg)):
+        return Check(HOLD, why)
+    mine = _load(read_path(cfg, pr, head))
+    if not mine or mine.get("head") != head:
+        return Check(HOLD, f"no headless read at {head[:7]} yet")
+    if mine.get("model") != key.model:
+        return Check(HOLD, f"the read at {head[:7]} is by {mine.get('model')}, the key names {key.model}")
+    if mine.get("state") != DONE:
+        return Check(HOLD, f"the read at {head[:7]} is {mine.get('state')}, not done")
+    if mine.get("dropped"):
+        return Check(HOLD, f"the read at {head[:7]} dropped {mine['dropped']} finding(s) it could not keep")
+    items = [f for f in mine.get("findings") or [] if isinstance(f, dict)]
+    serious = [f for f in items if f.get("severity") == SERIOUS]
+    if serious:
+        return Check(HOLD, f"the read at {head[:7]} has {len(serious)} serious finding(s); `dispatch hand-read-show` lists them "
+                           "once your findings are recorded")
+    theirs = [f for f in _load(coordinator_path(cfg, pr, head)).get("findings") or [] if isinstance(f, dict) and f.get("severity") == SERIOUS]
+    if theirs:
+        return Check(HOLD, f"a person's hand check at {head[:7]} records {len(theirs)} serious finding(s)")
+    minor = [f for f in items if f.get("severity") != SERIOUS]
+    try:
+        got = _count(cfg, pr, head, key, minor)
+    except (TimeoutError, OSError) as exc:
+        return Check(HOLD, f"the pass could not be counted: {_words(exc)}")
+    if got["sampled"]:
+        return Check(HOLD, f"sampled: #{pr} is the {got['n']}th the key passes, and one in {key.one_in} of the first {key.first} "
+                           "also waits for a person's hand check", sampled=True)
+    return Check(PASS, f"clean headless read by {key.model} at {head[:7]}", follow_ups=tuple(minor))
+
+
+def tell_sampled(rec: dict, changes: dict, notify: Notify) -> None:
+    """Tells report_to, once for the head, that a sampled pull request waits for a person's hand check."""
+    got = changes.get("headless") or {}
+    if got.get("verdict") == "sampled":
+        notify(f"dispatch:{rec['item']}:{rec['round']}:headless-sampled:{str(rec['head'])[:7]}",
+               f"{rec['item']} #{rec['pr']} ready: {got['why']}; check it")
+
+
+def lines(cfg: Config) -> List[str]:
+    """The lines `dispatch status` adds: nothing with no key; else the key, the passes counted, the effect when it is off, and
+    the follow-ups of the pull requests it passed with no person's check."""
+    key = cfg.headless_check
+    if key is None:
+        return []
+    passed = [_load(p) for p in sorted(passes_dir(cfg).glob("pr-*.json"))]
+    out = [f"headless hand check: {key.model}'s clean read counts as a non-safety pull request's hand check; {len(passed)} pass(es) "
+           f"counted, one in {key.one_in} of the first {key.first} also waits for a person ({sum(1 for p in passed if p.get('sampled'))} so far)"]
+    if (why := effect_off(cfg)):
+        out.append(f"headless hand check is OFF: {why}")
+    for p in passed:
+        if not p.get("sampled") and p.get("follow_ups"):
+            out.append(f"follow-ups of #{p.get('pr')} (passed at {str(p.get('head'))[:7]}): "
+                       + " | ".join(f"{f['file']}:{f['line']} {f['claim']}" for f in p["follow_ups"]))
+    return out
+
+
+def miss(cfg: Config, pr: int, head: Optional[str], finding: Optional[int], why: str, say: Callable[[str], None]) -> int:
+    """`dispatch hand-read-miss <pr> --head <sha> --finding N --why TEXT`: a serious finding of the coordinator's (the Nth of its
+    record at the head) that the headless read of the head did not make, written once. It turns dispatch.headless_check's effect
+    off until a person sets the key again. A person's, never a dispatcher job's."""
+    try:
+        job_guard.refuse("a recorded miss")
+    except job_guard.JobRefused as exc:
+        raise DispatchError(str(exc)) from None
+    if not head or not FULL_SHA.fullmatch(head) or not finding or finding < 1 or not why.strip():
+        raise DispatchError("hand-read-miss takes --head (the full commit id), --finding (its number in the coordinator's record, "
+                            "from 1) and --why")
+    theirs, mine = _load(coordinator_path(cfg, pr, head)), _load(read_path(cfg, pr, head))
+    if not theirs:
+        raise DispatchError(f"#{pr}: no coordinator's findings are recorded at {head[:7]}: a miss is counted against them")
+    if mine.get("state") != DONE:
+        raise DispatchError(f"#{pr}: no finished headless read is kept at {head[:7]}, so it missed nothing")
+    items = theirs.get("findings") or []
+    if finding > len(items) or items[finding - 1].get("severity") != SERIOUS:
+        raise DispatchError(f"#{pr}: finding {finding} of the coordinator's record at {head[:7]} is not a serious one")
+    f = items[finding - 1]
+    out = {"pr": pr, "head": head, "finding": finding, "file": f["file"], "line": f["line"], "claim": f["claim"], "read_model": mine.get("model"),
+           "why": " ".join(why.split()), "at": dispatch_state.stamp(), "by": os.environ.get(cfg.role_env or "") or "a person"}
+    if not _claim(misses_dir(cfg) / f"pr-{pr}-{head[:12]}-{finding}.json", out):
+        say(f"#{pr}: finding {finding} at {head[:7]} is recorded as a miss already, once only: nothing changed")
+        return 1
+    say(f"#{pr}: the miss is recorded; dispatch.{KEY} stays off until a person sets it again (`dispatch set {KEY} null`, then "
+        f"`dispatch set {KEY} '<json>'`, each with --why); `dispatch status` says so")
+    return 0
 
 
 def _head_of(cfg: Config, pr: int, head: Optional[str]) -> Optional[str]:
@@ -328,8 +549,8 @@ def _lines(items: List[dict]) -> List[str]:
 def command(cfg: Config, action: str, pr: int, head: Optional[str], say: Callable[[str], None],
             findings_file: Optional[str] = None, cost: Optional[float] = None, labels: Optional[str] = None,
             notify: Optional[Notify] = None, run: Callable = subprocess.run, client: Optional[Client] = None,
-            packet: Optional[Packet] = None) -> int:
-    """`dispatch hand-read | hand-read-record | hand-read-show <pr>` and `hand-read-report`: 0 done, 1 refused or failed."""
+            packet: Optional[Packet] = None, finding: Optional[int] = None, why: str = "") -> int:
+    """`dispatch hand-read | hand-read-record | hand-read-show | hand-read-miss <pr>` and `hand-read-report`: 0 done, 1 refused or failed."""
     if cfg.hand_read is None:
         raise DispatchError(f"project {cfg.project!r}: dispatch.hand_read is not set")
     if action == "hand-read-report":
@@ -340,6 +561,8 @@ def command(cfg: Config, action: str, pr: int, head: Optional[str], say: Callabl
         return record(cfg, pr, head, findings_file, cost, say)
     if action == "hand-read-show":
         return show(cfg, pr, head, say)
+    if action == "hand-read-miss":
+        return miss(cfg, pr, head, finding, why, say)
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), pr)
     if rec is None or rec["state"] == "running" or not rec.get("head"):
         say(f"#{pr}: no ended job round with a head holds it, nothing read")
@@ -424,7 +647,7 @@ def blind(mine: dict, theirs: dict) -> List[Tuple[str, str, dict]]:
 
 
 def _paired(cfg: Config) -> List[Tuple[dict, dict]]:
-    return [(a, b) for a, b in records(cfg) if a.get("state") == DONE and b]
+    return [(a, b) for a, b in records(cfg) if a.get("state") == DONE and b and not outside(a)]
 
 
 def _label(raw: object) -> Tuple[str, Optional[str]]:
@@ -466,9 +689,13 @@ def report(cfg: Config, say: Callable[[str], None], labels_file: Optional[str]) 
     made, source left out, for labeling; with labels (JSON, finding id to serious, minor or false, or {"label", "same": id}
     for a repeat), the two sides' counts and costs."""
     pairs = _paired(cfg)
-    reads = [r for r, _ in records(cfg) if r]
+    reads = [r for r, _ in records(cfg) if r and not outside(r)]
     say(f"{len({r['pr'] for r in reads})} pull request(s) read, {len(pairs)} with both reads open, headless spend "
         f"${spent(cfg):.2f} of ${(cfg.hand_read or HandRead()).total_cap_usd:.2f}")
+    past = [r for r, _ in records(cfg) if r and outside(r)]
+    if past:
+        say(f"{len(past)} read(s) outside the sample, left out of every count here: ${weekly_spent(cfg):.2f} in the last 7 days "
+            f"of ${(cfg.hand_read or HandRead()).weekly_cap_usd:.2f}")
     if not labels_file:
         for mine, theirs in pairs:
             say(f"#{mine['pr']} at {mine['head'][:7]}:")

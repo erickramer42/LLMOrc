@@ -470,6 +470,16 @@ def _add_asks_command(sub) -> None:
     ac.add_argument("--peer-transcripts", action="append", metavar="DIR", help="the outside coordinator's sessions' transcripts, a folder or glob, repeatable (default: the task_tokens block of the project with that coordinator)")
 
 
+def _add_gpu_command(sub) -> None:
+    gs = sub.add_parser("gpu-stop", help="Who holds the GPU now: each run marker in <temp>/gpu-run with its pid, start time and "
+                                         "process tree, and each Ollama model loaded; a dry run unless --apply, which with --reason "
+                                         "ends each live run's whole process tree (a pid another process took since is never ended) "
+                                         "and unloads each model, keeps the run's marker so its holder can start it again, and logs "
+                                         "who, when and why; refused to a dispatcher job")
+    gs.add_argument("--apply", action="store_true", help="end the live runs' process trees and unload the models; needs --reason")
+    gs.add_argument("--reason", metavar="WHY", help="why, kept in mcp_records/recovery_log.jsonl with who and when")
+
+
 def _add_project_commands(sub) -> None:
     """The roadmap to features: roadmap, measurements, docs and features."""
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
@@ -599,6 +609,12 @@ def _add_board_commands(sub) -> None:
                          "already holds, else 1; checks nothing")
     pc.add_argument("--remote", help="with --reuse-only: the remote git is pushing to; a branch whose remote-tracking "
                                      "ref already holds the pushed sha is not checked again")
+    pc.add_argument("--kept", action="store_true",
+                    help="with --reuse-only: any pass still kept (a day) serves, not only one from the last 15 minutes; "
+                         "the dispatcher's read of a lost job's checked head")
+    pc.add_argument("--since", type=float, default=0,
+                    help="with --reuse-only: a pass serves only when stamped at or after this time (epoch seconds), "
+                         "the dispatcher's lost round's start")
     pc.add_argument("--parity-report", action="store_true",
                     help="each logged local parity result beside CI's for the same sha, and how many agree")
     pc.add_argument("--fix-round-report", action="store_true",
@@ -715,6 +731,24 @@ def _add_lane_open_command(sub) -> None:
                                                            "write, launch and stop nothing")
 
 
+def _add_coord_command(sub) -> None:
+    co = sub.add_parser("coord", help="`open` opens the coordinator as `lane open` opens a lane, its record named to the "
+                                      "session; `saved` confirms the save the Stop hook asks for past "
+                                      "coordination.restart.context_tokens (ADR-0206)")
+    co.add_argument("action", choices=("open", "saved"))
+    co.add_argument("--project", help="the projects.json project (default: the one with github)")
+    co.add_argument("--model", help="open: the session's model, as the client takes it")
+    co.add_argument("--effort", help="open: the session's effort level")
+    co.add_argument("--start-file", help="open: the start text, opening 'You are <coordinator>'")
+    co.add_argument("--task", help="open: the row's task cell (default: the start's text after 'one task:')")
+    co.add_argument("--cwd", help="open: the session's folder (default: the project root)")
+    co.add_argument("--dry-run", action="store_true", help="open: print the gate's answer, the row diff and the launch")
+    co.add_argument("--question", action="append", help="saved: one open question to the owner, its full text and "
+                                                         "context (repeat for each)")
+    co.add_argument("--running", action="append", help="saved: one piece of running work and how to find it "
+                                                        "(repeat for each)")
+
+
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     """The command line's parser and its subcommands' names."""
     parser = Parser(prog=PROG, usage="%(prog)s <command> [args]", description=DESCRIPTION)
@@ -726,8 +760,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:
     _add_pr_commands(sub)
     _add_lane_commands(sub)
     _add_lane_open_command(sub)
+    _add_coord_command(sub)
     _add_report_commands(sub)
     _add_asks_command(sub)
+    _add_gpu_command(sub)
     _add_project_commands(sub)
     _add_board_commands(sub)
     _add_verify_commands(sub)

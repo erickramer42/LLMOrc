@@ -82,6 +82,14 @@ def guard_paths(section: dict) -> tuple:
 
 def load(proj, queue: str | None) -> tuple[Path, Plan]:
     """The state folder and the named queue's commands (the first queue when none is named), checked."""
+    root, plan = parse(proj, queue)
+    if root is None:
+        raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
+    return root, plan
+
+
+def parse(proj, queue: str | None) -> tuple[Path | None, Plan]:
+    """`load` for a reader that can do without the state folder: the folder is None where lanes.json names no status.verify_dir."""
     path = None if proj.profile is None else proj.profile / "lanes.json"
     try:
         section = json.loads(path.read_text(encoding="utf-8")).get("turn") if path else None
@@ -142,8 +150,6 @@ def load(proj, queue: str | None) -> tuple[Path, Plan]:
     if isinstance(kept, bool) or not isinstance(kept, (int, float)) or kept <= 0:
         raise TurnError("turn.batch_pass_s is a number of seconds above 0: how long a batch verify's pass holds")
     root = lane_status.configured_dir(proj, "verify_dir")
-    if root is None:
-        raise TurnError("lanes.json has no status.verify_dir: set the state folder the lock lives in")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
                       entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"), path)
@@ -309,6 +315,8 @@ def turn(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, 
         q.room = q.gate.room
     if prio:
         say(f"turn: priority ({branch})")
+    elif q.for_release:
+        say(f"turn: release {env.get(test_lock.RELEASE_ENV, '').strip()} goes ahead of later work in line")
 
     def locked(argv: list[str], label: str = "", building: bool = False) -> int:
         while True:
@@ -455,7 +463,7 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
         raise TurnError(f"build slot {slot!r} is an ssh slot, which takes only the parity build (ADR-0168): name a slot "
                         f"on this machine")
     env = dict(os.environ) if environ is None else environ
-    q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours))
+    q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours), for_release=test_lock.release_of(env))
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
     lock = slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
     build_home.attach(lock, proj, tree, build_lock.say_stderr)
@@ -527,7 +535,7 @@ def command(args, proj, route=None) -> int:
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
-    q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours))
+    q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours), for_release=test_lock.release_of(env))
     slot = slot_lock(q, plan, env)
     build_home.attach(slot, proj, top, build_lock.say_stderr)
     slot.quiet = quiet_hold.of(proj, env)

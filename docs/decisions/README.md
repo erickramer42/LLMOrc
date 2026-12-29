@@ -105,19 +105,19 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 
 ## [MCP Server](mcp-server.md)
 
-The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics and tenancy.
+The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics, tenancy, and its image and probes.
 
 - MCP Server (0003)
 - MCP Server over HTTP: Tokens, Audit Log and Limits (0004)
 - Durable Review Jobs (0009)
 - Request IDs and Metrics (0010)
 - Tenancy for the MCP Server (0012)
-
-## [MCP Deployment and Web API](mcp-web-and-deploy.md)
-
-How the MCP server is packaged and probed, the web API and dashboard it serves beside the MCP endpoint, the job leases that let several servers share one store, and how one command installs LLMOrc into another repository with its coordination hooks.
-
 - Containers, Probes and Example Deployment (0014)
+
+## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
+
+The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs LLMOrc into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
+
 - A Web API and Dashboard Beside the MCP Endpoint (0015)
 - Job Leases so Several Servers Share One Job Store (0073)
 - One Command Installs LLMOrc Into Another Repository (0119)
@@ -125,6 +125,7 @@ How the MCP server is packaged and probed, the web API and dashboard it serves b
 - A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 - A Lane Opens Only Through the Start Gate and Closes Only Idle With Nothing Unpushed, Stopping Only Its Own Session (0180)
 - Rules Anchored at a Command Start Also Read One Canonical Line per Simple Command (0183)
+- A Coordinator Session Past Its Context Size Saves Its State, Then Restarts Only When Idle (0206)
 
 ## [Task Board](task-board.md)
 
@@ -152,6 +153,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - A Deterministic Keeper Keeps the Lumo Desktop App Working the Board (0089)
 - The Reader Queue Moves With No Session Online (0096)
 - Each Job Reserves Its Own ADR Number Before It Writes One (0203)
+- The Board Numbers Findings, Prefills the Note and Gives Facts Behind facts_workers (0205)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
@@ -259,7 +261,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, and a UI flow's word budget.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, a UI flow's word budget, and a coordinator's pass of one of LLMOrc's own checks over a wrong refusal.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
@@ -269,6 +271,9 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
 - A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
+- A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head (0204)
+- A Sweep's Pull Request Starts Held Until a Hand Check, and Every Road That Arms, Merges or Readies Reads the Hold (0207)
+- A Clean Headless Read Counts as the Hand Check of a Non-Safety Job Pull Request, Behind a Key That Is Off When Absent (0210)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 
