@@ -130,8 +130,12 @@ def end_one(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, run: 
     branch has no open pull request or GitHub cannot be read (a first task round that died in its push, before the job
     opened its pull request), so it resumes as before; the failure when the push fails, the record staying lost with
     `pass_end_failed`, so the next pass resumes it as before (and resume_max, the one retry and the block bound it). No
-    batch member or report job ends so."""
+    batch member or report job ends so, nor one whose record on disk holds a person's late notes, which its resume brief
+    carries. Each write keeps a mark `dispatch mark` set on the file meanwhile (dispatch_state.keep_marks), as a runner's
+    close does."""
     if rec.get("batch") or rec.get("report") or not rec.get("worktree") or rec.get("pass_end_failed"):
+        return ""
+    if (dispatch_state.on_disk(cfg.state_dir, rec) or rec).get("late_notes"):
         return ""
     tree = Path(rec["worktree"])
     head = dispatch_strand.kept_pass(cfg, tree, rec, run)
@@ -139,12 +143,14 @@ def end_one(cfg: Config, hub: Hub, rec: dict, notify: dispatch_run.Notify, run: 
         return ""
     sent = dispatch_strand.push(cfg, hub, rec, tree, run)
     if sent.get("rescue_failed"):
+        dispatch_state.keep_marks(cfg.state_dir, rec)
         dispatch_end.update(cfg.state_dir, rec, {**sent, "pass_end_failed": head})
         return (f"{rec['item']}: not ended at its precheck pass of {head[:7]}: {sent['rescue_failed']}; "
                 "the next pass resumes it")
     rec.pop("rescue_failed", None)
     changes = {**sent, **dispatch_run.pushed_end(cfg, hub, rec, tree, run)}
     changes.update(fault=None, ended=dispatch_state.stamp(), pass_end=head)
+    dispatch_state.keep_marks(cfg.state_dir, rec)
     dispatch_end.update(cfg.state_dir, rec, changes)
     dispatch_run.notice(cfg, rec, notify)
     dispatch_state.write(cfg.state_dir, rec)

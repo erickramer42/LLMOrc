@@ -1,6 +1,7 @@
 """The resume pass of a job whose runner died, and the runner's start outside the caller's process tree (ADR-0143)."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import os
 import subprocess
 import sys
@@ -28,7 +29,7 @@ from tasks import (  # noqa: E402
     dispatch_strand,
     dispatch_unpushed,
 )
-from tests.dispatch_fakes import FakeHub, completed, make_config, raw_pull  # noqa: E402
+from tests.dispatch_fakes import FakeHub, assistant, completed, make_config, raw_pull, result, tool_done  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -158,9 +159,26 @@ class PassEnd(Base):
     """A lost job whose clean HEAD precheck keeps a pass ends at the end check with no client; any other resumes as before."""
 
     HEAD, START = "a" * 40, "b" * 40
+    CHECK, PUSH = "precheck origin/dev..HEAD", "git push -u origin HEAD"
 
-    def lost(self, **kw):
-        return super().lost(**{"start_head": self.START, **kw})
+    def call(self, n, command, tool="Bash"):
+        return assistant(f"m{n}", tool=tool, args={"command": command} if tool == "Bash" else {"file_path": "a.py"},
+                         call_id=f"c{n}")
+
+    def stream(self, *events):
+        """The round's stream log with the events, its path for the record."""
+        log = self.cfg.state_dir / "logs" / "x-0.stream.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        return str(log)
+
+    def lost(self, events=None, **kw):
+        """A lost round with a start head and, by default, a stream log that ends clean after its push; `events` False
+        gives no log on the record."""
+        if events is None:
+            events = (self.call(1, self.CHECK), tool_done("c1"), self.call(2, self.PUSH), tool_done("c2"), result())
+        log = {"log": self.stream(*events)} if events is not False else {}
+        return super().lost(**{"start_head": self.START, **log, **kw})
 
     def hooks(self, ours=True):
         hooks = self.root / "hooks"
@@ -169,13 +187,19 @@ class PassEnd(Base):
         (hooks / "pre-push").write_text(hook, encoding="utf-8")
         return hooks
 
-    def end_run(self, status="", subject="feat(x): do x", passed=True, ours=True, origin_has=True, push_code=0):
+    def end_run(self, status="", subject="feat(x): do x", passed=True, ours=True, origin_has=True, push_code=0, mark=False):
+        """The fake git and precheck run; with `mark`, `dispatch mark` sets cap_skip on the record's file at the precheck
+        read, after the pass read the records."""
         hooks = self.hooks(ours)
-        self.calls = []
+        self.calls, self.kws = [], []
 
         def run(cmd, **kw):
             self.calls.append(cmd)
+            self.kws.append(kw)
             if "precheck" in cmd:
+                if mark:
+                    on_disk = dispatch_state.read_all(self.cfg.state_dir)[-1]
+                    dispatch_state.write(self.cfg.state_dir, {**on_disk, "cap_skip": True, "cap_skip_why": "owner"})
                 return completed("", 0 if passed else 1)
             if "symbolic-ref" in cmd:
                 return completed("dispatch/x\n")
@@ -206,13 +230,17 @@ class PassEnd(Base):
                 self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
                 self.popen.reset_mock()
                 self.lost()
-                (rec,) = self.resume(self.end_run(origin_has=origin_has))
+                with mock.patch.dict(os.environ):
+                    os.environ.pop("LLMORC_DIR", None)
+                    (rec,) = self.resume(self.end_run(origin_has=origin_has))
                 self.popen.assert_not_called()
                 self.assertEqual((rec["state"], rec["pr"], rec["head"], rec["fault"], rec["pass_end"]),
                                  ("draft", 7, self.HEAD, None, self.HEAD))
-                read = next(c for c in self.calls if "precheck" in c)
+                at = next(i for i, c in enumerate(self.calls) if "precheck" in c)
+                read = self.calls[at]
                 self.assertIn("--kept", read)
                 self.assertNotIn("--remote", read)
+                self.assertEqual((self.kws[at]["cwd"], read[read.index("--repo") + 1]), (self.root.as_posix(), str(self.tree)))
                 since = datetime.fromisoformat(rec["started"]).timestamp()
                 self.assertEqual(read[read.index("--since") + 1], str(int(since)))
                 self.assertEqual(any("push" in c and "--no-verify" in c for c in self.calls), pushes)
@@ -226,7 +254,8 @@ class PassEnd(Base):
                   {"kind": "fix", "round": 1, "pr": 7, "head": self.HEAD, "start_head": self.HEAD}),
                  ("a resumed fix round still at the head the round before it left", {},
                   {"kind": "fix", "round": 2, "pr": 7, "head": "c" * 40, "start_head": self.HEAD}),
-                 ("a round whose start head is not on its record", {}, {"start_head": None})]
+                 ("a round whose start head is not on its record", {}, {"start_head": None}),
+                 ("a person's late note on the record, which its resume brief carries", {}, {"late_notes": ["keep the api"]})]
         for name, how, fields in cases:
             with self.subTest(name):
                 self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-").replace("'", ""))
@@ -235,6 +264,47 @@ class PassEnd(Base):
                 old, new = self.resume(self.end_run(**how))
                 self.assertEqual((old["state"], new["state"], new["resumes"]), ("lost", "running", 1))
                 self.popen.assert_called_once()
+
+    def test_where_the_rounds_stream_log_ends_decides_whether_its_pass_ends_it(self):
+        """A pass of a head the round made does not show it finished: a round that checked its first item and died before
+        the next resumes; one that died in its own push, or whose stream ended clean, ends."""
+        checked = (self.call(1, self.CHECK), tool_done("c1"))
+        cases = [("an edit pending after the pass", (*checked, self.call(2, "", tool="Edit")), False),
+                 ("a test call pending after the pass", (*checked, self.call(2, "python -m unittest test_x")), False),
+                 ("a push that got its result and no end", (*checked, self.call(2, self.PUSH), tool_done("c2")), False),
+                 ("an error end", (*checked, {"type": "result", "is_error": True}), False),
+                 ("a push nested under its own call pending after that call's result",
+                  (*checked, {**self.call(2, self.PUSH), "parent_tool_use_id": "c1"}), False),
+                 ("no log on the record", False, False),
+                 ("its own push pending", (*checked, self.call(2, f"git -C {self.tree} push -u origin HEAD")), True),
+                 ("a clean end", (*checked, result()), True)]
+        for name, events, ends in cases:
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-").replace("'", ""))
+                self.popen.reset_mock()
+                self.lost(events)
+                recs = self.resume(self.end_run())
+                self.assertEqual([r["state"] for r in recs], ["draft"] if ends else ["lost", "running"])
+                self.assertEqual(self.popen.called, not ends)
+
+    def test_the_jobs_own_push_is_a_git_push_of_its_branch_to_origin_and_nothing_more(self):
+        tree = self.tree
+        cases = [("git push -u origin HEAD", True), (f"git -C {tree} push --set-upstream origin dispatch/x", True),
+                 (f'git -C "{str(tree).replace("/", chr(92))}" push origin HEAD:dispatch/x', True),
+                 ("git -C . push -u origin HEAD", True),
+                 (f"git -C {tree.parent} push -u origin HEAD", False), ("git push -u origin HEAD:dev", False),
+                 ("git push -u upstream HEAD", False), ("git push --force origin HEAD", False),
+                 ("git push -u origin HEAD && git push origin HEAD:dev", False), ("git push -u origin HEAD 2>&1", False),
+                 ("git push -u origin $(git branch --show-current)", False), ("git -c a=b push -u origin HEAD", False),
+                 ("git fetch origin HEAD", False), ("git push", False), ('git push "', False)]
+        for command, own in cases:
+            with self.subTest(command):
+                self.assertEqual(dispatch_strand.own_push(command, tree, "dispatch/x"), own)
+
+    def test_a_mark_set_on_the_file_after_the_pass_read_it_is_kept_by_the_end(self):
+        self.lost()
+        (rec,) = self.resume(self.end_run(mark=True))
+        self.assertEqual((rec["state"], rec.get("cap_skip"), rec.get("cap_skip_why")), ("draft", True, "owner"))
 
     def test_a_lost_task_whose_branch_has_no_pull_request_or_unread_github_resumes_and_does_not_end_blocked(self):
         for name, down in (("no pull request", False), ("github unread", True)):
