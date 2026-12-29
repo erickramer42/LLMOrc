@@ -13,6 +13,7 @@ Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
 Amended: 2ca558a0bf7c1ab0310d9078ef873fc4a4628fb0
+Amended: 96976f88739dda8ad8d53c3c37a4611f65cfde2f
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
 window? (1) Removal quotes, `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`: M-19's rule that a removal-caused defect is quoted from the
@@ -81,7 +82,7 @@ Bar, per arm: both of the following.
 Selection, named before any sample: at most one arm goes forward, as a candidate for one measurement on corpus v3 (held out), the arm that
 meets the bar with the higher recall gain over the control; a tie goes to the fewer false blockers per run. Nothing ships from this
 entry and `LLMORCH_LOCAL_READER_COMBINED` stays off by default. If neither meets the bar, both settings stay off and the result says per
-arm, and by the judge-off replay for arm A, which line it missed. Since the amendment of 2026-12-29 the two arms' gains are read over different fixture sets, removal quotes' over 8 fixtures and ten bugs and arm A's over 9 and eleven, and so are their false blockers per run. When one arm meets the bar, it is the one that goes forward, as above. When both meet it, the registered comparison of the two gains, and the tie-break on false blockers, sets numbers from two fixture sets against each other; this amendment does not decide whether the selection compares them as read or reads both arms over the 8 fixtures they share; that choice is left to the owner.
+arm, and by the judge-off replay for arm A, which line it missed. Since the amendment of 2026-12-29 the two arms' gains are read over different fixture sets, removal quotes' over 8 fixtures and ten bugs and arm A's over 9 and eleven, and so are their false blockers per run. When one arm meets the bar, it is the one that goes forward, as above. When both meet it (amendment 2026-12-29, decided before any sample was scored or labeled), each arm's recall gain over the control and its false blockers per run are read over the 8 fixtures and ten known bugs both arms have (all but `profile_channels_c5cc6f7`), each arm's 40 reads there against the control's 40, and the arm with the higher gain there goes forward; a tie goes to the fewer false blockers per run there. Each arm's own bar stays as it is, read over its own fixtures as above.
 
 ## M-81: The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture
 
