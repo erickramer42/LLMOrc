@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate", "context_warn", "job_hook")
+SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate", "context_warn", "job_hook", "coord_restart")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
@@ -45,7 +45,10 @@ def shell_word(python: str) -> str:
     return f'"{python}"' if " " in python else python
 
 
-def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "python", matcher: str = EDITS) -> List[Hook]:
+def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "python", matcher: str = EDITS,
+           restart: bool = False) -> List[Hook]:
+    """The hooks an install merges; restart (the project sets coordination.restart) adds the coordinator's SessionStart
+    and Stop hook of ADR-0206, which nothing installs otherwise."""
     base = llmorch if re.match(r"(/|[A-Za-z]:)", llmorch) else f"{MAIN_ROOT}/{llmorch}"
 
     def command(script: str, extra: str = "") -> str:
@@ -68,6 +71,9 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "pyth
     if inbox:
         out.append(Hook("SessionStart", None, "ci_inbox", command("ci_inbox")))
         out.append(Hook("Notification", "permission_prompt", "prompt_alert", command("prompt_alert")))
+    if restart:
+        out += [Hook("SessionStart", None, "coord_restart", command("coord_restart")),
+                Hook("Stop", None, "coord_restart", command("coord_restart"))]
     return out
 
 
