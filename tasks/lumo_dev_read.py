@@ -21,6 +21,7 @@ TAG, CALLER, KIND = "M-90", "m90", "large_diff_read"
 ROUNDS, WORKERS, LEASE = 3, ["stdio*"], 60
 MAX_CLAIMS, DAYS, VOID_STOP, FIRST_ROUND_STOP = 4, 7, 2, 5
 LOST_WHY = f"{TAG}: no answer after {MAX_CLAIMS} claims"
+STOPPED_WHY = f"{TAG} stopped: "
 REGISTERED = {"kind_version": "ld16", "board_version": "b33", "judge_version": "j36-hosted-refuted-demotes"}
 NAME = "repo-{n}"
 IDENTITY = ("-c", "user.name=reader", "-c", "user.email=reader@localhost")
@@ -75,15 +76,16 @@ def _inside_clone(run: Callable, folder: Path) -> bool:
 
 
 def _built(run: Callable, repo: Path, proposal: str) -> Optional[dict]:
-    """A repository an earlier build left: two commits, the second under the proposal, nothing uncommitted; else None."""
+    """A repository an earlier build left: two commits, the second's message the proposal byte for byte, nothing
+    uncommitted; else None."""
     try:
         count = _text(run, repo, "rev-list", "--count", "--all")
-        message = _text(run, repo, "log", "-1", "--format=%B")
+        message = _git(run, repo, "cat-file", "commit", "HEAD").split(b"\n\n", 1)[-1]
         dirty = _text(run, repo, "status", "--porcelain")
         remotes = _text(run, repo, "remote")
     except ReadError:
         return None
-    if count != "2" or message != proposal.strip() or dirty or remotes:
+    if count != "2" or message != proposal.encode("utf-8") or dirty or remotes:
         return None
     return {"base": _text(run, repo, "rev-parse", "HEAD~1"), "commit": _text(run, repo, "rev-parse", "HEAD")}
 
@@ -131,7 +133,7 @@ def _base_modes(run: Callable, repo: Path, source: Path, base_rev: str, links: L
 
 def build_one(fixture: dict, repo: Path, source: Path, run: Callable = subprocess.run, root: Path = ROOT) -> dict:
     """Step (a): `git init`, the base tree from `git archive <base_rev>` committed as base, the fixture's diff applied and
-    committed under its proposal. The repository has no remote and no other branch. The base adds with -f, so a file
+    committed under its proposal verbatim (no cleanup of its whitespace or # lines). The repository has no remote and no other branch. The base adds with -f, so a file
     base_rev tracks stays though an ignore file matches it, and takes base_rev's modes; the diff is applied to the index,
     so the second commit keeps them and changes only what the diff changes."""
     found = _built(run, repo, fixture["proposal"]) if repo.is_dir() and any(repo.iterdir()) else None
@@ -148,7 +150,7 @@ def build_one(fixture: dict, repo: Path, source: Path, run: Callable = subproces
     _git(run, repo, *IDENTITY, "commit", "-q", "-m", "base")
     _same_base(run, repo, source, fixture["base_rev"])
     _git(run, repo, "apply", "--index", str((root / fixture["diff"]).resolve()))
-    _git(run, repo, *IDENTITY, "commit", "-q", "-F", "-", data=fixture["proposal"].encode("utf-8"))
+    _git(run, repo, *IDENTITY, "commit", "-q", "--cleanup=verbatim", "-F", "-", data=fixture["proposal"].encode("utf-8"))
     return {"base": _text(run, repo, "rev-parse", "HEAD~1"), "commit": _text(run, repo, "rev-parse", "HEAD")}
 
 
@@ -234,15 +236,24 @@ def _own_end(task: dict) -> Optional[str]:
             or (task.get("withdrawn") or {}).get("withdrawn_utc"))
 
 
-def ended_claims(board, state: dict) -> List[dict]:
+def _lapsed_end(claim: dict, task_id: str, rows: List[dict]) -> str:
+    """When a lapsed claim ended: its lease's end or the keeper's release row for its task within it, the earlier; the
+    board stamps expired_utc only when it next looks at the task, which may be long after."""
+    lease = (_utc(claim["claimed_utc"]) + timedelta(minutes=LEASE)).strftime(STAMP)
+    released = [str(k["utc"]) for k in rows if k.get("release") == task_id and not k.get("dry_run")
+                and claim["claimed_utc"] <= str(k.get("utc")) <= claim["expired_utc"]]
+    return min([lease, claim["expired_utc"], *released])
+
+
+def ended_claims(board, state: dict, rows: List[dict] = ()) -> List[dict]:
     """Every ended claim on every task posted for the slots, a repost under another code hash included, as its claim
-    time, end (a claim with no answer at its lapse, release or replacement) and task id."""
+    time, end (a claim with no answer at its lapse, by _lapsed_end, or its release or replacement) and task id."""
     out = []
     for s in state.get("slots") or []:
         for t in s.get("tasks") or []:
             task = raw_task(board, t["task_id"])
-            ends = [(c, c.get("expired_utc") or c.get("withdrawn_utc") or c.get("superseded_utc"))
-                    for c in no_answer_claims(task)]
+            ends = [(c, _lapsed_end(c, t["task_id"], rows) if c.get("expired_utc") and c.get("claimed_utc")
+                     else c.get("withdrawn_utc") or c.get("superseded_utc")) for c in no_answer_claims(task)]
             if task.get("claim"):
                 ends.append((task["claim"], _own_end(task)))
             out += [{"claimed_utc": c["claimed_utc"], "end": end, "task_id": t["task_id"]}
@@ -252,11 +263,12 @@ def ended_claims(board, state: dict) -> List[dict]:
 
 def new_chat(state: dict, board, posted: str, claimed: Optional[str], rows: List[dict]) -> Tuple[Optional[str], str]:
     """The entry's new chat for each claim: the time of a new chat the keeper opened with no error between the end of
-    the last claim before this one (the task's post when there is none) and this claim, or None, with the window. A new
+    the last claim before this one (a lapsed one's lease end or the keeper's release row, the earlier; the task's post
+    when there is none) and this claim, or None, with the window. A new
     chat whose release ends that last claim counts though its row is stamped a moment before the release."""
     if not claimed:
         return None, "its claim has no time"
-    before = [c for c in ended_claims(board, state) if c["claimed_utc"] < claimed]
+    before = [c for c in ended_claims(board, state, rows) if c["claimed_utc"] < claimed]
     last = max(before, key=lambda c: c["end"]) if before else None
     start = last["end"] if last else posted
     got = [str(k["utc"]) for k in rows if k.get("action") == "new_chat" and not k.get("error") and not k.get("dry_run")
@@ -294,6 +306,10 @@ def _pins(state: dict) -> dict:
     return state.get("pins") or {}
 
 
+def _other_code(claim: dict, pins: dict) -> bool:
+    return bool(pins.get("code") and claim.get("code") and claim["code"] != pins["code"])
+
+
 def _end(slot: dict, why: str, now: datetime) -> None:
     slot["tasks"][-1].update(ended=why, ended_utc=now.strftime(STAMP))
 
@@ -328,7 +344,9 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
     """One step of the posting: record the open slot's answer (before the stop rules, so a read sent is never dropped) or
     end, post again or the next slot, or stop. given holds the main checkout's commit and the app version and model name
     given by hand; voids counts the void reads of a state, again once an answer is recorded; keeper gives the keeper's
-    action rows, for the new chat before the answer's claim. Returns stopped, waiting or posted."""
+    action rows, for the new chat before the answer's claim. A claim of the live task under another code hash than the
+    pin, live or ended with no answer, never counts toward the 4; a task left open after one is posted again.
+    Returns stopped, waiting or posted."""
     now = now or datetime.now(timezone.utc)
     slot = next((s for s in state["slots"] if s["state"] == OPEN), None)
     live = slot["tasks"][-1] if slot and slot.get("tasks") and not slot["tasks"][-1].get("ended") else None
@@ -337,8 +355,9 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
         state_now = board.peek(live["task_id"])["state"]
         task = raw_task(board, live["task_id"])
         claim = task.get("claim") or {}
-        other = pins.get("code") and claim.get("code") and claim["code"] != pins["code"]
-        claims = len(slot_claims(board, slot))
+        other = _other_code(claim, pins)
+        stray = [c for c in no_answer_claims(task) if _other_code(c, pins)]
+        claims = len(slot_claims(board, slot)) - len(stray)
         if claims >= MAX_CLAIMS:
             _lose(board, slot, state_now, claims, say, now)
             return step(state, board, given, say, now, voids, code_on_disk, keeper)
@@ -360,7 +379,7 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
     why = stop_reason(state, now, voids(state))
     if why:
         if live and board.peek(live["task_id"])["state"] not in FINISHED:
-            board.withdraw(live["task_id"], f"{TAG} stopped: {why}")
+            board.withdraw(live["task_id"], f"{STOPPED_WHY}{why}")
             _end(slot, "stopped", now)
         state["stopped"] = why
         say(f"stopped: {why}")
@@ -372,6 +391,12 @@ def step(state: dict, board, given: dict, say: Say, now: Optional[datetime] = No
             _end(slot, "code", now)
             say(f"slot {slot['slot']}: {live['task_id']} was claimed under code {claim['code']}, not {pins['code']}: "
                 "posted again")
+        elif state_now == "open" and stray:
+            board.withdraw(live["task_id"], f"a claim under board code {stray[-1]['code']} ended with no answer; {TAG} "
+                                            f"reads under {pins['code']}")
+            _end(slot, "code", now)
+            say(f"slot {slot['slot']}: {live['task_id']} had a claim under code {stray[-1]['code']}, not {pins['code']}, "
+                "that ended with no answer: posted again")
         elif state_now == "withdrawn":
             _end(slot, "withdrawn", now)
             say(f"slot {slot['slot']}: {live['task_id']} was withdrawn by another hand: posted again")
@@ -445,7 +470,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p.add_argument("action", choices=("build", "post", "status"),
                    help="build: the nine two-commit repositories under --folder, printing the project entries to add to "
                         "projects.json by hand; post: one step of the 27 slots (record an answer, and whether the "
-                        "keeper opened a new chat before its claim, post again a claim under another code hash, end a "
+                        "keeper opened a new chat before its claim, post again a task claimed under another code hash, "
+                        "by its live claim or by one that ended with no answer, end a "
                         "slot lost after 4 claims ended with no answer, the claims on a task posted again under another "
                         "code hash outside the 4, post the next), or every step with --watch, until a stop rule; "
                         "status: each slot and the pins")

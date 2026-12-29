@@ -121,6 +121,19 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(entries, {"repo-1": {"root": str(repo), "facts_workers": ["stdio*"], "claim_minutes": 60}})
         self.assertNotIn("x_1234567", json.dumps(entries))
 
+    def test_a_proposal_git_would_clean_is_committed_verbatim_and_a_rerun_reuses_it(self):
+        cases = (("blank lines in a row", "feat(core): a\n\n\nbody\n"), ("trailing spaces", "feat(core): a  \n"),
+                 ("a leading blank line", "\nfeat(core): a\n"))
+        for n, (name, proposal) in enumerate(cases):
+            with self.subTest(name):
+                out = self.tmp / f"reads-{n}"
+                manifest = {"fixtures": [{**self.manifest["fixtures"][0], "proposal": proposal}]}
+                got = rd.build(out, self.src, manifest, root=self.tmp)
+                raw = subprocess.run(["git", "-C", got["1"]["root"], "cat-file", "commit", "HEAD"], capture_output=True,
+                                     check=True).stdout
+                self.assertEqual(raw.split(b"\n\n", 1)[1], proposal.encode("utf-8"))
+                self.assertEqual(rd.build(out, self.src, manifest, root=self.tmp), got)
+
     def test_an_executable_and_a_symlink_keep_base_revs_modes_where_git_tracks_neither(self):
         def raw(*args, data=None):
             return subprocess.run(["git", "-C", str(self.src), *args], input=data, capture_output=True, check=True).stdout
@@ -236,6 +249,29 @@ class StepTest(unittest.TestCase):
                 self.assertEqual([w[0] for w in self.board.withdrawn], [self.board.posted[0][0]] if withdrawn else [])
                 self.assertEqual([sc.cause(c, []) for c in rd.slot_claims(self.board, first)], causes)
 
+    def test_a_claim_under_another_code_that_ended_with_no_answer_is_outside_the_4_and_an_open_task_is_posted_again(self):
+        lapsed, pinned = claim("old", expired_utc=stamp(T0)), claim(expired_utc=stamp(T0))
+        done = {"claim": claim(at=T0 + timedelta(minutes=1)), "finished_utc": stamp(T0 + timedelta(minutes=5))}
+        cases = [("lapsed, the task open", {"state": "open", "claims": [lapsed]}, "posted", "code", rd.OPEN),
+                 ("released, the task open", {"state": "open", "withdrawn_claims": [
+                     claim("old", withdrawn_utc=stamp(T0), reason="keeper: x")]}, "posted", "code", rd.OPEN),
+                 ("lapsed among three under the pin, claimed under the pin",
+                  {"state": "claimed", "claim": claim(at=T0 + timedelta(minutes=1)), "claims": [pinned] * 3 + [lapsed]},
+                  "waiting", None, rd.OPEN),
+                 ("lapsed, answered under the pin", {"state": "done", "claims": [lapsed], **done}, "posted", None,
+                  rd.ANSWERED)]
+        for name, now, want, ended, slot_state in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.state["pins"] = {**dict.fromkeys(rd.PINNED), "code": "abc"}
+                self.step()
+                tid = self.live()
+                self.board.set(tid, **now)
+                self.assertEqual(self.step(), want)
+                first = self.state["slots"][0]
+                self.assertEqual((first["tasks"][0].get("ended"), first["state"]), (ended, slot_state))
+                self.assertEqual([w[0] for w in self.board.withdrawn], [tid] if ended else [])
+
     def test_nothing_is_posted_under_board_code_other_than_the_pin(self):
         self.state["pins"] = {"code": "abc"}
         with self.assertRaisesRegex(rd.ReadError, "not the pinned abc"):
@@ -314,6 +350,31 @@ class StepTest(unittest.TestCase):
                                                 f"{stamp(at(10))} and {stamp(at(12))}")
         self.assertEqual((third.get("new_chat_utc"), third.get("no_new_chat")), (stamp(at(30)), None))
         self.assertIn(f"slot 2: done; {second['no_new_chat']} (reported, not void)", self.said)
+
+    def test_a_lapsed_claims_window_starts_at_its_lease_end_or_the_keepers_release_row_not_the_late_stamp(self):
+        def at(minutes):
+            return stamp(T0 + timedelta(minutes=minutes))
+
+        def row(minutes, **kw):
+            return {"utc": at(minutes), "action": "new_chat", "reason": "fresh-chat", **kw}
+        released = {"reason": "no-progress", "error": "CdpError: no new chat control"}
+        cases = [("a new chat after the lease's end", [row(70)], at(70), at(62)),
+                 ("a new chat after the release row, within the lease", [row(30, release=True, **released), row(31)],
+                  at(31), at(30)),
+                 ("a new chat before the release row", [row(25), row(30, release=True, **released)], None, at(30))]
+        for name, keeper, want, start in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.step(now=T0)
+                tid = self.live()
+                keeper = [{**k, "release": tid} if k.get("release") else k for k in keeper]
+                self.board.set(tid, state="done", claim=claim(at=T0 + timedelta(minutes=85)), finished_utc=at(90),
+                               claims=[claim(at=T0 + timedelta(minutes=2), expired_utc=at(80))])
+                self.step(now=T0 + timedelta(minutes=90), keeper=keeper)
+                first = self.state["slots"][0]
+                self.assertEqual(first.get("new_chat_utc"), want)
+                if not want:
+                    self.assertIn(f"between {start} and {at(85)}", first["no_new_chat"])
 
 
 class PostArgsTest(unittest.TestCase):

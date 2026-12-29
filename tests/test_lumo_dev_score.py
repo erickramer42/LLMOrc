@@ -273,6 +273,25 @@ class KeyTest(Records):
                 self.assertTrue(any(s.startswith("m44: over ") for s in said), said)
                 self.assertEqual(any(s.startswith("m44 (with the void reads): over 2 fixture(s)") for s in said), want, said)
 
+    def test_a_listing_waits_until_post_stopped_or_every_slot_is_answered_or_lost(self):
+        self.add(CO, 4, [item(1)])
+        state, key = self.tasks / "slots.json", self.tasks / "key.json"
+        base = ["listing", "--state", str(state), "--tasks", str(self.tasks), "--key", str(key), "--m76-records",
+                "m76/*.json", "--write", str(self.tasks / "listing.json")]
+        cases = [("a slot open, post running", rd.OPEN, None, 1), ("a slot open, post stopped", rd.OPEN, "7 days", 0),
+                 ("the last slot lost", rd.LOST, None, 0)]
+        for name, last, stopped, code in cases:
+            with self.subTest(name):
+                key.unlink(missing_ok=True)
+                slots = [*self.state["slots"], {"slot": 2, "round": 1, "fixture": CO, "number": 4, "state": last,
+                                                "tasks": []}]
+                rd.save_state(state, {**self.state, "slots": slots, **({"stopped": stopped} if stopped else {})})
+                said = []
+                self.assertEqual(sc.main(base, said.append), code)
+                self.assertEqual(key.exists(), code == 0)
+                if code:
+                    self.assertIn("slot(s) 2 are open and post has not stopped", said[-1])
+
     def test_a_listing_with_no_m76_item_is_refused_and_a_short_draw_is_said(self):
         self.add(CO, 4, [item(1), item(2, "concern")])
         state, key = self.tasks / "slots.json", self.tasks / "key.json"
@@ -389,6 +408,8 @@ class MeasureTest(unittest.TestCase):
                  ("the keeper's release after max_nudges", {"withdrawn_utc": end, "reason": "keeper: no progress"}, []),
                  ("the lease", {"expired_utc": end}, [{"utc": "2026-12-30T14:00:00Z", "action": "relaunch"}]),
                  ("newer board code", {"superseded_utc": end}, []),
+                 ("a stop rule", {"withdrawn_utc": end, "reason": "M-90 stopped: 7 days have passed since the first post"},
+                  []),
                  ("released by hand", {"withdrawn_utc": end, "reason": "by hand"}, [])]
         for want, claim, keeper in cases:
             with self.subTest(want):
@@ -431,19 +452,20 @@ class ScoreTest(Records):
         self.assertIn("undecided: 3 Lumo item(s) carry no label",
                       sc.score(self.state, self.tasks, rows, first, None, {}, said.append)["ship"])
 
-    def test_claims_a_slot_count_every_claim_on_every_task_a_repost_under_another_code_included(self):
+    def test_claims_a_slot_count_every_claim_on_every_task_a_repost_included_over_the_posted_slots_alone(self):
         self.add(CO, 4, [item(1)])
         code = "task_20261230_000000_0000c0"
         (self.tasks / f"{code}.json").write_text(json.dumps(
             {"task_id": code, "state": "withdrawn", "claim": {"claimed_utc": stamp(T0), "code": "old"},
              "claims": [{"claimed_utc": stamp(T0), "expired_utc": stamp(T0)}]}), encoding="utf-8")
         self.state["slots"][0]["tasks"].insert(0, {"task_id": code, "ended": "code"})
+        self.state["slots"].append({"slot": 2, "round": 1, "fixture": CO, "number": 4, "state": rd.OPEN, "tasks": []})
         rows = sc.listing(sc.reads(self.state, self.tasks), [])
         first = self.tasks / "a.json"
         first.write_text(json.dumps({r["id"]: ["other-fp"] for r in rows}), encoding="utf-8")
         said = []
         sc.score(self.state, self.tasks, rows, first, None, {}, said.append)
-        self.assertIn("claims: 3.00 a slot, 2 of them on tasks posted again under another code hash; ended with no answer "
+        self.assertIn("claims: 3.00 a slot over the 1 posted, 2 of them on tasks posted again under another code hash; ended with no answer "
                       "by cause: none; no keeper action row was read, so a closed app or a rate-limit hold counts as the "
                       "lease or a release", said)
 
