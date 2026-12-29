@@ -373,8 +373,10 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     (a safety job's is never disarmed or continued, a person sees it), so the next fill continues a non-safety one there
     once; the worktree is locked either way. A question keeps
     its worktree locked, and a reused or taken worktree left clean is unlocked; a job the stop-writes switch stopped keeps
-    its worktree locked, clean or not."""
-    if changes.get("state") == "waiting":
+    its worktree locked, clean or not. A round its client's outage ended (a waiting task, or a fix round held with its round
+    kept in `fix_due`) keeps its worktree locked and its state, dirty or not: it is never stopped on its work, so nothing is
+    disarmed and no continued round is opened (ADR-0201)."""
+    if changes.get("wait"):
         dispatch_job.keep_worktree(cfg, tree, run)
         return {}
     out: dict = {}
@@ -591,7 +593,8 @@ def _waiting(cfg: Config, rec: dict, found, notify: Notify) -> dict:
     failed, no retry or fix round spent, its worktree kept, and the outage counted toward the breaker, which two in a row across
     jobs open (one line to report_to). A task waits for a fill's resume pass (dispatch_wait); a fix round holds its pull request
     with the round kept (`fix_due`), which the start gate refuses while the usage hold is on. An item whose rounds ended so
-    more than dispatch_usage.WAITS_MAX times fails instead, with one line to report_to, so no round waits for good."""
+    more than dispatch_usage.WAITS_MAX times running (dispatch_usage.waiting_fields) fails instead, with one line to
+    report_to, so no round waits for good."""
     fields = dispatch_usage.waiting_fields(rec, found, dispatch_state.read_all(cfg.state_dir))
     try:
         dispatch_usage.strike(cfg, rec, found, notify)

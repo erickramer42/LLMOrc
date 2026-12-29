@@ -131,18 +131,23 @@ def reread(cfg: Config, say: Say, run: Callable, settle: Callable[[int], object]
                 say(f"#{pr}: not settled, its next event does it: {exc}")
 
 
-def safety_again(cfg: Config, say: Say, start: Start, settle: Callable[[int], object], hub: Optional[Hub] = None) -> None:
+def safety_again(cfg: Config, say: Say, start: Start, settle: Callable[[int], object], hub: Optional[Hub] = None,
+                 now: Optional[datetime] = None) -> None:
     """With the start lock free, once the client is available: the safety read of each open job pull request whose read at
-    its head could not run (the client's outage, or a push under the usage hold) started again (on_push), and a pull request
-    held for it settled once a read there has ended, so the hold lifts without waiting for an event."""
+    its head could not run (the client's outage, or a push under the usage hold) started again (on_push) once its marker's
+    next look is due, so a read that cannot run again waits longer each time, and a pull request held for it settled once a
+    read there has ended, so the hold lifts without waiting for an event."""
     if not (cfg.safety_read and cfg.safety_read.on) or dispatch_usage.hold(cfg):
         return
+    now = now or _now()
     for rec in dispatch_state.latest_per_item(dispatch_state.read_all(cfg.state_dir)):
         if not (rec.get("pr") and rec.get("head") and rec["state"] in dispatch_preread.OPEN):
             continue
         got = dispatch_safety_read.marker(cfg, rec["pr"], rec["head"]) or {}
         if got.get("state") == dispatch_safety_read.UNAVAILABLE:
-            said = dispatch_safety_read.on_push(cfg, rec["pr"], start, hub)
+            if (dispatch_usage._at(got.get("next")) or now) > now:
+                continue
+            said = dispatch_safety_read.on_push(cfg, rec["pr"], start, hub, now)
             if said:
                 say(f"{rec['item']} #{rec['pr']}: {said}")
         elif (rec["state"] == "held" and str(rec.get("note") or "").startswith(dispatch_safety_read.HELD)

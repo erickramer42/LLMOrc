@@ -178,11 +178,17 @@ def reset_passed(rec: dict, now: Optional[datetime] = None) -> bool:
 def waiting_fields(rec: dict, found: client_adapter.Outage, records: Sequence[dict], now: Optional[datetime] = None) -> dict:
     """The record's change for a round the client's outage ended: its wait (the error, since when, until when and how many
     waits the item had before, the next one longer), its note, and the round not counted as one the client ran, so no retry or
-    fix round is spent."""
+    fix round is spent. `ends` counts this end and the item's outage ends since its last round whose client ran and ended
+    with no wait (a result of its own, or the end the wait cap failed), so a retry after either counts from one."""
     now = now or _now()
     mine = [r["wait"] for r in records if r["item"] == rec["item"] and isinstance(r.get("wait"), dict)]
     tries = max((int(w.get("tries", -1)) + 1 for w in mine), default=0)
-    ends = max((int(w.get("ends", 1)) for w in mine), default=0) + 1
+    ends = 1
+    for r in sorted((r for r in records if r["item"] == rec["item"] and r["round"] < rec["round"]), key=lambda r: r["round"]):
+        if isinstance(r.get("wait"), dict):
+            ends += 1
+        elif r.get("ended") and dispatch_state.spent(r):
+            ends = 1
     reset = found.resets_at if found.resets_at and found.resets_at > now else None
     until = reset or now + backoff(tries)
     why = found.text or found.kind
@@ -271,7 +277,8 @@ def close(cfg: Config, how: str, notify: Optional[Notify] = None) -> bool:
 def tend(cfg: Config, records: Sequence[dict], notify: Optional[Notify], say: Say, probe: Optional[Probe] = None,
          now: Optional[datetime] = None) -> None:
     """The fill's look at the client: the windows read from the recent stream logs, and an open breaker past its time closed
-    when its window reset or a cheap check passes, else kept with a longer wait."""
+    when its window reset or a cheap check passes, else kept with a longer wait. A usage file whose lock times out or whose
+    write fails leaves the breaker as it was, said in one line, and the fill goes on; the next fill looks again."""
     now = now or _now()
     observe(cfg, recent_logs(records, now), now)
     b = read(cfg)["breaker"]
@@ -280,20 +287,22 @@ def tend(cfg: Config, records: Sequence[dict], notify: Optional[Notify], say: Sa
     until, reset = _at(b.get("until")), _at(b.get("reset"))
     if until and until > now:
         return
-    if reset and reset <= now:
-        close(cfg, "its window reset", notify)
-        say("the client's breaker is closed: its window reset")
-    elif check(cfg, probe):
-        close(cfg, "a cheap check passed", notify)
-        say("the client's breaker is closed: a cheap check passed")
-    else:
-        tries = int(b.get("tries", 0)) + 1
-        with _locked(cfg):
-            data = read(cfg)
-            if data["breaker"]:
-                data["breaker"].update(tries=tries, until=_iso(now + backoff(tries)))
-                _write(cfg, data)
-        say(f"the client's breaker stays open: a cheap check failed, the next look is {backoff(tries).total_seconds() / 60:g} minutes on")
+    how = "its window reset" if reset and reset <= now else "a cheap check passed" if check(cfg, probe) else None
+    tries = int(b.get("tries", 0)) + 1
+    try:
+        if how:
+            close(cfg, how, notify)
+        else:
+            with _locked(cfg):
+                data = read(cfg)
+                if data["breaker"]:
+                    data["breaker"].update(tries=tries, until=_iso(now + backoff(tries)))
+                    _write(cfg, data)
+    except OSError as exc:
+        say(f"the client's breaker was left as it was: the usage file could not be written ({exc}); the next fill looks again")
+        return
+    say(f"the client's breaker is closed: {how}" if how else
+        f"the client's breaker stays open: a cheap check failed, the next look is {backoff(tries).total_seconds() / 60:g} minutes on")
 
 
 def lines(cfg: Config, now: Optional[datetime] = None) -> List[str]:

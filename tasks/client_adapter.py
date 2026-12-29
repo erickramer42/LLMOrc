@@ -252,7 +252,8 @@ class PrintMode:
         """Why the stream's run could not go on, or None when it ended in a result that is no error, or in an error that is
         none of the four. An error result is read by its words, then by the last error the stream reported before it; a
         stream with no result is read by that last error alone. An assistant message with no error after that error ends
-        it (the client recovered), so a later end is read on its own. A rejected window gives the reset time."""
+        it (the client recovered), so a later end is read on its own. A rejected window gives the reset time, and the same
+        recovery drops it, so a later server or authentication error does not wait for a window that let the client go on."""
         last: Optional[Outage] = None
         reset: Optional[datetime] = None
         ended: Optional[dict] = None
@@ -266,7 +267,7 @@ class PrintMode:
                 said = " ".join(str(event.get("error") or event.get("message") or kind).split())[:WORDS_SAID]
                 last = Outage(kind, said, None)
             elif event.get("type") == "assistant" and not event.get("error"):
-                last = None
+                last, reset = None, None
             if self.is_result(event):
                 ended = event
         if ended is not None:
