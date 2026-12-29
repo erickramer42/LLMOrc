@@ -159,7 +159,8 @@ def check(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     """The job's settings file (the coordination hooks from the runner's snapshot), merged deny file and push guard folder
     (a report job's pushes nothing; every job's refuses a push while the project's stop-writes switch is on), written; the
-    files to pass. Every job's shell timeout is the client ceiling, the one
+    files to pass; under dispatch.run_in the guard chains none of the repository's hooks and runs no rerun gate (ADR-0184).
+    Every job's shell timeout is the client ceiling, the one
     its brief names, so a long call is not moved to the background (ADR-0191). Under dispatch.web_guard the deny hook runs
     on WebSearch and WebFetch too, to write the job's web-use mark (ADR-0196)."""
     files = check(cfg, rec, run)
@@ -177,7 +178,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(str(exc)) from None
     dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks,
-                              (records_dir().resolve(), cfg.project))
+                              (records_dir().resolve(), cfg.project), sandboxed=bool(cfg.run_in))
     gate = dispatch_rerun.write(cfg, rec, files.hooks)
     if gate:
         print(f"dispatch: {gate}", file=sys.stderr)
@@ -209,6 +210,6 @@ def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run)
     if not isinstance(files.hooks, Path):
         raise EnvError("the push guard: the job has no guard folder, so it does not start")
     try:
-        dispatch_push_guard.install(cfg.repo, tree, files.hooks, run)
+        dispatch_push_guard.install(cfg.repo, tree, files.hooks, run, sandboxed=bool(cfg.run_in))
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(f"the push guard: {exc}") from None

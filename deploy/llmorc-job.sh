@@ -138,6 +138,18 @@ body)
         head -c 65537 "$dir/$1"
     fi
     ;;
+inside)
+    cd "$dir"
+    mkdir -p .git/llmorc
+    out=.git/llmorc/inside.out
+    set +e
+    LLMORC_CLONE="$dir" sh -s -- "$@" > "$out" 2>&1
+    rc=$?
+    set -e
+    tail -c 4000 "$out"
+    rm -f "$out"
+    exit "$rc"
+    ;;
 stop)
     pid=$(cat "$dir/.git/llmorc-job.pid" 2>/dev/null || true)
     if [ -n "$pid" ]; then
@@ -157,6 +169,7 @@ stop)
     echo "  bundle <clone> <base> <branch>                            the branch's commits after <base> as a bundle on stdout" >&2
     echo "  state <clone>                                             the clone's HEAD, then its changed and untracked paths" >&2
     echo "  body <clone> <file>                                       the file at the clone's top, nothing when it is absent" >&2
+    echo "  inside <clone> [<argument>...]                            the shell script on stdin run in the clone, the last 4000 bytes of its output and its exit code" >&2
     echo "  stop <clone>                                              the clone's running client ended" >&2
     exit 2
     ;;

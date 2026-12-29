@@ -14,7 +14,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_iso, dispatch_job, dispatch_relay  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from tasks import dispatch_iso, dispatch_job, dispatch_prepare, dispatch_push_guard, dispatch_relay, dispatch_rerun  # noqa: E402
+from tasks.dispatch_config import Prepare  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_hub import HubError  # noqa: E402
 from tasks.dispatch_iso import RunIn  # noqa: E402
@@ -26,7 +29,7 @@ FAKE_WSL = """
 import os, subprocess, sys
 args = sys.argv[1:]
 rest = args[args.index("llmorc-job") + 1:]
-sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "MSYS_NO_PATHCONV": "1"}}).returncode)
+sys.exit(subprocess.run(["sh", {script!r}, *rest], env={{**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_INSIDE": "1"}}).returncode)
 """
 OWNER = ("Owner", "owner@example.com")
 GITHUB = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "other@example.com", "GIT_COMMITTER_NAME": "GitHub",
@@ -119,8 +122,9 @@ class Taken(unittest.TestCase):
         tip = self.commit()
         self.assertEqual(self.relay.sync(), "")
         self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), (tip, tip))
-        scratch = [a for a in seen if a[0] == "git" and any("core.hooksPath=" in x for x in a)]
+        scratch = [a for a in seen if a[0] == "git" and any("llmorc-take-" in x and "repo" in x for x in a[1:3])]
         self.assertTrue(scratch)
+        self.assertTrue(all(any("core.hooksPath=" in x for x in a) for a in scratch))
         self.assertTrue(all("transfer.fsckObjects=true" in a for a in scratch))
         self.assertFalse([a for a in seen if str(self.clone) in " ".join(a) and a[0] == "git"])
         self.assertEqual(self.relay.sync(), "")
@@ -232,6 +236,61 @@ class Taken(unittest.TestCase):
         self.commit()
         self.assertEqual(self.relay.sync(), "")
         self.assertFalse(marker.exists())
+
+    def test_a_whole_round_runs_nothing_the_job_wrote_on_the_host(self):
+        """The job commits a hook of each name in the repository's hooks folder, a test, a docs_map.py, a prepare script and
+        an attribute naming a filter of the owner's, each touching a marker that says where it ran; a push, a text, a fix
+        round (its prepare and its rerun gate) and the end run none of them on the host, and the docs map check and the
+        gate run in the clone."""
+        marks = self.root / "marks"
+        marks.mkdir()
+
+        def mark(name):
+            return f'#!/bin/sh\nif [ -n "${{LLMORC_INSIDE:-}}" ]; then w=inside; else w=host; fi\ntouch "{marks.as_posix()}/$w-{name}"\n'
+        self.git(self.host, "config", "core.hooksPath", "githooks")
+        self.git(self.host, "config", "filter.mark.smudge", f"sh -c 'touch {marks.as_posix()}/host-filter; cat'")
+        self.git(self.host, "config", "filter.mark.clean", "cat")
+        folder = self.root / "guard"
+        dispatch_push_guard.write(folder, "dispatch/x", dispatch_push_guard.own_hooks(self.host), sandboxed=True)
+        dispatch_push_guard.install(self.host, self.host, folder, sandboxed=True)
+        self.cfg = self.cfg._replace(rerun=("sh", "check.sh"), prepare=Prepare(("sh", "{tree}/prepare.sh")))
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.host, self.relay.job, self.hub, subprocess.run, folder)
+        docs_map = ("import os, pathlib\n"
+                    f"pathlib.Path({marks.as_posix()!r}, ('inside' if os.environ.get('LLMORC_INSIDE') else 'host') + '-docs_map').touch()\n")
+        files = {**{f"githooks/{name}": mark(name) for name in dispatch_push_guard.HOOK_NAMES}, "check.sh": mark("test"),
+                 "prepare.sh": mark("prepare"), ".gitattributes": "*.dat filter=mark\n", "b.dat": "b\n", "scripts/docs_map.py": docs_map}
+        for name, text in files.items():
+            (self.clone / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.clone / name).write_text(text, encoding="utf-8", newline="\n")
+        self.git(self.clone, "add", "-A")
+        self.git(self.clone, "commit", "-q", "-m", "feat(x): add the job's scripts")
+        with mock.patch.object(dispatch_relay, "PYTHON", Path(sys.executable).as_posix()):
+            self.assertEqual(self.asked("push")[0], 0)
+            (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+            code, said = self.asked("text", "feat(x): add the job's scripts")
+            self.assertEqual(code, 0, said)
+            self.rec.update(kind="fix", pr=12)
+            self.assertIsNone(dispatch_prepare.prepare(self.cfg, None, self.rec, self.host))
+            gate = dispatch_rerun.script(self.cfg.rerun, [SimpleNamespace(name="ci", os="", tests=["t1"])], "linux")
+            (folder / dispatch_push_guard.GATE).write_text(gate, encoding="utf-8", newline="\n")
+            self.commit("fix(x): add c", "c.txt")
+            code, said = self.asked("push")
+            self.assertEqual(code, 0, said)
+            tip = self.commit("fix(x): add d", "d.txt")
+            self.assertEqual(self.relay.end(), "")
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), (tip, tip))
+        self.assertEqual((self.host / "b.dat").read_text(encoding="utf-8"), "b\n")
+        self.assertEqual(sorted(p.name for p in marks.iterdir()), ["inside-docs_map", "inside-test"])
+
+    def test_a_failing_rerun_gate_in_the_clone_refuses_the_push(self):
+        folder = self.root / "guard"
+        folder.mkdir()
+        (folder / dispatch_push_guard.GATE).write_text("#!/bin/sh\necho 'test_b failed' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+        self.relay.hooks = folder
+        self.commit()
+        why = self.relay.sync()
+        self.assertIn("the rerun gate refused the push in the clone (exit 1): test_b failed", why)
+        self.assertEqual(self.origin_head(), "")
 
     def test_a_clone_with_no_new_commit_has_nothing_to_push(self):
         self.assertEqual(self.relay.sync(), "")

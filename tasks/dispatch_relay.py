@@ -1,5 +1,6 @@
 """The runner's side of a run_in job with no GitHub login: its commits taken out as an untrusted bundle and pushed, its requests answered (ADR-0184)."""
 
+import contextlib
 import os
 import re
 import shutil
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import pr_create, prose_tells
-from tasks import dispatch_env, dispatch_iso, dispatch_push, dispatch_readback, stop_writes
+from tasks import dispatch_env, dispatch_iso, dispatch_push, dispatch_push_guard, dispatch_readback, stop_writes
 from tasks.dispatch_unpushed import BODY_FILE
 
 POLL_S = 3.0
@@ -28,6 +29,8 @@ KINDS = ("push", "text", "wait")
 ID = re.compile(r"[0-9A-Za-z_-]{1,64}\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 INCOMING = "refs/incoming/head"
+OUT_MAX = 4000
+PYTHON = "python3"
 
 
 class Refused(Exception):
@@ -74,13 +77,43 @@ def read_capped(argv: List[str], env: dict, cap: int, timeout: float, run: Calla
         return code, data, err.read(4000).decode("utf-8", "replace")
 
 
+@contextlib.contextmanager
+def _hooks_or_none(hooks: Optional[Path]):
+    """The hooks folder a host git run over the job's commits uses: the job's guard folder (which under run_in chains none of
+    the repository's hooks), else an empty folder of the runner's own, so no hook of the tree or the repository runs."""
+    if hooks is not None:
+        yield hooks
+        return
+    empty = Path(tempfile.mkdtemp(prefix="llmorc-nohooks-"))
+    try:
+        yield empty
+    finally:
+        shutil.rmtree(empty, ignore_errors=True)
+
+
+def host_git(tree: Path, hooks: Path, *args: str) -> List[str]:
+    """A host git command line in the job's tree with `hooks` as its hooks folder and its attributes read from the empty tree,
+    so no hook, filter or diff driver the job's commits name runs on the host."""
+    return ["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "-c", f"attr.tree={dispatch_push_guard.EMPTY_TREE}", *args]
+
+
+DOCS_CHECK = "\n".join([
+    f'[ -f {pr_create.DOCS_SCRIPT} ] || exit 0',
+    f'PR_BODY=$(cat -- {BODY_FILE} 2>/dev/null || true)',
+    "export PR_BODY",
+    f'exec "$1" {pr_create.DOCS_SCRIPT} check "$2" "$3"',
+    ""])
+
+
 class Relay:
     """One job's relay: `serve_once` answers the request the job left (a push, a pull request text, a CI wait), `sync` takes the
     clone's commits out and pushes them, `end` does that when the job is over. Everything the clone says is data: it is read
-    over the wsl or docker process and checked here, and nothing in the clone (a hook, a config, a script) runs on the host."""
+    over the wsl or docker process and checked here, and nothing in the clone (a hook, a config, a script) runs on the host:
+    the checks that run the job's code (a fix round's rerun gate, the docs map check) run in its clone, through
+    `llmorc-job inside`, and the runner takes only their exit code and the end of their output."""
 
-    def __init__(self, cfg, rec: dict, tree: Path, job, hub=None, run: Callable = subprocess.run):
-        self.cfg, self.rec, self.tree, self.job, self.hub, self.run = cfg, rec, tree, job, hub, run
+    def __init__(self, cfg, rec: dict, tree: Path, job, hub=None, run: Callable = subprocess.run, hooks: Optional[Path] = None):
+        self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks = cfg, rec, tree, job, hub, run, hooks
         self.start = dispatch_readback.head_of(tree, run)
         self._lock = threading.Lock()
         self._skipped = ""
@@ -88,6 +121,31 @@ class Relay:
     def _step(self, step: str, *args: str, data: Optional[bytes] = None, timeout: float = STEP_S):
         argv = dispatch_iso.entry(self.cfg.run_in, self.job.clone, f"{self.job.name}-{step}", step, *args, interactive=data is not None)
         return dispatch_iso._call(argv, self.job.env, self.run, timeout, data)
+
+    def inside(self, script: str, *args: str, timeout: float = READ_S) -> Tuple[int, str]:
+        """The shell script run in the job's clone (`llmorc-job inside`): its exit code and the end of its output, never more;
+        a run that cannot start or ends at the timeout is a Refused naming that."""
+        try:
+            out = self._step("inside", *args, data=script.encode("utf-8"), timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Refused(f"the check in the clone did not finish: {' '.join(str(exc).split())[:300]}") from None
+        return out.returncode, dispatch_iso.said(out, OUT_MAX)
+
+    def gate(self, quick: bool = False) -> None:
+        """A fix round's rerun gate (tasks/dispatch_rerun.py), when the job's guard folder holds one, run in the clone; a
+        Refused with its output when it fails."""
+        script = self.hooks / dispatch_push_guard.GATE if self.hooks else None
+        if not (script and script.is_file()):
+            return
+        code, said = self.inside(script.read_text(encoding="utf-8"), timeout=dispatch_push.PUSH_S if quick else dispatch_push.HOOK_S)
+        if code != 0:
+            raise Refused(f"the rerun gate refused the push in the clone (exit {code}): {' '.join(said.split())[-600:]}")
+
+    def docs(self, head: str) -> List[str]:
+        """The docs map check (agent_tools/pr_create.docs_refusal) run in the clone on the head taken, with the clone's
+        scripts/docs_map.py and body file; its refusal lines, empty when it passes or the clone has no such script."""
+        code, said = self.inside(DOCS_CHECK, PYTHON, f"origin/{self.cfg.trunk}", head)
+        return pr_create.docs_lines(code, said)
 
     def _answer(self, rid: str, ok: bool, message: str) -> None:
         self._step("answer", rid, data=f"{'ok' if ok else 'refused'}\n{message}\n".encode("utf-8"))
@@ -146,7 +204,8 @@ class Relay:
 
     def text(self, args: List[str]) -> str:
         """The branch pushed, then its pull request opened as a draft or its text edited, from the title asked for and the body
-        file in the clone, under the host's login; the host's text and docs checks refuse what they refuse."""
+        file in the clone, under the host's login; the host's text checks and the docs map check, run in the clone, refuse what
+        they refuse."""
         rec = self.rec
         if len(args) != 1 or not args[0].strip() or len(args[0]) > TITLE_MAX:
             raise Refused(f"text takes the pull request's title, one line of 1 to {TITLE_MAX} characters, with the body in {BODY_FILE}")
@@ -156,7 +215,7 @@ class Relay:
             raise Refused("the runner has no GitHub access for a pull request here")
         body = self._body()
         note = self._sync()
-        docs = pr_create.docs_refusal(str(self.tree), body, self.cfg.trunk, self.run)
+        docs = self.docs(dispatch_readback.head_of(self.tree, self.run))
         if docs:
             raise Refused("; ".join(docs))
         branch, title = rec["branch"], args[0].strip()
@@ -220,9 +279,15 @@ class Relay:
                 return "nothing to push: the clone holds no commit after the job's start"
             if not took and dispatch_readback.holds(tree, branch, head, self.run):
                 return f"nothing to push: origin's {branch} holds {head[:7]}"
-            limit = dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
-            argv = ["git", "-C", str(tree), "push", "origin", f"HEAD:refs/heads/{branch}"]
-            _, failed = dispatch_push.push(tree, argv, branch, head, limit, self.run, tries=1)
+            self.gate(quick)
+            try:
+                stop_writes.check("dispatch relay push", project=self.cfg.project, repo=self.cfg.github)
+            except stop_writes.WritesStopped as exc:
+                raise Refused(f"writes are stopped ({exc}): nothing is pushed while the switch is on") from None
+            limit =dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
+            with _hooks_or_none(self.hooks) as hooks:
+                argv = host_git(tree, hooks, "push", "--no-recurse-submodules", "origin", f"HEAD:refs/heads/{branch}")
+                _, failed = dispatch_push.push(tree, argv, branch, head, limit, self.run, tries=1)
             if failed:
                 raise Refused(f"the push of {head[:7]} was refused: {failed[:600]}")
             return f"pushed {head[:7]} to {branch}"
@@ -297,9 +362,9 @@ class Relay:
                               f"that the host's origin/{self.cfg.trunk} lacks")
             for record in records:
                 self._commit(record, who)
-            got = run(["git", "-C", str(tree), "-c", "transfer.fsckObjects=true", "fetch", "--quiet", str(repo), INCOMING],
+            got = run(host_git(tree, hooks, "-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-recurse-submodules", str(repo), INCOMING),
                       capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_S)
-            merged = run(["git", "-C", str(tree), "merge", "--ff-only", "--quiet", tip],
+            merged = run(host_git(tree, hooks, "merge", "--ff-only", "--quiet", tip),
                          capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_S)
             if got.returncode != 0 or merged.returncode != 0 or dispatch_readback.head_of(tree, run) != tip:
                 raise Refused(f"the host tree {tree} could not take the commits: {' '.join(((got.stderr or '') + (merged.stderr or '')).split())[:300]}")

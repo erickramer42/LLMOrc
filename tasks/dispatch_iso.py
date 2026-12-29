@@ -311,8 +311,10 @@ class Isolate:
     with the job's environment alone and a relay that answers the job's requests while it runs, the kill stops the job inside
     first, and the push and the end take the clone's commits out and push them from the host (tasks/dispatch_relay.py)."""
 
-    def __init__(self, cfg, rec: dict, tree: Path, popen: Callable, kill: Callable, run: Callable = subprocess.run, hub=None):
+    def __init__(self, cfg, rec: dict, tree: Path, popen: Callable, kill: Callable, run: Callable = subprocess.run, hub=None,
+                 hooks: Optional[Path] = None):
         self.cfg, self.rec, self.tree, self._popen, self._kill, self.run, self.hub = cfg, rec, tree, popen, kill, run, hub
+        self.hooks = hooks
         self.job: Optional[Job] = None
         self.relay = None
         self.refused = ""
@@ -323,7 +325,7 @@ class Isolate:
         from tasks import dispatch_relay
         self.job = start(self.cfg, self.rec, self.tree, command, self.run)
         proc = self._popen(self.job.argv, **{**kw, "env": self.job.env})
-        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.tree, self.job, self.hub, self.run)
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks)
         self._thread = threading.Thread(target=self._serve, args=(proc,), daemon=True)
         self._thread.start()
         return proc

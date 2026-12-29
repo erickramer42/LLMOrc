@@ -12,6 +12,7 @@ MARKER = ": dispatch push guard"
 FOLDER = "push-guard"
 GATE = "rerun-gate.sh"
 TABLE_GATE = "state-table-gate.sh"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
               "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
               "pre-push", "pre-auto-gc", "post-rewrite", "reference-transaction", "post-index-change")
@@ -56,18 +57,20 @@ def switch_lines(records: Path, project: str) -> List[str]:
         "fi"]
 
 
-def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None, table: Optional[Path] = None,
+def guard_text(branch: str, hooks: Optional[Path], gate: Optional[Path] = None, table: Optional[Path] = None,
                switch: Optional[Tuple[Path, str]] = None) -> str:
     """The pre-push guard: the stop-writes switch, when `switch` names its records folder and project, refuses every push
     while it is on; any pushed ref but refs/heads/<branch>, or a deletion, refuses the whole push; an empty branch
     refuses every push; the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
     refuses it when it fails; so does the `table` script (a safety task's state-table check), run with the pushed and
-    the remote sha. The refs pass on unchanged to the repository's own pre-push hook."""
+    the remote sha. The refs pass on unchanged to the repository's own pre-push hook, when `hooks` names its folder."""
+    own = [f"OWN={shlex.quote((hooks / 'pre-push').as_posix())}"] if hooks else []
+    chain = ['[ -x "$OWN" ] || exit 0', 'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | "$OWN" "$@"'] if hooks else ["exit 0"]
     return "\n".join([
         "#!/bin/sh", MARKER,
         *(switch_lines(*switch) if switch else []),
         f"BRANCH={shlex.quote(branch)}",
-        f"OWN={shlex.quote((hooks / 'pre-push').as_posix())}",
+        *own,
         "IN=$(cat)",
         'BAD=$(printf "%s\\n" "$IN" | while read -r lref lsha rref rsha; do',
         '    [ -n "$lref$rref" ] || continue',
@@ -88,8 +91,7 @@ def guard_text(branch: str, hooks: Path, gate: Optional[Path] = None, table: Opt
            "    done)",
            '    sh "$TABLE" $PUSHED || exit 1',
            "fi"] if table else []),
-        '[ -x "$OWN" ] || exit 0',
-        'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | "$OWN" "$@"',
+        *chain,
         ""])
 
 
@@ -104,14 +106,17 @@ def _write(path: Path, text: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def write(folder: Path, branch: str, hooks: Path, switch: Optional[Tuple[Path, str]] = None) -> Path:
-    """The guard folder written fresh: the pre-push guard, and a forward for each other hook the repository has now."""
+def write(folder: Path, branch: str, hooks: Path, switch: Optional[Tuple[Path, str]] = None, sandboxed: bool = False) -> Path:
+    """The guard folder written fresh: the pre-push guard, and a forward for each other hook the repository has now. For a
+    job under dispatch.run_in (`sandboxed`) the guard chains none of the repository's hooks and runs no rerun gate, since
+    each would run the job's committed code on the host as the owner; the relay runs the gate in the job's clone (ADR-0184)."""
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.iterdir():
         if old.is_file():
             old.unlink()
-    _write(folder / "pre-push", guard_text(branch, hooks, folder / GATE, folder / TABLE_GATE, switch))
-    for name in HOOK_NAMES:
+    _write(folder / "pre-push", guard_text(branch, None if sandboxed else hooks, None if sandboxed else folder / GATE,
+                                           folder / TABLE_GATE, switch))
+    for name in () if sandboxed else HOOK_NAMES:
         if name != "pre-push" and (hooks / name).is_file():
             _write(folder / name, forward_text(name, hooks))
     return folder
@@ -129,10 +134,13 @@ def _same(a: str, b: Path) -> bool:
     return bool(a) and os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(str(b)))
 
 
-def install(repo: Path, tree: Path, folder: Path, run: Callable = subprocess.run) -> None:
+def install(repo: Path, tree: Path, folder: Path, run: Callable = subprocess.run, sandboxed: bool = False) -> None:
     """The job's worktree pointed at the guard folder by its own config.worktree (extensions.worktreeConfig set in the
     repository), so its git alone runs the guard, whatever environment starts it, and every other repository and
-    worktree keeps its own hooks; GuardError when git does not read the folder back as the tree's hooks folder."""
+    worktree keeps its own hooks; GuardError when git does not read the folder back as the tree's hooks folder. For a job
+    under dispatch.run_in (`sandboxed`) the worktree also reads its attributes from the empty tree (attr.tree), so no
+    filter or diff driver the job's .gitattributes names runs when the host's git checks its commits out; else that
+    setting is cleared, for a pool slot that served such a job."""
     code, said = _git(run, repo, "config", "--get", "core.worktree")
     if code == 0 and said:
         raise GuardError(f"{repo} sets core.worktree in its shared config, which a per-worktree config would hand every "
@@ -145,6 +153,12 @@ def install(repo: Path, tree: Path, folder: Path, run: Callable = subprocess.run
     code, said = _git(run, tree, "config", "--worktree", "core.hooksPath", folder.as_posix())
     if code != 0:
         raise GuardError(f"cannot set core.hooksPath in the worktree config of {tree}: {said[:200]}")
+    if sandboxed:
+        code, said = _git(run, tree, "config", "--worktree", "attr.tree", EMPTY_TREE)
+        if code != 0:
+            raise GuardError(f"cannot set attr.tree in the worktree config of {tree}: {said[:200]}")
+    else:
+        _git(run, tree, "config", "--worktree", "--unset-all", "attr.tree")
     code, said = _git(run, tree, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
     if code != 0 or not _same(said, folder):
         raise GuardError(f"git in {tree} reads its hooks from {said[:200]!r}, not the push guard {folder}: the job "

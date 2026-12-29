@@ -106,8 +106,10 @@ def prepare(cfg: Config, proj, rec: dict, tree: Path, run: Callable = subprocess
     """Runs dispatch.prepare in the worktree, inside the project's build slot, unless the tree already holds a named build path;
     the line to say, or None when nothing is configured, the tree is reused or the job is a docs job or a report line (it builds nothing). A command that fails, times out or cannot start
     is a JobError carrying the end of its output, so no client starts on an unbuilt tree; a memory wait that runs out is Memory; a job's branch that lacks the command's own
-    file is Stale, found before the command runs, so it never holds the fill."""
-    if cfg.prepare is None or present(cfg, tree) or dispatch_docs.active(cfg, rec) or rec.get("report"):
+    file is Stale, found before the command runs, so it never holds the fill. Under dispatch.run_in it never runs: the client
+    builds in its clone, not this tree, and on a fix or resumed round the tree holds the job's commits, whose command
+    would run as the owner on the host (ADR-0184)."""
+    if cfg.prepare is None or getattr(cfg, "run_in", None) or present(cfg, tree) or dispatch_docs.active(cfg, rec) or rec.get("report"):
         return None
     said = stale(cfg, rec, tree, run)
     if said:
