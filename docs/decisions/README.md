@@ -273,6 +273,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
 - A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head (0204)
 - A Sweep's Pull Request Starts Held Until a Hand Check, and Every Road That Arms, Merges or Readies Reads the Hold (0207)
+- A Clean Headless Read Counts as the Hand Check of a Non-Safety Job Pull Request, Behind a Key That Is Off When Absent (0210)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 

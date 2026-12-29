@@ -1,0 +1,4 @@
+{
+  "refuse": ["model or assistant name", "versioned model name", "owner attribution", "British spelling"],
+  "refuse_docs": ["British spelling"]
+}

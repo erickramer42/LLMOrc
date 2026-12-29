@@ -26,8 +26,16 @@ COST_TOLD = (PAUSE_MARK + " this run has spent 80 percent of its cost budget (ma
 COST_PUSH = "open no pull request (one is open), "
 COST_OPEN = ("and, since your branch has no open pull request, do the brief's land step for it as a draft (a batch or safety job writes its "
              "body file instead, and the runner opens the draft) with what is left to do in its body, ")
+FRESH_TOLD = (PAUSE_MARK + " this run has gone on long enough that a fresh context is cheaper than this one (dispatch.fresh_context). "
+              "This call was refused once so that you read this; your next call runs. If only the land step is left, finish it as the "
+              "brief says. Otherwise start nothing new: commit what you have, push the branch, open no pull request, and end your "
+              "final message with one line `RESUME: <done: ...; left: ...; open: ...>`, at most 2000 characters, since the next round "
+              "starts in a fresh context with nothing but that line and this worktree. Say what is done, what is left, and every "
+              "piece of open work, each with how to find it: a pull request, a CI waiter, a background run, a question to a person, "
+              "a decision made and why. Drop none. The dispatcher starts that round by itself.")
 RESUME = re.compile(r"^RESUME:\s*(\S.*)$")
 LEFT_CAP = 600
+FRESH_CAP = 2000
 REFUSABLE = (*GROUPS["shell"], *GROUPS["edit"])
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
@@ -58,7 +66,7 @@ def told(event: object, calls: Dict[str, str]) -> bool:
 
 
 class Pause:
-    """The one telling of a running job. `arm` adds a rule to the job's deny file that refuses every shell and edit call with
+    """The one telling of a running job (a `fresh` one, which the job may go on past, does not use it up: a budget kind arms again). `arm` adds a rule to the job's deny file that refuses every shell and edit call with
     the text, and `feed` takes the rule out at the first tool result that carries the text, so one call is refused and the
     next runs. `told` is then the budget's kind. A report job, which pushes nothing, is never told."""
 
@@ -92,10 +100,12 @@ class Pause:
         """The refusal's text: the cost telling adds the draft pull request to the push when the branch has none open."""
         if kind == "cost":
             return COST_TOLD.format(land=COST_PUSH if self._open() else COST_OPEN)
+        if kind == "fresh":
+            return FRESH_TOLD
         return TOLD.format(kind=kind)
 
     def arm(self, kind: str) -> None:
-        if self.kind or self.rec.get("report"):
+        if self.rec.get("report") or (self.kind and not (self.kind == "fresh" and kind != "fresh")):
             return
         self.kind = kind
         self.armed = self._write([{"id": RULE, "tools": ["shell", "edit"], "match": "(?s)^", "message": self.text(kind)}])
@@ -110,11 +120,22 @@ class Pause:
         self.armed = not self._write([])
 
 
-def left(log: Path) -> Optional[str]:
-    """What follows `RESUME:` when that is the last line of the client's final message, cut to LEFT_CAP; else None."""
+def fresh_for(cfg: Config, rec: dict, records: List[dict]) -> Optional[object]:
+    """The project's `fresh_context` while the item has handovers left (at most `max` rounds of it ended on one), else None: the
+    key absent, or the item's bound spent, is off; a report job, which pushes nothing, has none, nor has a safety job with a
+    pull request or an adopted one, which the dispatcher would not continue (`dispatch_retry._budget_fix`) and `resume` refuses."""
+    if not cfg.fresh_context or rec.get("report") or (rec.get("pr") and (rec.get("safety") or rec.get("adopted"))):
+        return None
+    done = {r["round"] for r in records if r["item"] == rec["item"] and r.get("stop") == "fresh" and r.get("paused")}
+    return cfg.fresh_context if len(done) < cfg.fresh_context.max else None
+
+
+def left(log: Path, kind: Optional[str] = None) -> Optional[str]:
+    """What follows `RESUME:` when that is the last line of the client's final message, cut to LEFT_CAP (a fresh-context
+    handover's, which carries the whole state, to FRESH_CAP); else None."""
     message = dispatch_job.final(log)
     found = RESUME.match(message[-1].strip()) if message else None
-    return found.group(1).strip()[:LEFT_CAP] if found else None
+    return found.group(1).strip()[:FRESH_CAP if kind == "fresh" else LEFT_CAP] if found else None
 
 
 def ended(hub: Hub, rec: dict, kind: str, note: str, pushed: Optional[str], cfg: Optional[Config] = None,
@@ -130,6 +151,8 @@ def ended(hub: Hub, rec: dict, kind: str, note: str, pushed: Optional[str], cfg:
             return {**blocked, "head": pushed, "resume_note": note}
     found = dispatch_end.end_check(hub, rec) if rec["kind"] == "task" else {}
     out = {"state": "stopped", "stop": kind, "paused": True, "resume_note": note, "note": f"paused near its {kind} budget; left: {note}"}
+    if kind == "fresh":
+        out["note"] = f"handed over to a fresh round; left: {note}"
     out.update({k: found[k] for k in ("pr", "head") if found.get(k)})
     if pushed:
         out["head"] = pushed

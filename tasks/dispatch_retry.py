@@ -29,9 +29,11 @@ from tasks.dispatch_notify import UNSENT
 
 Say = Callable[[str], None]
 CAUSE_CHARS = 200
-PAUSES = ("wall", "tokens")
+FRESH = "fresh"
+PAUSES = ("wall", "tokens", FRESH)
 ENDS = ("lost", "failed")
-AFTER = {"lost": "its runner died", "failed": "its client failed", dispatch_job.KEPT_STOP: "its round ended with uncommitted work"}
+AFTER = {"lost": "its runner died", "failed": "its client failed", dispatch_job.KEPT_STOP: "its round ended with uncommitted work",
+         FRESH: "its fresh-context handover"}
 AGAIN = re.compile(r"^(\w+ again after one retry: )+")
 
 
@@ -63,8 +65,9 @@ def pause(rec: dict) -> Optional[str]:
 
 
 def continued(records: List[dict], item: str) -> bool:
-    """Whether a round of the item was continued by the dispatcher before: an item gets one such round."""
-    return any(r["item"] == item and r.get("continued") for r in records)
+    """Whether a round of the item was continued by the dispatcher before: an item gets one such round. A fresh-context round
+    (a handover, bounded by dispatch.fresh_context's `max`) is not that one."""
+    return any(r["item"] == item and r.get("continued") and r["continued"] != FRESH for r in records)
 
 
 def _budget_fix(rec: dict) -> bool:
@@ -84,7 +87,8 @@ def paused(records: List[dict]) -> List[dict]:
         if rec["item"] not in latest or rec["round"] > latest[rec["item"]]["round"]:
             latest[rec["item"]] = rec
     return [r for r in latest.values()
-            if pause(r) and (_budget_fix(r) or (r["kind"] == "task" and not r.get("pr"))) and not continued(records, r["item"])
+            if pause(r) and (_budget_fix(r) or (r["kind"] == "task" and not r.get("pr")))
+            and (r.get("stop") == FRESH or not continued(records, r["item"]))
             and r.get("worktree") and Path(r["worktree"]).is_dir()]
 
 
@@ -151,7 +155,7 @@ def start(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dispatc
     read); a lost or failed safety job with a pull request and a clean kept tree gets its one fix round there instead
     (`_safety_round`); a job with a pull request whose lineage is at its round cap is blocked instead of any of these;
     what happened, said in a line."""
-    if rec.get("pr") and dispatch_cap.reached(cfg, records, rec["item"]):
+    if rec.get("pr") and rec.get("stop") != FRESH and dispatch_cap.reached(cfg, records, rec["item"]):
         return dispatch_cap.block(cfg, rec, notify, hub)
     if dispatch_batch_run.push_only(rec):
         return _repush(cfg, rec, notify, run)
@@ -253,11 +257,13 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     no commit and no uncommitted file), after a round with a pull request that ended with uncommitted work, or after a tool
     stop or a lost or failed round that left uncommitted work; a job with
     a pull request continues as a fix round on it, disarmed first unless it is a safety one, whose arm is the owner's, and
-    what a paused round said is left goes to the new round. The caller holds the start lock and has passed the start gate."""
+    what a paused round said is left goes to the new round. A fresh-context handover is neither held back for a branch with no
+    commit (its `RESUME:` line and worktree carry the work) nor checked against the trunk (it was not out of budget; the same
+    job goes on). The caller holds the start lock and has passed the start gate."""
     after = AFTER.get(stop, f"its {stop} budget")
-    if rec["state"] == "stopped" and stop in PAUSES and not _ahead(cfg, rec, run):
+    if rec["state"] == "stopped" and stop in PAUSES and stop != FRESH and not _ahead(cfg, rec, run):
         return f"{rec['item']}: not continued after {after}: its branch has no commit"
-    moved = [] if rec.get("pr") else dispatch_done.trunk_changed(cfg, rec, run)
+    moved = [] if rec.get("pr") or stop == FRESH else dispatch_done.trunk_changed(cfg, rec, run)
     unread = moved == [dispatch_done.UNREADABLE]
     merged = bool(moved) and not unread and stop == "tool" and dispatch_done.merge_trunk(cfg, rec, run)
     if moved and not merged:
