@@ -284,7 +284,7 @@ def spacing(path, text, wanted=None):
         return []
     rows = text.split("\n")
     fstart, fend = getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "FSTRING_END", None)
-    out, depth, fdepth, lam = [], 0, 0, False
+    out, depth, fdepth, lam = [], 0, 0, 0
     try:
         for tok in tokenize.generate_tokens(io.StringIO(text).readline):
             if tok.type == fstart:
@@ -295,21 +295,21 @@ def spacing(path, text, wanted=None):
                 continue
             no, col = tok.start
             if tok.type == tokenize.NEWLINE:
-                lam = False
+                lam = 0
             elif tok.type == tokenize.NAME:
-                lam = lam or (tok.string == "lambda" and depth == 0)
+                lam += tok.string == "lambda" and depth == 0
             elif tok.string in "([{":
                 depth += 1
             elif tok.string in ")]}":
                 depth = max(0, depth - 1)
             elif tok.string == ":" and depth == 0:
-                lam = False
+                lam = max(0, lam - 1)
             elif tok.string in ("=", ",") and (wanted is None or no in wanted):
                 row = rows[no - 1].rstrip("\r")
                 before, after = row[col - 1:col], row[col + 1:col + 2]
                 if tok.string == ",":
-                    gaps = (False, after != "" and not after.isspace() and after not in ")]}")
-                elif depth == 0 and not lam:
+                    gaps = (False, after != "" and not after.isspace() and after not in ")]}\\")
+                elif depth == 0 and lam == 0:
                     gaps = (before != "" and not before.isspace(), after not in ("", "\\") and not after.isspace())
                 else:
                     gaps = (False, False)
@@ -473,9 +473,12 @@ SPACING_CASES = [
      None, []),
     ("x = [dict(a=1) for k in v]\ny = {**d, 'k': dict(a=1)}\n", None, []),
     ("f = lambda a=1, b=2: a\n", None, []),
+    ("f = lambda a=lambda: 1, b=2: a\n", None, []),
     ("f = lambda a,b: a\n", None, [(1, "f = lambda a, b: a")]),
+    ("from a import b,\\\n    c\n", None, []),
     ("s = 'a=b,c'\nt = \"x =y,z\"\nu = '''a=b,c\nd=e,f'''\n", None, []),
     ("s = f'{a=},{b}'\nt = f'{x,y}={z}'\nu = f'{f(a=1)}'\n", None, []),
+    ("s = f'{n:,}{x:=^9}'\n", None, []),
     ("x = 1  # a=b,c\n", None, []),
     ("x = \\\n    1\ny = (1 +\n     2)\n", None, []),
     ("a =1\nb =2\nc = 3\nd =4\n", {2, 4}, [(2, "b = 2"), (4, "d = 4")]),
