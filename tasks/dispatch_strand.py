@@ -14,6 +14,7 @@ from tasks import (
     client_adapter,
     dispatch_end,
     dispatch_job,
+    dispatch_pause,
     dispatch_push_guard,
     dispatch_state,
     dispatch_unpushed,
@@ -132,14 +133,17 @@ def own_push(command: str, tree: Path, branch: str) -> bool:
 
 def _at_end(rec: dict, tree: Path) -> bool:
     """Whether the lost round's stream log shows the round was at its end: its stream closed in a clean result
-    (dispatch_job.clean_end), or its own last tool call (none nested under another call) has no result and is the push of
-    the job's own branch (own_push), the brief's last step. False for anything else: a pending edit, test or build call
-    after a pass of a first item, a last call with its result, no call, no log on the record or one that cannot be read."""
+    (dispatch_job.clean_end) whose final message does not end on a `RESUME:` line (dispatch_pause.left: a round told its
+    budget is ending commits, pushes and ends cleanly on one with work left; the lost record cannot show whether it was
+    told, so the line alone decides), or its own last tool call (none nested under another call) has no result and is the
+    push of the job's own branch (own_push), the brief's last step. False for anything else: a pending edit, test or build
+    call after a pass of a first item, a last call with its result, no call, no log on the record or one that cannot be
+    read."""
     if not rec.get("log"):
         return False
     log = Path(rec["log"])
     if dispatch_job.clean_end(log):
-        return True
+        return dispatch_pause.left(log) is None
     client, last, done = client_adapter.of(), None, set()
     for event in client.events(log):
         if event.get("parent_tool_use_id"):

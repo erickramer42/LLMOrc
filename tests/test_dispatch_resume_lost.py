@@ -267,17 +267,21 @@ class PassEnd(Base):
 
     def test_where_the_rounds_stream_log_ends_decides_whether_its_pass_ends_it(self):
         """A pass of a head the round made does not show it finished: a round that checked its first item and died before
-        the next resumes; one that died in its own push, or whose stream ended clean, ends."""
+        the next resumes, and so does one whose clean end closes on a `RESUME:` line, which a round told its budget is
+        ending gives with work left; one that died in its own push, or whose stream ended clean on any other line, ends."""
         checked = (self.call(1, self.CHECK), tool_done("c1"))
+        pushed = (*checked, self.call(2, self.PUSH), tool_done("c2"))
         cases = [("an edit pending after the pass", (*checked, self.call(2, "", tool="Edit")), False),
                  ("a test call pending after the pass", (*checked, self.call(2, "python -m unittest test_x")), False),
-                 ("a push that got its result and no end", (*checked, self.call(2, self.PUSH), tool_done("c2")), False),
+                 ("a push that got its result and no end", pushed, False),
                  ("an error end", (*checked, {"type": "result", "is_error": True}), False),
                  ("a push nested under its own call pending after that call's result",
                   (*checked, {**self.call(2, self.PUSH), "parent_tool_use_id": "c1"}), False),
                  ("no log on the record", False, False),
                  ("its own push pending", (*checked, self.call(2, f"git -C {self.tree} push -u origin HEAD")), True),
-                 ("a clean end", (*checked, result()), True)]
+                 ("a clean end on a RESUME line after the push",
+                  (*pushed, {**result(), "result": "Pushed item 1.\nRESUME: items 2 and 3 of the note"}), False),
+                 ("a clean end on another line after the push", (*pushed, {**result(), "result": "Pushed all items."}), True)]
         for name, events, ends in cases:
             with self.subTest(name):
                 self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-").replace("'", ""))
