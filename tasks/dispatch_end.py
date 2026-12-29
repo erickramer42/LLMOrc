@@ -19,7 +19,6 @@ from tasks import (
     post_text,
     pr_check_pass,
     pr_hand_check,
-    pr_ready,
     pr_review,
     text_stand_in,
 )
@@ -220,6 +219,8 @@ def overlap_why(cfg: Config, pull: Pull, others: List[Pull]) -> Optional[str]:
                    if o["number"] < pull["number"] and o.get("unread")), None)
     if unread:
         return f"#{unread} could not be read, held until it can"
+    # trap: pr_ready's imports reach dispatch_run, which imports this module, so a top-level import is a cycle
+    from tasks import pr_ready
     seen = [{"number": o["number"], "base_ref": o.get("base"), "head": o.get("head"), "files": o["files"]} for o in others]
     return pr_ready.earlier_why({"number": pull["number"], "base_ref": pull.get("base"), "head": pull["head"]},
                                 pull["files"], seen, lambda o: o["files"],

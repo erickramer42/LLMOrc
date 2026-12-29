@@ -15,7 +15,17 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch, dispatch_end, dispatch_state, job_guard, post_text, pr_check_pass, pr_notify, pr_watch  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_end,
+    dispatch_state,
+    job_guard,
+    post_text,
+    pr_check_pass,
+    pr_notify,
+    pr_ready_merge,
+    pr_watch,
+)
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
@@ -252,7 +262,7 @@ class GrantTest(unittest.TestCase):
                 mock.patch("tasks.dispatch_safety_read.unavailable", return_value=None), \
                 mock.patch.object(dispatch_end.dispatch_hold, "arm_held", return_value=None), \
                 mock.patch.object(dispatch_end, "load_project", return_value=load_project("demo", self.projects)), \
-                mock.patch.object(dispatch_end.pr_ready.pr_ready_merge, "trunk_sha", return_value=""):
+                mock.patch.object(pr_ready_merge, "trunk_sha", return_value=""):
             settle = lambda: dispatch_end.settle(cfg, hub, rec, hub.view(5), [hub.view(3)])  # noqa: E731
             self.assertEqual(settle(), {"state": "held", "note": "overlap: waits for #3, open before it and changing "
                                         "docs/a.md, and the merge of the two on main could not be read: main's head "
