@@ -14,7 +14,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_end, dispatch_merge, dispatch_prune, dispatch_run, dispatch_state, dispatch_strand  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_end,
+    dispatch_job,
+    dispatch_merge,
+    dispatch_prune,
+    dispatch_run,
+    dispatch_state,
+    dispatch_strand,
+    dispatch_unpushed,
+)
 from tasks.dispatch_hub import HubError  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 from tests.test_dispatch_owns import job  # noqa: E402
@@ -117,6 +127,53 @@ class Strand(Repos):
         out = self.kept(tree, {"state": "blocked"}, FakeHub(raw_pull(armed=True), disarm_works=False), pr=7)
         self.assertIn("not pushed", out["rescue_failed"])
         self.assertEqual(self.holds(self.origin), "")
+
+
+class Scratch(Repos):
+    """A job's untracked `.dispatch-*` file at its worktree's root, a commit message file, is no uncommitted work."""
+
+    def kept(self, tree, changes, **rec):
+        return dispatch_run._kept(self.cfg, FakeHub(raw_pull()), job(branch=BRANCH, worktree=str(tree), **rec), changes, tree, subprocess.run)
+
+    def test_only_an_untracked_dispatch_file_at_the_root_is_not_work(self):
+        self.commit(self.repo, ".dispatch-tracked.txt", "t\n")
+        (self.repo / "sub").mkdir()
+        cases = (("a message file", {".dispatch-commit.txt": "m\n"}, False),
+                 ("the body file", {".dispatch-body.md": "b\n"}, False),
+                 ("two of them", {".dispatch-commit.txt": "m\n", ".dispatch-msg": "m\n"}, False),
+                 ("one and another file", {".dispatch-commit.txt": "m\n", "stray.txt": "s\n"}, True),
+                 ("a nested one", {"sub/.dispatch-commit.txt": "m\n"}, True),
+                 ("a name past the prefix", {"dispatch-commit.txt": "m\n"}, True),
+                 ("a tracked one changed", {".dispatch-tracked.txt": "changed\n"}, True))
+        for name, files, work in cases:
+            with self.subTest(name):
+                for rel, text in files.items():
+                    (self.repo / rel).write_text(text, encoding="utf-8")
+                self.assertEqual(dispatch_unpushed.changed(self.repo), work)
+                git(self.repo, "checkout", "-q", "--", ".dispatch-tracked.txt")
+                for rel in files:
+                    if rel != ".dispatch-tracked.txt":
+                        (self.repo / rel).unlink()
+
+    def test_a_round_with_only_a_scratch_file_ends_as_its_draft_with_the_file_removed_and_the_body_file_kept(self):
+        for name, safety in (("a task", False), ("a safety task", True)):
+            with self.subTest(name):
+                tree = self.tree(f"dispatch/{name.replace(' ', '-')}", name.replace(" ", "-"))
+                self.commit(tree, "w.txt")
+                for file in (".dispatch-commit.txt", ".dispatch-body.md"):
+                    (tree / file).write_text("m\n", encoding="utf-8")
+                out = self.kept(tree, {"state": "draft"}, pr=7, safety=safety)
+                self.assertEqual(out, {})
+                self.assertEqual(git(tree, "status", "--porcelain", "--untracked-files=all"), "?? .dispatch-body.md")
+                self.assertFalse(dispatch_job.dirty(tree))
+
+    def test_a_scratch_file_beside_other_work_is_removed_and_the_work_is_committed_without_it(self):
+        tree = self.tree()
+        for file in (".dispatch-commit.txt", "w.txt"):
+            (tree / file).write_text("m\n", encoding="utf-8")
+        out = self.kept(tree, {"state": "draft"}, pr=7)
+        self.assertEqual((out["state"], git(tree, "show", "--name-only", "--format=", "HEAD"), (tree / ".dispatch-commit.txt").exists()),
+                         ("stopped", "w.txt", False))
 
 
 class Sweep(Repos):
@@ -352,6 +409,15 @@ class Prune(Repos):
         verdicts = dispatch_prune.apply(self.cfg, [rec], FakeHub(merged), self.said.append)
         self.assertEqual([v.delete for v in verdicts], [True])
         self.assertEqual((self.holds(self.origin, branch), tree.exists(), tried(self.repo, "rev-parse", "--verify", "--quiet", branch)), ("", False, 1))
+
+    def test_a_merged_jobs_worktree_that_held_only_its_commit_message_file_is_removed(self):
+        branch, tree = self.branch()
+        (tree / ".dispatch-commit.txt").write_text("fix(x): work\n", encoding="utf-8")
+        rec = self.record(branch, tree, state="merged", pr=7)
+        self.assertEqual(dispatch_run._kept(self.cfg, FakeHub(), rec, {"state": "draft"}, tree, subprocess.run), {})
+        merged = raw_pull(state="MERGED", branch=branch, head=git(tree, "rev-parse", "HEAD"))
+        dispatch_prune.apply(self.cfg, [rec], FakeHub(merged), self.said.append)
+        self.assertEqual((tree.exists(), self.holds(self.origin, branch)), (False, ""))
 
     def test_a_closed_or_absent_pull_request_with_every_commit_on_the_trunk_deletes_it(self):
         branch, tree = self.branch(commits=0)

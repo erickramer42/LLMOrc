@@ -408,11 +408,13 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     kept in `fix_due`) keeps its worktree locked and its state, dirty or not: it is never stopped on its work, so nothing is
     disarmed and no continued round is opened (ADR-0201). A round whose hook-on push of its own commit failed
     (`round_push_failed`, dispatch_round_push), whatever its end, keeps its worktree locked and gets no rescue push: the
-    rescue's --no-verify would put the commit the hook refused on origin's branch."""
+    rescue's --no-verify would put the commit the hook refused on origin's branch. The untracked `.dispatch-*` files a job left
+    at the worktree's root, its commit message file, are removed first, none of them work (dispatch_unpushed.clear)."""
     if changes.get("wait"):
         dispatch_job.keep_worktree(cfg, tree, run)
         return {}
     out: dict = {}
+    dispatch_unpushed.clear(tree, run)
     wip = dispatch_wip.save(cfg, rec, changes, tree, run)
     changes.update(wip)
     pr, mine = changes.get("pr") or rec.get("pr"), not rec.get("report")

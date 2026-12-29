@@ -216,7 +216,8 @@ def _body_aside(tree: Path, run: Callable) -> Iterator[bool]:
 
 def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run) -> Optional[str]:
     """The worktree's HEAD when the lost round `rec` made it and precheck checked it: its tree is clean (no change, no WIP
-    stop commit at HEAD; the runner's untracked body file set aside for the read), the round moved HEAD off its recorded
+    stop commit at HEAD; the untracked `.dispatch-*` files a dead job left at the root removed first, but the runner's body
+    file, set aside for the read), the round moved HEAD off its recorded
     start (made), its stream log shows it was at its end (_at_end: a pass of a head the round made does not show it
     finished, as a round that checked its first of several items and died has not), and the repository's own pre-push
     hook is precheck's (precheck_hook.installed) whose `--reuse-only --kept` step, run from the hook's root so the job's
@@ -224,6 +225,7 @@ def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run
     base under the hook's check set stamped since then, or a sha the project records as passed. None otherwise, also when
     the hook, the log or git cannot be read; origin holding the head never counts, since the sweep's push of it checks
     nothing."""
+    dispatch_unpushed.clear(tree, run)
     if dispatch_unpushed.dirty(tree, run):
         return None
     tip = tree_head(tree, run)

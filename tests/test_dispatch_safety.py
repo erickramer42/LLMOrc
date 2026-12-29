@@ -149,7 +149,8 @@ class Run(unittest.TestCase):
         body = dispatch_job.BODY_FILE
         cases = (("a clean tree", 0, "", False), ("the body file only", 0, f"?? {body}\n", False),
                  ("the body file and a stray file", 0, f"?? {body}\n?? stray.txt\n", True), ("a changed file", 0, " M a.py\n", True),
-                 ("a body file in a folder", 0, f"?? sub/{body}\n", True), ("a longer name", 0, f"?? {body}.bak\n", True),
+                 ("a body file in a folder", 0, f"?? sub/{body}\n", True), ("another scratch file", 0, "?? .dispatch-commit.txt\n", False),
+                 ("a name before the body file's", 0, f"?? x{body}\n", True),
                  ("a changed body file", 0, f" M {body}\n", True), ("a staged body file", 0, f"A  {body}\n", True),
                  ("a deleted body file", 0, f"D  {body}\n", True), ("a staged and changed body file", 0, f"AM {body}\n", True),
                  ("a status git cannot read", 128, "", True), ("an unread status naming the body file", 128, f"?? {body}\n", True))

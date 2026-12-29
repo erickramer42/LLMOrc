@@ -8,7 +8,7 @@ import threading
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks.dispatch_unpushed import BODY_FILE
+from tasks.dispatch_unpushed import BODY_FILE, scratch
 
 MODES = ("docker", "distro")
 WSL: Tuple[str, ...] = ("wsl.exe",)
@@ -322,7 +322,7 @@ def left(cfg, job: Job, tree: Path, pushed: Optional[str], run: Callable = subpr
         except IsoError as exc:
             return f"{where} holds {BODY_FILE}, which could not be brought into the host tree ({exc}): look there"
     held = [] if any(_ancestor(tree, head, ref, run) for ref in (pushed, "HEAD") if ref) else [f"commit {head[:7]}, which origin's branch lacks"]
-    paths = [x[3:] for x in lines[1:] if x.strip() and x.rstrip() != f"?? {BODY_FILE}"]
+    paths = [x[3:] for x in lines[1:] if x.strip() and not scratch(x)]
     if paths:
         held.append(f"uncommitted work in {len(paths)} path(s) ({', '.join(paths[:5])})")
     if not held:
