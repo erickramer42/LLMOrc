@@ -495,7 +495,8 @@ class PassEnd(Base):
         self.popen.assert_called_once()
 
     def test_the_runners_untracked_body_file_is_set_aside_for_the_read_of_the_real_pass_and_put_back(self):
-        """A real repository whose pass precheck stored before the runner wrote its body file: the key reads clean."""
+        """A real repository whose pass precheck stored before the runner wrote its body file: the key reads clean, as it does
+        with the job's commit message file removed."""
         def git(*args):
             return subprocess.run(["git", "-C", str(self.tree), "-c", "user.name=t", "-c", "user.email=t@t", *args],
                                   check=True, capture_output=True, text=True).stdout.strip()
@@ -513,11 +514,13 @@ class PassEnd(Base):
         precheck_pass.keep(precheck_pass.where(str(self.tree), [line]), time.time())
         body = self.tree / dispatch_unpushed.BODY_FILE
         body.write_text("the body\n", encoding="utf-8")
+        message = self.tree / ".dispatch-commit.txt"
+        message.write_text("feat(x): do x\n", encoding="utf-8")
         hooks, read = self.hooks(), []
 
         def run(cmd, **kw):
             if "precheck" in cmd:
-                read.append(body.exists())
+                read.append((body.exists(), message.exists()))
                 found = precheck_pass.reuse(str(self.tree), [kw["input"].strip()], window=precheck_pass.KEEP,
                                             since=float(cmd[cmd.index("--since") + 1]))
                 return completed("", 0 if found else 1)
@@ -525,7 +528,7 @@ class PassEnd(Base):
                 return completed(f"{hooks}\n")
             return subprocess.run(cmd, **kw)
         self.assertEqual(dispatch_strand.kept_pass(self.cfg, self.tree, rec, run), head)
-        self.assertEqual((read, body.read_text(encoding="utf-8")), ([False], "the body\n"))
+        self.assertEqual((read, body.read_text(encoding="utf-8"), message.exists()), ([(False, False)], "the body\n", False))
 
 
 class ResumeLost(Base):
