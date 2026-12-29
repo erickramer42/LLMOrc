@@ -337,11 +337,11 @@ def _git(run: Run, where: Path, *args: str) -> Optional[str]:
 
 
 @contextlib.contextmanager
-def tree_at(cfg: Config, pr: int, head: str, run: Run) -> Iterator[Path]:
-    """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the head
-    and the reader's pid, so no read removes the tree of another read still running, of a newer head or of the same one
-    (a stale take-over starts a second read while the first may still live)."""
-    path = cfg.worktree_root / f"{cfg.lane_name}-safety-read.{pr}.{head[:12]}.{os.getpid()}"
+def tree_at(cfg: Config, pr: int, head: str, run: Run, kind: str = "safety-read") -> Iterator[Path]:
+    """A detached worktree of the project at the pull request's head, removed when the read ends; its path names the read's
+    kind (the hand read's too), the head and the reader's pid, so no read removes the tree of another read still running,
+    of a newer head or of the same one (a stale take-over starts a second read while the first may still live)."""
+    path = cfg.worktree_root / f"{cfg.lane_name}-{kind}.{pr}.{head[:12]}.{os.getpid()}"
     if path.exists():
         _git(run, cfg.repo, "worktree", "remove", "--force", str(path))
     if _git(run, cfg.repo, "fetch", "--quiet", "origin", cfg.trunk, f"refs/pull/{pr}/head") is None:
