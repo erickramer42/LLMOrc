@@ -47,7 +47,7 @@ def _more(paths: List[str]) -> str:
 
 
 def overlap_why(gh: GitHub, proj: Project, pull: dict,
-                trunk_of: Callable[[Project, str], str] = pr_ready_merge.trunk_sha) -> Optional[str]:
+                trunk_of: Optional[Callable[[Project, str], str]] = None) -> Optional[str]:
     """Why an earlier open pull request holds the ready back, or None: merge order is kept only among
     pull requests into the same base branch that change one of the same files and would land wrong in
     the other order, so a draft waits for a lower-numbered open pull request (draft or ready) into its
@@ -59,6 +59,7 @@ def overlap_why(gh: GitHub, proj: Project, pull: dict,
     the later one is covered only by GitHub's mergeability and whatever CI runs again."""
     number, base_ref = pull["number"], pull.get("base_ref")
     base = base_ref or "main"
+    trunk_of = trunk_of or pr_ready_merge.trunk_sha
     mine = gh.pull_files(number)
     if mine is None:
         return f"the changed files of #{number} could not be listed"
