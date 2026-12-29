@@ -370,7 +370,10 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         line = str(exc)
     except Attributed as exc:
         line = _attributed(board, proj, gh, number, head, exc.matches)
-    line += pr_ready.step(board, proj, gh, pull) + pr_check_pass.shown(board.dir.parent, proj.name, number, head)
+    line += pr_ready.step(board, proj, gh, pull)
+    records = board.dir.parent
+    line += pr_check_pass.shown(records, proj.name, number, head, checks=[
+        c for c in pr_check_pass.PASSABLE if pr_check_pass.taken(records, proj, gh, pull, c)])
     arm = _arm_approved(board, proj, gh, pull)
     ready = "" if any(mark in arm for mark in ("; armed:", "; merged:", "; merge unread:")) else _ready(board, proj, gh, pull)
     return (line + ready + after + pr_lane.step(board, proj, pull)

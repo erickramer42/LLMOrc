@@ -208,7 +208,7 @@ class OverlapHold(Base):
                 hub = FakeHub(raw_pull(), raw_pull(number=6, branch="dispatch/y"))
                 out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
                 self.assertEqual(out["state"], "held")
-                self.assertIn("shares files with #6", out["note"])
+                self.assertIn("waits for #6", out["note"])
                 self.assertNotIn("arm 7", hub.calls)
 
     def test_another_job_pull_request_github_cannot_read_holds_it_unarmed(self):
