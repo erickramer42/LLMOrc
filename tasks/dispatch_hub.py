@@ -415,6 +415,14 @@ class Hub:
         self._gh("pr", "edit", str(number), "--repo", self.repo, "--add-label", name)
         self._note(number, dispatch_acts.LABEL)
 
+    def edit_text(self, number: int, title: str, body: str) -> None:
+        """Writes the pull request's title and body; text the rules hit raises TextHeld and the old text stays."""
+        _pull_text(f"the text of #{number}", title, body)
+        stop_writes.check("dispatch edit text", repo=self.repo)
+        self._can_note(dispatch_acts.EDIT)
+        self._with_body(body, "pr", "edit", str(number), "--repo", self.repo, "--title", title)
+        self._note(number, dispatch_acts.EDIT)
+
     def edit_body(self, number: int, body: str) -> None:
         """Writes the pull request's body; a body the rules hit raises TextHeld and the old body stays."""
         _pull_text(f"the body of #{number}", None, body)

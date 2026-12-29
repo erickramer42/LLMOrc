@@ -218,7 +218,10 @@ class Brief(unittest.TestCase):
         for changed in ({"safety": True}, {"batch": "b"}, {"kind": "fix"}):
             self.assertNotIn("gh pr create", dispatch_run.job_notes(cfg, {**rec, **changed}, self.tree))
         self.assertEqual(dispatch_run.job_notes(cfg, {**rec, "report": True}, self.tree), dispatch_job.ci_note(cfg, {**rec, "report": True}))
-        self.assertEqual(dispatch_run.job_notes(cfg._replace(run_in="host"), rec, self.tree), "")
+        sandbox = dispatch_run.job_notes(cfg._replace(run_in="host"), rec, self.tree)
+        self.assertEqual(sandbox, dispatch_run.RELAY_NOTE)
+        self.assertNotIn("ci-wait --project", sandbox)
+        self.assertEqual(dispatch_run.job_notes(cfg._replace(run_in="host"), {**rec, "report": True}, self.tree), "")
 
 
 class DenialLine(unittest.TestCase):
