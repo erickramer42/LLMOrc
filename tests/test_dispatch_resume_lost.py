@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -29,6 +30,7 @@ from tasks import (  # noqa: E402
     dispatch_state,
     dispatch_strand,
     dispatch_unpushed,
+    dispatch_usage,
 )
 from tasks.dispatch_config import PreRead  # noqa: E402
 from tests.dispatch_fakes import FakeHub, assistant, completed, make_config, raw_pull, result, tool_done  # noqa: E402
@@ -376,6 +378,55 @@ class PassEnd(Base):
             self.end(hub, run)
         (rec,) = dispatch_state.read_all(self.cfg.state_dir)
         self.assertEqual((seen, rec["state"], rec["pre_read"]["state"]), ([(False, "running")], "draft", "clean"))
+
+    def test_a_refused_runner_pid_reads_live_through_a_pass_end_whose_lost_log_is_old_and_the_usage_read_keeps_its_age(self):
+        """The lost round's log last changed when its runner died: the end runner's beat makes it fresh from its claim, and
+        the usage read still orders it at that change (`log_at`), before a log changed since."""
+        self.lost()
+        log = self.cfg.state_dir / "logs" / "x-0.stream.log"
+        old = time.time() - dispatch_state.BEAT_FRESH_S - 600
+        os.utime(log, (old, old))
+        alive, seen = dispatch_state.runner_alive, []
+
+        def probe(tree):
+            rec = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+            seen.append(alive(rec, lambda pid: False, denied=lambda pid: True))
+        with mock.patch("tasks.dispatch_job.restore_mutants", side_effect=probe):
+            (rec,) = self.resume(self.end_run())
+        other = self.root / "other.stream.log"
+        other.write_bytes(b"")
+        os.utime(other, (old + 60, old + 60))
+        self.assertEqual((seen, rec["state"]), ([True], "draft"))
+        self.assertAlmostEqual(rec["log_at"], old, places=2)
+        self.assertEqual(dispatch_usage.recent_logs([{"log": str(other)}, rec]), [log, other])
+
+    def test_a_body_file_whose_put_back_is_refused_is_tried_again_said_and_put_back_by_the_next_read(self):
+        folder = self.root / "gitdir"
+        folder.mkdir()
+        body, aside = self.tree / dispatch_unpushed.BODY_FILE, folder / f"aside{dispatch_unpushed.BODY_FILE}"
+        real = os.replace
+
+        def run(cmd, **kw):
+            return completed(f"{folder}\n" if "--absolute-git-dir" in cmd else "")
+        for name, refusals, back in (("refused twice, then moved", 2, True),
+                                     ("refused at every try", dispatch_state.REPLACE_TRIES, False)):
+            with self.subTest(name):
+                body.write_text("the body\n", encoding="utf-8")
+                left, err = [refusals], io.StringIO()
+
+                def replace(src, dst, left=left):
+                    if Path(src) == aside and left[0]:
+                        left[0] -= 1
+                        raise PermissionError("held by a reader")
+                    real(src, dst)
+                with mock.patch("tasks.dispatch_strand.os.replace", replace), \
+                        mock.patch.object(dispatch_state, "REPLACE_WAIT_S", 0), contextlib.redirect_stderr(err):
+                    with dispatch_strand._body_aside(self.tree, run) as moved:
+                        self.assertEqual((moved, body.exists()), (True, False))
+                self.assertEqual((body.exists(), aside.exists(), "not put back" in err.getvalue()), (back, not back, not back))
+        with dispatch_strand._body_aside(self.tree, run) as moved:
+            self.assertEqual((moved, body.exists(), aside.exists()), (True, False, True))
+        self.assertEqual((body.read_text(encoding="utf-8"), aside.exists()), ("the body\n", False))
 
     def test_a_pass_end_under_web_guard_keeps_the_rounds_web_use(self):
         self.cfg = make_config(self.root, web_guard=True)

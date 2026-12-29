@@ -117,7 +117,8 @@ MOVES: Tuple[Move, ...] = (
     Move(("lost",), "running", PERSON, "dispatch_resume.resume_one", "`dispatch resume-lost` (or its logon task)", (DISARM, START),
          (*GATED, FILL_HOLD), True, True),
     *(Move(("lost",), "running", b, "dispatch_resume.end_one", "a lost round whose clean head, which it moved, precheck passed "
-           "since its start runs again under a runner of its own that ends it with no model round (pass_end)", (PUSH, START),
+           "since its start runs again under a runner of its own that ends it with no model round (pass_end); its push "
+           "(dispatch_strand._origin) unarms the pull request first", (DISARM, PUSH, START),
            (*GATED, FILL_HOLD), False, True) for b in (FILL, EVENT, PERSON)),
     *_starts(("blocked",), "dispatch_reprepare._again", "a prepare restart after the canary passed, or a memory restart once the "
              "GB the build needs is free", (DISARM, START), (*GATED, CANARY), by=(FILL,)),

@@ -309,7 +309,8 @@ def refused(pid: int) -> bool:
 
 
 def beating(rec: dict, clock: Callable[[], float] = time.time) -> bool:
-    """Whether the job's stream log, which its runner touches while the client runs, changed within BEAT_FRESH_S."""
+    """Whether the job's stream log, which its runner touches every BEAT_S from its claim to its close (dispatch_job.Beat),
+    changed within BEAT_FRESH_S."""
     try:
         return clock() - os.path.getmtime(rec["log"]) <= BEAT_FRESH_S
     except (OSError, KeyError, TypeError):
@@ -393,7 +394,7 @@ def _call(block: dict) -> str:
 
 def stream_end(rec: dict) -> str:
     """Where a dead runner's stream log ends: its last event's type, the tool call still pending there, and when the log was
-    last touched (the runner touches it every BEAT_S); empty when the log is gone or holds no event."""
+    last touched (the runner touches it every BEAT_S from its claim to its close); empty when the log is gone or holds no event."""
     try:
         path = Path(rec["log"])
         lines = path.read_bytes()[-STREAM_TAIL:].splitlines()

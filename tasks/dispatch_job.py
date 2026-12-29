@@ -843,13 +843,11 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
 
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
-           waiting: Callable[[], Optional[str]] = lambda: None,
-           beat: Callable[[], object] = lambda: None, pause=None,
+           waiting: Callable[[], Optional[str]] = lambda: None, pause=None,
            switch: Callable[[], Optional[str]] = lambda: None) -> Optional[dispatch_budget.Trip]:
-    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `beat` runs every BEAT_S while it watches; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch)."""
+    """Each stream line into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch). The log's beat is the runner's (Beat), not this loop's."""
     gone = 0
     checked = None
-    beaten = None
     read = None
     while True:
         try:
@@ -869,9 +867,6 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             if pause:
                 pause.feed(client_adapter.of().event(line))
         now = clock()
-        if beaten is None or now - beaten >= dispatch_state.BEAT_S:
-            beat()
-            beaten = now
         if read is None or now - read >= poll_s:
             read = now
             why = switch()
@@ -893,9 +888,38 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
 
 
 def touch(log: Path) -> None:
-    """The stream log's change time set to now: the runner's sign of life while the client prints nothing."""
+    """The stream log's change time set to now, the log made empty when it is not there yet: the runner's sign of life."""
     with contextlib.suppress(OSError):
-        os.utime(log)
+        try:
+            os.utime(log)
+        except FileNotFoundError:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.open("ab").close()
+
+
+class Beat:
+    """The round's stream log touched at once and every BEAT_S on a thread of its own from the runner's claim of the round
+    to its close, whatever the runner does meanwhile: the steps before the client, the client's run, the end check, a
+    pre-read of up to its timeout, the arm, and a pass end's whole run, whose log is the lost round's. So
+    dispatch_state.runner_alive reads a runner whose pid the caller may not open as live for the whole round (ADR-0143)."""
+
+    def __init__(self, log: Path, period: Optional[float] = None):
+        self.log, self.period = log, dispatch_state.BEAT_S if period is None else period
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        while not self._done.wait(self.period):
+            touch(self.log)
+
+    def __enter__(self) -> "Beat":
+        touch(self.log)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._done.set()
+        self._thread.join(timeout=WAIT_S)
 
 
 def _end(proc, kill: Callable) -> None:
@@ -944,8 +968,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
-                      dispatch_env.reported(files.deny, waiting),
-                      lambda: touch(log), pause, switch)
+                      dispatch_env.reported(files.deny, waiting), pause, switch)
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)
