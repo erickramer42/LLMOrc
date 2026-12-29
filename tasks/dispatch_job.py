@@ -716,7 +716,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     gate = "\n\n".join(x for x in (gate_note(cfg, now), dispatch_state.told_brief(rec)) if x)
     if pr is not None:
         return brief.build(proj, lane, pr=pr, only=rec.get("only") or None,
-                           note="\n\n".join(part for part in (rec.get("owner_note") or "", gate, dispatch_docs.note(cfg, rec)) if part),
+                           note="\n\n".join(part for part in (rec.get("owner_note") or "", rec.get("read_list") or "", gate,
+                                                              dispatch_docs.note(cfg, rec)) if part),
                            deep=brief_deep.Deep(fix_lead(cfg, rec)))
     task = cfg.state_dir / "tasks" / f"{rec['item']}-{rec['round']}.txt"
     task.parent.mkdir(parents=True, exist_ok=True)
