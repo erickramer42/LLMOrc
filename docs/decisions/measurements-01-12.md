@@ -1,6 +1,6 @@
-# Measurements 1 to 12
+# Measurements 1 to 12, and 88
 
-The review pipeline's measurements M-01 to M-12: each prediction as registered, the result and the decision.
+The review pipeline's measurements M-01 to M-12 and M-88: each prediction as registered, the result and the decision.
 
 ## M-01: Blocker Triage
 
@@ -271,7 +271,7 @@ section; round 1 is unchanged byte for byte. Debate fingerprint `30f7aeff90e8ec7
 ## M-88: A Planted-Bug Pilot, One Plant per Kind per Project, Read by Every Stage
 
 Status: Registered 2026-12-28, before any plant. No plant, no repository and no read exists under this entry yet, and its tools are not built. No result yet.
-Registered: pending
+Registered: a4a4530c8a707d61a21d9b08de8714209ce40798
 
 Question: which reading stages miss the same defects, and do the stages in their order catch what the local gates let through? The job records cannot say: a defect no stage caught leaves no record, and a fix note shows what one stage caught. This entry plants known defects in copies of merged pull requests and has every stage read the same head. It is the pilot of a 24-plant design and tests the method first, on 12 plants and 4 clean controls. M-89 is registered apart and is not touched.
 Sample: the carriers are the dispatcher task pull requests of LLMOrchestrator and of Havne whose job ended merged from 2026-12-08 through 2026-12-28, with no `safety`, `docs` or `report` flag on the job record, whose diff at the head of their last job round against its merge base with the trunk changes 100 to 800 lines and touches at least one code file (`.py`, `.cpp`, `.h`, `.hpp`, `.c`, `.qml`, `.js`, `.sh`, `.ps1`, `.cmake`) with no `test` in its path. Counted by a script over the job records and both clones before the design was fixed: 129 of LLMOrchestrator's 223 and 26 of Havne's 55, every head in its clone. Each project's carriers are taken in ascending order of the SHA-256 of `M-88:<project>:<number>` with the project as `llmorch` or `havne` (LLMOrchestrator #131, 110, 407 and 452 first; Havne #577, 576, 545 and 419), with no choice by hand. The first two are the clean controls, the real diff with nothing planted, and kinds 1 to 6 in turn take the next unused carrier. A carrier on which a kind gets no kept plant at two sites is listed and passed over for good, and a kind with no kept plant after four carriers leaves its slot empty. That makes 6 plants and 2 controls a project, 16 heads.
