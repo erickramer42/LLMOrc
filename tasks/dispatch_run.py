@@ -250,11 +250,22 @@ def _cleared(cfg: Config, rec: dict, tree: Path, note: str, run: Callable) -> st
     return note
 
 
+RELAY_NOTE = (
+    "You run with no GitHub login and no remote, and git here carries the owner's name and email: commit as usual in this clone. "
+    "The rules above that name git push, pr-create, ci-wait or the host's scripts are replaced by requests the runner outside "
+    "answers; each prints its answer and exits 0 when it did the work. `llmorc-job ask \"$LLMORC_CLONE\" push` pushes your branch. "
+    "Write the pull request body to .dispatch-body.md, then `llmorc-job ask \"$LLMORC_CLONE\" text \"<type(scope): verb ...>\"` pushes "
+    "and opens the pull request as a draft or updates its text. `llmorc-job ask \"$LLMORC_CLONE\" wait` pushes and waits for CI on "
+    "your head (exit 1 when it is red, with what failed). A refusal names the rule it hit (the push guard, the text checks, the "
+    "owner's name on every commit): fix that and ask again. Your commits on the branch are pushed when you end either way.")
+
+
 def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     """The brief's closing notes: how to wait on CI and where scripts go (a pull request text is the job's own only when it
-    opens the pull request); none for a job in a sandbox, the scratch folder's none for a report job."""
+    opens the pull request); for a job in a sandbox, the requests it makes of the runner instead (none for a report job, which
+    pushes nothing)."""
     if cfg.run_in:
-        return ""
+        return "" if rec.get("report") else RELAY_NOTE
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
     return "\n\n".join(x for x in (dispatch_job.ci_note(cfg, rec), scratch) if x)
@@ -512,7 +523,7 @@ def run_job(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run
                                                        rec["pr"] if rec["kind"] == "fix" else None),
                                      cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
         pause = dispatch_pause.Pause(cfg, rec, files.deny)
-        iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run) if cfg.run_in else None
+        iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub) if cfg.run_in else None
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
                                          pause=pause, switch=switch_of(cfg), **(iso.client_args() if iso else {"popen": popen}))

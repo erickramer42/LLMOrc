@@ -1,29 +1,65 @@
 #!/bin/sh
 set -eu
+if [ "${1:-}" = check ]; then
+    root=${2:-/srv/llmorc/clones}
+    client=${3:-}
+    bad=0
+    need() {
+        if [ "$1" = ok ]; then echo "ok: $2"; else echo "missing: $2"; bad=1; fi
+    }
+    have() { if command -v "$1" >/dev/null 2>&1; then echo ok; else echo no; fi; }
+    need "$(have python3)" "python3 on the path"
+    need "$(have git)" "git on the path"
+    if [ -n "$client" ]; then need "$(have "$client")" "the client $client on the path"; fi
+    need "$([ "$(id -u)" != 0 ] && echo ok || echo no)" "a job user that is not root (this one is $(id -un))"
+    need "$(if id -nG | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin|root'; then echo no; else echo ok; fi)" "the job user in no sudo, wheel, admin or root group"
+    need "$(if sudo -n true >/dev/null 2>&1; then echo no; else echo ok; fi)" "no sudo for the job user"
+    # trap: WSL2 keeps its own 9p mount (/usr/lib/wsl/drivers) with automount off, and the binfmt entry is kernel-wide
+    need "$(if awk '$3=="drvfs" || ($3=="9p" && ($2 ~ /^\/mnt\/[a-zA-Z](\/|$)/ || $4 ~ /aname=drvfs/)) {f=1} END {exit !f}' /proc/mounts 2>/dev/null; then echo no; else echo ok; fi)" "no Windows drive mounted (automount off in /etc/wsl.conf)"
+    need "$(if [ -n "${WSL_INTEROP:-}" ] || ls /run/WSL/*_interop >/dev/null 2>&1; then echo no; else echo ok; fi)" "no Windows interop (interop off in /etc/wsl.conf)"
+    need "$(if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || [ -e "$HOME/.config/gh/hosts.yml" ]; then echo no; else echo ok; fi)" "no GitHub login or token for the job user"
+    need "$(if [ -n "$(git config --global --get-regexp '^credential\.' 2>/dev/null || true)" ]; then echo no; else echo ok; fi)" "no git credential helper for the job user"
+    need "$([ -d "$root" ] && [ -w "$root" ] && echo ok || echo no)" "the clones folder $root there and writable by the job user"
+    exit "$bad"
+fi
 step=$1
 dir=$2
 shift 2
 case "$step" in
 prepare)
-    url=$1
-    branch=$2
-    sha=$3
-    shift 3
+    branch=$1
+    sha=$2
+    trunk=$3
+    trunk_sha=$4
+    name=$5
+    email=$6
+    shift 6
     mkdir -p "$dir"
-    if [ ! -d "$dir/.git" ]; then
-        git clone --quiet "$url" "$dir"
-    fi
     cd "$dir"
+    if [ ! -d .git ]; then
+        git init --quiet .
+    fi
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-        echo "llmorc-job: $dir holds uncommitted work of an earlier job: commit and push it or drop it there first" >&2
+        echo "llmorc-job: $dir holds uncommitted work of an earlier job: commit it and ask for a push, or drop it there first" >&2
         exit 3
     fi
-    git fetch --quiet --prune origin
-    if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
-        echo "llmorc-job: $sha is not on origin: push it before the job starts" >&2
-        exit 4
+    tmp=.git/llmorc-in.bundle
+    trap 'rm -f "$tmp"' EXIT
+    cat > "$tmp"
+    if [ -s "$tmp" ]; then
+        git bundle unbundle "$tmp" >/dev/null || { echo "llmorc-job: the bundle could not be read" >&2; exit 5; }
     fi
+    for want in "$sha" "$trunk_sha"; do
+        if ! git cat-file -e "$want^{commit}" 2>/dev/null; then
+            echo "llmorc-job: $want is not in the clone and no bundle brought it" >&2
+            exit 4
+        fi
+    done
     git checkout --quiet --force -B "$branch" "$sha"
+    git update-ref "$trunk" "$trunk_sha"
+    git config user.name "$name"
+    git config user.email "$email"
+    rm -rf .git/llmorc
     count=$#
     for keep do
         set -- "$@" -e "/$keep/"
@@ -31,13 +67,67 @@ prepare)
     shift "$count"
     git clean -ffdxq "$@"
     ;;
+have)
+    git -C "$dir" rev-parse --verify --quiet HEAD 2>/dev/null || echo
+    for want do
+        if git -C "$dir" cat-file -e "$want^{commit}" 2>/dev/null; then echo yes; else echo no; fi
+    done
+    ;;
 run)
     cd "$dir"
     echo $$ > .git/llmorc-job.pid
+    LLMORC_CLONE="$dir"
+    export LLMORC_CLONE
     exec "$@"
     ;;
-push)
-    git -C "$dir" push --quiet origin "HEAD:refs/heads/$1"
+bundle)
+    git -C "$dir" bundle create - "refs/heads/$2" "^$1"
+    ;;
+ask)
+    kind=$1
+    shift
+    d="$dir/.git/llmorc"
+    mkdir -p "$d"
+    id="$(date +%s)-$$"
+    {
+        echo "$id"
+        echo "$kind"
+        for a do echo "$a"; done
+    } > "$d/request.tmp"
+    mv "$d/request.tmp" "$d/request"
+    waited=0
+    limit=${LLMORC_ASK_WAIT_S:-7200}
+    while [ ! -f "$d/answer.$id" ]; do
+        if [ "$waited" -ge "$limit" ]; then
+            echo "llmorc-job: the runner gave no answer in $limit s" >&2
+            exit 124
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    verdict=$(head -n 1 "$d/answer.$id")
+    tail -n +2 "$d/answer.$id"
+    rm -f "$d/answer.$id"
+    [ "$verdict" = ok ]
+    ;;
+request)
+    f="$dir/.git/llmorc/request"
+    if [ -f "$f" ]; then
+        head -c 8192 "$f"
+    fi
+    ;;
+answer)
+    id=$1
+    case "$id" in
+    "" | *[!0-9A-Za-z_-]*)
+        echo "llmorc-job: not a request id" >&2
+        exit 2
+        ;;
+    esac
+    mkdir -p "$dir/.git/llmorc"
+    cat > "$dir/.git/llmorc/answer.$id.tmp"
+    mv "$dir/.git/llmorc/answer.$id.tmp" "$dir/.git/llmorc/answer.$id"
+    rm -f "$dir/.git/llmorc/request"
     ;;
 state)
     git -C "$dir" rev-parse HEAD
@@ -45,7 +135,7 @@ state)
     ;;
 body)
     if [ -f "$dir/$1" ]; then
-        cat "$dir/$1"
+        head -c 65537 "$dir/$1"
     fi
     ;;
 stop)
@@ -57,9 +147,14 @@ stop)
     ;;
 *)
     echo "llmorc-job: no step $step; the steps (ADR-0184):" >&2
-    echo "  prepare <clone> <url> <branch> <sha> [<build folder>...]  clone or move onto <branch> at <sha>, cleaned but for the build folders" >&2
+    echo "  check [<clones folder> [<client>]]                        what this machine lacks for a job" >&2
+    echo "  prepare <clone> <branch> <sha> <trunk ref> <trunk sha> <name> <email> [<folder>...]" >&2
+    echo "                                                            make or move the clone onto <branch> at <sha> from a bundle on stdin, set <trunk ref> to <trunk sha>, cleaned but for the build folders" >&2
+    echo "  have <clone> <sha>...                                     the clone's HEAD, then yes or no for each <sha>" >&2
     echo "  run <clone> <client> [<argument>...]                      the client in the clone" >&2
-    echo "  push <clone> <branch>                                     the clone's HEAD pushed to <branch>" >&2
+    echo "  ask <clone> push|text|wait [<argument>...]                a request the runner answers" >&2
+    echo "  request <clone>, answer <clone> <id>                      the runner's side of ask" >&2
+    echo "  bundle <clone> <base> <branch>                            the branch's commits after <base> as a bundle on stdout" >&2
     echo "  state <clone>                                             the clone's HEAD, then its changed and untracked paths" >&2
     echo "  body <clone> <file>                                       the file at the clone's top, nothing when it is absent" >&2
     echo "  stop <clone>                                              the clone's running client ended" >&2
