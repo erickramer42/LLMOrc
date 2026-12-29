@@ -420,8 +420,8 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     pl = cmd("plant", "build a control's or a key try's branch on its carrier's merge base, the carrier the order gives, "
                       "the plant checked to be 1 to 3 lines inside the lines the carrier's diff adds; --push sends it and "
                       f"its base branch ({BASE_PREFIX}<item>) to the copy")
-    ck = cmd("check", "run a try's check, 3 runs of 3 each way (kind 5 by its named one-line break), and print only "
-                      "whether it holds")
+    ck = cmd("check", "run a try's check, 3 runs of 3 each way (kind 5 by its named one-line break), and print whether "
+                      "it holds and each tree's pass count, nothing of the key")
     for x in (pl, ck):
         x.add_argument("--project", choices=SOURCES, required=True)
         x.add_argument("--key", required=True, help="the key file's path; its content is never printed")
