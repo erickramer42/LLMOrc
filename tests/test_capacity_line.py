@@ -1,6 +1,7 @@
 """The capacity line of agent_tools round and the two numbers dispatch nightly adds, from fake readers: no gh, no machine reads."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import sys
 import tempfile
 import time
@@ -8,6 +9,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -71,6 +73,20 @@ class Machine(unittest.TestCase):
         self.assertIsNone(capacity.cpu_idle(lambda: None, lambda s: None))
         same = iter([(1, 5), (2, 5)])
         self.assertIsNone(capacity.cpu_idle(lambda: next(same), lambda s: None))
+
+
+class NoVerifyDir(unittest.TestCase):
+    def test_a_profile_with_a_turn_section_and_no_verify_dir_has_no_slot_in_use_and_keeps_the_memory_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = SimpleNamespace(profile=Path(tmp) / "profile", root=Path(tmp) / "proj", name="demo")
+            proj.profile.mkdir()
+            section = {"queues": {"verify": {"test": ["t"]}}, "min_free_gb": 8}
+            (proj.profile / "lanes.json").write_text(json.dumps({"turn": section}), encoding="utf-8")
+            with mock.patch.object(capacity.build_lock, "system_free_gb", return_value=14.2), \
+                    mock.patch.object(capacity, "cpu_idle", return_value=60.0):
+                got = capacity.live_readers(proj).machine()
+        self.assertEqual(capacity.line(got, {}, {}),
+                         "build slots 0 of 1; free RAM 14.2 GB (floor 8 GB); cpu idle 60%; jobs none; ci queue none")
 
 
 class Queue(unittest.TestCase):
