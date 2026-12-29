@@ -300,7 +300,8 @@ def round_command(args) -> int:
 
 def health_command(args) -> int:
     try:
-        report = health_report.analyze(health.build(review.project(args.project).name, records_dir()))
+        report = health_report.analyze(health.build(review.project(args.project).name, records_dir(),
+                                                    disabled=health_digest.disabled_tasks()))
     except (review.ReviewError, ProjectError, OSError, ValueError, KeyError) as exc:
         print(f"cannot read the health: {exc}", file=sys.stderr)
         return 2
@@ -312,8 +313,10 @@ def health_command(args) -> int:
 
 def health_digest_command(args) -> int:
     try:
+        states = health_digest.task_states()
         lines = health_digest.run(records_dir(), projects_path(), args.to, datetime.now().astimezone(),
-                                  registered=health_digest.registered_tasks(), dry_run=args.dry_run)
+                                  registered=None if states is None else set(states), dry_run=args.dry_run,
+                                  disabled=None if states is None else {n for n, off in states.items() if off})
     except (ProjectError, OSError, ValueError, KeyError) as exc:
         print(f"cannot build the health digest: {exc}", file=sys.stderr)
         return 2

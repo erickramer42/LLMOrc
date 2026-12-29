@@ -282,6 +282,19 @@ class HealthTest(Repo):
                 self.assertEqual(asked[-1], want)
 
 
+    def test_the_default_health_read_gets_the_disabled_tasks_once_for_every_project_it_reads(self):
+        self.config(health_project="demo")
+        listing = self.root.parent / "projects.json"
+        listing.write_text(json.dumps({"projects": {
+            "demo": {"root": "."}, "a": {"root": ".", "notify": {"inbox_file": "x", "ci_line": True}}}}), encoding="utf-8")
+        asked, listed = [], []
+        with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(listing)}), mock.patch.object(start.health_report, "analyze", lambda r: r), \
+                mock.patch.object(start.health_digest, "disabled_tasks", lambda: listed.append(1) or {"llmorch mcp-http"}), \
+                mock.patch.object(start.health, "build", lambda name, records, **kw: asked.append((name, kw)) or SimpleNamespace(problems=[], verdict="OK")):
+            self.build()
+        self.assertEqual(asked, [("demo", {"disabled": {"llmorch mcp-http"}}), ("a", {"disabled": {"llmorch mcp-http"}})])
+        self.assertEqual(listed, [1])
+
     def test_every_project_with_ci_line_on_is_checked_not_only_the_target(self):
         self.config(health_project="demo")
         listing = self.root.parent / "projects.json"

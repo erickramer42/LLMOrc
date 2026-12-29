@@ -291,11 +291,16 @@ def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project
         return f"the ready check's state {state_path(board, proj.name)} cannot be read or written: {exc}"
 
 
-def _sandboxed(board: Board, proj: Project) -> bool:
-    """Whether the project's dispatcher jobs run under dispatch.run_in, whose commits nothing on the host runs (ADR-0184),
-    so the merged tree's steps are left to CI. Imported here, as in send_fix."""
+def _sandboxed(board: Board, proj: Project) -> Tuple[bool, str]:
+    """(whether the project's dispatcher jobs run under dispatch.run_in, whose commits nothing on the host runs (ADR-0184),
+    so the merged tree's steps are left to CI, why that cannot be told). A projects file that cannot be read gives
+    (False, the read error), and the caller holds the ready rather than run the merged tree on the host. Imported here, as
+    in send_fix."""
     from tasks import dispatch_config
-    return dispatch_config.runs_in(proj.name, board.projects_file)
+    try:
+        return dispatch_config.runs_in(proj.name, board.projects_file), ""
+    except dispatch_config.DispatchError as exc:
+        return False, str(exc)
 
 
 def _refusal(board: Board, proj: Project, pull: dict, trunk_of, step, build_of, fix: Optional[Fix]) -> Optional[str]:
@@ -303,7 +308,12 @@ def _refusal(board: Board, proj: Project, pull: dict, trunk_of, step, build_of, 
         cfg = read_config(proj.profile)
     except ReadyCheckError as exc:
         return f"the ready check setting does not load: {exc}"
-    if cfg is None or _sandboxed(board, proj):
+    if cfg is None:
+        return None
+    sandboxed, unknown = _sandboxed(board, proj)
+    if unknown:
+        return f"the ready check cannot run: {unknown}; it runs the merged tree on the host only once that is known"
+    if sandboxed:
         return None
     number, head, base = pull["number"], pull["head"], pull.get("base_ref") or "main"
     trunk = trunk_of(proj, base)

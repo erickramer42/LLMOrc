@@ -35,6 +35,7 @@ The review pipeline's measurements M-13 to M-24: each prediction as registered, 
 - Reviewer Model Bake-Off (M-22)
 - Engineer Model Bake-Off (M-23)
 - `gpt-oss:20b` as the Reviewer (M-24)
+- A Headless Hand Check by Opus and by Fable, Replayed on Havne's Past Pull Requests (M-89)
 
 ## [Measurements 25 to 36](measurements-25-36.md)
 

@@ -226,6 +226,108 @@ class RestartPaths(DigestCase):
             self.assertIsNone(health_digest.registered_tasks(fake))
 
 
+class DisabledTasks(DigestCase):
+    """mcp-http and the tribunal worker are off, not faulted, while their own scheduled task is registered and disabled."""
+
+    TASKS = {"mcp-http": "llmorch mcp-http", "tribunal-worker": "llmorch tribunal-worker demo"}
+
+    def setUp(self):
+        super().setUp()
+        self.task("task_20261216_085000_bbbbbb", 10, ["tribunal*"])
+        os.utime(self.records / "tribunal" / "decision_debate_1.json", (0, 0))
+        self.entry["health"] = {"service_minutes": {"tribunal-worker": 5}}
+        self.write_projects()
+        self.up = False
+
+    task = base.HealthCase.task
+
+    def listing(self, service, how):
+        """The schtasks and PowerShell stand-in: every other task enabled, the service's own task as `how` says; the
+        schtasks status column is in French, so only PowerShell's State says which task is disabled."""
+        own = self.TASKS[service]
+        rows = [(n, "Prêt") for n in sorted(ALL - {own})]
+        rows += {"disabled": [(own, "Désactivé")], "enabled": [(own, "Prêt")]}.get(how, [])
+        text = "".join(f'"\\{name}","N/A","{status}"\n' for name, status in rows)
+
+        def run(argv, **_):
+            if argv[0] == "schtasks":
+                return mock.Mock(returncode=1 if how == "unreadable" else 0, stdout=text)
+            return mock.Mock(returncode=0, stdout="\\" + own + "\n" if how == "disabled" else "")
+        return mock.Mock(side_effect=run)
+
+    def test_a_disabled_task_reads_as_off_with_no_warn_and_no_digest_line_whatever_else_is_listed(self):
+        for service in self.TASKS:
+            for how in ("disabled", "enabled", "absent", "unreadable"):
+                with self.subTest(service=service, how=how):
+                    run = self.listing(service, how)
+                    with mock.patch.object(health_digest.os, "name", "nt"):
+                        disabled, registered = health_digest.disabled_tasks(run), health_digest.registered_tasks(run)
+                    self.assertEqual(disabled is None, how == "unreadable")
+                    report = base.health_report.analyze(base.health.build("demo", self.records, self.projects, base.NOW,
+                                                                          lambda url: self.up, disabled))
+                    row = {r.service: r for r in report.rows}[service]
+                    entries = health_digest.collect(self.records, self.projects, base.NOW, lambda url: self.up, registered, disabled)
+                    digest = [p.text for e in entries for p in e.problems if p.where == service]
+                    lines = base.health_report.describe(report)
+                    shown = [x.split() for x in lines if x.split()[:1] == [service]]
+                    if how == "disabled":
+                        self.assertEqual((row.state, row.detail), ("off", "its task is disabled"))
+                        held = [p for p in report.problems if p.where == "reads"]
+                        self.assertEqual([p.where for p in report.problems if p.where == service], [])
+                        self.assertEqual([p.text for p in held], [
+                            "1 read held for tribunal-worker, whose task is disabled" if service == "tribunal-worker"
+                            else "1 read held for tribunal-worker, which is down"])
+                        self.assertEqual(digest, [])
+                        self.assertEqual(shown[0][:2], [service, "off"])
+                    else:
+                        self.assertEqual(row.state, "stale")
+                        self.assertEqual([p.where for p in report.problems if p.where == service], [service])
+                        self.assertEqual(any("no restart path" in t for t in digest), how == "absent")
+                        self.assertTrue(any("does not answer" in t or "past its" in t for t in digest))
+
+    def test_the_other_service_stays_stale_when_only_one_task_is_disabled(self):
+        with mock.patch.object(health_digest.os, "name", "nt"):
+            disabled = health_digest.disabled_tasks(self.listing("mcp-http", "disabled"))
+        rows = {r.service: r.state for r in base.health.build("demo", self.records, self.projects, base.NOW, lambda url: False, disabled).rows}
+        self.assertEqual((rows["mcp-http"], rows["tribunal-worker"]), ("off", "stale"))
+
+    def test_a_disabled_task_is_matched_by_its_folder_path_not_its_leaf_name(self):
+        """PowerShell prints what the script asks for: a disabled task in a subfolder reads disabled, and a disabled
+        one in another folder with the root task's leaf name leaves the root task enabled."""
+        tasks = [("\\", "llmorch mcp-http", "Ready"), ("\\Other\\", "llmorch mcp-http", "Disabled"), ("\\Sub\\", "Thing", "Disabled")]
+        listing = "".join(f'"{path}{name}","N/A","Prêt"\n' for path, name, _ in tasks)
+
+        def run(argv, **_):
+            if argv[0] == "schtasks":
+                return mock.Mock(returncode=0, stdout=listing)
+            full = "$_.TaskPath + $_.TaskName" in argv[-1]
+            return mock.Mock(returncode=0, stdout="".join(f"{path + name if full else name}\n" for path, name, state in tasks if state == "Disabled"))
+        with mock.patch.object(health_digest.os, "name", "nt"):
+            self.assertEqual(health_digest.task_states(run),
+                             {"llmorch mcp-http": False, "other\\llmorch mcp-http": True, "sub\\thing": True})
+
+    def test_a_read_held_for_a_pr_watch_off_for_want_of_a_watch_task_does_not_say_its_task_is_disabled(self):
+        del self.entry["watch_task"]
+        self.entry["health"]["routes"] = {"other": "pr-watch"}
+        self.write_projects()
+        (self.records / "pr_watch" / "demo.health.json").unlink()
+        self.task("task_20261216_085500_cccccc", 10, ["other*"])
+        report = base.health_report.analyze(base.health.build("demo", self.records, self.projects, base.NOW, lambda url: True, set()))
+        self.assertEqual({r.service: r.state for r in report.rows}["pr-watch"], "off")
+        self.assertEqual([r["services"] for r in report.reads if r["task_id"].endswith("cccccc")], [["pr-watch"]])
+        self.assertEqual([p.text for p in report.problems if p.where == "reads" and "pr-watch" in p.text], [])
+
+    def test_the_health_command_reads_the_task_states_and_prints_both_as_off(self):
+        env = {"LLMORCH_RECORDS_DIR": str(self.records), "LLMORCH_PROJECTS_FILE": str(self.projects)}
+        states = {name.lower(): name in self.TASKS.values() for name in ALL}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(base.health, "http_probe", lambda url: False), \
+                mock.patch.object(health_digest, "task_states", lambda run=None: states), contextlib.redirect_stdout(out):
+            cli.main(["start", "--health", "--project", "demo"])
+        shown = {x.split()[0]: x.split()[1] for x in out.getvalue().splitlines() if x.split()[:1] and x.split()[0] in self.TASKS}
+        self.assertEqual(shown, {"mcp-http": "off", "tribunal-worker": "off"})
+
+
 class Delivery(DigestCase):
     def setUp(self):
         super().setUp()
@@ -260,7 +362,7 @@ class Delivery(DigestCase):
         out = io.StringIO()
         self.up = False
         with mock.patch.object(base.health, "http_probe", lambda url: False), \
-                mock.patch.object(health_digest, "registered_tasks", lambda: set(ALL)), \
+                mock.patch.object(health_digest, "task_states", lambda: dict.fromkeys(ALL, False)), \
                 contextlib.redirect_stdout(out):
             code = cli.main(["health-digest", "--to", "demo", "--dry-run"])
         self.assertEqual(code, 0)
