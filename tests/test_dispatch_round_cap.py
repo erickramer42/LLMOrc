@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import review  # noqa: E402
+from agent_tools import ci, review  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch,
     dispatch_cap,
@@ -240,6 +240,88 @@ class ExtraRound(Base):
         dispatch.add_parser(parser.add_subparsers())
         args = parser.parse_args(["dispatch", "fix", "7", "--project", "demo", "--extra"])
         self.assertTrue(args.extra_round)
+
+
+def red_report(run_head: str = HEAD, jobs: tuple = ("build / linux",), name: str = "ci") -> ci.Report:
+    """CI of the pull request at HEAD whose newest red run of the workflow is at run_head (as `ci.report` lists runs by branch)."""
+    run = {"id": 5, "status": "completed", "conclusion": "failure", "head_sha": run_head}
+    found = [ci.Job(job, 90 + i, "failure", "Run tests", "test", "FAIL: test_footer (tests.test_x.X)", found=["AssertionError: 3 != 4"])
+             for i, job in enumerate(jobs)]
+    return ci.Report(7, "?", "dispatch/x", HEAD, [ci.Flow(name, run, run, False, found)])
+
+
+class RedPastCap(Base):
+    """`dispatch.red_past_cap`: a draft past the cap that is red on CI alone gets one automatic round, the second red tells report_to."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = self.cfg._replace(red_past_cap=True)
+        for target, kw in (("tasks.dispatch_cap.ci.report", {"return_value": red_report()}),
+                           ("tasks.dispatch_merge.merge", {"return_value": None}),
+                           ("tasks.dispatch_run.start_gate", {"return_value": None})):
+            patcher = mock.patch(target, **kw)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def red(self, problem: str = "red", pull: dict = None, held: list = (), **last) -> str:
+        rec = self.lineage(3, state="draft", **last)
+        with mock.patch("tasks.dispatch_end.held_items", return_value=list(held)):
+            return dispatch_run.start_fix(self.cfg, FakeHub(pull or raw_pull(draft=True)), rec, dispatch_state.read_all(self.cfg.state_dir),
+                                          problem, self.notify, self.popen)
+
+    def test_a_draft_red_on_ci_alone_gets_one_round_whose_brief_names_the_failing_jobs_and_log_lines(self):
+        self.assertIn("started", self.red())
+        new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+        self.assertEqual((new["round"], new["state"], new["cap_extra"], new["cap_auto"], new["started_by"]),
+                         (4, "running", True, True, dispatch_cap.RED_BY))
+        for want in ("3 fix rounds ran", "build / linux", "FAIL: test_footer (tests.test_x.X)", "AssertionError: 3 != 4", "hand check of its exact head"):
+            self.assertIn(want, new["owner_note"])
+        self.assertEqual(self.sent, [])
+
+    def test_a_workflow_red_at_an_earlier_commit_is_left_out_of_the_brief(self):
+        both = red_report(jobs=("build / linux",), name="ci")
+        old = red_report(run_head="b" * 40, jobs=("docs / lint",), name="docs").flows[0]
+        brief = dispatch_cap.red_brief(self.cfg, ci.Report(7, "?", "dispatch/x", HEAD, both.flows + [old]), HEAD)
+        self.assertIn("build / linux", brief)
+        self.assertNotIn("docs / lint", brief)
+
+    def test_the_second_red_tells_the_coordinator_and_starts_nothing(self):
+        for problem, says_again in (("red", True), ("conflict", False)):
+            with self.subTest(problem):
+                self.setUp()
+                self.assertIn("started", self.red())
+                new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                new.update(state="draft", client_started=True, ended="2026-12-24T06:00:00-06:00")
+                dispatch_state.write(self.cfg.state_dir, new)
+                self.popen.reset_mock()
+                with mock.patch("tasks.dispatch_end.held_items", return_value=[]):
+                    said = dispatch_run.start_fix(self.cfg, FakeHub(raw_pull(draft=True)), new, dispatch_state.read_all(self.cfg.state_dir),
+                                                  problem, self.notify, self.popen)
+                self.assertIn("round cap reached", said)
+                self.popen.assert_not_called()
+                self.assertEqual([k for k, _ in self.sent], ["dispatch:x:round-cap"])
+                self.assertEqual("ran and CI is red again" in self.sent[0][1], says_again)
+
+    def test_a_round_is_refused_unless_the_red_is_alone_on_a_non_safety_draft_and_the_setting_is_on(self):
+        red = [{"status": "COMPLETED", "conclusion": "FAILURE"}]
+        cases = (("setting off", {}, False, {"cfg": {"red_past_cap": False}}),
+                 ("a conflict", {"problem": "conflict"}, False, {}),
+                 ("a review item holds", {"held": HELD}, False, {}),
+                 ("a person's request for changes", {"pull": raw_pull(draft=True, review="CHANGES_REQUESTED", rollup=red)}, False, {}),
+                 ("a safety file", {"pull": raw_pull(draft=True, files=("src/safe/a.py",), rollup=red)}, False, {}),
+                 ("a safety job", {"safety": True}, False, {}),
+                 ("not a draft", {"pull": raw_pull(draft=False, rollup=red)}, False, {}),
+                 ("the red run is at an earlier commit", {}, False, {"report": red_report(run_head="b" * 40)}),
+                 ("no red job read", {}, False, {"report": ci.Report(7, "?", "dispatch/x", HEAD, [])}),
+                 ("the clean case", {}, True, {}))
+        for name, how, starts, setup in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.cfg = self.cfg._replace(**setup.get("cfg", {}))
+                with mock.patch("tasks.dispatch_cap.ci.report", return_value=setup.get("report", red_report())):
+                    said = self.red(how.get("problem", "red"), how.get("pull"), how.get("held", ()), **({"safety": True} if how.get("safety") else {}))
+                self.assertEqual(self.popen.called, starts, said)
+                self.assertEqual(bool(self.sent), not starts, said)
 
 
 if __name__ == "__main__":
