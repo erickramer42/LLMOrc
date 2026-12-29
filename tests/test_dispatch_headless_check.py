@@ -48,6 +48,7 @@ class Base(unittest.TestCase):
 
     def settings_row(self, new, minutes: int) -> None:
         at = (datetime.now().astimezone() + timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        dispatch_settings.log_path(self.cfg).parent.mkdir(parents=True, exist_ok=True)
         with open(dispatch_settings.log_path(self.cfg), "a", encoding="utf-8") as out:
             out.write(json.dumps({"at": at, "key": hr.KEY, "new": new}) + "\n")
 
@@ -311,7 +312,7 @@ class Told(Base):
         with mock.patch.object(dispatch_end, "load_project", side_effect=ProjectError("none")):
             for pr in (SAMPLED[0], PLAIN[0]):
                 self.put(pr=pr)
-                rec = dispatch_state.new_record("x", "task", "do x", "sonnet", "high", False, None)
+                rec = dispatch_state.new_record(f"x{pr}", "task", "do x", "sonnet", "high", False, None)
                 rec.update({"pr": pr, "head": HEAD, "lane": "dispatch1", "state": "draft", "intent": "keep it small."})
                 dispatch_state.write(self.cfg.state_dir, rec)
                 dispatch.handle_pull(self.cfg, pr, self.said.append, FakeHub(raw_pull(number=pr, head=HEAD)),
