@@ -218,14 +218,8 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
                                            cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
-def release_of(cfg: Config, rec: dict) -> str:
-    """The current release a job works for: dispatch.release when the job's roadmap item carries its tag
-    `release:<name>`, else empty (no release named, another release's item, or an untagged one)."""
-    return cfg.release if cfg.release and rec.get("release") == cfg.release else ""
-
-
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "") -> dict:
-    """The client's environment; a job of the current release (`release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
+    """The client's environment; a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
     out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)
@@ -983,7 +977,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]),
                                       cfg.cost_pause, fresh)
     with log.open("wb") as out:
-        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=release_of(cfg, rec)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = popen(command, cwd=str(tree), env=env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
             contain(proc)

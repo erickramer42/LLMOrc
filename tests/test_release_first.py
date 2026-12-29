@@ -108,7 +108,7 @@ class Dispatch(unittest.TestCase):
                  ("an untagged job", cfg, {k: v for k, v in later.items() if k != "release"}, None)]
         for name, conf, rec, want in cases:
             with self.subTest(name):
-                env = dispatch_job.env(conf, "dispatch1", files, inherited, release=dispatch_job.release_of(conf, rec))
+                env = dispatch_job.env(conf, "dispatch1", files, inherited, release=dispatch_env.release_of(conf, rec))
                 self.assertEqual(env.get(test_lock.RELEASE_ENV), want)
 
 
