@@ -49,8 +49,8 @@ Open measurements only, one line each; the entry holds the rest, and a measureme
 - [M-61](docs/decisions/measurements-61-64.md#m-61-prompt-cache-ordering-of-the-pools-reads-cost-per-read) the pool's prompt cache ordering: phase 2 alternates on and off for 10 days from 12-24.
 - [M-56](docs/decisions/measurements-55-60.md#m-56-cheap-blocker-checkers-in-shadow-beside-the-hosted-check) Lumo and local checks in shadow: sample closed when M-54 stopped, shadows still on for Havne's reads; next the score on M-54's labels.
 - [M-36](docs/decisions/measurements-25-36.md#m-36-do-two-quotes-and-a-second-model-stop-lumos-false-blockers) two quotes and a second model against Lumo's false blockers: (C) undecided, neither mode ships; (A), (B) and (D) not run.
-- [M-34](docs/decisions/measurements-25-36.md#m-34-are-a-re-reads-refutations-right) whether a re-read's refutations are right: accruing, not scored.
-- [M-33](docs/decisions/measurements-25-36.md#m-33-do-delta-re-reads-end-the-churn) whether delta re-reads end the churn: accruing, not scored.
+- [M-34](docs/decisions/measurements-25-36.md#m-34-are-a-re-reads-refutations-right) whether a re-read's refutations are right: registered, not run.
+- [M-33](docs/decisions/measurements-25-36.md#m-33-do-delta-re-reads-end-the-churn) whether delta re-reads end the churn: registered, not run.
 - [M-32](docs/decisions/measurements-25-36.md#m-32-havnes-context-per-call-after-two-levers) Havne's context per call after two levers: not run, neither lever sent to Havne's sessions.
 
 ## Known limitations
