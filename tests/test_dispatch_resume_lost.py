@@ -400,6 +400,35 @@ class PassEnd(Base):
         self.assertAlmostEqual(rec["log_at"], old, places=2)
         self.assertEqual(dispatch_usage.recent_logs([{"log": str(other)}, rec]), [log, other])
 
+    def start_pass_end(self, **kw):
+        """A lost round whose log changed long ago, its pass end started by the resume pass; the record on disk and the
+        log's age at the moment the runner is spawned."""
+        self.lost(**kw)
+        log = self.cfg.state_dir / "logs" / "x-0.stream.log"
+        old = time.time() - dispatch_state.BEAT_FRESH_S - 600
+        os.utime(log, (old, old))
+        ages = []
+        self.popen.side_effect = lambda *a, **k: (ages.append(time.time() - os.path.getmtime(log)),
+                                                  SimpleNamespace(pid=4242))[1]
+        dispatch_resume.resume_all(self.cfg, FakeHub(raw_pull(draft=True)), dispatch_state.read_all(self.cfg.state_dir),
+                                   self.notify, self.said.append, self.popen, self.end_run(), lambda: 64.0, lambda cfg: None)
+        (rec,) = dispatch_state.read_all(self.cfg.state_dir)
+        self.assertEqual(rec["state"], "running")
+        return rec, ages
+
+    def test_a_pass_end_keeps_the_log_at_its_clients_exit_wrote(self):
+        """A round lost after its client exited has `log_at` from its end, and the beat touched the log since."""
+        exit_at = time.time() - 3600
+        rec, _ = self.start_pass_end(log_at=exit_at)
+        self.assertAlmostEqual(rec["log_at"], exit_at, places=2)
+
+    def test_a_pass_end_touches_the_lost_log_before_its_runner_launches(self):
+        """Between launch writing the new pid and the runner's first beat the log is stale, and a caller refused that pid
+        reads the runner as dead."""
+        _, ages = self.start_pass_end()
+        self.assertEqual(len(ages), 1)
+        self.assertLess(ages[0], dispatch_state.BEAT_FRESH_S)
+
     def test_a_body_file_whose_put_back_is_refused_is_tried_again_said_and_put_back_by_the_next_read(self):
         folder = self.root / "gitdir"
         folder.mkdir()

@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import projects_ask
+from tasks import coord_restart_config, projects_ask
 
 
 def _error(text: str) -> Exception:
@@ -54,7 +54,8 @@ class CoordinationRule(NamedTuple):
     most parts a start's Fold: line names), start_silent
     (a start and a helper's brief carry the silent-terminal rule) and start_model
     (a start names its model and effort; ADR-0159) and context_warn (the turn
-    counts at which a session, hook or dispatch job, gets one line to split its task)."""
+    counts at which a session, hook or dispatch job, gets one line to split its task) and restart (the coordinator's
+    save and restart past its context size, ADR-0206; None, the default, runs none of it)."""
     lane_prefix: str
     coordinator: str
     state_dir: Path
@@ -86,6 +87,7 @@ class CoordinationRule(NamedTuple):
     ask_first_to: Optional[str] = None
     ask_first: Tuple[str, ...] = ()
     context_warn: Tuple[int, ...] = (150, 300)
+    restart: Optional[coord_restart_config.RestartConfig] = None
 
     def allows(self, rel: str) -> bool:
         return any(_glob(a).fullmatch(rel) for a in self.allowed)
@@ -181,12 +183,12 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "fold_parts", "start_silent", "start_model", "clients", "ask_first", "context_warn")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "fold_parts", "start_silent", "start_model", "clients", "ask_first", "context_warn", "restart")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise _error(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety, premise_after, fold_parts, start_silent, start_model, clients, ask_first and context_warn")
+                           "coordinator_arms_non_safety, premise_after, fold_parts, start_silent, start_model, clients, ask_first, context_warn and restart")
     clients = entry.get("clients", [])
     if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
         raise _error(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
@@ -225,7 +227,8 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
     return CoordinationRule(prefix, coordinator, (base / Path(entry["state_dir"]).expanduser()).resolve(),
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
-                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, fold_parts=parts, clients=tuple(dict.fromkeys(clients)), context_warn=tuple(warn), **texts, **projects_ask.parse(entry, name),
+                            replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, fold_parts=parts, clients=tuple(dict.fromkeys(clients)), context_warn=tuple(warn),
+                            restart=coord_restart_config.parse(entry.get("restart"), name), **texts, **projects_ask.parse(entry, name),
                             **_role(entry, coordinator, name))
 
 

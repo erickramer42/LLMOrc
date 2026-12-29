@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 EXTRA_FILE = "prose_rules.json"
+REFUSE_FILE = "prose_refuse.json"
 RECORDS = ("docs/decisions/",)
 EVIDENCE = ("coach_artifacts/", "probe_logs/", "docs/fixtures/", "gold_tests/", "profiles/")
 EM_DASH = chr(0x2014)
@@ -95,6 +96,7 @@ ATTRIBUTION = [
      r"|generated with \[[^\]]*\]\(https?://|co-authored-by:.*(?:claude|anthropic)"
      r"|/code/session_|^\s*[\w.-]*-session\s*:|\U0001F916", "attribution line"),
 ]
+BRITISH_NAME = "British spelling"
 MODEL_NAME = "model or assistant name"
 MODEL_NAMES = [(r"\b(?:claude|opus|sonnet|haiku|fable|anthropic)\b", MODEL_NAME)]
 VERSIONED_NAME = "versioned model name"
@@ -115,7 +117,8 @@ PUBLIC = [
     (r"\((?:opus|sonnet|fable|haiku)\b|\b(?:opus|sonnet|fable|haiku) \d(?:\.\d)?\b", VERSIONED_NAME),
     (r"\.claude[/\\]|\bclaude\.md\b|continuation-notes", LOCAL_PATH),
     (r"\b(?:llmorc|havne)-?\d+\b(?!\.\d)|\bllmorchestrator-\d+\b(?!\.\d)", SESSION_NAME),
-    (r"\(owner(?:,|\s+20\d\d)|\bowner(?:'s)?\s+(?:decision|rule|call|request|approval)\b"
+    (r"\(owner(?:,|\s+20\d\d)|\bowner(?:'s)?\s+\(?\d{1,2}-\d{1,2}\b"
+     r"|\bowner(?:'s)?\s+(?:decision|rule|call|request|approval)\b"
      r"|\bowner-(?:approved|accepted)\b|\bthe owner\s+(?:" + OWNER_VERBS + r")\b"
      r"|\b(?:accepted|decided|asked|approved|requested)\s+by\s+the\s+owner\b", OWNER_NAME),
     (r"^\s*#+\s*for the owner\b", OWNER_HEADING),
@@ -153,7 +156,7 @@ FIX: Dict[str, str] = {
     LABEL_ID: "describe the problem itself, not a review id",
     LOWER_NAME: "start the text after the colon with a lowercase verb",
     MODEL_NAME: "say what the step does or name the role (reviewer, tribunal); a model named as a measured reviewer, or a config value, goes in a code span",
-    "British spelling": "use the US spelling",
+    BRITISH_NAME: "use the US spelling",
     "em dash": "use a comma, a colon, parentheses or a hyphen",
     "non-keyboard character": "type the keyboard replacement the label names",
     SUBJECT_NAME: "start with type(scope): and a verb",
@@ -179,6 +182,8 @@ class Extra(NamedTuple):
     rules: Tuple[Tuple["re.Pattern", str], ...] = ()
     fixes: Tuple[Tuple[str, str], ...] = ()
     allow: frozenset = frozenset()
+    refuse: frozenset = frozenset()
+    refuse_docs: frozenset = frozenset()
 
 
 NO_EXTRA = Extra()
@@ -189,25 +194,51 @@ def compiled(rules: Iterable[Tuple[str, str]]) -> List[Tuple["re.Pattern", str]]
 
 
 def load_extra(repo: str) -> Extra:
-    """A repository's own rules from its prose_rules.json: {"rules": [{"pattern", "name", "fix"}], "allow": [words]}."""
+    """A repository's own rules from its prose_rules.json: {"rules": [{"pattern", "name", "fix"}], "allow": [words]},
+    and the rule names its prose_refuse.json holds (load_refuse)."""
     path = Path(repo) / EXTRA_FILE
+    extra = Extra()
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            items = data.get("rules", [])
+            allow = data.get("allow", [])
+            unknown = set(data) - {"rules", "allow"}
+            ok = (not unknown and isinstance(items, list) and isinstance(allow, list)
+                  and all(isinstance(w, str) for w in allow)
+                  and all(isinstance(i, dict) and set(i) == {"pattern", "name", "fix"}
+                          and all(isinstance(v, str) and v for v in i.values()) for i in items))
+            if not ok:
+                raise ProseError(f"{EXTRA_FILE} is {{\"rules\": [{{\"pattern\", \"name\", \"fix\"}}], \"allow\": [words]}}")
+            rules = tuple((re.compile(i["pattern"], re.IGNORECASE), i["name"]) for i in items)
+        except (OSError, ValueError, AttributeError, re.error) as exc:
+            raise ProseError(f"{EXTRA_FILE} cannot be read ({exc}): fix the JSON or the pattern") from None
+        extra = Extra(rules, tuple((i["name"], i["fix"]) for i in items), frozenset(w.lower() for w in allow))
+    return load_refuse(repo, extra)
+
+
+def load_refuse(repo: str, extra: Extra) -> Extra:
+    """`extra` with the rule names of the repository's prose_refuse.json: {"refuse": [names], "refuse_docs": [names]}.
+    Precheck fails, in place of a warning, a finding of a rule in `refuse` in a commit message or pull request text and
+    one in `refuse_docs` on an added Markdown line; a name is a rule's, as a finding shows it."""
+    path = Path(repo) / REFUSE_FILE
     if not path.is_file():
-        return Extra()
+        return extra
+    shape = f"{REFUSE_FILE} is {{\"refuse\": [rule names], \"refuse_docs\": [rule names]}}"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        items = data.get("rules", [])
-        allow = data.get("allow", [])
-        unknown = set(data) - {"rules", "allow"}
-        ok = (not unknown and isinstance(items, list) and isinstance(allow, list)
-              and all(isinstance(w, str) for w in allow)
-              and all(isinstance(i, dict) and set(i) == {"pattern", "name", "fix"}
-                      and all(isinstance(v, str) and v for v in i.values()) for i in items))
-        if not ok:
-            raise ProseError(f"{EXTRA_FILE} is {{\"rules\": [{{\"pattern\", \"name\", \"fix\"}}], \"allow\": [words]}}")
-        rules = tuple((re.compile(i["pattern"], re.IGNORECASE), i["name"]) for i in items)
-    except (OSError, ValueError, AttributeError, re.error) as exc:
-        raise ProseError(f"{EXTRA_FILE} cannot be read ({exc}): fix the JSON or the pattern") from None
-    return Extra(rules, tuple((i["name"], i["fix"]) for i in items), frozenset(w.lower() for w in allow))
+        lists = [data.get(key, []) for key in ("refuse", "refuse_docs")]
+        ok = (not set(data) - {"refuse", "refuse_docs"} and all(isinstance(x, list) for x in lists)
+              and all(isinstance(w, str) for x in lists for w in x))
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ProseError(f"{REFUSE_FILE} cannot be read ({exc}): fix the JSON") from None
+    if not ok:
+        raise ProseError(shape)
+    known = set(FIX) | {name for _, name in extra.rules}
+    missing = [name for x in lists for name in x if name not in known]
+    if missing:
+        raise ProseError(f"{REFUSE_FILE} names no rule {missing[0]!r}: use the name a finding shows")
+    return extra._replace(refuse=frozenset(lists[0]), refuse_docs=frozenset(lists[1]))
 
 
 def non_keyboard(text: str) -> List[str]:
@@ -249,7 +280,7 @@ def line_checks(prose: str, raw: str, rules: List[Tuple["re.Pattern", str]], ski
             seen.add(name)
             out.append((name, raw))
     ok = BRITISH_OK | set(allow)
-    out += [] if review else [("British spelling", m.group(0)) for m in BRITISH_RE.finditer(prose)
+    out += [] if review else [(BRITISH_NAME, m.group(0)) for m in BRITISH_RE.finditer(prose)
                               if m.group(0).lower() not in ok]
     if EM_DASH in (raw if dash_in is None else dash_in):
         out.append(("em dash", raw))
@@ -322,13 +353,16 @@ def doc_rules(path: str, strict: bool = False) -> Optional[List[Tuple[str, str]]
 
 
 def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
-                   lines: Optional[Set[int]] = None) -> List[Finding]:
+                   lines: Optional[Set[int]] = None, refused: bool = False) -> List[Finding]:
     """The doc rules over a Markdown file's text, as the docs lint reads it: the rules on lines outside fences, quotes
-    and code spans, and only the numbered lines when `lines` is given."""
+    and code spans, and only the numbered lines when `lines` is given. With `refused`, the message rules the project's
+    `refuse_docs` names are read too, and only the findings of the rules it names come back."""
     rules = doc_rules(path)
     if rules is None:
         return []
     chosen = compiled(rules) + list(extra.rules)
+    if refused:
+        chosen += [pair for pair in compiled(MODEL_NAMES + PUBLIC) if pair[1] in extra.refuse_docs]
     quoted = quoted_dash_lines(text) if is_record(path) else set()
     out: List[Finding] = []
     fenced = False
@@ -343,18 +377,43 @@ def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
         elif not fenced and not raw.lstrip().startswith(">"):
             found += line_checks(CODE_SPAN.sub("", raw), raw, chosen, skip_history="Amended" in raw,
                                  dash_in="" if number in quoted else None, allow=extra.allow)
-        out += [_finding(extra, number, rule, text_) for rule, text_ in _unique(found)]
+        out += [_finding(extra, number, rule, text_) for rule, text_ in _unique(found)
+                if not refused or rule in extra.refuse_docs]
+    return out
+
+
+def split_spans(lines: List[str]) -> Dict[int, str]:
+    """For each line of a paragraph where a backtick run has no closer on its own line, the 0-based index to the line
+    with the paragraph's code spans cut as GitHub reads them (a closer of the same run length, on a later line too): the
+    text of a span that crosses lines goes, the text before its opener and after its closer stays; a run no later line
+    closes stays as text."""
+    out: Dict[int, str] = {}
+    i = 0
+    while i < len(lines):
+        j = i
+        while j < len(lines) and lines[j].strip():
+            j += 1
+        if any("`" in line and spans_cut(line) is None for line in lines[i:j]):
+            cut = (spans_cut("\n".join(lines[i:j]), lenient=True) or "").split("\n")
+            out.update(zip(range(i, j), cut) if len(cut) == j - i else ())
+        i = j + 1
     return out
 
 
 def check_message(text: str, subject: bool = True, git_comments: bool = True, extra: Extra = NO_EXTRA, wip: bool = True) -> List[Finding]:
     """The message rules over a commit message or a pull request's text; with `git_comments`, git's comment lines and
     everything below a scissors line are skipped; the first line must be a Conventional Commits subject when `subject`
-    is set; a `wip` type is a commit subject only, so `wip=False` refuses it."""
+    is set; a `wip` type is a commit subject only, so `wip=False` refuses it. A code span that runs over a line break is
+    cut from the lines it opens and closes before the model-name, owner, assistant-voice and narration rules read them,
+    so the text before its opener and after its closer is still read."""
     chosen = compiled(MESSAGE_RULES) + list(extra.rules)
+    in_span = [pair for pair in chosen if pair[1] not in SPAN_EXEMPT]
+    cut_rules = [pair for pair in chosen if pair[1] in SPAN_EXEMPT]
+    lines = text.splitlines()
+    spanned = split_spans(lines)
     out: List[Finding] = []
     first = True
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(lines, 1):
         if git_comments and raw.startswith(SCISSORS):
             break
         if git_comments and raw.startswith("#"):
@@ -363,7 +422,11 @@ def check_message(text: str, subject: bool = True, git_comments: bool = True, ex
         if first and raw.strip():
             first = False
             found += subject_checks(raw, wip) if subject else []
-        found += line_checks(raw, raw, chosen, allow=extra.allow)
+        if number - 1 in spanned:
+            found += line_checks(raw, raw, in_span, allow=extra.allow)
+            found += line_checks(spanned[number - 1], raw, cut_rules, allow=extra.allow)
+        else:
+            found += line_checks(raw, raw, chosen, allow=extra.allow)
         out += [_finding(extra, number, rule, shown) for rule, shown in _unique(found)]
     return out
 
