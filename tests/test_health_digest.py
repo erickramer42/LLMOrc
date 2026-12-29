@@ -258,9 +258,10 @@ class DisabledTasks(DigestCase):
     def test_a_disabled_task_reads_as_off_with_no_warn_and_no_digest_line_whatever_else_is_listed(self):
         for service in self.TASKS:
             for how in ("disabled", "enabled", "absent", "unreadable"):
-                with self.subTest(service=service, how=how), mock.patch.object(health_digest.os, "name", "nt"):
+                with self.subTest(service=service, how=how):
                     run = self.listing(service, how)
-                    disabled, registered = health_digest.disabled_tasks(run), health_digest.registered_tasks(run)
+                    with mock.patch.object(health_digest.os, "name", "nt"):
+                        disabled, registered = health_digest.disabled_tasks(run), health_digest.registered_tasks(run)
                     self.assertEqual(disabled is None, how == "unreadable")
                     report = base.health_report.analyze(base.health.build("demo", self.records, self.projects, base.NOW,
                                                                           lambda url: self.up, disabled))
