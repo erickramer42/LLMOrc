@@ -1,5 +1,6 @@
 """`dispatch nightly`: each job a person touched in the last day with its cause from the job record, sent to report_to, with no model."""
 
+import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ from tasks.dispatch_step import Step
 HOURS = 24
 SHORT = 160
 STALE_SHOWN = 25
+SENT_FILE = "nightly-stale-sent.json"
 SETTLED = ("merged", "closed", "dropped")
 Say = Callable[[str], None]
 Notify = Callable[[str, str], str]
@@ -78,12 +80,38 @@ def lines_of(cfg: Config, since: datetime, now: datetime, hub=None, log: str = "
     return out, notes
 
 
+def sent_path(cfg: Config) -> Path:
+    return cfg.state_dir / SENT_FILE
+
+
+def sent_before(cfg: Config) -> List[str]:
+    """The stale lines an earlier nightly sent; none when the file is absent or unreadable (the lines are then sent again)."""
+    try:
+        got = json.loads(sent_path(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [s for s in got if isinstance(s, str)] if isinstance(got, list) else []
+
+
+def remember(cfg: Config, found: List[str]) -> None:
+    """The lines found now kept as sent; a line no longer found drops out, so one that turns stale again is sent again."""
+    path = sent_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(sorted(set(found)), indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = HOURS, hub=None, log: Optional[str] = None,
            now: Optional[datetime] = None, day: Optional[capacity.Day] = None, stale: Optional[List[str]] = None) -> None:
     """The jobs a person touched in the last `hours` and each hold the project has on, said and, with a notifier, sent to report_to; writes no record.
     With `day`, one line after the head gives the window's idle build-slot minutes and CI wait minutes. With `stale` (the lines of
     `roadmap stale`), a count line and the lines end the report: finished work still open on the roadmap or the board."""
     now = now or datetime.now().astimezone()
+    found, scanned = list(stale or []), stale is not None
+    if notify is not None and scanned:
+        before = set(sent_before(cfg))
+        stale = [s for s in found if s not in before]
     jobs, notes = lines_of(cfg, now - timedelta(hours=hours), now, hub, log or os.environ.get(dispatch_m68.LOG_ENV) or "")
     head = f"dispatch nightly {cfg.project}, {now.date().isoformat()}, last {hours} h: "
     numbers = [capacity.day_line(cfg.project, day)] if day is not None else []
@@ -98,3 +126,5 @@ def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = 
         got = notify(f"nightly-{cfg.project}-{now.date().isoformat()}", text)
         if got.startswith("notify:"):
             say(got)
+        elif scanned:
+            remember(cfg, found)

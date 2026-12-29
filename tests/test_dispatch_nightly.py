@@ -158,6 +158,26 @@ class Report(unittest.TestCase):
         dispatch_nightly.report(self.cfg, self.out.append, lambda key, text: "notify: the line is unsent", now=NOW)
         self.assertIn("notify: the line is unsent", self.out)
 
+    def test_a_stale_line_is_sent_once_until_it_is_gone_and_found_again_and_a_failed_send_is_not_counted_as_sent(self):
+        old, new = "roadmap item a: cites merged #5: Title a", "roadmap item b: cites merged #6: Title b"
+        calls = [("first", [old], [old]), ("repeat", [old], []), ("one new", [old, new], [new]), ("gone", [], []),
+                 ("found again", [old], [old])]
+        for name, found, want in calls:
+            with self.subTest(name):
+                self.sent.clear()
+                self.go(stale=found)
+                sent = self.sent[0][1]
+                self.assertEqual([row for row in sent.splitlines() if row.startswith("roadmap item")], want)
+                self.assertEqual("roadmap stale:" in sent, bool(want))
+        self.sent.clear()
+        dispatch_nightly.report(self.cfg, self.out.append, lambda key, text: "notify: the line is unsent", now=NOW, stale=[new])
+        self.go(stale=[new])
+        self.assertIn(new, self.sent[0][1])
+        self.sent.clear()
+        self.go(notify=False, stale=[new, old])
+        self.go(stale=None)
+        self.assertEqual(dispatch_nightly.sent_before(self.cfg), [new])
+
     def test_records_stay_untouched(self):
         self.put(rec("gone", ago=4, pr=4, state="dropped", dropped_why="x"))
         before = {p: p.read_bytes() for p in (self.cfg.state_dir / "jobs").glob("*.json")}
