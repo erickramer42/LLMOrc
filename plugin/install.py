@@ -563,5 +563,5 @@ def _wanted(root: Path, project: Optional[str], projects_file: Path,
         args += f' --projects-file "{projects_file.as_posix()}"'
     inbox = pr_notify.inbox_file(Board(projects_file=projects_file), name) is not None
     found = settings_hooks.wanted(_relative(REPO_ROOT, main_root(root)), args, rule.deny_file is not None, inbox,
-                                  _interpreter())
+                                  _interpreter(), restart=rule.restart is not None)
     return found, tuple(dict.fromkeys([*rule.replaces, *replace]))

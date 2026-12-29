@@ -305,6 +305,12 @@ def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
     return True
 
 
+def cost_paused(rec: dict) -> bool:
+    """Whether the record is a round told at 80 percent of max_cost_usd that ended on its `RESUME:` line: it stopped on cost with
+    its work pushed, so `resume` is a person's way on from that line though no commit is unpushed."""
+    return rec["state"] == "stopped" and rec.get("stop") == "cost" and bool(rec.get("paused")) and bool(rec.get("resume_note"))
+
+
 def reason(cfg: Config, rec: dict) -> str:
     """Why a job stopped: its record's note, else the last line of its runner log; empty when neither says."""
     note = " ".join(str(rec.get("note") or "").split())
@@ -317,7 +323,7 @@ def reason(cfg: Config, rec: dict) -> str:
 def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> str:
     """The command that restarts a blocked or stopped job, or an empty string when none applies."""
     base = f"python -m tasks dispatch %s --project {cfg.project}"
-    if rec["state"] == "stopped" and rec.get("worktree") and unpushed(rec, run):
+    if rec["state"] == "stopped" and rec.get("worktree") and (cost_paused(rec) and Path(rec["worktree"]).is_dir() or unpushed(rec, run)):
         return base % f"resume {rec['item']}"
     if rec["state"] == "unfinished" and rec.get("prepare_stale"):
         return base % f"resume {rec['item']}"
@@ -342,9 +348,11 @@ def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> 
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
-    if rec["state"] == "stopped" and not unpushed(rec, run):
+    if rec["state"] == "stopped" and not cost_paused(rec) and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
     fields = {"wip": rec.get("wip")}
+    if cost_paused(rec):
+        fields["block_note"] = dispatch_job.LEFT.format(left=rec["resume_note"])
     if rec["state"] == "blocked":
         fields["block_note"] = block_note(rec)
         target = dispatch_batch.branch(rec["batch"]) if rec.get("batch") else ""

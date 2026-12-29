@@ -15,6 +15,7 @@ KILL = getattr(signal, "SIGKILL", 9)
 REPEAT = 8
 PUSH_LEAD_MIN = 3.0
 PAUSE_SHARE = 0.9
+COST_PAUSE_SHARE = 0.8
 PAUSE_LEAD_MIN = 5.0
 PAUSE_MARK = "budget pause:"
 SUBAGENT_TOOLS = ("Task", "Agent")
@@ -57,8 +58,8 @@ def _blocks(message: dict) -> list:
 class Monitor:
     """Tokens, wall time, a stalled stream, a tool call pending too long and a call repeated, from the events fed to it."""
 
-    def __init__(self, budgets: Dict[str, float], now: float, prices: Optional[Dict[str, float]] = None) -> None:
-        self.budgets, self.start, self.last, self.prices = budgets, now, now, prices or {}
+    def __init__(self, budgets: Dict[str, float], now: float, prices: Optional[Dict[str, float]] = None, cost_pause: bool = False) -> None:
+        self.budgets, self.start, self.last, self.prices, self.cost_pause = budgets, now, now, prices or {}, cost_pause
         self.by_message: Dict[str, Dict[str, int]] = {}
         self.pending: Dict[str, float] = {}
         self.pending_idle: Dict[str, float] = {}
@@ -159,14 +160,18 @@ class Monitor:
         return True
 
     def pause_due(self, now: float) -> Optional[str]:
-        """`tokens` or `wall`, once: the budget the job is in the last tenth of (for the wall PAUSE_LEAD_MIN at least, half the
-        budget at most), which is when it is told to wind up; None before that and after the one telling."""
+        """`tokens`, `cost` or `wall`, once: the budget the job is in the last tenth of (for the wall PAUSE_LEAD_MIN at least, half
+        the budget at most), or, for a project that sets `cost_pause`, past COST_PAUSE_SHARE of max_cost_usd by the estimated
+        spend, which is when it is told to wind up; None before that and after the one telling."""
         if self.paused:
             return None
         tokens, wall = self.budgets.get("max_tokens"), self.budgets.get("max_wall_min")
+        cap, spent = self.budgets.get("max_cost_usd"), self.cost_est
         kind = None
         if tokens and self.tokens >= tokens * PAUSE_SHARE:
             kind = "tokens"
+        elif self.cost_pause and cap and spent is not None and spent >= cap * COST_PAUSE_SHARE:
+            kind = "cost"
         elif wall and self.worked_min(now) >= wall - min(max(wall * (1 - PAUSE_SHARE), PAUSE_LEAD_MIN), wall / 2):
             kind = "wall"
         self.paused = kind is not None

@@ -161,6 +161,13 @@ class Sweep(Repos):
         git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
         self.assertEqual(self.run_sweep(self.dead(tree))[0], [])
 
+    def test_a_head_whose_hook_on_push_failed_at_the_rounds_end_is_never_pushed_past_its_hook(self):
+        tree = self.tree()
+        head = self.commit(tree, "w.txt")
+        rec = self.dead(tree, round_push_failed=head)
+        rec.update(state="blocked", fault=None)
+        self.assertEqual((self.run_sweep(rec), self.holds(self.origin)), (([], []), ""))
+
     def test_a_push_that_failed_is_tried_again_by_the_next_sweep(self):
         tree = self.tree()
         head = self.commit(tree, "w.txt")
