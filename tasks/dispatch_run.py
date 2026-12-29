@@ -351,15 +351,20 @@ def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
 
 
 def tell_unreadable(cfg: Config, records: List[dict], notify: Notify) -> None:
-    """Tells report_to once per record file that does not parse (read as `unreadable`, holding a slot and its item): the path
-    and what to do. The line's key names the path, so the notifier sends it once and a send that failed is tried again on the
-    next fill; the file is never written."""
+    """Tells report_to once per unreadable occurrence of a record file (read as `unreadable`, holding a slot and its item): the
+    path, why it cannot be read (the record's own note) and what to do. The line's key names the path and the file's mtime, so
+    the notifier sends it once, a file fixed and later unreadable again is told again, and a send that failed is tried again
+    on the next fill; the file is never written."""
     for rec in records:
         if rec["state"] == "unreadable" and rec.get("unreadable"):
             path = rec["unreadable"]
-            notify(f"dispatch:unreadable:{path}",
-                   f"{cfg.project}: job record {path} does not parse, so it holds a job slot and its item {rec['item']} until it is "
-                   "fixed: repair the file's JSON or remove the file (dispatch status lists it; the dispatcher never changes it).")
+            try:
+                stamp = Path(path).stat().st_mtime_ns
+            except OSError:
+                stamp = 0
+            notify(f"dispatch:unreadable:{path}:{stamp}",
+                   f"{cfg.project}: job record {path} cannot be read, so it holds a job slot and its item {rec['item']} until a person "
+                   f"acts: {rec['note']} (dispatch status lists it; the dispatcher never changes it).")
 
 
 def _gone(hub: Hub, rec: dict) -> Optional[dict]:

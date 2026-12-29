@@ -1,6 +1,7 @@
 """The dispatcher's reads fail closed: an unreadable job record holds its slot, and a line whose send failed is sent again."""
 
 import clean_env  # noqa: F401  # isort: skip
+import os
 import sys
 import tempfile
 import unittest
@@ -121,13 +122,37 @@ class UnreadableTold(Base):
         before = path.read_bytes()
         for _ in range(2):
             self.fill()
-        self.assertEqual(sorted(self.keys), sorted(f"dispatch:unreadable:{p}" for p in (path, other)), "one line per file, a readable record not told")
+        self.assertEqual(sorted(k.rsplit(":", 1)[0] for k in self.keys), sorted(f"dispatch:unreadable:{p}" for p in (path, other)),
+                         "one line per file, a readable record not told")
         mine = next(t for t in self.texts if str(path) in t)
-        self.assertTrue("repair" in mine and "remove" in mine, mine)
+        self.assertTrue("JSONDecodeError): fix or remove it" in mine and "repair" not in mine, mine)
         records = dispatch_state.read_all(self.cfg.state_dir)
         self.assertTrue(all(dispatch_state.live(r) for r in records if r["state"] == "unreadable"))
         self.assertEqual(dispatch_state.slots_taken(records, dispatch_state.live), 2)
         self.assertEqual(path.read_bytes(), before, "the file is never written")
+
+    def test_the_line_carries_the_cause_the_record_names(self):
+        self.keys, self.texts = [], []
+        path = dispatch_state.jobs_dir(self.cfg.state_dir) / "v-0.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"hello": 1}', encoding="utf-8")
+        self.fill()
+        self.assertIn("not a job record", self.texts[0])
+        self.assertNotIn("does not parse", self.texts[0])
+
+    def test_a_file_fixed_and_unreadable_again_is_told_again(self):
+        self.keys, self.texts = [], []
+        path = self.corrupt()
+        self.fill()
+        dispatch_state.write(self.cfg.state_dir, job("z", state="merged"))
+        self.fill()
+        self.assertEqual(len(self.keys), 1, "a fixed file is not told")
+        before = path.stat().st_mtime_ns
+        self.corrupt()
+        os.utime(path, ns=(before + 10**9, before + 10**9))
+        self.fill()
+        self.fill()
+        self.assertEqual(len(self.keys), 2, "the second unreadable occurrence is told again, once")
 
 
 class LandedLine(Base):
