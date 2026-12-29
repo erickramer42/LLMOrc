@@ -7,12 +7,12 @@ The measurements from M-80: each prediction as registered, the result and the de
 Status: Registered 2026-12-26, before any sample, and amended 2026-12-28, also before any sample: the run reads
 whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of the 23:00 to 04:00 window; the
 squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands. The design was
-decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line
-quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
+decided 2026-12-26; it replaces the two proposals in the pull request bodies of #302 (removal quotes) and #306 (removed-line quotes and a kept removed-only pack), which were never registered, so neither has an entry (M-77 is the fixed-label drop test; no M-78
 entry exists). No sample yet. Amendment 2026-12-29, before any sample of the arms: a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 135; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported.
 Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
+Amended: 2ca558a0bf7c1ab0310d9078ef873fc4a4628fb0
 
 Question: on corpus v2, does either of two quote changes lift the combined local reader's stored recall over a control run in the same
 window? (1) Removal quotes, `LLMORCH_LOCAL_READER_REMOVAL_QUOTES=1`: M-19's rule that a removal-caused defect is quoted from the

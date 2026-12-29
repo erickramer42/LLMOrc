@@ -12,6 +12,7 @@ per labeled run, the 0.15 trigger not reached. The arms have no sample yet. Amen
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
+Amended: 2ca558a0bf7c1ab0310d9078ef873fc4a4628fb0
 
 Question: the hedge check demotes stated bugs. [M-38](measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)'s
 two misses were the check demoting a stated bug on "may" (49ed86, ca75f4); [M-26](measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)'s
