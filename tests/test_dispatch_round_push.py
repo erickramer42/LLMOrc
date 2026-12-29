@@ -80,6 +80,7 @@ class RoundEnd(Repos):
                 if name == "the hook refuses":
                     hook = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "pre-push"
                     hook.write_text("#!/bin/sh\necho 'the hook says no' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+                    hook.chmod(0o755)
                     why = "the hook says no"
                 else:
                     other = self.root / "trees" / "other"
