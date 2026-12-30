@@ -162,6 +162,23 @@ class FreshRound(Base):
         for word in ("RESUME:", "done", "left", "open", "2000", "Drop none", dispatch_pause.PAUSE_MARK):
             self.assertIn(word, rule.message)
 
+    def test_a_resume_line_followed_by_more_lines_still_hands_over_and_the_line_is_read_wherever_it_stands(self):
+        near = assistant("m1", 1, tool="Bash", args={"command": "make"}, call_id="c1")
+        told = {**TOLD, "message": {"content": [{**TOLD["message"]["content"][0], "content": "denied: " + dispatch_pause.FRESH_TOLD}]}}
+        report = "Reported to llmorc: dispatch/x@" + "a" * 40 + "."
+        cases = [("the last line", f"committed a\nRESUME: {LEFT}", LEFT),
+                 ("a report line after it", f"committed a\nRESUME: {LEFT}\n{report}", LEFT),
+                 ("a blank line and a report after it", f"committed a\nRESUME: {LEFT}\n\n{report}\n", LEFT),
+                 ("the last of two", f"RESUME: first\nthen more\nRESUME: {LEFT}\n{report}", LEFT),
+                 ("a mention of the line in prose is no line", f"I will end on a `RESUME:` line\nRESUME: {LEFT}\n{report}", LEFT)]
+        for name, text, want in cases:
+            with self.subTest(name):
+                out = self.run_job([near, turn("m2"), turn("m3"), told, assistant("m4", 3), ended(text)])
+                self.assertEqual((out["state"], out["stop"], out["paused"], out["resume_note"]), ("stopped", "fresh", True, want))
+        with self.subTest("no RESUME: line"):
+            out = self.run_job([near, turn("m2"), turn("m3"), told, assistant("m4", 3), ended(f"I will end on a `RESUME:` line\n{report}")])
+            self.assertEqual((out["state"], out.get("resume_note")), ("blocked", None))
+
     def test_a_job_with_no_key_or_no_handover_left_is_never_told_and_a_finished_one_ends_as_any_other(self):
         near = assistant("m1", 1, tool="Bash", args={"command": "make"}, call_id="c1")
         for name, fresh, events in (("no key", None, [near, turn("m2"), turn("m3"), turn("m4"), ended("opened the draft")]),
