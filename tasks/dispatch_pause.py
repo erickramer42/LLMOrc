@@ -131,11 +131,11 @@ def fresh_for(cfg: Config, rec: dict, records: List[dict]) -> Optional[object]:
 
 
 def left(log: Path, kind: Optional[str] = None) -> Optional[str]:
-    """What follows `RESUME:` when that is the last line of the client's final message, cut to LEFT_CAP (a fresh-context
-    handover's, which carries the whole state, to FRESH_CAP); else None."""
-    message = dispatch_job.final(log)
-    found = RESUME.match(message[-1].strip()) if message else None
-    return found.group(1).strip()[:FRESH_CAP if kind == "fresh" else LEFT_CAP] if found else None
+    """What follows the last `RESUME:` line of the client's final message, wherever it stands in it (a report line such as
+    `Reported to ...` may follow it), cut to LEFT_CAP (a fresh-context handover's, which carries the whole state, to
+    FRESH_CAP); else None."""
+    found = [hit for hit in (RESUME.match(line.strip()) for line in dispatch_job.final(log)) if hit]
+    return found[-1].group(1).strip()[:FRESH_CAP if kind == "fresh" else LEFT_CAP] if found else None
 
 
 def ended(hub: Hub, rec: dict, kind: str, note: str, pushed: Optional[str], cfg: Optional[Config] = None,

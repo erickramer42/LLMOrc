@@ -318,6 +318,14 @@ class JobSpellingTests(unittest.TestCase):
             "python -m coverage run -m unittest discover -s tests", "bash -c 'python -m unittest discover -s tests'",
             f"{agent} -- python -m unittest discover -s tests", f"{agent} --timeout 3000 --cwd . -- python -m unittest",
             "python -m agent_tools run -- python -m unittest discover -s tests -v 2>&1",
+            "python -m pytest tests", "python -m pytest tests/", "python -m pytest tests -k name", "python -m pytest -k name",
+            "python -m pytest", "python -m pytest -q", "python -m pytest tests -x -q 2>&1 | tail -5", "python3 -m pytest tests",
+            "py -3 -m pytest tests", "python.exe -m pytest tests", "python -mpytest tests", "python -m 'pytest' tests",
+            "python -W error -m pytest tests", "pytest", "pytest tests", "pytest -k name", "pytest -q tests -k name",
+            "pytest.exe tests", ".venv/bin/pytest tests", "PYTHONPATH=. pytest tests", "env X=1 pytest tests", "cd tests && pytest",
+            "cd tests; pytest -x", "bash -c 'pytest tests'", "python -m coverage run -m pytest tests", "pytest 2>&1 | tail -5",
+            "pytest > out.txt", f"{agent} -- python -m pytest tests", f"{agent} --timeout 3000 --cwd . -- pytest",
+            "python -m agent_tools run -- python -m pytest tests -v 2>&1", "uv run pytest tests",
         ]:
             with self.subTest(command):
                 self.assertIn("job-no-whole-suite", self.hit("Bash", command))
@@ -329,6 +337,11 @@ class JobSpellingTests(unittest.TestCase):
             "python -m unittest tests.test_a.Case.test_one", "python -m unittest tests.test_a 2>&1 | tail -5",
             f"{agent} -- python -m unittest tests.test_dispatch_wip", f"{agent} -- python -m unittest discover -s tests -p test_x.py",
             "python -m unittest.mock", "python -m pytest tests/test_x.py", "python scripts/test_run.py", "git diff --stat",
+            "python -m pytest tests/test_x.py tests/test_y.py -q", "python -m pytest tests/test_x.py -k name", "python -m pytest -k name tests/test_x.py",
+            "python -m pytest tests/test_x.py::Case::test_one", "pytest tests/test_x.py", "pytest -q tests/test_x.py 2>&1 | tail -5",
+            "pytest tests/test_x.py 2>&1", "pytest 2>&1 tests/test_x.py", "PYTHONPATH=. pytest tests/x_test.py", f"{agent} -- python -m pytest tests/test_x.py",
+            "python -m pytest --version", "pytest --help", "pip install pytest", "pip show pytest", "grep -rn pytest requirements.txt",
+            "git log --oneline -- pytest.ini", "which pytest", "python -m pytest_cov.plugin", "echo pytest tests",
         ]:
             with self.subTest(command):
                 self.assertNotIn("job-no-whole-suite", self.hit("Bash", command))
