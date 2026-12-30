@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from agent_tools import brief_pr, capacity, followups, roadmap_stale
+from agent_tools import brief_pr, capacity, followups, notes_sweep, roadmap_stale
 from tasks import (
     dispatch_admit,
     dispatch_batch,
@@ -355,6 +355,18 @@ def _waits_retry(records: List[dict]) -> tuple:
     """The records whose automatic retry or continued round is still due, and each member blocked on its push alone, which
     waits for a person's `dispatch recheck` in its batch: a batch waits for them."""
     return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records), *dispatch_batch_run.push_blocked(records))
+
+
+def _sweep_notes(project: str, stamp: datetime, say: Say) -> None:
+    """The nightly's last step: the project's finished notes lines archived (agent_tools notes-sweep --apply), each line said; a
+    project with no coordination block says nothing and a failure is one line."""
+    try:
+        found = notes_sweep.for_project(project, apply=True, now=stamp)
+    except Exception as exc:  # trap: the sweep must never stop the nightly report
+        say(f"notes sweep: not run: {exc}")
+        return
+    for line in found.lines if found else []:
+        say(f"notes sweep: {line}")
 
 
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable,
@@ -750,6 +762,7 @@ def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
             say(f"settled again: {row}")
     dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
                             stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
+    _sweep_notes(cfg.project, stamp, say)
 
 
 def command(args: argparse.Namespace, say: Say = print) -> int:

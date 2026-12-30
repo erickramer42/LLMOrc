@@ -1,7 +1,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import unittest
 
-from tasks import projects
+from tasks import projects, projects_coordination
 from tasks.projects import ProjectError
 from tests.coord_support import CoordCase
 
@@ -45,6 +45,23 @@ class CoordinationRuleTests(CoordCase):
         self.assertEqual((rule.byte_cap("coordination.md"), rule.line_cap("coordination.md"), rule.line_cap("x")),
                          (1_000_000, 40, None))
 
+    def test_the_open_work_is_the_boards_file_with_the_boards_limits_unless_coordination_notes_names_files(self):
+        self.configure({**GOOD, "board": {"file": "board.md", "allowed": ["board.md"], "file_bytes": {"board.md": 700},
+                                          "max_line_chars": {"board.md": 90}, "archive": "done/old"}})
+        rule = projects.load_project("demo", self.projects).coordination
+        self.assertEqual(rule.notes_files(), (projects_coordination.NotesFile("board.md", 700, 90, "done/old"),))
+        self.assertTrue(rule.allows("done/old/2026-12-29-board.md") and not rule.allows("done/old/x.txt"))
+        self.assertEqual((rule.char_cap("board.md"), rule.char_cap("x.md")), (90, None))
+        self.configure({**GOOD, "notes": {"path": "open.md", "max_bytes": 500}})
+        rule = projects.load_project("demo", self.projects).coordination
+        self.assertEqual(rule.notes_files(), (projects_coordination.NotesFile("open.md", 500, None, "archive"),))
+        self.assertEqual((rule.byte_cap("open.md"), rule.byte_cap("coordination.md"), rule.allows("open.md")), (500, 1_000_000, True))
+        self.configure({**GOOD, "notes": [{"path": "a.md", "max_line_chars": 80, "archive": "old"}, {"path": "b/c.md"}]})
+        rule = projects.load_project("demo", self.projects).coordination
+        self.assertEqual([(n.path, n.max_bytes, n.max_line_chars, n.archive) for n in rule.notes_files()],
+                         [("a.md", None, 80, "old"), ("b/c.md", None, None, "archive")])
+        self.assertEqual((rule.char_cap("a.md"), rule.byte_cap("a.md"), rule.allows("old/x.md"), rule.holds(("b",))), (80, 1_000_000, True, True))
+
     def test_a_coordinator_may_be_the_bare_prefix(self):
         self.configure({**GOOD, "coordinator": "lane"})
         self.assertEqual(projects.load_project("demo", self.projects).coordination.coordinator, "lane")
@@ -81,6 +98,22 @@ class CoordinationRuleTests(CoordCase):
             ("a role variable that is not a name", {**GOOD, "role_env": "A-B"}, "role_env takes"),
             ("replaces that is not a list", {**GOOD, "replaces": "x"}, "replaces takes a list"),
             ("replaces with a bad expression", {**GOOD, "replaces": ["("]}, "not a regular expression"),
+            ("notes as an empty list", {**GOOD, "notes": []}, "coordination.notes takes an object"),
+            ("a notes entry that is a string", {**GOOD, "notes": ["a.md"]}, "coordination.notes takes objects with path"),
+            ("a notes entry with no path", {**GOOD, "notes": {"max_bytes": 5}}, "coordination.notes takes objects with path"),
+            ("a notes entry with a stray key", {**GOOD, "notes": {"path": "a.md", "size": 5}}, "coordination.notes takes objects with path"),
+            ("a notes path that is not markdown", {**GOOD, "notes": {"path": "a.txt"}}, "notes.path takes a file"),
+            ("a notes path with a parent folder", {**GOOD, "notes": {"path": "../a.md"}}, "notes.path takes a folder"),
+            ("a notes path named twice", {**GOOD, "notes": [{"path": "a.md"}, {"path": "a.md"}]}, "names a path twice"),
+            ("a zero notes line limit", {**GOOD, "notes": {"path": "a.md", "max_line_chars": 0}}, "notes.max_line_chars takes a whole number"),
+            ("a boolean notes byte limit", {**GOOD, "notes": {"path": "a.md", "max_bytes": True}}, "notes.max_bytes takes a whole number"),
+            ("a notes archive outside the state folder", {**GOOD, "notes": {"path": "a.md", "archive": "../x"}}, "notes.archive takes a folder"),
+            ("a board archive with a backslash", {**GOOD, "board": {"archive": "a\\b"}}, "board.archive takes a folder"),
+            ("a notes path on a drive", {**GOOD, "notes": {"path": "X:/notes/a.md"}}, "notes.path takes a folder"),
+            ("a notes path with a drive and no slash", {**GOOD, "notes": {"path": "X:a.md"}}, "notes.path takes a folder"),
+            ("a notes archive on a drive", {**GOOD, "notes": {"path": "a.md", "archive": "X:x"}}, "notes.archive takes a folder"),
+            ("a board archive on a drive", {**GOOD, "board": {"archive": "X:/old"}}, "board.archive takes a folder"),
+            ("a board line limit on a name not allowed", {**GOOD, "board": {"max_line_chars": {"other.md": 5}}}, "max_line_chars maps a file"),
             ("a boolean byte cap", {**GOOD, "board": {"max_bytes": True}}, "max_bytes takes a whole number"),
         ]
         for label, block, fragment in cases:
