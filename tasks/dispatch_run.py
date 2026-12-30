@@ -39,6 +39,7 @@ from tasks import (
     dispatch_quick,
     dispatch_round_push,
     dispatch_runtime,
+    dispatch_saver,
     dispatch_source,
     dispatch_state,
     dispatch_strand,
@@ -940,9 +941,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return _rekept(cfg, rec, problem, extra, asked, line, first) if prior else line
     rnd = len(fixes) + 1
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
-    model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
     first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
-    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, _raised(first["effort"], rnd),
+    model, effort = dispatch_saver.pick(cfg, who["safety"], cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"], _raised(first["effort"], rnd))
+    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, effort,
                                     who["safety"], who["area"], who["round"] + 1, who.get("intent"))
     dispatch_state.carry(new, rec)
     if who is not rec:

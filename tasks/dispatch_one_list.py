@@ -187,13 +187,17 @@ def post(cfg: Config, rec: dict, fix: Fix, tell: Tell, head_now: Optional[Callab
     if not _claim(cfg, fresh, pr, head, BY, listing):
         return None
     text = note(listing, pr, head)
+    worked = False
     try:
         said = (tell(f"dispatch:{fresh['item']}:{fresh['round']}:{BY}:{head[:7]}",
                      f"{fresh['item']} #{pr} is a safety pull request, so no fix round starts: for its hand check. {text}")
                 if fresh.get("safety") else fix(text))
+        worked = True
     except (DispatchError, HubError, OSError, ValueError) as exc:
-        sent_path(cfg, pr, head).unlink(missing_ok=True)
         return f"not posted: {_words(exc)}"
+    finally:
+        if not worked:
+            sent_path(cfg, pr, head).unlink(missing_ok=True)
     dispatch_hand_read._write(sent_path(cfg, pr, head), {**sent(cfg, pr, head), "post": _words(said)[:300]})
     return said
 

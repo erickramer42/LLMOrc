@@ -127,6 +127,29 @@ class OneRound(Base):
         self.assertEqual("not posted: the cap is full", said)
         self.assertEqual("started", dispatch_one_list.post(self.cfg, rec, broken, self.tell, lambda: HEAD))
 
+    @staticmethod
+    def breaks_once(boom):
+        calls = []
+
+        def broken(text, *more):
+            calls.append(text)
+            if len(calls) == 1:
+                raise boom
+            return "started"
+        return broken
+
+    def test_an_exception_of_any_kind_from_the_send_gives_the_claim_back(self):
+        for boom in (KeyError("round"), KeyboardInterrupt(), RuntimeError("odd")):
+            for safety in (False, True):
+                with self.subTest(boom=type(boom).__name__, safety=safety):
+                    rec = self.job(pre_read=pre([pf()]), safety=safety)
+                    dispatch_one_list.sent_path(self.cfg, rec["pr"], HEAD).unlink(missing_ok=True)
+                    broken = self.breaks_once(boom)
+                    with self.assertRaises(type(boom)):
+                        dispatch_one_list.post(self.cfg, rec, broken, broken, lambda: HEAD)
+                    self.assertFalse(dispatch_one_list.sent(self.cfg, rec["pr"], HEAD))
+                    self.assertEqual("started", dispatch_one_list.post(self.cfg, rec, broken, broken, lambda: HEAD))
+
 
 class ReadsDue(Base):
     def test_a_read_holds_the_round_only_until_it_ends_fails_or_times_out(self):

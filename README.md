@@ -1,12 +1,17 @@
 # LLMOrc
 
+Reliable results from unreliable LLMs.
+
 LLMOrc is an orchestration layer for coding. It takes a queued roadmap
 item, runs a coding agent on it in its own worktree, and carries the pull
 request through checks, review and fix rounds to a merge. Models write and
-critique; deterministic Python routes the work, checks the answers and
-decides, and a failure goes to a person, never to an approval. It develops
-this repository and [Havne](https://github.com/erickramer42/havne), a
-C++/Qt OBD-II scan tool.
+critique; Python enforces the checks, routes the work and decides, and a
+failure goes to a person, never to an approval. A project can require a
+hand check before any merge, and a safety pull request's merge is always
+the owner's. One coding client is supported today, through the adapter in
+[tasks/client_adapter.py](tasks/client_adapter.py). It develops this
+repository and [Havne](https://github.com/erickramer42/havne), a C++/Qt
+OBD-II scan tool.
 
 ## Highlights
 

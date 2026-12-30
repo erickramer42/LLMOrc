@@ -13,7 +13,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
 from plugin.hooks import common  # noqa: E402
-from tasks import pipe_inbox  # noqa: E402
+from tasks import pipe_inbox, profile_pin  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 
@@ -52,6 +52,39 @@ def missing_role_notice(rule: CoordinationRule, env: Dict[str, str], cwd: str) -
             f"{rule.role_env}={rule.role_value} to be the coordinator.")
 
 
+def is_coordinator(rule: CoordinationRule, env: Dict[str, str], cwd: str) -> bool:
+    """Whether this session is the project's coordinator: its role variable is the role value, else with no role variable
+    it sits in the main checkout with no lane mark."""
+    if rule.role_env is not None:
+        return env.get(rule.role_env) == rule.role_value
+    return pipe_inbox.is_coordinator_checkout(Path(cwd))
+
+
+def saver_notice(project: str, projects_file: Path, rule: CoordinationRule, env: Dict[str, str], cwd: str) -> str:
+    """The one SessionStart line a coordinator gets while the project's token saver is on (ADR-0212): no helper sessions, few turns.
+    None of the saver's failures reaches the session: a project with no dispatch block, a file that cannot be read, or a
+    saver that is off says nothing. The dispatcher's modules load only for a coordinator of a project that has a dispatch block:
+    every other session start stays on the hook's light imports."""
+    if not is_coordinator(rule, env, cwd) or not has_dispatch(project, projects_file):
+        return ""
+    from tasks import dispatch_config, dispatch_saver
+
+    try:
+        return dispatch_saver.session_line(dispatch_config.load(project, projects_file))
+    except (dispatch_config.DispatchError, ProjectError, OSError, ValueError):
+        return ""
+
+
+def has_dispatch(project: str, projects_file: Path) -> bool:
+    """Whether the project's entry in the projects file has a dispatch block, read as the dispatcher reads it, with no module of
+    the dispatcher loaded."""
+    try:
+        entry = json.loads(profile_pin.read_path(projects_file).read_text(encoding="utf-8"))["projects"][project]
+        return isinstance(entry, dict) and entry.get("dispatch") is not None
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def export(path: Path, project: str, env: Dict[str, str]) -> None:
     target = env.get("CLAUDE_ENV_FILE")
     if target:
@@ -74,7 +107,8 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None, home: Optional[Pat
         where = pipe_inbox.inbox_path(common.projects_file(ns), ns.project)
         if where is not None and may_write_shared(where, rule, env, cwd):
             write_shared(where, env)
-        notice = missing_role_notice(rule, env, cwd)
+        notice = " ".join(n for n in (missing_role_notice(rule, env, cwd),
+                                      saver_notice(ns.project, common.projects_file(ns), rule, env, cwd)) if n)
         if notice:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": notice}}))
     except (ProjectError, OSError) as exc:

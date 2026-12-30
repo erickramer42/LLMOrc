@@ -24,6 +24,13 @@ def _texts(value, key: str, name: str) -> Tuple[str, ...]:
 
     return texts(value, key, name)
 
+class NotesFile(NamedTuple):
+    """A file that holds the open work: its path in the state folder, its byte and line-length limits (None: the rule's
+    own byte cap, no line limit) and the folder, in the state folder, where lines that finished are archived."""
+    path: str
+    max_bytes: Optional[int] = None
+    max_line_chars: Optional[int] = None
+    archive: str = "archive"
 
 
 class CoordinationRule(NamedTuple):
@@ -88,13 +95,25 @@ class CoordinationRule(NamedTuple):
     ask_first: Tuple[str, ...] = ()
     context_warn: Tuple[int, ...] = (150, 300)
     restart: Optional[coord_restart_config.RestartConfig] = None
+    notes: Tuple[NotesFile, ...] = ()
+    line_chars: Tuple[Tuple[str, int], ...] = ()
+    archive: str = "archive"
+
+    def notes_files(self) -> Tuple[NotesFile, ...]:
+        """The files that hold the open work: coordination.notes, else the board with its own limits."""
+        return self.notes or (NotesFile(self.board_file, self.byte_cap(self.board_file), self.char_cap(self.board_file),
+                                        self.archive),)
+
+    def kept(self) -> Tuple[str, ...]:
+        """The globs the state folder holds besides `allowed`: each notes file and each archive folder's Markdown files."""
+        return tuple(dict.fromkeys([*(n.path for n in self.notes), *(f"{n.archive}/*.md" for n in self.notes_files())]))
 
     def allows(self, rel: str) -> bool:
-        return any(_glob(a).fullmatch(rel) for a in self.allowed)
+        return any(_glob(a).fullmatch(rel) for a in (*self.allowed, *self.kept()))
 
     def holds(self, parts: Tuple[str, ...]) -> bool:
         """Whether an allowed glob can match a file inside the folder named by parts."""
-        for pattern in self.allowed:
+        for pattern in (*self.allowed, *self.kept()):
             segs = pattern.split("/")
             if "**" not in segs and len(segs) <= len(parts):
                 continue
@@ -111,7 +130,13 @@ class CoordinationRule(NamedTuple):
         return dict(self.max_lines).get(rel)
 
     def byte_cap(self, rel: str) -> int:
-        return dict(self.file_bytes).get(rel, self.max_bytes)
+        own = next((n.max_bytes for n in self.notes if n.path == rel and n.max_bytes), None)
+        return own or dict(self.file_bytes).get(rel, self.max_bytes)
+
+    def char_cap(self, rel: str) -> Optional[int]:
+        """The longest line a file may have: its notes entry's max_line_chars, else the board's for that file, else none."""
+        own = next((n.max_line_chars for n in self.notes if n.path == rel and n.max_line_chars), None)
+        return own or dict(self.line_chars).get(rel)
 
 
 def _board_names(value, board_file: str, name: str) -> Tuple[str, ...]:
@@ -134,8 +159,45 @@ def _sizes(value, key: str, allowed: Tuple[str, ...], name: str) -> Tuple[Tuple[
     return tuple(value.items())
 
 
+def _folder(value, key: str, name: str) -> str:
+    """A folder inside the state folder: plain names joined by /, no leading or trailing /, no .. and no backslash or colon (a
+    drive path such as X:/a leaves the state folder)."""
+    if (not isinstance(value, str) or not value or "\\" in value or ":" in value or value.startswith("/") or value.endswith("/")
+            or ".." in value.split("/") or "." in value.split("/")):
+        raise _error(f"project {name!r}: coordination.{key} takes a folder inside the state folder, written with / "
+                     "and no .. (for example \"archive\")")
+    return value
+
+
+def _notes(value, name: str) -> Tuple[NotesFile, ...]:
+    """coordination.notes: one object or a list of them, each {path, max_bytes, max_line_chars, archive}; path is the file's
+    place in the state folder (ending .md) and the only required key."""
+    keys = ("path", "max_bytes", "max_line_chars", "archive")
+    entries = [] if value is None else value if isinstance(value, list) else [value]
+    if value is not None and not entries:
+        raise _error(f"project {name!r}: coordination.notes takes an object or a non-empty list of objects with {', '.join(keys)}; "
+                     "leave it out and the board holds the open work")
+    out = []
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) - set(keys) or "path" not in entry:
+            raise _error(f"project {name!r}: coordination.notes takes objects with path and optional {', '.join(keys[1:])}")
+        path = _folder(entry["path"], "notes.path", name)
+        if not path.endswith(".md"):
+            raise _error(f"project {name!r}: coordination.notes.path takes a file in the state folder, ending .md")
+        limits = {}
+        for key in keys[1:3]:
+            got = entry.get(key)
+            if got is not None and (isinstance(got, bool) or not isinstance(got, int) or got < 1):
+                raise _error(f"project {name!r}: coordination.notes.{key} takes a whole number, 1 or more")
+            limits[key] = got
+        out.append(NotesFile(path, **limits, archive=_folder(entry.get("archive", "archive"), "notes.archive", name)))
+    if len({n.path for n in out}) != len(out):
+        raise _error(f"project {name!r}: coordination.notes names a path twice")
+    return tuple(out)
+
+
 def _board_limits(board, name: str) -> dict:
-    keys = ("file", "allowed", "status_column", "max_lines", "max_bytes", "file_bytes")
+    keys = ("file", "allowed", "status_column", "max_lines", "max_bytes", "file_bytes", "max_line_chars", "archive")
     if not isinstance(board, dict) or set(board) - set(keys):
         raise _error(f"project {name!r}: coordination.board takes {', '.join(keys)}, each optional")
     file = board.get("file", "coordination.md")
@@ -152,7 +214,9 @@ def _board_limits(board, name: str) -> dict:
         raise _error(f"project {name!r}: coordination.board.max_bytes takes a whole number, 1 or more")
     return {"board_file": file, "allowed": allowed, "status_column": column and column.strip(),
             "max_lines": _sizes(board.get("max_lines", {file: 40}), "max_lines", allowed, name),
-            "max_bytes": size, "file_bytes": _sizes(board.get("file_bytes", {}), "file_bytes", allowed, name)}
+            "max_bytes": size, "file_bytes": _sizes(board.get("file_bytes", {}), "file_bytes", allowed, name),
+            "line_chars": _sizes(board.get("max_line_chars", {}), "max_line_chars", allowed, name),
+            "archive": _folder(board.get("archive", "archive"), "board.archive", name)}
 
 
 def _role(entry: dict, coordinator: str, name: str) -> dict:
@@ -183,12 +247,12 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
         return None
     keys = ("lane_prefix", "coordinator", "state_dir", "board", "deny_file", "role_env", "role_value", "replaces",
             "report_lines", "landing", "scratch_dir", "explain_in_full", "safety_globs", "safety_label",
-            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "fold_parts", "start_silent", "start_model", "clients", "ask_first", "context_warn", "restart")
+            "coordinator_hand_check", "coordinator_arms_non_safety", "premise_after", "fold_parts", "start_silent", "start_model", "clients", "ask_first", "context_warn", "restart", "notes")
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"lane_prefix", "coordinator", "state_dir"} <= set(entry):
         raise _error(f"project {name!r}: coordination takes lane_prefix, coordinator and state_dir, "
                            "and optional board, deny_file, role_env, role_value, replaces, report_lines, landing, "
                            "scratch_dir, explain_in_full, safety_globs, safety_label, coordinator_hand_check, "
-                           "coordinator_arms_non_safety, premise_after, fold_parts, start_silent, start_model, clients, ask_first, context_warn and restart")
+                           "coordinator_arms_non_safety, premise_after, fold_parts, start_silent, start_model, clients, ask_first, context_warn, restart and notes")
     clients = entry.get("clients", [])
     if not isinstance(clients, list) or not all(isinstance(c, str) and c for c in clients):
         raise _error(f"project {name!r}: coordination.clients takes a list of client names, for example [\"mcp-json\"]; "
@@ -228,7 +292,7 @@ def _coordination_rule(entry, name: str, base: Path) -> Optional[CoordinationRul
                             **_board_limits(entry.get("board", {}), name),
                             deny_file=(base / Path(deny).expanduser()).resolve() if deny else None,
                             replaces=_replaces(entry.get("replaces", []), name), report_lines=lines, premise_after=after, fold_parts=parts, clients=tuple(dict.fromkeys(clients)), context_warn=tuple(warn),
-                            restart=coord_restart_config.parse(entry.get("restart"), name), **texts, **projects_ask.parse(entry, name),
+                            restart=coord_restart_config.parse(entry.get("restart"), name), notes=_notes(entry.get("notes"), name), **texts, **projects_ask.parse(entry, name),
                             **_role(entry, coordinator, name))
 
 

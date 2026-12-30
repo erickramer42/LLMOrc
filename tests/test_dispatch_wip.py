@@ -1,6 +1,7 @@
 """A job that ends with work commits it to its job branch, mirrored to the backup remote and pushed to origin; a hook that refuses the commit leaves the tree as it was, and a resumed round is told of the commit."""
 
 import clean_env  # noqa: F401  # isort: skip
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,9 @@ from tests.test_dispatch_owns import Base, job  # noqa: E402
 
 BRANCH = "dispatch/x"
 REFUSE = "#!/bin/sh\necho refused by the hook >&2\nexit 1\n"
+COMMIT_MSG = "#!/bin/sh\ngrep -Eq '^(feat|fix|chore)[(]' \"$1\" || { echo 'subject is not type(scope)' >&2; exit 1; }\n"
+PRE_COMMIT = ("#!/bin/sh\nif git diff --cached | grep -q SECRET; then echo 'personal data staged' >&2; exit 1; fi\n"
+              "[ \"$LLMORCH_WIP_COMMIT\" = 1 ] || { echo 'lint: unfinished code' >&2; exit 1; }\n")
 
 
 def git(where: Path, *args: str) -> str:
@@ -94,7 +98,7 @@ class Stopped(unittest.TestCase):
 
     def test_a_hook_that_refuses_the_commit_is_recorded_and_the_tree_stays_as_it_is(self):
         self.mirror()
-        hook = self.tree / ".git" / "hooks" / "commit-msg"
+        hook = self.tree / ".git" / "hooks" / "pre-commit"
         hook.write_text(REFUSE, encoding="utf-8")
         hook.chmod(0o755)
         before = git(self.tree, "rev-parse", "HEAD")
@@ -106,6 +110,59 @@ class Stopped(unittest.TestCase):
         self.assertIn("the work stays uncommitted", out["note"])
         self.assertNotIn("wip", out)
         self.assertEqual(git(self.backup, "rev-parse", BRANCH), before)
+
+    def own_hooks(self, leak=False):
+        """A commit-msg hook that takes only type(scope) subjects, and a pre-commit hook that refuses unfinished code unless the
+        runner's WIP variable is set and, always, a staged line holding SECRET."""
+        for name, text in (("commit-msg", COMMIT_MSG), ("pre-commit", PRE_COMMIT)):
+            hook = self.tree / ".git" / "hooks" / name
+            hook.write_text(text, encoding="utf-8", newline="\n")
+            hook.chmod(0o755)
+        if leak:
+            (self.tree / "a.txt").write_text("SECRET\n", encoding="utf-8")
+
+    def try_commit(self, subject, env):
+        git(self.tree, "add", "-A", "--", ".", f":(exclude){dispatch_job.BODY_FILE}")
+        out = subprocess.run(["git", "-C", str(self.tree), "commit", "-q", "-m", subject], capture_output=True, text=True,
+                             check=False, env={**os.environ, **env})
+        return out.returncode, out.stderr
+
+    def test_the_runners_wip_commit_passes_the_subject_check_and_the_lint_and_a_jobs_own_commit_does_not(self):
+        self.own_hooks()
+        out = self.kept({"state": "stopped", "stop": "wall"})
+        self.assertEqual(git(self.tree, "log", "-1", "--format=%s"), "wip(x): stopped at wall")
+        self.assertEqual(out["wip"], git(self.tree, "rev-parse", "HEAD"))
+        self.assertNotIn("wip_refused", out)
+        (self.tree / "more.txt").write_text("m\n", encoding="utf-8")
+        for subject, env, said in (("wip(x): stopped at wall", {}, "unfinished code"), ("fix(x): more", {}, "unfinished code"),
+                                   ("wip(x): stopped at wall", {dispatch_wip.LINT_ENV: "1"}, "not type(scope)")):
+            with self.subTest(subject, env=env):
+                code, err = self.try_commit(subject, env)
+                self.assertEqual(code, 1)
+                self.assertIn(said, err)
+        self.assertEqual(git(self.tree, "log", "-1", "--format=%s"), "wip(x): stopped at wall")
+
+    def test_the_wip_commit_still_stops_at_a_guard_that_does_not_read_the_lint_variable(self):
+        self.own_hooks(leak=True)
+        before = git(self.tree, "rev-parse", "HEAD")
+        out = self.kept({"state": "stopped", "stop": "wall"})
+        self.assertIn("personal data", out["wip_refused"])
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), before)
+        self.assertNotIn("wip", out)
+
+    def test_the_wip_hooks_pass_one_wip_subject_alone_and_hand_every_other_message_to_the_tree_hook(self):
+        self.own_hooks()
+        folder = dispatch_wip.commit_hooks(self.tree, subprocess.run)
+        self.assertEqual(folder, self.tree / ".git" / dispatch_wip.HOOKS)
+        hook = (self.tree / ".git" / dispatch_wip.HOOKS / "commit-msg").as_posix()
+        for message, code in [("wip(x): stopped at wall\n", 0), ("wip(a.b/c-d): stopped at question\n# comment\n", 0),
+                              ("wip(x): stopped at wall\n\nmore\n", 1), ("wip(x y): stopped at wall\n", 1),
+                              ("wip(x): stopped at Wall\n", 1), ("wip(x): stopped at wall now\n", 1), ("fix(x): stopped at wall\n", 0),
+                              ("fix\n", 1), ("", 1)]:
+            with self.subTest(message):
+                note = self.root / "msg.txt"
+                note.write_text(message, encoding="utf-8", newline="\n")
+                self.assertEqual(subprocess.run(["sh", hook, str(note)], capture_output=True, check=False).returncode, code)
 
     def test_every_end_that_strands_work_commits_it_and_a_report_job_or_a_clean_tree_commits_nothing(self):
         before = git(self.tree, "rev-parse", "HEAD")

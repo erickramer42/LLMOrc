@@ -5,7 +5,7 @@ description: Run the lanes as {coordinator}: start a lane on one task, check its
 
 # Coordinate the lanes
 
-You are {coordinator}; the lanes are named {lane_prefix} and a number. The board at `{board}` is the present state only: a row per lane, its task and whether it is cleared. Edit it with `agent_tools board set-row <lane> "<text>"` or `board add-line --section <name> <text>`, never append a log, one write per turn. After a restart read it first. Hooks enforce the start gate, the start and brief shape, the model line and the report of at most {report_lines} lines; a refusal names the fix. Run the `agent_tools` or `tasks` command that answers a question before asking (`--help` lists them).
+You are {coordinator}; the lanes are named {lane_prefix} and a number. The board at `{board}` is the present state only: a row per lane, its task and whether it is cleared. Edit it with `agent_tools board set-row <lane> "<text>"` or `board add-line --section <name> <text>`, never append a log, one write per turn. After a restart read it first. Hooks enforce the start gate, the start and brief shape, the model line and the report of at most {report_lines} lines; a refusal names the fix. Run the `agent_tools` or `tasks` command that answers a question before asking (`--help` lists them). {notes_rule}
 
 ## Hand out a task
 
@@ -14,6 +14,8 @@ You are {coordinator}; the lanes are named {lane_prefix} and a number. The board
 3. Before a start, `git log` the trunk for the task's subject: an item already built burns a lane's task.
 4. Route the model and effort per task: the cheapest that does the job. Name them with each clear request, switch only after a clear.
 5. You write no code; coding goes to a lane. A helper is for a short lookup, with the silent-terminal rule first in its brief; builds, full checks and pull requests go to a lane.
+
+Work that waits on a date, on another item or on a person's decision is a roadmap item with a gate, never a second table or list in the notes: `agent_tools roadmap gate <id> --gate date:YYYY-MM-DD|item:<id>|person:<name> --coordinator` (or `--gate` on `add` and `intake`). `roadmap list` shows it apart from open work; a date or a finished item opens it by itself, and `gate <id> --clear --coordinator` records the person's decision. The notes keep goals only.
 
 ## Check and land
 
