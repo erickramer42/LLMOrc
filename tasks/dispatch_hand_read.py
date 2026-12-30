@@ -331,7 +331,8 @@ def not_ready(cfg: Config, done: dict) -> str:
     if done.get("safety"):
         return "a safety pull request: its hand check is the owner's"
     pre = done.get("pre_read") or {}
-    if pre.get("state") == dispatch_preread.FINDINGS and done.get("started_by") != dispatch_preread.BY:
+    if (pre.get("state") == dispatch_preread.FINDINGS and done.get("started_by") != dispatch_preread.BY
+            and not cfg.one_list):
         return "the pre-read's fix round is not over"
     mine = [r for r, _ in records(cfg) if r and r["pr"] == done["pr"] and r.get("state") != SKIPPED]
     if cfg.headless_check:
