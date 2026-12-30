@@ -503,6 +503,9 @@ def _add_project_commands(sub) -> None:
                                    "(item:<id>) or a person decides (person:<name>, opened by gate --clear)")
     rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
                                            "[slug=..] [after=..] [size=..]")
+    rp.add_argument("--run", help="add, intake: a long local run the run queue starts (python -m tasks run-queue), JSON as "
+                                  '{"cmd": "...", "resource": "gpu", "not_before": "YYYY-MM-DDTHH:MM:SSZ", "cwd": "..."}; '
+                                  "the item's rank is its place in the queue")
     rp.add_argument("--clear", action="store_true", help="ready: take the item out of the dispatcher's queue (needs --why); gate: drop the item's gate")
     rp.add_argument("--why", help="ready --clear: the reason the item leaves the queue; a drop with no reason is refused")
     rp.add_argument("--source", help="add, intake, ready: where the ask came from, with the names and decisions the text rules "

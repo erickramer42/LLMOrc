@@ -9,10 +9,11 @@ import sys
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate", "context_warn", "job_hook", "coord_restart")
+SCRIPTS = ("start_gate", "clear_gate", "deny_commands", "state_check", "ci_inbox", "premise_loop", "root_clutter", "where_hint", "message_shape", "prompt_alert", "model_gate", "context_warn", "job_hook", "coord_restart", "wait_loop")
 OURS = re.compile(r"plugin/hooks/(" + "|".join(SCRIPTS) + r")\.py\b")
 EDITS = "Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit"
 SHELLS = "Bash|PowerShell"
+WAITERS = "Bash|PowerShell|Monitor"
 MAIN_ROOT = '$(git -C "$CLAUDE_PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir)/..'
 
 
@@ -59,6 +60,7 @@ def wanted(llmorch: str, args: str, deny: bool, inbox: bool, python: str = "pyth
            Hook("PreToolUse", "SendMessage|Agent|Task", "message_shape", command("message_shape")),
            Hook("PreToolUse", "Write|Bash|PowerShell", "root_clutter", command("root_clutter")),
            Hook("PreToolUse", SHELLS, "where_hint", command("where_hint")),
+           Hook("PreToolUse", WAITERS, "wait_loop", command("wait_loop")),
            Hook("PreToolUse", None, "model_gate", command("model_gate")),
            Hook("UserPromptSubmit", None, "model_gate", command("model_gate"))]
     if deny:
