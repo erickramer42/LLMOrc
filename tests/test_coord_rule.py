@@ -109,6 +109,10 @@ class CoordinationRuleTests(CoordCase):
             ("a boolean notes byte limit", {**GOOD, "notes": {"path": "a.md", "max_bytes": True}}, "notes.max_bytes takes a whole number"),
             ("a notes archive outside the state folder", {**GOOD, "notes": {"path": "a.md", "archive": "../x"}}, "notes.archive takes a folder"),
             ("a board archive with a backslash", {**GOOD, "board": {"archive": "a\\b"}}, "board.archive takes a folder"),
+            ("a notes path on a drive", {**GOOD, "notes": {"path": "X:/notes/a.md"}}, "notes.path takes a folder"),
+            ("a notes path with a drive and no slash", {**GOOD, "notes": {"path": "X:a.md"}}, "notes.path takes a folder"),
+            ("a notes archive on a drive", {**GOOD, "notes": {"path": "a.md", "archive": "X:x"}}, "notes.archive takes a folder"),
+            ("a board archive on a drive", {**GOOD, "board": {"archive": "X:/old"}}, "board.archive takes a folder"),
             ("a board line limit on a name not allowed", {**GOOD, "board": {"max_line_chars": {"other.md": 5}}}, "max_line_chars maps a file"),
             ("a boolean byte cap", {**GOOD, "board": {"max_bytes": True}}, "max_bytes takes a whole number"),
         ]

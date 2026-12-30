@@ -16,6 +16,8 @@ from tasks.projects import CoordinationRule, ProjectError
 from tasks.projects_coordination import NotesFile
 
 TAG = re.compile(r"\(until\s+([^()]*?)\s*\)")
+TAG_END = re.compile(r"\(until\s+([^()]*?)\s*\)(?:\s*\(until\s+[^()]*?\s*\))*\s*$")
+FORM = re.compile(r"#\d+|item:\S+|pid:\d+|\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?")
 LIST_LINE = re.compile(r"^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+\S")
 FENCE = re.compile(r"^[ \t]*(?:```|~~~)")
 PULL = re.compile(r"#(\d+)")
@@ -44,6 +46,7 @@ class Facts:
     item_state: Callable[[str], Optional[str]] = lambda key: None
     running: Callable[[int], bool] = lane_status.alive
     cap: int = LOOKUPS
+    denied: Callable[[int], bool] = lane_status.denied
     _pulls: Dict[int, Optional[str]] = field(default_factory=dict)
     _asked: int = 0
 
@@ -58,6 +61,12 @@ class Facts:
 
     def item(self, key: str) -> Optional[str]:
         return self.item_state(key)
+
+    def gone(self, pid: int) -> Optional[bool]:
+        """Whether the process is gone; None when the system denies this caller the pid (some process holds it, so it is unread)."""
+        if self.running(pid):
+            return False
+        return None if self.denied(pid) else True
 
 
 @dataclass
@@ -80,7 +89,7 @@ def met(tag: str, facts: Facts, now: datetime) -> Optional[bool]:
         state = facts.item(found.group(1))
         return None if state is None else state == "done"
     if found := re.fullmatch(PID, tag):
-        return not facts.running(int(found.group(1)))
+        return facts.gone(int(found.group(1)))
     if found := re.fullmatch(WHEN, tag):
         year, month, day, hour, minute = (int(x or 0) for x in found.groups())
         try:
@@ -116,22 +125,26 @@ def _short(line: str) -> str:
     return text if len(text) <= SHOWN else text[:SHOWN - 3] + "..."
 
 
-def scan(lines: List[str]) -> Tuple[List[Tuple[int, int, str]], List[int]]:
-    """The tagged list lines as (start, end, tag text) in file order and the indexes of the other lines a hint may be about
-    (list lines and table rows, none in a code fence), each outside the others' blocks."""
-    tagged, plain, fenced, i = [], [], False, 0
+def scan(lines: List[str]) -> Tuple[List[Tuple[int, int, str]], List[int], List[int]]:
+    """The list lines that end with a tag (or a run of tags; the first counts) as (start, end, tag text) in file order, the
+    indexes of the other lines a hint may be about (list lines and table rows, none in a code fence) and the indexes of the
+    list lines with a tag of one of the four forms in the middle (these move nothing)."""
+    tagged, plain, middle, fenced, i = [], [], [], False, 0
     while i < len(lines):
         text = _plain(lines[i])
         if FENCE.match(text):
             fenced = not fenced
         elif not fenced:
-            found = TAG.search(text) if LIST_LINE.match(text) else None
+            listed = LIST_LINE.match(text)
+            found = TAG_END.search(text) if listed else None
             if found:
                 tagged.append((i, _block_end(lines, i), found.group(1)))
-            elif LIST_LINE.match(text) or text.lstrip().startswith("|"):
+            elif listed and any(FORM.fullmatch(x) for x in TAG.findall(text)):
+                middle.append(i)
+            elif listed or text.lstrip().startswith("|"):
                 plain.append(i)
         i += 1
-    return tagged, plain
+    return tagged, plain, middle
 
 
 def _named(text: str) -> List[Tuple[str, str]]:
@@ -153,7 +166,7 @@ def hint(text: str, facts: Facts) -> Optional[str]:
             state = facts.item(value)
             ok, what = state == "done", f"done item {value}"
         else:
-            ok, what = not facts.running(int(value)), f"dead pid {value}"
+            ok, what = facts.gone(int(value)) is True, f"dead pid {value}"
         if not ok:
             return None
         said.append(what)
@@ -169,7 +182,7 @@ def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: d
     except OSError:
         return
     lines = raw.decode("utf-8", errors="surrogateescape").splitlines(keepends=True)
-    tagged, plain = scan(lines)
+    tagged, plain, middle = scan(lines)
     take, taken = [], set()
     for start, end, tag in tagged:
         if start in taken:
@@ -182,6 +195,10 @@ def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: d
             taken.update(range(start, end))
     for start, _, tag in take:
         out.say(f"{'moved' if apply else 'would move'} {note.path}:{start + 1} to {note.archive}/ (until {tag}): {_short(lines[start])}")
+    for i in middle:
+        if i not in taken:
+            out.say(f"check {note.path}:{i + 1}: has an (until ...) tag that does not end the line, so the line does not move; "
+                    f"end the line with the tag: {_short(lines[i])}", True)
     for i in plain:
         if i not in taken and (found := hint(_plain(lines[i]), facts)):
             out.say(f"check {note.path}:{i + 1}: names {found} and has no (until) tag: {_short(lines[i])}", True)

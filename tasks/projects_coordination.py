@@ -160,8 +160,9 @@ def _sizes(value, key: str, allowed: Tuple[str, ...], name: str) -> Tuple[Tuple[
 
 
 def _folder(value, key: str, name: str) -> str:
-    """A folder inside the state folder: plain names joined by /, no leading or trailing /, no .. and no backslash."""
-    if (not isinstance(value, str) or not value or "\\" in value or value.startswith("/") or value.endswith("/")
+    """A folder inside the state folder: plain names joined by /, no leading or trailing /, no .. and no backslash or colon (a
+    drive path such as X:/a leaves the state folder)."""
+    if (not isinstance(value, str) or not value or "\\" in value or ":" in value or value.startswith("/") or value.endswith("/")
             or ".." in value.split("/") or "." in value.split("/")):
         raise _error(f"project {name!r}: coordination.{key} takes a folder inside the state folder, written with / "
                      "and no .. (for example \"archive\")")

@@ -17,14 +17,14 @@ from tests.coord_support import CoordCase, run_hook
 NOW = datetime(2026, 12, 29, 22, 0)
 
 
-def facts(pulls=None, items=None, dead=(), cap=30):
+def facts(pulls=None, items=None, dead=(), cap=30, denied=()):
     asked = []
 
     def pull(number):
         asked.append(number)
         return (pulls or {}).get(number)
 
-    out = Facts(pull, lambda key: (items or {}).get(key), lambda pid: pid not in dead, cap)
+    out = Facts(pull, lambda key: (items or {}).get(key), lambda pid: pid not in dead, cap, lambda pid: pid in denied)
     out.asked = asked
     return out
 
@@ -86,6 +86,36 @@ class TagTests(NotesSweepCase):
                 self.assertEqual((self.read(), out.moved, out.findings), (text, 0, 1))
                 self.assertTrue(out.lines[0].startswith("unread coordination.md:1:"), out.lines)
                 self.assertFalse((self.state / "archive").exists())
+
+    def test_a_tag_moves_a_line_only_when_it_ends_the_line_and_a_mid_line_form_is_one_check(self):
+        merged = facts(pulls={540: "MERGED"})
+        cases = [
+            ("a tag in the middle", "- hold X (until #540), then do Y\n", False, 1),
+            ("a mention of the tag form", "- the (until ...) tag ends a line\n", False, 0),
+            ("a mid-line tag of no form", "- hold (until tomorrow), then Y\n", False, 0),
+            ("trailing spaces after the tag", "- hold X (until #540)   \n", True, 0),
+            ("a run of tags", "- hold X (until #540) (until #541)\n", True, 0),
+            ("a run with a tag in the middle too", "- hold (until #1) X (until #540) (until #541)\n", True, 0),
+        ]
+        for label, text, moves, checks in cases:
+            with self.subTest(label):
+                self.put(text)
+                out = self.sweep(merged)
+                self.assertEqual((self.read(), out.moved), ("" if moves else text, int(moves)))
+                self.assertEqual([x.split()[0] for x in out.lines if x.startswith(("check", "unread"))], ["check"] * checks)
+                self.assertEqual(out.findings, checks)
+                (self.state / "archive" / "2026-12-29-coordination.md").unlink(missing_ok=True)
+
+    def test_a_process_the_system_denies_is_unread_for_a_tag_and_no_hint_for_a_line(self):
+        denied = facts(dead={23440}, denied={23440})
+        text = "- watch (until pid:23440)\n- see PID 23440 gone\n"
+        self.put(text)
+        out = self.sweep(denied)
+        self.assertEqual((self.read(), out.moved, out.findings), (text, 0, 1))
+        self.assertEqual(len(out.lines), 1)
+        self.assertTrue(out.lines[0].startswith("unread coordination.md:1:"), out.lines)
+        out = self.sweep(facts(dead={23440}))
+        self.assertEqual((self.read(), out.moved), ("- see PID 23440 gone\n", 1))
 
     def test_the_lines_nested_under_a_tagged_list_line_go_with_it_and_nothing_else_does(self):
         self.put("# Notes\n"
