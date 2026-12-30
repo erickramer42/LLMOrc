@@ -1,5 +1,7 @@
 # LLMOrc
 
+Reliable results from unreliable LLMs.
+
 LLMOrc is an orchestration layer for coding. It takes a queued roadmap
 item, runs a coding agent on it in its own worktree, and carries the pull
 request through checks, review and fix rounds to a merge. Models write and
