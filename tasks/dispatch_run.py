@@ -958,14 +958,14 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         new["fold"] = who["fold"]
     dispatch_docs.turn_to_code(rec, new)
     listed = dispatch_one_list.carried(cfg, rec) if problem.startswith(("red", "conflict")) and not (extra or asked or scope) else {}
+    why = dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
-               **scope, **hand, **listed, **({"fix_asked": True} if asked and not scope else {}),
-               **dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed))
+               **scope, **hand, **listed, **({"fix_asked": True} if asked and not scope else {}), **why)
     records.append(new)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"
     if listed:
-        dispatch_one_list.keep_carried(cfg, rec, dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed)["start_cause"])
+        dispatch_one_list.keep_carried(cfg, rec, why["start_cause"])
     on = f" on {model}" if model != rec["model"] else ""
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
     how += f" as {who['item']}, whose files hold what is held" if who is not rec else ""

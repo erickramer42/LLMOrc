@@ -17,6 +17,7 @@ from tasks import (
     dispatch_batch_run,
     dispatch_built_on,
     dispatch_canary,
+    dispatch_cause,
     dispatch_config,
     dispatch_docs,
     dispatch_drop,
@@ -34,6 +35,7 @@ from tasks import (
     dispatch_m68,
     dispatch_mark,
     dispatch_nightly,
+    dispatch_one_list,
     dispatch_orphan,
     dispatch_own,
     dispatch_prepare,
@@ -67,7 +69,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -91,7 +93,7 @@ def add_parser(sub) -> None:
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole; on a running job it waits for its next round")
     d.add_argument("--note-file", help="fix: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
     d.add_argument("--checklist", help="safety-read: the findings file the read checks (JSON from an earlier read, or any text); default the last read's")
-    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest)")
+    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest); read-list: the head (a prefix of it) whose list is shown (default the job record's)")
     d.add_argument("--findings-file", help="hand-read-record: the coordinator's findings, JSON: a list of {file, line, claim, fix, severity}, [] for none")
     d.add_argument("--cost-usd", type=float, help="hand-read-record: what the coordinator's hand check cost, priced as the client prices tokens")
     d.add_argument("--finding", type=int, help="hand-read-miss: the number (from 1) of the serious finding in the coordinator's record at --head that the headless read did not make")
@@ -269,6 +271,7 @@ def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Ca
     settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
     dispatch_wait.reread(cfg, say, run, settle)
     dispatch_wait.safety_again(cfg, say, lambda args, log: dispatch_run.detach(cfg, args, log), settle, hub)
+    dispatch_one_list.sweep(cfg, say, lambda number: list_post(cfg, number, say, hub, notify, popen))
     return dispatch_wait.look(cfg, free, machine)
 
 
@@ -758,8 +761,13 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "fix":
             return fix_command(cfg, args, say)
         elif args.action == "safety-read":
-            return dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
+            code = dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
                                                 notify=None if args.dry_run else notifier(cfg))
+            if not args.dry_run:
+                _say_list(cfg, int(args.target or 0), say)
+            return code
+        elif args.action == "read-list":
+            return dispatch_one_list.command(cfg, int(args.target or 0), args.head, say)
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
@@ -802,8 +810,11 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "pre-read":
             return pre_read(cfg, int(args.target or 0), say, args.dry_run)
         elif args.action in dispatch_hand_read.ACTIONS:
-            return dispatch_hand_read.command(cfg, args.action, int(args.target or 0), args.head, say, args.findings_file,
+            code = dispatch_hand_read.command(cfg, args.action, int(args.target or 0), args.head, say, args.findings_file,
                                               args.cost_usd, args.labels, notifier(cfg), finding=args.finding, why=args.why or "")
+            if args.action in ("hand-read", "hand-read-record") and int(args.target or 0) > 0:
+                _say_list(cfg, int(args.target), say)
+            return code
         elif args.action == "built-on":
             return dispatch_built_on.command(cfg, args.target or "", say)
         elif args.action == "canary":
@@ -841,11 +852,37 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
 
     done = dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
     if isinstance(done, dict):
-        dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
+        if not cfg.one_list:
+            dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
         line = dispatch_hand_read.after_round(cfg, done, notify)
         if line:
             print(f"dispatch: {line}", file=sys.stderr)
+        if cfg.one_list and done.get("pr"):
+            said = list_post(cfg, done["pr"], lambda text: None, hub, notify, subprocess.Popen)
+            if said:
+                print(f"dispatch: #{done['pr']}: {said}", file=sys.stderr)
     return 0
+
+
+def list_post(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen,
+              tell_fix: Optional[Callable[[str], str]] = None) -> Optional[str]:
+    """The head's one list of a job pull request sent as a fix round's note once every read due at it has ended
+    (dispatch_one_list.post; behind dispatch.one_list), the line it said, or None. The head is checked live through `hub`."""
+    if not cfg.one_list:
+        return None
+    rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
+    if rec is None or rec["state"] == "running" or not rec.get("head"):
+        return None
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    return dispatch_one_list.post(cfg, rec, tell_fix or (lambda note: pre_fix(cfg, number, note, hub, notify, popen, by=dispatch_cause.LIST_BY)),
+                                  notify or notifier(cfg), lambda: hub.view(number)["head"])
+
+
+def _say_list(cfg: Config, number: int, say: Say) -> None:
+    """After a command that ends a read: the list sent, if that read was the last one due (behind dispatch.one_list)."""
+    said = list_post(cfg, number, say)
+    if said:
+        say(f"#{number}: {said}")
 
 
 def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen,
@@ -877,9 +914,12 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
         say(f"#{number}: no ended job round with a head and a worktree holds it, nothing read")
         return 1
     def send() -> Optional[str]:
+        if cfg.one_list:
+            return list_post(cfg, number, say, None, tell, tell_fix=fix)
         return dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
     old = rec.get("pre_read") or {}
-    if not dry and old.get("state") == dispatch_preread.FINDINGS and old.get("head") == rec["head"] and "posted" not in old:
+    if (not dry and not cfg.one_list and old.get("state") == dispatch_preread.FINDINGS and old.get("head") == rec["head"]
+            and "posted" not in old):
         said = send()
         say(f"#{number}: the findings kept at {rec['head'][:7]} sent again, no new read: "
             + (said or "nothing sent: the pull request is not open or another send holds them"))
