@@ -16,7 +16,10 @@ from tasks import dispatch_queue, dispatch_suggest, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
-FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves", "gate")
+FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves", "gate", "run")
+RUN_FIELDS = ("cmd", "resource", "not_before", "cwd")
+RUN_FORM = ('{"cmd": "<shell command>", "resource": "<optional name, gpu by default>", "not_before": '
+            '"<optional YYYY-MM-DDTHH:MM:SSZ>", "cwd": "<optional folder under the root>"}')
 GATE_KINDS = ("date", "item", "person")
 GATE_FORM = "date:YYYY-MM-DD, item:<id> or person:<name>"
 LANE_FIELDS = ("state", "lane", "sha", "taken_utc", "done_utc")
@@ -166,6 +169,8 @@ def item_problems(item, at: int) -> list[str]:
         out += [f"{name}: the ready tag queues nothing ({why}): {ASK}" for why in ready_problems(item)]
     if "gate" in item:
         out += [f"{name}: {why}" for why in gate_form_problems(item["gate"])]
+    if "run" in item:
+        out += [f"{name}: {why}" for why in run_problems(item["run"])]
     if item.get("state") not in STATES:
         return out + [f"{name}: state is one of {', '.join(STATES)}: {ASK}"]
     state = item["state"]
@@ -190,6 +195,27 @@ def ready_problems(item: dict) -> list[str]:
         return [f"write it as {TAG_FORM}"]
     _, problem = dispatch_queue.tagged(0, str(item.get("id")), text(item), item["ready"])
     return [problem.fix] if problem else []
+
+
+def run_problems(run) -> list[str]:
+    """Why an item's `run` (a long local run the run queue starts, RUN_FORM) cannot be used."""
+    if not isinstance(run, dict) or set(run) - set(RUN_FIELDS):
+        return [f"run is {RUN_FORM}"]
+    out = []
+    if not _text(run.get("cmd")):
+        out.append("run.cmd is a non-empty string")
+    if "resource" in run and not (isinstance(run["resource"], str) and re.fullmatch(r"[A-Za-z0-9_.-]+", run["resource"])):
+        out.append("run.resource is a name of letters, digits and _.-")
+    if "cwd" in run and not _text(run["cwd"]):
+        out.append("run.cwd is a non-empty string when present")
+    if "not_before" in run:
+        try:
+            if not isinstance(run["not_before"], str):
+                raise ValueError
+            datetime.strptime(run["not_before"], "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            out.append("run.not_before is a UTC time written YYYY-MM-DDTHH:MM:SSZ")
+    return out
 
 
 def gate_parts(gate) -> tuple[str, str] | None:
@@ -393,6 +419,25 @@ def release(cfg: Config, key: str, lanes: set, run=None) -> dict:
         item.update(state="open", lane=None, taken_utc=None)
         return dict(item)
     return _mutate(cfg, change, run=run)
+
+
+def settle_run(cfg: Config, key: str, to: str, lane: str, sha: str = "", clock=now_utc) -> dict:
+    """The run queue's own moves of an item that carries a `run`: open to doing for `lane`, doing back to open, or doing to done
+    with sha (the commit the run ended on; a run lands nothing, so no trunk check). It writes only the item's lane fields."""
+    def change(items):
+        item = _item(items, key)
+        if to == "doing" and item["state"] == "open":
+            item.update(state="doing", lane=lane, taken_utc=clock())
+        elif to in ("open", "done") and item["state"] == "doing" and item.get("lane") == lane:
+            if to == "open":
+                item.update(state="open", lane=None, taken_utc=None)
+            else:
+                item.update(state="done", sha=sha or lane, done_utc=clock())
+        else:
+            who = f" by {item['lane']}" if item.get("lane") else ""
+            raise RoadmapError(f"{key} is {item['state']}{who}, so it cannot go to {to} for {lane}")
+        return dict(item)
+    return _mutate(cfg, change, coordinator=True)
 
 
 def gate(cfg: Config, key: str, value: str | None, run=None) -> dict:
@@ -646,8 +691,19 @@ def intake_guard(cfg: Config, project: str):
                                  foreign=frozenset(roadmap_stale.foreign_names(project))).split
 
 
+def _run_arg(text: str | None) -> dict:
+    """The `run` an add or intake carries from --run's JSON, nothing for no flag."""
+    if not (text or "").strip():
+        return {}
+    try:
+        return {"run": json.loads(text)}
+    except ValueError:
+        raise RoadmapError(f"--run is JSON: {RUN_FORM}") from None
+
+
 def _extra(args) -> dict:
-    return {"source": (args.source or "").strip(), "moves": (args.moves or "").strip(), "gate": gate_text(args.gate or "")}
+    return {"source": (args.source or "").strip(), "moves": (args.moves or "").strip(), "gate": gate_text(args.gate or ""),
+            **_run_arg(getattr(args, "run", None))}
 
 
 def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) -> tuple[object, list[str]]:

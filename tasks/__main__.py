@@ -39,6 +39,7 @@ from tasks import (
     pr_verify,
     pr_watch,
     profile_init,
+    run_queue,
     scratch_run,
     service_restart,
     services_install,
@@ -68,6 +69,7 @@ def _parser() -> argparse.ArgumentParser:
     dispatch.add_parser(sub)
     commit_freeze.add_parser(sub)
     scratch_run.add_parser(sub)
+    run_queue.add_parser(sub)
     _pool_parsers(sub)
     _hand_off_parsers(sub)
     _restart_parser(sub)
@@ -730,6 +732,8 @@ def main(argv=None) -> int:
         return dispatch.command(args)
     if args.command == "commit-freeze":
         return commit_freeze.command(args)
+    if args.command == "run-queue":
+        return run_queue.main(args)
     if args.command == "scratch-run":
         return scratch_run.command(args.script, args.args)
     if args.command == "service-restart":

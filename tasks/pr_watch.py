@@ -39,6 +39,7 @@ from tasks import (
     pr_shadow,
     pr_sweep_hold,
     pr_verify,
+    run_queue,
     stop_writes,
     text_release,
     text_stand_in,
@@ -223,6 +224,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
             steps[pull["number"]] = {"head": pull["head"], "draft": pull["draft"], "step": step,
                                      "branch": pull.get("branch") or ""}
     add(pr_check_pass.send_owed(board, project))
+    add(run_queue.step(board, project))
     add(_withdraw_ended(board, proj, gh, {pull["number"] for pull in pulls}))
     add(_withdraw_old_shadows(board, proj))
     add(_merged_told(board, proj, gh, {pull["number"] for pull in pulls}))
