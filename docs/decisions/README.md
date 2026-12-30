@@ -274,6 +274,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head (0204)
 - A Sweep's Pull Request Starts Held Until a Hand Check, and Every Road That Arms, Merges or Readies Reads the Hold (0207)
 - A Clean Headless Read Counts as the Hand Check of a Non-Safety Job Pull Request, Behind a Key That Is Off When Absent (0210)
+- A Token Saver Is a Softer Step Before the Usage Hold and Ends Itself at the Weekly Reset (0212)
 
 ## [Review Pipeline Checks](review-pipeline-checks.md)
 

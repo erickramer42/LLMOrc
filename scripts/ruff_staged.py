@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The pre-commit ruff gate: `ruff check` on the staged Python files with the version CI pins."""
+import os
 import re
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PIN = re.compile(r'"ruff==([^"\s]+)"')
 INSTALL = "pip install .[dev]"
+WIP_ENV = "LLMORCH_WIP_COMMIT"
 
 
 def pinned(text):
@@ -47,6 +49,9 @@ def run_ruff(files):
 
 
 def main():
+    if os.environ.get(WIP_ENV) == "1":
+        print(f"ruff_staged: skipped, the runner's WIP commit ({WIP_ENV}=1)", file=sys.stderr)
+        return 0
     out = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"], cwd=ROOT,
                          capture_output=True, text=True, check=True).stdout
     files = staged_python(out)
