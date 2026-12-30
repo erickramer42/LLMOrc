@@ -910,16 +910,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         n = (rec.get(dispatch_late.KEPT) or {}).get("notes", 0)
         noted = f" with its {n} note{'s' if n != 1 else ''}" if n > 1 else " with its note" if extra else ""
         return f"no fix job for #{rec['pr']}: {waits}; the round{noted} is {dispatch_late.GATED}"
-    due = {k: rec[k] for k in ("fix_due", "fix_due_asked", dispatch_late.FIRST) if k in rec}
-    if not due.get("fix_due"):
-        due["fix_due"] = problem
-    if first is not None:
-        due.setdefault(dispatch_late.FIRST, first)
-    if rec.pop("fix_due", None) is not None or rec.pop(dispatch_late.KEPT, None) is not None:
-        rec.pop("fix_due_asked", None)
-        rec.pop(dispatch_late.FIRST, None)
-        rec.pop(dispatch_late.KEPT, None)
-        dispatch_state.write(cfg.state_dir, rec)
+    due = dispatch_late.due_taken(cfg, rec, problem, first)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and not r.get("merge_main") and dispatch_state.spent(r)]

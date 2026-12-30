@@ -760,14 +760,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             status(cfg, say, every=args.all, hub=Hub(cfg.github, acts=cfg.state_dir), as_json=args.json)
         elif args.action == "fix":
             return fix_command(cfg, args, say)
-        elif args.action == "safety-read":
-            code = dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
-                                                notify=None if args.dry_run else notifier(cfg))
-            if not args.dry_run:
-                _say_list(cfg, int(args.target or 0), say)
-            return code
-        elif args.action == "read-list":
-            return dispatch_one_list.command(cfg, int(args.target or 0), args.head, say)
+        elif args.action in ("safety-read", "read-list", *dispatch_hand_read.ACTIONS):
+            return read_command(cfg, args, say)
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
@@ -809,12 +803,6 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             return dispatch_resume.command(cfg, say, args.install, apply=args.apply, os_name=args.os)
         elif args.action == "pre-read":
             return pre_read(cfg, int(args.target or 0), say, args.dry_run)
-        elif args.action in dispatch_hand_read.ACTIONS:
-            code = dispatch_hand_read.command(cfg, args.action, int(args.target or 0), args.head, say, args.findings_file,
-                                              args.cost_usd, args.labels, notifier(cfg), finding=args.finding, why=args.why or "")
-            if args.action in ("hand-read", "hand-read-record") and int(args.target or 0) > 0:
-                _say_list(cfg, int(args.target), say)
-            return code
         elif args.action == "built-on":
             return dispatch_built_on.command(cfg, args.target or "", say)
         elif args.action == "canary":
@@ -876,6 +864,25 @@ def list_post(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, not
     hub = hub or Hub(cfg.github, acts=cfg.state_dir)
     return dispatch_one_list.post(cfg, rec, tell_fix or (lambda note: pre_fix(cfg, number, note, hub, notify, popen, by=dispatch_cause.LIST_BY)),
                                   notify or notifier(cfg), lambda: hub.view(number)["head"])
+
+
+def read_command(cfg: Config, args: argparse.Namespace, say: Say) -> int:
+    """`safety-read`, `read-list` and the hand-read actions; after a read that ends (not a dry run), the head's list is sent
+    if that read was the last one due (behind dispatch.one_list)."""
+    number = int(args.target or 0)
+    if args.action == "read-list":
+        return dispatch_one_list.command(cfg, number, args.head, say)
+    if args.action == "safety-read":
+        code = dispatch_safety_read.command(cfg, number, args.head, args.checklist, args.dry_run, say,
+                                            notify=None if args.dry_run else notifier(cfg))
+        ended = not args.dry_run
+    else:
+        code = dispatch_hand_read.command(cfg, args.action, number, args.head, say, args.findings_file, args.cost_usd, args.labels,
+                                          notifier(cfg), finding=args.finding, why=args.why or "")
+        ended = args.action in ("hand-read", "hand-read-record") and number > 0
+    if ended:
+        _say_list(cfg, number, say)
+    return code
 
 
 def _say_list(cfg: Config, number: int, say: Say) -> None:

@@ -66,6 +66,22 @@ def keep(rec: dict, extra: dict, asked: bool) -> None:
                  "asked": bool(asked or extra.get("asked")), **({"by": extra["by"]} if extra.get("by") else {})}
 
 
+def due_taken(cfg: Config, rec: dict, problem: str, first: Optional[List[dict]]) -> dict:
+    """The round's held start (what the gate kept: the problem due, asked or not, the first failures) as `due`, taken off the
+    record, which is written back when it held one."""
+    due = {k: rec[k] for k in ("fix_due", "fix_due_asked", FIRST) if k in rec}
+    if not due.get("fix_due"):
+        due["fix_due"] = problem
+    if first is not None:
+        due.setdefault(FIRST, first)
+    if rec.pop("fix_due", None) is not None or rec.pop(KEPT, None) is not None:
+        rec.pop("fix_due_asked", None)
+        rec.pop(FIRST, None)
+        rec.pop(KEPT, None)
+        dispatch_state.write(cfg.state_dir, rec)
+    return due
+
+
 def stale(records: List[dict]) -> List[tuple]:
     """Each record with a kept note that no round will start, and why: its pull request merged or closed (or the job was
     dropped), or a newer round of the item started meanwhile without it."""
