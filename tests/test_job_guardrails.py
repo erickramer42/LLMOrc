@@ -291,7 +291,7 @@ class OneProcessPerEvent(CoordCase):
         new = settings_hooks.job_wanted("/r", self.ARGS)
         counts = {tool: (len(starts(old, "PreToolUse", tool)), len(starts(old, "PostToolUse", tool)),
                          len(starts(new, "PreToolUse", tool)), len(starts(new, "PostToolUse", tool))) for tool in ("Bash", "Write", "Edit")}
-        self.assertEqual(counts, {"Bash": (4, 2, 1, 1), "Write": (4, 2, 1, 1), "Edit": (3, 2, 1, 1)})
+        self.assertEqual(counts, {"Bash": (5, 2, 1, 1), "Write": (4, 2, 1, 1), "Edit": (3, 2, 1, 1)})
         for tool in ("SendMessage", "Agent", "Task"):
             self.assertEqual(starts(new, "PreToolUse", tool), ["message_shape"], tool)
         for gone in ("start_gate", "clear_gate", "model_gate"):

@@ -140,6 +140,16 @@ class Outcomes(QueueCase):
         self.assertEqual(len(self.told), 1)
 
 
+class Quiet(QueueCase):
+    def test_a_project_the_registry_does_not_know_says_nothing_to_the_scheduled_pass_and_errors_on_the_command_line(self):
+        self.save(run_item("a", 1))
+        self.assertEqual(run_queue.step(self.board, "unknown", launch=self.launch), [])
+        with mock.patch("sys.stderr"):
+            code = run_queue.main(SimpleNamespace(action="pass", project="unknown", resource="gpu", record=None), self.board)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.launched, [])
+
+
 class Order(QueueCase):
     def test_runs_start_by_rank_one_at_a_time_per_resource_and_a_resource_never_waits_on_another(self):
         self.save(run_item("late", 3), run_item("first", 1), run_item("second", 2), run_item("cpu", 4, {"resource": "cpu"}))

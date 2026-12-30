@@ -204,10 +204,10 @@ def pass_once(board: Board, project: str, now: Optional[datetime] = None, alive:
               launch: Callable[[List[str], Path, str, dict], int] = _launch, notify: Optional[Notify] = None,
               today: Optional[str] = None) -> List[str]:
     """One pass over the project's queued runs: each end settled and told, then the next run of each free resource started. A
-    project with no roadmap block or no run item says nothing."""
+    project that is not in projects.json, has no roadmap block or no run item says nothing."""
     try:
         cfg = roadmap.config(load_project(project))
-    except roadmap.RoadmapError:
+    except (ProjectError, roadmap.RoadmapError):
         return []
     where, now = runs_dir(board, project), now or datetime.now(timezone.utc)
     try:
@@ -293,6 +293,7 @@ def execute(record: Path, run: Callable = subprocess.run, now: Callable[[], date
 def main(args, board: Optional[Board] = None) -> int:
     board = board or Board()
     try:
+        load_project(args.project)
         if args.action == "exec":
             code = execute(Path(args.record))
             step(board, args.project)
