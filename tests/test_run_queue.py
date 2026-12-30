@@ -24,6 +24,11 @@ def run_item(key: str, rank: int, run: dict | None = None, **more) -> dict:
     return base | more
 
 
+def plain_item(key: str, rank: int, **more) -> dict:
+    """A roadmap item that carries no run."""
+    return {k: v for k, v in run_item(key, rank, **more).items() if k != "run"}
+
+
 class QueueCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -37,7 +42,7 @@ class QueueCase(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.board = Board(self.dir / "records" / "tasks")
-        self.live, self.launched, self.told, self.runs = set(), [], [], []
+        self.live, self.denied, self.launched, self.told, self.runs = set(), set(), [], [], []
         sender = mock.patch.object(pr_notify, "send", side_effect=lambda address, data: self.told.extend(
             json.loads(line)["message"]["content"] for line in data.decode().splitlines()[1:]))
         sender.start()
@@ -63,9 +68,9 @@ class QueueCase(unittest.TestCase):
         self.live.add(pid)
         return pid
 
-    def go(self, minutes: float = 0.0) -> list:
-        return run_queue.pass_once(self.board, "p", now=T0 + timedelta(minutes=minutes), alive=lambda pid: pid in self.live,
-                                   launch=self.launch, today=TODAY)
+    def go(self, minutes: float = 0.0, project: str = "p") -> list:
+        return run_queue.pass_once(self.board, project, now=T0 + timedelta(minutes=minutes), alive=lambda pid: pid in self.live,
+                                   launch=self.launch, today=TODAY, denied=lambda pid: pid in self.denied)
 
     def started(self) -> list:
         return [Path(argv[-1]).name for argv in self.launched]
@@ -140,6 +145,88 @@ class Outcomes(QueueCase):
         self.assertEqual(len(self.told), 1)
 
 
+class Held(QueueCase):
+    def second_project(self):
+        (self.dir / "repo2" / "state").mkdir(parents=True)
+        path = self.dir / "projects.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["projects"]["q"] = {**data["projects"]["p"], "root": "repo2"}
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def save_q(self, *items):
+        (self.dir / "repo2" / "state" / "roadmap.json").write_text(json.dumps({"version": 1, "items": list(items)}), encoding="utf-8")
+
+    def test_a_process_windows_denies_this_caller_is_still_running_and_gets_no_gone_record(self):
+        self.save(run_item("a", 1), run_item("b", 2))
+        self.go()
+        self.live.clear()
+        self.denied.add(1000)
+        att = run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[0]
+        self.assertEqual(run_queue.outcome(att, T0, lambda pid: False, lambda pid: True), run_queue.RUNNING)
+        self.assertEqual(run_queue.outcome(att, T0, lambda pid: False, lambda pid: False), run_queue.GONE)
+        self.assertEqual((self.go(10), self.started(), self.told), ([], ["a.1.json"], []))
+        self.assertIsNone(run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[0]["end"])
+        self.denied.clear()
+        self.assertIn("started b on gpu", self.go(11)[-1])
+        self.assertEqual(len(self.told), 1)
+
+    def test_one_run_per_resource_holds_across_projects_and_without_the_roadmap_line(self):
+        self.second_project()
+        self.save(run_item("a", 1))
+        self.save_q(run_item("x", 1))
+        self.go()
+        self.assertEqual(self.go(1, "q"), [])
+        self.save(plain_item("a", 1, state="doing", lane=run_queue.LANE))
+        self.assertEqual(self.go(2, "q"), [])
+        self.assertEqual(self.started(), ["a.1.json"])
+        self.end("a", 0)
+        self.assertIn("started x on gpu", self.go(6, "q")[-1])
+        folder = run_queue.runs_dir(self.board, "p").parent
+        self.assertEqual(([p.name for p in folder.rglob("pass.lock")], len(self.started())), (["pass.lock"], 2))
+
+
+class Retry(QueueCase):
+    def refused(self, key: str, part: str):
+        with self.assertRaises(run_queue.Refused) as caught:
+            run_queue.retry(self.board, "p", key, now=T0 + timedelta(minutes=30), alive=lambda pid: pid in self.live,
+                            denied=lambda pid: False)
+        self.assertIn(part, str(caught.exception))
+
+    def test_a_failed_or_gone_run_starts_again_in_its_place_as_a_resumed_run_only_after_retry(self):
+        self.save(run_item("a", 1), run_item("b", 2, {"resource": "cpu"}))
+        self.go()
+        self.end("a", 3)
+        self.live.clear()
+        self.go(10)
+        self.assertEqual(len(self.told), 2)
+        for key in ("a", "b"):
+            self.assertTrue(any(f"run-queue retry {key} --project p" in text for text in self.told), self.told)
+        self.assertEqual((self.go(11), self.go(12)), ([], []))
+        for at, key in enumerate(("a", "b")):
+            run_queue.retry(self.board, "p", key, now=T0 + timedelta(minutes=13), alive=lambda pid: pid in self.live,
+                            denied=lambda pid: False)
+            self.assertIn(f"started {key} on", self.go(14 + at)[-1])
+            self.end(key, 0)
+            self.assertEqual(self.runs[-1][1]["env"][run_queue.RESUME_VAR], "1")
+        self.assertEqual(self.started(), ["b.1.json", "a.1.json", "a.2.json", "b.2.json"])
+        self.go(30)
+        self.assertEqual([self.items()["a"]["state"], self.items()["b"]["state"]], ["done", "done"])
+
+    def test_retry_refuses_any_other_item_with_the_reason(self):
+        self.save(run_item("a", 1), run_item("b", 2), run_item("c", 3), plain_item("plain", 4))
+        self.go()
+        for key, part in (("b", "not run yet"), ("a", "is doing, not open"), ("plain", "not a run item"), ("zz", "not a run item")):
+            with self.subTest(key=key):
+                self.refused(key, part)
+        self.end("a", 0)
+        self.go(6)
+        self.refused("a", "is done, not open")
+        self.end("b", 3)
+        self.go(12)
+        run_queue.retry(self.board, "p", "b", now=T0 + timedelta(minutes=13), alive=lambda pid: pid in self.live)
+        self.refused("b", "already retried")
+
+
 class Quiet(QueueCase):
     def test_a_project_the_registry_does_not_know_says_nothing_to_the_scheduled_pass_and_errors_on_the_command_line(self):
         self.save(run_item("a", 1))
@@ -169,7 +256,8 @@ class Order(QueueCase):
         self.end("now", 0)
         self.go(6)
         self.assertEqual(self.started(), ["now.1.json"])
-        listed = run_queue.status(self.board, "p", now=T0 + timedelta(minutes=6), alive=lambda pid: pid in self.live, today=TODAY)
+        listed = run_queue.status(self.board, "p", now=T0 + timedelta(minutes=6), alive=lambda pid: pid in self.live, today=TODAY,
+                                  denied=lambda pid: False)
         self.assertEqual([line.split(None, 3)[1:] for line in listed],
                          [["night", "gpu", "waits for 2026-12-29T23:00:00Z"], ["dep", "gpu", "waits for other to be done"],
                           ["now", "gpu", "done"], ["other", "gpu", "doing"]])

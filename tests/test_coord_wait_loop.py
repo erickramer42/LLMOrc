@@ -27,7 +27,10 @@ class WaitLoopTests(CoordCase):
                  ("PowerShell", "Start-Sleep 900; Write-Output done"),
                  ("PowerShell", "timeout /t 600"),
                  ("Monitor", "until [ -f done.flag ]; do sleep 10; done"),
-                 ("Monitor", "while true; do gh run list | head -1; sleep 20; done")]
+                 ("Monitor", "while true; do gh run list | head -1; sleep 20; done"),
+                 ("Monitor", "for s in 1 2 3; do python run.py $s; sleep 5; done"),
+                 ("Bash", "for i in $(seq 1 100); do [ -f a.flag ] && echo hi; sleep 10; done"),
+                 ("PowerShell", "foreach ($i in 1..9) { Start-Sleep 5; Write-Host $i }")]
         for tool, command in polls:
             with self.subTest(command=command):
                 code, out, err = self.call(tool, command, **({} if tool == "Monitor" else BACKGROUND))
@@ -41,6 +44,9 @@ class WaitLoopTests(CoordCase):
                    ("Bash", "npm run dev", BACKGROUND),
                    ("Bash", "sleep 2 && python start_server.py", BACKGROUND),
                    ("Bash", "for f in a b c; do python run.py $f; done", BACKGROUND),
+                   ("Bash", "for s in 1 2 3; do python run.py $s; sleep 5; done", BACKGROUND),
+                   ("Bash", 'python run.py --note "wait for y"; sleep 5', BACKGROUND),
+                   ("PowerShell", "foreach ($s in 1..3) { python run.py $s; Start-Sleep 5 }", BACKGROUND),
                    ("Bash", "python tools/sleep_report.py", BACKGROUND),
                    ("Bash", "ls /usr/bin/sleep", BACKGROUND),
                    ("Bash", "while true; do sleep 30; done", {}),

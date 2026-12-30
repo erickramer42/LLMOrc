@@ -26,6 +26,10 @@ NUMBERED = re.compile(r"^(?P<stem>.+)\.(?P<n>\d+)\.json$")
 Notify = Callable[[str, str], str]
 
 
+class Refused(Exception):
+    """A `retry` the item's state does not allow; the text is the reason."""
+
+
 def runs_dir(board: Board, project: str) -> Path:
     return board.dir.parent / "run_queue" / project
 
@@ -65,24 +69,55 @@ def end_path(record: Path) -> Path:
     return record.with_suffix(".end.json")
 
 
+def retry_path(record: Path) -> Path:
+    return record.with_suffix(".retry.json")
+
+
+def _attempt(path: Path, n: int) -> Optional[dict]:
+    rec = _read(path)
+    if rec is None:
+        return None
+    return {**rec, "n": n, "path": path, "end": _read(end_path(path)), "retried": retry_path(path).is_file()}
+
+
 def attempts(where: Path, key: str) -> List[dict]:
-    """The item's attempts, oldest first: its start record with `path` and, when the run wrote one, its `end` record."""
+    """The item's attempts, oldest first: its start record with `path`, its `end` record when the run wrote one, and `retried`
+    when `retry` let it start again."""
     found = []
     for path in where.glob(f"{_stem(key)}.*.json") if where.is_dir() else []:
         named = NUMBERED.match(path.name)
-        rec = _read(path) if named and named["stem"] == _stem(key) else None
-        if rec is not None:
-            found.append({**rec, "n": int(named["n"]), "path": path, "end": _read(end_path(path))})
+        att = _attempt(path, int(named["n"])) if named and named["stem"] == _stem(key) else None
+        if att is not None:
+            found.append(att)
     return sorted(found, key=lambda a: a["n"])
 
 
-def outcome(att: dict, now: datetime, alive: Callable[[int], bool]) -> str:
-    """running while its process lives (or has had GRACE_S to be recorded), else the kind its end record says, else gone."""
+def outcome(att: dict, now: datetime, alive: Callable[[int], bool], denied: Callable[[int], bool] = lane_status.denied) -> str:
+    """running while its process lives (or has had GRACE_S to be recorded), else the kind its end record says, else gone. A
+    process Windows denies this caller reads as not alive, but something holds its pid: it is running."""
     if att["end"]:
         return att["end"]["kind"]
     if att.get("pid") is None:
         return RUNNING if (now - _moment(att["started_utc"])).total_seconds() < GRACE_S else GONE
-    return RUNNING if alive(att["pid"]) else GONE
+    return RUNNING if alive(att["pid"]) or denied(att["pid"]) else GONE
+
+
+def busy_resources(board: Board, now: datetime, alive: Callable[[int], bool], denied: Callable[[int], bool]) -> set:
+    """The resources a run holds now, read from the start records of every project under the state folder: the last attempt of each
+    item, whether or not its roadmap line still carries the run."""
+    held = set()
+    root = board.dir.parent / "run_queue"
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+        last: dict = {}
+        for path in folder.glob("*.json"):
+            named = NUMBERED.match(path.name)
+            if named and int(named["n"]) >= last.get(named["stem"], (0, path))[0]:
+                last[named["stem"]] = (int(named["n"]), path)
+        for n, path in last.values():
+            att = _attempt(path, n)
+            if att is not None and outcome(att, now, alive, denied) == RUNNING:
+                held.add(att.get("resource") or RESOURCE)
+    return held
 
 
 def spec(item) -> Optional[dict]:
@@ -94,13 +129,14 @@ def spec(item) -> Optional[dict]:
             "cwd": run.get("cwd")}
 
 
-def wait_reason(item: dict, items: list, mine: List[dict], now: datetime, today: str, alive: Callable[[int], bool]) -> Optional[str]:
-    """Why an item does not start now (None when it may): not open, already run (a stopped run is the one that runs again), a gate
-    that is shut, or its not-before time ahead."""
-    last = outcome(mine[-1], now, alive) if mine else None
+def wait_reason(item: dict, items: list, mine: List[dict], now: datetime, today: str, alive: Callable[[int], bool],
+                denied: Callable[[int], bool] = lane_status.denied) -> Optional[str]:
+    """Why an item does not start now (None when it may): not open, already run (a stopped run, or a failed or gone one `retry`
+    let start again, is the one that runs again), a gate that is shut, or its not-before time ahead."""
+    last = outcome(mine[-1], now, alive, denied) if mine else None
     if item.get("state") != "open":
         return f"{item.get('state')}"
-    if last not in (None, STOPPED):
+    if last not in (None, STOPPED) and not mine[-1]["retried"]:
         return f"ran: {last}"
     why = roadmap.gate_reason(item, items, today)
     if why:
@@ -131,11 +167,12 @@ def _minutes(att: dict) -> int:
 
 def report_text(project: str, att: dict, kind: str) -> str:
     head = f"run-queue {project}: {att['item']}"
+    again = f"; to run it again: python -m tasks run-queue retry {att['item']} --project {project}"
     if kind == SUCCEEDED:
         return f"{head} succeeded after {_minutes(att)} min; log {att['log']}"
     if kind == FAILED:
-        return f"{head} failed (exit {att['end'].get('exit')}) after {_minutes(att)} min; log {att['log']}"
-    return f"{head} ended with no end record, its process {att.get('pid')} is gone; log {att['log']}"
+        return f"{head} failed (exit {att['end'].get('exit')}) after {_minutes(att)} min; log {att['log']}{again}"
+    return f"{head} ended with no end record, its process {att.get('pid')} is gone; log {att['log']}{again}"
 
 
 def _head(root: Path) -> str:
@@ -156,14 +193,14 @@ def _settled(cfg, item: dict, last: dict, kind: str) -> List[str]:
 
 
 def _settle_and_report(board: Board, project: str, cfg, items: list, where: Path, now: datetime,
-                       alive: Callable[[int], bool], notify: Notify) -> List[str]:
+                       alive: Callable[[int], bool], denied: Callable[[int], bool], notify: Notify) -> List[str]:
     """Each run's end recorded (a process gone with no end record gets one) and moved on the roadmap, and one line sent for each
     run that succeeded, failed or is gone; a line that cannot be sent is tried again by the next pass."""
     lines: List[str] = []
     for item in sorted((i for i in items if spec(i)), key=lambda i: i["rank"]):
         mine = attempts(where, item["id"])
         for at, att in enumerate(mine):
-            kind = outcome(att, now, alive)
+            kind = outcome(att, now, alive, denied)
             if kind == GONE and not att["end"]:
                 att["end"] = {"kind": GONE, "exit": None, "ended_utc": stamp(now)}
                 _write(end_path(att["path"]), att["end"])
@@ -200,32 +237,38 @@ def _start(board: Board, project: str, cfg, item: dict, mine: List[dict], now: d
     return f"run-queue {project}: started {item['id']} on {run['resource']} (pid {rec['pid']}{', resumed' if mine else ''})"
 
 
+def pass_lock(board: Board) -> Path:
+    """One lock for every project's pass, so two projects sharing the state folder never start a run together."""
+    return board.dir.parent / "run_queue" / "pass.lock"
+
+
 def pass_once(board: Board, project: str, now: Optional[datetime] = None, alive: Callable[[int], bool] = lane_status.alive,
               launch: Callable[[List[str], Path, str, dict], int] = _launch, notify: Optional[Notify] = None,
-              today: Optional[str] = None) -> List[str]:
+              today: Optional[str] = None, denied: Callable[[int], bool] = lane_status.denied) -> List[str]:
     """One pass over the project's queued runs: each end settled and told, then the next run of each free resource started. A
-    project that is not in projects.json, has no roadmap block or no run item says nothing."""
+    resource is busy while any project's run of the state folder holds it, read from the start records. A project that is not in
+    projects.json, has no roadmap block or no run item says nothing."""
     try:
         cfg = roadmap.config(load_project(project))
     except (ProjectError, roadmap.RoadmapError):
         return []
     where, now = runs_dir(board, project), now or datetime.now(timezone.utc)
     try:
-        with pr_service.lock(where / "pass.lock"):
+        with pr_service.lock(pass_lock(board)):
             items = roadmap.read(cfg.file)
             if not any(spec(i) for i in items):
                 return []
-            lines = _settle_and_report(board, project, cfg, items, where, now, alive, notify or _notifier(board, project))
+            lines = _settle_and_report(board, project, cfg, items, where, now, alive, denied, notify or _notifier(board, project))
             items = roadmap.read(cfg.file)
             runs = sorted((i for i in items if spec(i)), key=lambda i: i["rank"])
             today = today or roadmap.local_day()
             mine = {i["id"]: attempts(where, i["id"]) for i in runs}
-            busy = {spec(i)["resource"] for i in runs if mine[i["id"]] and outcome(mine[i["id"]][-1], now, alive) == RUNNING}
+            busy = busy_resources(board, now, alive, denied)
             for resource in sorted({spec(i)["resource"] for i in runs} - busy):
                 if stop_path(board, project, resource).exists():
                     continue
                 first = next((i for i in runs if spec(i)["resource"] == resource
-                              and wait_reason(i, items, mine[i["id"]], now, today, alive) is None), None)
+                              and wait_reason(i, items, mine[i["id"]], now, today, alive, denied) is None), None)
                 if first is not None:
                     lines.append(_start(board, project, cfg, first, mine[first["id"]], now, launch))
             return lines
@@ -257,16 +300,40 @@ def resume(board: Board, project: str, resource: str = RESOURCE) -> str:
     return f"run-queue {project}: {resource} may start runs again"
 
 
+def retry(board: Board, project: str, key: str, now: Optional[datetime] = None, alive: Callable[[int], bool] = lane_status.alive,
+          denied: Callable[[int], bool] = lane_status.denied) -> str:
+    """Lets an open item whose last run failed or is gone start again in its place as a resumed run; any other item is refused
+    with the reason. The next pass starts it; nothing retries on its own."""
+    cfg, now = roadmap.config(load_project(project)), now or datetime.now(timezone.utc)
+    try:
+        with pr_service.lock(pass_lock(board)):
+            item = next((i for i in roadmap.read(cfg.file) if i["id"] == key), None)
+            mine = attempts(runs_dir(board, project), key) if item else []
+            last = outcome(mine[-1], now, alive, denied) if mine else None
+            if item is None or not spec(item):
+                raise Refused(f"{key} is not a run item of {project}")
+            if item.get("state") != "open":
+                raise Refused(f"{key} is {item.get('state')}, not open")
+            if last not in (FAILED, GONE):
+                raise Refused(f"{key} has {'not run yet' if last is None else 'a last run that is ' + last}; only a failed or gone run retries")
+            if mine[-1]["retried"]:
+                raise Refused(f"{key} was already retried and waits for its next pass")
+            _write(retry_path(mine[-1]["path"]), {"retried_utc": stamp(now), "after": last})
+    except pr_service.Busy:
+        raise Refused("another pass is running; try again") from None
+    return f"run-queue {project}: {key} starts again in its place as a resumed run at the next pass (its last run {last})"
+
+
 def status(board: Board, project: str, now: Optional[datetime] = None, alive: Callable[[int], bool] = lane_status.alive,
-           today: Optional[str] = None) -> List[str]:
+           today: Optional[str] = None, denied: Callable[[int], bool] = lane_status.denied) -> List[str]:
     """One line per run item in queue order: running, waiting with the reason, or its last outcome."""
     cfg = roadmap.config(load_project(project))
     items, now = roadmap.read(cfg.file), now or datetime.now(timezone.utc)
     where, out = runs_dir(board, project), []
     for item in sorted((i for i in items if spec(i)), key=lambda i: i["rank"]):
         mine, run = attempts(where, item["id"]), spec(item)
-        last = outcome(mine[-1], now, alive) if mine else None
-        why = wait_reason(item, items, mine, now, today or roadmap.local_day(), alive)
+        last = outcome(mine[-1], now, alive, denied) if mine else None
+        why = wait_reason(item, items, mine, now, today or roadmap.local_day(), alive, denied)
         held = " (stop asked)" if stop_path(board, project, run["resource"]).exists() else ""
         state = last if last == RUNNING else ("next" if why is None else why)
         out.append(f"{item['rank']:>3} {item['id']}  {run['resource']}  {state}{held}")
@@ -303,13 +370,18 @@ def main(args, board: Optional[Board] = None) -> int:
         elif args.action == "resume":
             print(resume(board, args.project, args.resource))
             print("\n".join(step(board, args.project)))
+        elif args.action == "retry":
+            if not args.item:
+                raise Refused("retry needs the item: run-queue retry <item> --project <name>")
+            print(retry(board, args.project, args.item))
+            print("\n".join(step(board, args.project)))
         elif args.action == "status":
             print("\n".join(status(board, args.project)) or "no run items")
         else:
             lines = step(board, args.project)
             print("\n".join(lines))
             return 1 if any(" error" in line for line in lines) else 0
-    except (ProjectError, roadmap.RoadmapError, OSError) as exc:
+    except (ProjectError, roadmap.RoadmapError, OSError, Refused) as exc:
         print(f"run-queue: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -317,9 +389,10 @@ def main(args, board: Optional[Board] = None) -> int:
 
 def add_parser(sub) -> None:
     rq = sub.add_parser("run-queue", help="Long local runs queued as roadmap items with a run: pass (start the next run of each free "
-                        "resource, tell the ends), status, stop (a run ends at its next safe point), resume; the run itself is started "
-                        "by pass, detached, and `exec` is how it runs")
-    rq.add_argument("action", choices=("pass", "status", "stop", "resume", "exec"))
+                        "resource, tell the ends), status, stop (a run ends at its next safe point), resume, retry <item> (a failed "
+                        "or gone run starts again in its place); the run itself is started by pass, detached, and `exec` is how it runs")
+    rq.add_argument("action", choices=("pass", "status", "stop", "resume", "retry", "exec"))
+    rq.add_argument("item", nargs="?", help="retry: the roadmap item")
     rq.add_argument("--project", required=True)
     rq.add_argument("--resource", default=RESOURCE, help="stop, resume: the resource (default gpu)")
     rq.add_argument("--record", help="exec: the run's record file")
