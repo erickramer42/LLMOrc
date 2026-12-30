@@ -9,7 +9,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parents[1]))
 
-from plugin.hooks import common  # noqa: E402
+from plugin.hooks import common, prompt_alert  # noqa: E402
 from tasks.projects import CoordinationRule, ProjectError  # noqa: E402
 
 
@@ -20,6 +20,23 @@ def where(rule: CoordinationRule) -> str:
 
 def line_count(path: Path) -> int:
     return path.read_text(encoding="utf-8", errors="replace").count("\n")
+
+
+def longest_line(path: Path) -> int:
+    return max((len(x) for x in path.read_text(encoding="utf-8", errors="replace").splitlines()), default=0)
+
+
+def sweep_lines(ns, rule: CoordinationRule) -> List[str]:
+    """The notes sweep's lines, its moves made, for the coordinator's session only (role_env equals role_value, else the
+    project's main checkout); nothing for any other session, a project with no notes file and a sweep that cannot run."""
+    if not prompt_alert.is_coordinator(rule, os.environ, os.getcwd()):
+        return []
+    try:
+        from agent_tools import notes_sweep
+        found = notes_sweep.for_project(ns.project, common.projects_file(ns), apply=True)
+    except Exception as exc:  # trap: a session start must never fail on the sweep
+        return [f"notes sweep: not run: {exc}"]
+    return found.lines if found else []
 
 
 def problems(root: Path, rule: CoordinationRule) -> List[str]:
@@ -42,6 +59,8 @@ def problems(root: Path, rule: CoordinationRule) -> List[str]:
             bad = f"over {rule.byte_cap(rel)} bytes"
         elif rule.line_cap(rel) is not None and line_count(p) > rule.line_cap(rel):
             bad = f"over {rule.line_cap(rel)} lines (replace, never append)"
+        elif rule.char_cap(rel) is not None and (long := longest_line(p)) > rule.char_cap(rel):
+            bad = f"has a line of {long} characters, over {rule.char_cap(rel)}"
         if bad:
             out.append(f"{rel}: {bad}. {where(rule)}")
     return out
@@ -75,7 +94,10 @@ def main(argv=None) -> int:
         return 2
     if ns.hook and not hook_hit(root, data):
         return 0
+    swept = sweep_lines(ns, rule) if ns.session else []
     found = problems(root, rule)
+    if swept:
+        print("notes sweep:\n- " + "\n- ".join(swept))
     if not found:
         return 0
     msg = f"{root} is over its allowlist:\n- " + "\n- ".join(found)

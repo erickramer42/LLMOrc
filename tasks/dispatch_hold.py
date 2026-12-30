@@ -48,13 +48,19 @@ def _unread(cfg: Config, why: str) -> dict:
 
 
 def _write(cfg: Config, holds: dict) -> None:
-    target = path(cfg)
+    write_file(path(cfg), holds)
+
+
+def write_file(target: Path, data: dict) -> None:
+    """One state file of the project's folder written whole to a temp file and moved into place (retried while another
+    process holds it), removed when `data` is empty: the way the holds, and the saver's overlay (tasks/dispatch_saver.py),
+    are kept."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    if not holds:
+    if not data:
         target.unlink(missing_ok=True)
         return
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(holds, indent=1, sort_keys=True), encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     for attempt in range(dispatch_state.REPLACE_TRIES):
         try:
             os.replace(tmp, target)

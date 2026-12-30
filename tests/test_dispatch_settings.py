@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -16,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import test_places, turn  # noqa: E402
-from tasks import dispatch, dispatch_config, dispatch_settings, job_guard, projects  # noqa: E402
+from tasks import dispatch, dispatch_config, dispatch_hold, dispatch_saver, dispatch_settings, job_guard, projects  # noqa: E402
 from tasks.dispatch_settings import SettingsError  # noqa: E402
 
 PROJECT = {
@@ -102,6 +103,7 @@ class Settable(Base):
             ("min_free_gb", "4", lambda s: s.reread().min_free_gb, 4.0),
             ("pre_read", "false", lambda s: (s.reread().pre_read.on, s.reread().pre_read.model), (False, "fable")),
             ("safety_read", "true", lambda s: s.reread().safety_read.on, True),
+            ("saver", '{"weekly_share": 0.8, "model": "haiku"}', lambda s: tuple(s.reread().saver), (0.8, "haiku", "")),
             ("budgets", '{"max_cost_usd": 3}', lambda s: s.reread().budget("max_cost_usd"), 3.0),
             ("headless_check", '{"model": "opus", "one_in": 4}', lambda s: tuple(s.reread().headless_check), ("opus", 4, 20)),
             ("order_bound", '["gen/**"]', lambda s: projects.load_project("demo", s.projects).order_bound, ("gen/**",)),
@@ -404,6 +406,25 @@ class Reaches(Base):
         self.assertIn("more room", line)
         dispatch_settings.log_path(self.cfg).write_text("{", encoding="utf-8")
         self.assertIn("could not be read (not JSON)", dispatch_settings.lines(self.cfg)[0])
+
+
+class SaverKeepsHands(Base):
+    def test_the_saver_on_off_and_its_end_leave_a_hand_made_hold_and_setting_as_they_were(self):
+        self.run_set("set", "saver", '{"weekly_share": 0.8, "model": "haiku"}')
+        self.run_set("set", "usage_hold", "0.8")
+        self.cfg = self.reread()
+        dispatch_hold.write_file(dispatch_hold.path(self.cfg), {"fill": {"why": "release freeze", "since": "2026-12-20T00:00:00Z", "by": "owner"}})
+        held = dispatch_hold.path(self.cfg).read_bytes()
+        files, backups, rows = self.bytes(), self.backups(), self.log()
+        now = datetime.now().astimezone().replace(microsecond=0)
+        until = (now + timedelta(days=1)).isoformat()
+        for name, verb, at in (("on", "on", now), ("off", "off", now), ("on again", "on", now), ("after its end", "status", now + timedelta(days=2))):
+            with self.subTest(name):
+                dispatch_saver.command(self.cfg, verb, until if verb == "on" else None, "", self.said.append, at)
+                self.assertEqual((self.bytes(), dispatch_hold.path(self.cfg).read_bytes(), self.backups(), self.log()), (files, held, backups, rows))
+                self.assertEqual(dispatch_saver.state(self.cfg, at) is not None, name in ("on", "on again"))
+        self.assertIn("release freeze", dispatch_hold.fill_paused(self.cfg))
+        self.assertEqual((self.reread().usage_hold, self.reread().saver.model), (0.8, "haiku"))
 
 
 if __name__ == "__main__":

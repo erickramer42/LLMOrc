@@ -10,6 +10,7 @@ import sys
 import tempfile
 import tokenize
 
+WIP_ENV = "LLMORCH_WIP_COMMIT"
 EXEMPT_PREFIX = ("coach_artifacts/", "probe_logs/", "docs/fixtures/", "gold_tests/")
 DIRECTIVE = re.compile(
     r"^(noqa\b|type:\s*ignore|pragma\b|SPDX-|trap:|pylint:|pyright:|mypy:|fmt:\s*(off|on|skip)"
@@ -617,6 +618,9 @@ def main():
     if a.cmd == "check":
         return cmd_check(a.base, a.head)
     if a.cmd == "staged":
+        if os.environ.get(WIP_ENV) == "1":
+            print(f"comment_check: skipped, the runner's WIP commit ({WIP_ENV}=1)")
+            return 0
         return cmd_check(a.base, None)
     if a.cmd == "count":
         return cmd_count()

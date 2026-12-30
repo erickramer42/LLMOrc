@@ -56,6 +56,12 @@
       "message": "a dispatcher job never runs a live model (it holds the GPU): use --no-llm or the unit tests, and leave model runs to an interactive lane"
     },
     {
+      "id": "job-no-whole-suite",
+      "tools": ["shell"],
+      "match": "(?i)-m[ \\t]*[\"']?unittest\\b(?:(?=[^\\n;&|]*\\bdiscover\\b)(?![^\\n;&|]*\\s(?:-[A-Za-z]*p\\b|-p\\S|--pattern\\b))|(?:[ \\t]+-[^\\s;&|]*)*(?:[ \\t]+\\d*[<>]+&?[ \\t]*[^\\s;&|]*)*[ \\t]*(?=$|[;&|)\\n]))|(?:-m[ \\t]*[\"']?pytest(?![\\w.-])|(?:^|[;&|(\\n\"'`]|\\b(?:run|env|exec|time|nohup)\\b|--)[ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*(?:[^\\s;&|\"'`]*[\\\\/])?pytest(?:\\.exe)?(?![\\w.-]))(?!(?:[^\\n;&|]|(?<=>)&|&(?=>))*(?:\\btest_[\\w.-]*\\.py|\\b[\\w-]+_test\\.py|[ \\t](?:--version|--help|-h)(?![\\w-])))",
+      "message": "no whole-suite run (unittest discover with no -p pattern, python -m unittest alone, or python -m pytest or pytest with no test file named, with or without -k, also behind agent_tools run): it takes over 45 minutes beside other jobs and ends the job at its tool limit, and a script that loops over all the test files is the same run; run the test files of the changed modules, python -m unittest tests.test_<module>, python -m unittest discover -s tests -p test_<module>.py or python -m pytest tests/test_<module>.py, and CI runs the rest"
+    },
+    {
       "id": "job-no-live-model-harness",
       "tools": ["shell"],
       "match": "(?i)\\b(?:tribunal-worker|tribunal_worker)\\b|\\bpr-review\\b|\\bollama(?:\\.exe)?\\s+(?:run|pull|serve|create|push|cp|rm)\\b",

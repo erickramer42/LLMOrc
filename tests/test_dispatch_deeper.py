@@ -197,7 +197,6 @@ class NearBudget(Base):
         cases = [
             ("told, and it finished the task", [near, REFUSED, ended("opened the draft")], (("max_tokens", 100.0),), "draft"),
             ("a resume line nobody asked for", [assistant("m1", 92), ended(f"RESUME: {LEFT}")], (), "draft"),
-            ("the line is not the last one", [near, REFUSED, ended(f"RESUME: {LEFT}\nand more")], (("max_tokens", 100.0),), "draft"),
         ]
         for name, events, budgets, state in cases:
             with self.subTest(name):

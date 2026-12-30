@@ -88,6 +88,15 @@ class HandRead(NamedTuple):
     weekly_cap_usd: float = 20.0
 
 
+class Saver(NamedTuple):
+    """dispatch.saver (absent: the saver is never on by itself and steps nothing down; ADR-0212): `weekly_share` turns the
+    saver on by itself while the weekly usage window is at or over it (0: never by itself); `model` and `effort`, while it is on,
+    replace the model and effort of a non-safety job pull request's pre-read and of its fix rounds ("": that one stays)."""
+    weekly_share: float = 0.0
+    model: str = ""
+    effort: str = ""
+
+
 APPROVED_READERS = ("opus",)
 
 
@@ -173,6 +182,7 @@ class Config(NamedTuple):
     web_guard: bool = False
     fix_stale: bool = False
     red_past_cap: bool = False
+    one_list: bool = False
     premise_check: bool = False
     cost_pause: bool = False
     fresh_context: Optional[Fresh] = None
@@ -182,6 +192,7 @@ class Config(NamedTuple):
     hand_read: Optional[HandRead] = None
     headless_check: Optional[HeadlessCheck] = None
     release: str = ""
+    saver: Optional[Saver] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -407,6 +418,15 @@ def _red_past_cap(entry: dict, name: str) -> bool:
     return value
 
 
+def _one_list(entry: dict, name: str) -> bool:
+    value = entry.get("one_list", False)
+    if not isinstance(value, bool):
+        raise DispatchError(f"project {name!r}: dispatch.one_list takes true (one list of every read's findings per head, a fix round "
+                            "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
+                            "(the default)")
+    return value
+
+
 def _premise(entry: dict, name: str) -> bool:
     value = entry.get("premise_check", False)
     if not isinstance(value, bool):
@@ -585,6 +605,22 @@ def _pre_read(value, name: str) -> Optional[PreRead]:
     return got._replace(max_cost_usd=float(cost))
 
 
+def _saver(value, name: str) -> Optional[Saver]:
+    """The saver block, checked; None when it is absent."""
+    if value is None:
+        return None
+    problem = (f"project {name!r}: dispatch.saver takes {{\"weekly_share\": <0 to 1: the weekly usage window's share that turns the "
+               "saver on by itself, default 0 (never)>, \"model\": <the client's model name that replaces a non-safety pre-read's "
+               "and fix round's while it is on>, \"effort\": <the effort that replaces a fix round's and a pre-read's while it is on>}")
+    if not isinstance(value, dict) or set(value) - set(Saver._fields):
+        raise DispatchError(problem)
+    got = Saver(**value)
+    word = (lambda v: isinstance(v, str) and (v == "" or re.fullmatch(r"[a-z][a-z0-9.-]*", v)))
+    if not _share(got.weekly_share) or not word(got.model) or not word(got.effort):
+        raise DispatchError(problem)
+    return got._replace(weekly_share=float(got.weekly_share))
+
+
 def _hand_read(value, name: str) -> Optional[HandRead]:
     """The hand_read block, checked; None when it is absent (no read, and the commands refuse)."""
     problem = (f"project {name!r}: dispatch.hand_read takes {{\"on\": true or false (default false), \"model\": <the client's model "
@@ -712,8 +748,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "premise_check", "cost_pause",
-            "fresh_context", "release")
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "premise_check", "cost_pause",
+            "fresh_context", "release", "saver")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -748,7 +784,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
-        release=_release(entry.get("release"), name),
+        release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
         usage_holds=_usage_windows(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
@@ -762,7 +798,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name),
         tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,

@@ -3,8 +3,9 @@
 from typing import Dict, List, Optional
 
 NOTE, PRE_READ, RED, CONFLICT, HELD, PERSON, RESEND = "note", "pre-read", "red CI", "conflict", "held", "person", "resend"
-CAUSES = (NOTE, PRE_READ, RED, CONFLICT, HELD, PERSON, RESEND)
-BY_STARTER: Dict[str, str] = {"pre-read": PRE_READ, "red-past-cap": RED, "hand-check": HELD, "ready-check": NOTE, "stale-fix": NOTE}
+LIST, LIST_BY = "read list", "read-list"
+CAUSES = (NOTE, PRE_READ, LIST, RED, CONFLICT, HELD, PERSON, RESEND)
+BY_STARTER: Dict[str, str] = {"pre-read": PRE_READ, LIST_BY: LIST, "red-past-cap": RED, "hand-check": HELD, "ready-check": NOTE, "stale-fix": NOTE}
 
 
 def of(problem: str, by: Optional[str] = None, noted: bool = False, asked: bool = False, resent: bool = False) -> str:

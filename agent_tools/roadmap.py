@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
@@ -16,7 +16,12 @@ from tasks import dispatch_queue, dispatch_suggest, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
-FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves")
+FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves", "gate", "run")
+RUN_FIELDS = ("cmd", "resource", "not_before", "cwd")
+RUN_FORM = ('{"cmd": "<shell command>", "resource": "<optional name, gpu by default>", "not_before": '
+            '"<optional YYYY-MM-DDTHH:MM:SSZ>", "cwd": "<optional folder under the root>"}')
+GATE_KINDS = ("date", "item", "person")
+GATE_FORM = "date:YYYY-MM-DD, item:<id> or person:<name>"
 LANE_FIELDS = ("state", "lane", "sha", "taken_utc", "done_utc")
 SIZES = ("S", "S-M", "M", "M-L", "L")
 LOCK_WAIT_S = 15.0
@@ -59,6 +64,12 @@ def config(proj) -> Config:
 
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def local_day(now: datetime | None = None, tz: tzinfo | None = None) -> str:
+    """The calendar day a date gate is read against: the day on the clock where the roadmap is used, not the UTC day, so a date
+    gate opens at local midnight. `now` and `tz` stand in for the clock and the zone in a test."""
+    return (now or datetime.now(timezone.utc)).astimezone(tz).strftime("%Y-%m-%d")
 
 
 def parse(text: str, name: str) -> list[dict]:
@@ -156,6 +167,10 @@ def item_problems(item, at: int) -> list[str]:
     out += [f"{name}: {field} is a non-empty string when present" for field in ("source", "moves") if field in item and not _text(item[field])]
     if "ready" in item:
         out += [f"{name}: the ready tag queues nothing ({why}): {ASK}" for why in ready_problems(item)]
+    if "gate" in item:
+        out += [f"{name}: {why}" for why in gate_form_problems(item["gate"])]
+    if "run" in item:
+        out += [f"{name}: {why}" for why in run_problems(item["run"])]
     if item.get("state") not in STATES:
         return out + [f"{name}: state is one of {', '.join(STATES)}: {ASK}"]
     state = item["state"]
@@ -182,10 +197,104 @@ def ready_problems(item: dict) -> list[str]:
     return [problem.fix] if problem else []
 
 
+def run_problems(run) -> list[str]:
+    """Why an item's `run` (a long local run the run queue starts, RUN_FORM) cannot be used."""
+    if not isinstance(run, dict) or set(run) - set(RUN_FIELDS):
+        return [f"run is {RUN_FORM}"]
+    out = []
+    if not _text(run.get("cmd")):
+        out.append("run.cmd is a non-empty string")
+    if "resource" in run and not (isinstance(run["resource"], str) and re.fullmatch(r"[A-Za-z0-9_.-]+", run["resource"])):
+        out.append("run.resource is a name of letters, digits and _.-")
+    if "cwd" in run and not _text(run["cwd"]):
+        out.append("run.cwd is a non-empty string when present")
+    if "not_before" in run:
+        try:
+            if not isinstance(run["not_before"], str):
+                raise ValueError
+            datetime.strptime(run["not_before"], "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            out.append("run.not_before is a UTC time written YYYY-MM-DDTHH:MM:SSZ")
+    return out
+
+
+def gate_parts(gate) -> tuple[str, str] | None:
+    """A gate's kind and value, or None when it is not one of GATE_FORM."""
+    if not isinstance(gate, str):
+        return None
+    kind, _, value = gate.partition(":")
+    value = value.strip()
+    return (kind, value) if kind in GATE_KINDS and value else None
+
+
+def gate_text(gate: str) -> str:
+    """A gate written with its spaces collapsed and none after the colon."""
+    parts = gate_parts(" ".join(gate.split()))
+    return f"{parts[0]}:{parts[1]}" if parts else " ".join(gate.split())
+
+
+def gate_form_problems(gate) -> list[str]:
+    parts = gate_parts(gate)
+    if parts is None:
+        return [f"gate is {GATE_FORM}"]
+    if parts[0] == "date":
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[1]):
+                raise ValueError(parts[1])
+            datetime.strptime(parts[1], "%Y-%m-%d")
+        except ValueError:
+            return [f"gate date {parts[1]!r} is a real day written YYYY-MM-DD"]
+    return []
+
+
+def gate_target(item: dict) -> str | None:
+    """The id an item's gate waits for, None for a gate of another kind or none."""
+    parts = gate_parts(item.get("gate"))
+    return parts[1] if parts and parts[0] == "item" else None
+
+
+def gate_link_problems(rows: list[dict]) -> list[str]:
+    """An item gate that names no item, the item itself, or a circle of items that wait on each other."""
+    by_id = {i["id"]: i for i in rows if _text(i.get("id"))}
+    out = []
+    for key, row in by_id.items():
+        target = gate_target(row)
+        if target == key:
+            out.append(f"{key}: the gate waits for the item itself")
+        elif target is not None and target not in by_id:
+            out.append(f"{key}: the gate waits for item {target!r}, which is not on the roadmap")
+    for key in by_id:
+        chain, cur = [key], gate_target(by_id[key])
+        while cur in by_id and cur not in chain:
+            chain.append(cur)
+            cur = gate_target(by_id[cur])
+        if cur == key and len(chain) > 1 and key == min(chain):
+            out.append(f"{', '.join(chain)}: their gates wait on each other, so none opens")
+    return out
+
+
+def gate_reason(item: dict, items: list, today: str) -> str | None:
+    """Why an open item is gated now, or None when it has no gate or the gate is open: its date has come, the item it waits for
+    is done. A person's decision opens only when the coordinator clears the gate."""
+    parts = gate_parts(item.get("gate"))
+    if item.get("state") != "open" or not item.get("gate"):
+        return None
+    if parts is None:
+        return f"gate unreadable: {GATE_FORM}"
+    kind, value = parts
+    if kind == "date":
+        return f"waits for {value}" if today < value else None
+    if kind == "item":
+        other = next((i for i in items if isinstance(i, dict) and i.get("id") == value), None)
+        return None if other is not None and other.get("state") == "done" else f"waits for {value} to be done"
+    return f"waits for {value}'s decision"
+
+
 def shape_problems(items: list) -> list[str]:
     """Each item's fields and states, and the ids and ranks no two items share."""
     out = [p for at, item in enumerate(items, 1) for p in item_problems(item, at)]
     rows = [i for i in items if isinstance(i, dict)]
+    out += gate_link_problems(rows)
     for key in ("id", "rank"):
         seen: dict = {}
         for i in rows:
@@ -262,12 +371,15 @@ def current(cfg: Config, key: str) -> dict:
     return dict(_item(read(cfg.file), key))
 
 
-def take(cfg: Config, key: str, lane: str, clock=now_utc, run=None) -> dict:
+def take(cfg: Config, key: str, lane: str, clock=now_utc, run=None, day=None) -> dict:
     def change(items):
         item = _item(items, key)
         if item["state"] != "open":
             who = f" by {item['lane']}" if item.get("lane") else ""
             raise RoadmapError(f"{key} is {item['state']}{who}: take an open item, or {ASK}")
+        why = gate_reason(item, items, (day or local_day)())
+        if why:
+            raise RoadmapError(f"{key} is gated, it {why}: take it once the gate opens, or {ASK}")
         item.update(state="doing", lane=lane, taken_utc=clock())
         return dict(item)
     return _mutate(cfg, change, run=run)
@@ -307,6 +419,39 @@ def release(cfg: Config, key: str, lanes: set, run=None) -> dict:
         item.update(state="open", lane=None, taken_utc=None)
         return dict(item)
     return _mutate(cfg, change, run=run)
+
+
+def settle_run(cfg: Config, key: str, to: str, lane: str, sha: str = "", clock=now_utc) -> dict:
+    """The run queue's own moves of an item that carries a `run`: open to doing for `lane`, doing back to open, or doing to done
+    with sha (the commit the run ended on; a run lands nothing, so no trunk check). It writes only the item's lane fields."""
+    def change(items):
+        item = _item(items, key)
+        if to == "doing" and item["state"] == "open":
+            item.update(state="doing", lane=lane, taken_utc=clock())
+        elif to in ("open", "done") and item["state"] == "doing" and item.get("lane") == lane:
+            if to == "open":
+                item.update(state="open", lane=None, taken_utc=None)
+            else:
+                item.update(state="done", sha=sha or lane, done_utc=clock())
+        else:
+            who = f" by {item['lane']}" if item.get("lane") else ""
+            raise RoadmapError(f"{key} is {item['state']}{who}, so it cannot go to {to} for {lane}")
+        return dict(item)
+    return _mutate(cfg, change, coordinator=True)
+
+
+def gate(cfg: Config, key: str, value: str | None, run=None) -> dict:
+    """The coordinator gates an open item (GATE_FORM), or clears its gate with None: how a person's decision opens it."""
+    def change(items):
+        item = _item(items, key)
+        if item["state"] != "open":
+            raise RoadmapError(f"{key} is {item['state']}: only an open item is gated")
+        if value is None:
+            item.pop("gate", None)
+        else:
+            item["gate"] = gate_text(value)
+        return dict(item)
+    return _mutate(cfg, change, coordinator=True, run=run)
 
 
 def history(project: str) -> list[dict]:
@@ -491,6 +636,15 @@ def snapshot(cfg: Config) -> int:
     return len(items)
 
 
+def gated_split(found: list[dict], everything: list, today: str) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """The listed items that are open work, and those gated now with the reason (the gate is read against every item)."""
+    work, held = [], []
+    for i in found:
+        why = gate_reason(i, everything, today)
+        (held.append((i, why)) if why else work.append(i))
+    return work, held
+
+
 def line(item: dict) -> str:
     who = f" {item['lane']}" if item.get("lane") else ""
     sha = f" {item['sha'][:10]}" if item.get("sha") else ""
@@ -537,15 +691,30 @@ def intake_guard(cfg: Config, project: str):
                                  foreign=frozenset(roadmap_stale.foreign_names(project))).split
 
 
+def _run_arg(text: str | None) -> dict:
+    """The `run` an add or intake carries from --run's JSON, nothing for no flag."""
+    if not (text or "").strip():
+        return {}
+    try:
+        return {"run": json.loads(text)}
+    except ValueError:
+        raise RoadmapError(f"--run is JSON: {RUN_FORM}") from None
+
+
 def _extra(args) -> dict:
-    return {"source": (args.source or "").strip(), "moves": (args.moves or "").strip()}
+    return {"source": (args.source or "").strip(), "moves": (args.moves or "").strip(), "gate": gate_text(args.gate or ""),
+            **_run_arg(getattr(args, "run", None))}
 
 
 def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) -> tuple[object, list[str]]:
     action = args.action
     if action == "list":
-        found = listing(read(cfg.file), args.state)
-        return [dict(i) for i in found], [line(i) for i in found]
+        everything = read(cfg.file)
+        work, held = gated_split(listing(everything, args.state), everything, local_day())
+        if not held:
+            return [dict(i) for i in work], [line(i) for i in work]
+        return ([dict(i) for i in work] + [dict(i, gated=why) for i, why in held],
+                [line(i) for i in work] + ["gated, not open work:"] + [f"{line(i)}  [{why}]" for i, why in held])
     if action == "check":
         problems = check(cfg, read(cfg.file))
         return problems, problems or ["OK"]
@@ -575,11 +744,18 @@ def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) ->
                      None if args.clear else intake_guard(cfg, project), _extra(args), args.why or "", warn)
         queued = f"{item['id']}: ready {item['ready']}" if item.get("ready") else f"{item['id']}: not queued ({item['cleared_why']})"
         return item, [queued, *notes]
+    if action == "gate":
+        if args.clear and (args.gate or "").strip():
+            raise RoadmapError("roadmap gate takes --gate or --clear, not both")
+        if not args.clear and not (args.gate or "").strip():
+            raise RoadmapError(f"roadmap gate needs --gate <{GATE_FORM}>, or --clear")
+        item = gate(cfg, args.id, None if args.clear else args.gate)
+        return item, [f"{item['id']}: gate {item['gate']}" if item.get("gate") else f"{item['id']}: gate cleared"]
     count = snapshot(cfg)
     return count, [f"snapshot saved: {count} items"]
 
 
-NEEDS = {"take": ("id", "lane"), "done": ("id", "sha"), "add": ("id", "title", "rank", "size"),
+NEEDS = {"gate": ("id",), "take": ("id", "lane"), "done": ("id", "sha"), "add": ("id", "title", "rank", "size"),
          "intake": ("title", "size", "tags"), "rank": ("id", "rank"), "ready": ("id",)}
 
 
@@ -602,7 +778,7 @@ def main(args) -> int:
         payload, lines = _run(args, cfg, proj.name, warned)
     except (RoadmapError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
-        return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready") else 2
+        return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready", "gate") else 2
     for warning in warned:
         print(warning, file=sys.stderr)
     if args.json:

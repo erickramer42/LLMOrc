@@ -9,7 +9,7 @@ from agent_tools.outcome_read import Unread, stamp
 
 NOT_RECORDED = "not recorded"
 TOP = 5
-CAUSES = {"pre-read": "pre-read", "hand-check": "hand check", "ready-check": "ready check"}
+CAUSES = {"pre-read": "pre-read", "read-list": "read list", "hand-check": "hand check", "ready-check": "ready check"}
 FIX = "fix"
 NO_QUEUE = "no recorded queue wait"
 

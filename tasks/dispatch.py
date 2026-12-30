@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from agent_tools import brief_pr, capacity, followups, roadmap_stale
+from agent_tools import brief_pr, capacity, followups, notes_sweep, roadmap_stale
 from tasks import (
     dispatch_admit,
     dispatch_batch,
@@ -17,6 +17,7 @@ from tasks import (
     dispatch_batch_run,
     dispatch_built_on,
     dispatch_canary,
+    dispatch_cause,
     dispatch_config,
     dispatch_docs,
     dispatch_drop,
@@ -34,6 +35,7 @@ from tasks import (
     dispatch_m68,
     dispatch_mark,
     dispatch_nightly,
+    dispatch_one_list,
     dispatch_orphan,
     dispatch_own,
     dispatch_prepare,
@@ -48,6 +50,7 @@ from tasks import (
     dispatch_run,
     dispatch_runtime,
     dispatch_safety_read,
+    dispatch_saver,
     dispatch_settings,
     dispatch_share,
     dispatch_source,
@@ -67,7 +70,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "built-on", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -80,7 +83,7 @@ def add_parser(sub) -> None:
     d.add_argument("action", choices=ACTIONS,
                    help="job: runs the item's running round as its runner (fill starts it; refused while that round's "
                         "runner is alive); status views the jobs")
-    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it; set: the settable key (`settings` lists them)")
+    d.add_argument("target", nargs="?", help="job, resume, recheck, drop, requeue, stop: the item id; fix, safety-read, pre-read: the pull request number; hold-arm, hold-fill, saver: on, off or status; built-on: the commit (a bad merge) whose running and unmerged jobs are listed, each with the command that stops or rebases it; set: the settable key (`settings` lists them)")
     d.add_argument("value", nargs="?", help="set: the key's new value as JSON (a string in quotes, null to remove the key), checked by the dispatcher's own loader before the file is replaced")
     d.add_argument("--project", help="the project; every action needs it but stop --all, which without it stops every project's jobs")
     d.add_argument("--extra-round", "--extra", action="store_true",
@@ -91,12 +94,13 @@ def add_parser(sub) -> None:
     d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole; on a running job it waits for its next round")
     d.add_argument("--note-file", help="fix: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
     d.add_argument("--checklist", help="safety-read: the findings file the read checks (JSON from an earlier read, or any text); default the last read's")
-    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest)")
+    d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest); read-list: the head (a prefix of it) whose list is shown (default the job record's)")
     d.add_argument("--findings-file", help="hand-read-record: the coordinator's findings, JSON: a list of {file, line, claim, fix, severity}, [] for none")
     d.add_argument("--cost-usd", type=float, help="hand-read-record: what the coordinator's hand check cost, priced as the client prices tokens")
     d.add_argument("--finding", type=int, help="hand-read-miss: the number (from 1) of the serious finding in the coordinator's record at --head that the headless read did not make")
     d.add_argument("--labels", help="hand-read-report: the labels file (finding id to serious, minor or false, or {\"label\": ..., \"same\": id}); without it the list is printed for labeling")
-    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on: why the project holds; hand-read-miss: why the finding counts as a miss; set: why the key changes, kept in the settings log (set-undo: optional)")
+    d.add_argument("--why", help="drop, requeue, stop: the reason, kept in the record; hold-arm on, hold-fill on, saver on: why the project holds or saves; hand-read-miss: why the finding counts as a miss; set: why the key changes, kept in the settings log (set-undo: optional)")
+    d.add_argument("--until", help="saver on: when the saver ends, an ISO time such as 2026-12-31T21:00 (local time unless it has an offset); without it the weekly usage window's reset the dispatcher read, and with neither `saver on` is refused")
     d.add_argument("--body-file", help="hold-text: the file holding the reworded pull request body of the held batch (target), checked by the text rules")
     d.add_argument("--title", help="hold-text: the reworded pull request title; without it the drafted title is used")
     d.add_argument("--text", help="answer: the answer to the job's question, put in the next round's brief; on a running job it waits for its next round")
@@ -132,8 +136,10 @@ def queue_of(cfg: Config) -> dispatch_source.Queue:
 
 
 def _usage_hold(cfg: Config) -> Optional[tuple]:
-    """The client's hold on new jobs as the plan takes it: its words and whether an urgent item starts anyway; None when none."""
-    held = dispatch_usage.hold(cfg)
+    """The client's hold on new jobs as the plan takes it: its words and whether an urgent item starts anyway; None when none.
+    The token saver is the softer step before it (dispatch_saver.hold), in the same shape, and only on the plan: a running job's
+    next round, a retry and a read start as the saver leaves them."""
+    held = dispatch_usage.hold(cfg) or dispatch_saver.hold(cfg)
     return (held.why, held.urgent_ok) if held else None
 
 
@@ -269,6 +275,7 @@ def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Ca
     settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
     dispatch_wait.reread(cfg, say, run, settle)
     dispatch_wait.safety_again(cfg, say, lambda args, log: dispatch_run.detach(cfg, args, log), settle, hub)
+    dispatch_one_list.sweep(cfg, say, lambda number: list_post(cfg, number, say, hub, notify, popen))
     return dispatch_wait.look(cfg, free, machine)
 
 
@@ -351,6 +358,18 @@ def _waits_retry(records: List[dict]) -> tuple:
     """The records whose automatic retry or continued round is still due, and each member blocked on its push alone, which
     waits for a person's `dispatch recheck` in its batch: a batch waits for them."""
     return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records), *dispatch_batch_run.push_blocked(records))
+
+
+def _sweep_notes(project: str, stamp: datetime, say: Say) -> None:
+    """The nightly's last step: the project's finished notes lines archived (agent_tools notes-sweep --apply), each line said; a
+    project with no coordination block says nothing and a failure is one line."""
+    try:
+        found = notes_sweep.for_project(project, apply=True, now=stamp)
+    except Exception as exc:  # trap: the sweep must never stop the nightly report
+        say(f"notes sweep: not run: {exc}")
+        return
+    for line in found.lines if found else []:
+        say(f"notes sweep: {line}")
 
 
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable,
@@ -484,7 +503,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
-    for line in dispatch_hold.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
+    for line in dispatch_hold.lines(cfg) + dispatch_saver.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
         say(line)
     for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
         say(line)
@@ -737,6 +756,18 @@ def fix_command(cfg: Config, args: argparse.Namespace, say: Say) -> int:
     return handle_pull(cfg, int(args.target), say, extra=extra, asked=True, dry=args.dry_run)
 
 
+def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
+    """`dispatch nightly`: with --send, each merge or end left unsettled on the roadmap settled again first; then the report."""
+    stamp = datetime.now().astimezone()
+    hub = Hub(cfg.github, acts=cfg.state_dir)
+    if args.send:
+        for row in dispatch_source.retry(cfg, dispatch_state.read_all(cfg.state_dir), hub):
+            say(f"settled again: {row}")
+    dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
+                            stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
+    _sweep_notes(cfg.project, stamp, say)
+
+
 def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         if getattr(args, "value", None) is not None and args.action != "set":
@@ -757,9 +788,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             status(cfg, say, every=args.all, hub=Hub(cfg.github, acts=cfg.state_dir), as_json=args.json)
         elif args.action == "fix":
             return fix_command(cfg, args, say)
-        elif args.action == "safety-read":
-            return dispatch_safety_read.command(cfg, int(args.target or 0), args.head, args.checklist, args.dry_run, say,
-                                                notify=None if args.dry_run else notifier(cfg))
+        elif args.action in ("safety-read", "read-list", *dispatch_hand_read.ACTIONS):
+            return read_command(cfg, args, say)
         elif args.action == "resume":
             say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "answer":
@@ -774,12 +804,11 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "m68":
             dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github, acts=cfg.state_dir))
         elif args.action == "nightly":
-            stamp = datetime.now().astimezone()
-            hub = Hub(cfg.github, acts=cfg.state_dir)
-            dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
-                                    stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
+            nightly_command(cfg, args, say)
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action == "saver":
+            dispatch_saver.command(cfg, args.target, args.until, args.why or "", say, guard=dispatch_settings.guard)
         elif args.action in dispatch_settings.ACTIONS:
             return dispatch_settings.command(cfg, args.action, args.target, args.value, args.why or "", say)
         elif args.action == "hold-text":
@@ -801,9 +830,6 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             return dispatch_resume.command(cfg, say, args.install, apply=args.apply, os_name=args.os)
         elif args.action == "pre-read":
             return pre_read(cfg, int(args.target or 0), say, args.dry_run)
-        elif args.action in dispatch_hand_read.ACTIONS:
-            return dispatch_hand_read.command(cfg, args.action, int(args.target or 0), args.head, say, args.findings_file,
-                                              args.cost_usd, args.labels, notifier(cfg), finding=args.finding, why=args.why or "")
         elif args.action == "built-on":
             return dispatch_built_on.command(cfg, args.target or "", say)
         elif args.action == "canary":
@@ -841,11 +867,56 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
 
     done = dispatch_run.run_job(cfg, load_project(cfg.project), rec, hub, notify, contain=contain, fill=next_item)
     if isinstance(done, dict):
-        dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
+        if not cfg.one_list:
+            dispatch_preread.post(cfg, done, lambda note: pre_fix(cfg, done["pr"], note, hub, notify), notify)
         line = dispatch_hand_read.after_round(cfg, done, notify)
         if line:
             print(f"dispatch: {line}", file=sys.stderr)
+        if cfg.one_list and done.get("pr"):
+            said = list_post(cfg, done["pr"], lambda text: None, hub, notify, subprocess.Popen)
+            if said:
+                print(f"dispatch: #{done['pr']}: {said}", file=sys.stderr)
     return 0
+
+
+def list_post(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen,
+              tell_fix: Optional[Callable[[str], str]] = None) -> Optional[str]:
+    """The head's one list of a job pull request sent as a fix round's note once every read due at it has ended
+    (dispatch_one_list.post; behind dispatch.one_list), the line it said, or None. The head is checked live through `hub`."""
+    if not cfg.one_list:
+        return None
+    rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
+    if rec is None or rec["state"] == "running" or not rec.get("head"):
+        return None
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    return dispatch_one_list.post(cfg, rec, tell_fix or (lambda note: pre_fix(cfg, number, note, hub, notify, popen, by=dispatch_cause.LIST_BY)),
+                                  notify or notifier(cfg), lambda: hub.view(number)["head"])
+
+
+def read_command(cfg: Config, args: argparse.Namespace, say: Say) -> int:
+    """`safety-read`, `read-list` and the hand-read actions; after a read that ends (not a dry run), the head's list is sent
+    if that read was the last one due (behind dispatch.one_list)."""
+    number = int(args.target or 0)
+    if args.action == "read-list":
+        return dispatch_one_list.command(cfg, number, args.head, say)
+    if args.action == "safety-read":
+        code = dispatch_safety_read.command(cfg, number, args.head, args.checklist, args.dry_run, say,
+                                            notify=None if args.dry_run else notifier(cfg))
+        ended = not args.dry_run
+    else:
+        code = dispatch_hand_read.command(cfg, args.action, number, args.head, say, args.findings_file, args.cost_usd, args.labels,
+                                          notifier(cfg), finding=args.finding, why=args.why or "")
+        ended = args.action in ("hand-read", "hand-read-record") and number > 0
+    if ended:
+        _say_list(cfg, number, say)
+    return code
+
+
+def _say_list(cfg: Config, number: int, say: Say) -> None:
+    """After a command that ends a read: the list sent, if that read was the last one due (behind dispatch.one_list)."""
+    said = list_post(cfg, number, say)
+    if said:
+        say(f"#{number}: {said}")
 
 
 def pre_fix(cfg: Config, number: int, note: str, hub: Optional[Hub] = None, notify=None, popen: Callable = subprocess.Popen,
@@ -877,9 +948,12 @@ def pre_read(cfg: Config, number: int, say: Say, dry: bool = False, run: Callabl
         say(f"#{number}: no ended job round with a head and a worktree holds it, nothing read")
         return 1
     def send() -> Optional[str]:
+        if cfg.one_list:
+            return list_post(cfg, number, say, None, tell, tell_fix=fix)
         return dispatch_preread.post(cfg, rec, fix or (lambda note: pre_fix(cfg, number, note)), tell or notifier(cfg))
     old = rec.get("pre_read") or {}
-    if not dry and old.get("state") == dispatch_preread.FINDINGS and old.get("head") == rec["head"] and "posted" not in old:
+    if (not dry and not cfg.one_list and old.get("state") == dispatch_preread.FINDINGS and old.get("head") == rec["head"]
+            and "posted" not in old):
         said = send()
         say(f"#{number}: the findings kept at {rec['head'][:7]} sent again, no new read: "
             + (said or "nothing sent: the pull request is not open or another send holds them"))

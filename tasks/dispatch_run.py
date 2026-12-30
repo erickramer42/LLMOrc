@@ -31,6 +31,7 @@ from tasks import (
     dispatch_late,
     dispatch_leave,
     dispatch_merge,
+    dispatch_one_list,
     dispatch_orphan,
     dispatch_pause,
     dispatch_prepare,
@@ -38,6 +39,7 @@ from tasks import (
     dispatch_quick,
     dispatch_round_push,
     dispatch_runtime,
+    dispatch_saver,
     dispatch_source,
     dispatch_state,
     dispatch_strand,
@@ -909,16 +911,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         n = (rec.get(dispatch_late.KEPT) or {}).get("notes", 0)
         noted = f" with its {n} note{'s' if n != 1 else ''}" if n > 1 else " with its note" if extra else ""
         return f"no fix job for #{rec['pr']}: {waits}; the round{noted} is {dispatch_late.GATED}"
-    due = {k: rec[k] for k in ("fix_due", "fix_due_asked", dispatch_late.FIRST) if k in rec}
-    if not due.get("fix_due"):
-        due["fix_due"] = problem
-    if first is not None:
-        due.setdefault(dispatch_late.FIRST, first)
-    if rec.pop("fix_due", None) is not None or rec.pop(dispatch_late.KEPT, None) is not None:
-        rec.pop("fix_due_asked", None)
-        rec.pop(dispatch_late.FIRST, None)
-        rec.pop(dispatch_late.KEPT, None)
-        dispatch_state.write(cfg.state_dir, rec)
+    due = dispatch_late.due_taken(cfg, rec, problem, first)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
              and not r.get("merge_main") and dispatch_state.spent(r)]
@@ -948,19 +941,23 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
         return _rekept(cfg, rec, problem, extra, asked, line, first) if prior else line
     rnd = len(fixes) + 1
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
-    model = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
     first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
-    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, _raised(first["effort"], rnd),
+    model, effort = dispatch_saver.pick(cfg, who["safety"], cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"], _raised(first["effort"], rnd))
+    new = dispatch_state.new_record(who["item"], "fix", who["text"], model, effort,
                                     who["safety"], who["area"], who["round"] + 1, who.get("intent"))
     dispatch_state.carry(new, rec)
     if who is not rec:
         new["fold"] = who["fold"]
     dispatch_docs.turn_to_code(rec, new)
+    listed = dispatch_one_list.carried(cfg, rec) if problem.startswith(("red", "conflict")) and not (extra or asked or scope) else {}
+    why = dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
-               **scope, **hand, **({"fix_asked": True} if asked and not scope else {}), **dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed))
+               **scope, **hand, **listed, **({"fix_asked": True} if asked and not scope else {}), **why)
     records.append(new)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"
+    if listed:
+        dispatch_one_list.keep_carried(cfg, rec, why["start_cause"])
     on = f" on {model}" if model != rec["model"] else ""
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
     how += f" as {who['item']}, whose files hold what is held" if who is not rec else ""

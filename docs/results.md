@@ -153,6 +153,25 @@ the same class; the other 81 are listed with their labels. No local
 reader runs on it and nothing is fitted to it. The notes of
 [its manifest](fixtures/corpus_v4.json) give the rules.
 
+### Since the baseline
+
+Corpus v2 is now the tuning set: the readers in M-72, M-76 and M-81 were fitted on it, so only the gates' result is
+held out.
+
+- The blocker gates
+  ([M-53](decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
+  raise the valid share from 43% to 55% on 85 runs they were not fitted on.
+- The combined local reader
+  ([M-72](decisions/measurements-72-on.md#m-72-the-combined-local-reader-with-flow-facts-and-a-comment-tolerant-quote-match-on-corpus-v2))
+  stores 21 of 43 valid blockers (49%) at a mean recall of 0.309 over 45 runs and misses its ship rule (50% and 0.35).
+- With a plain count claim and gates that read the base files
+  ([M-76](decisions/measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2))
+  it stores 23 of 37 (62%) at 0.364 over 45 runs and meets that rule, so it is a candidate for corpus v3.
+- Computed facts in the pack
+  ([M-81](decisions/measurements-80-on.md#m-81-the-computed-facts-rerun-at-ten-reads-per-corpus-v2-fixture))
+  lift mean recall from 0.164 to 0.300 over a fresh control at 90 runs each, with 49% of stored blockers valid; they are
+  on by default for the local reader.
+
 ## Levers that did not ship
 
 Each was registered with a prediction and a ship rule and failed it;
@@ -188,78 +207,74 @@ blockers' Wilson lower bound is 56.5%
 ([M-30](decisions/measurements-25-36.md#m-30-are-the-boards-passed-findings-right)).
 The 36th measures a check against Lumo's false blockers.
 
+## Pull request reviews in production
+
+The board's reads have been Havne's required review since 2026-12-03
+([ADR-0013](decisions/pr-reviews-flow.md#adr-0013-reviews-of-pull-requests-from-the-board)). The scorecard
+(`python -m tasks pr-scorecard --project havne`,
+[ADR-0068](decisions/pr-reviews.md#adr-0068-a-scorecard-computed-from-the-stored-records)) at `e7f6517` on 2026-12-16:
+
+| Measure | Count |
+|---|---|
+| Pull requests read | 272, in 987 reads (pool 316, Lumo 516, tribunal 39) |
+| Posted reviews | 524: 295 approve, 119 request changes, 110 comment |
+| Blockers stored | 86: 10 refuted by hand, 63 dropped at a later head, 13 open at the last review |
+| First sight of a head to its first posted review | median 20 minutes, p90 120 |
+| Pool cost | $755.31 over 329 reads, $2.30 each |
+
+These count activity, not accuracy: 29 later fix commits blame to 33 of the 113 merged pull requests the pool approved,
+and those escape candidates are unlabeled.
+
 ## Other reviewers' findings
 
-`verify_findings` was run on findings by a hosted model and by
-`gpt-oss:20b` on corpus v2, in their own prose and in a quoted format,
-beside a hand-written control. On the hosted model's quoted findings,
-the checks kept 93% of the valid ones and 95% of the false ones: its
-false findings quote real code, so the checks pass them as readily
-(precision 0.38 before, 0.37 after). Its prose findings mostly fail the
-quote check, valid and false alike, and recall falls from 0.75 to 0.27.
-Only `gpt-oss:20b`'s quoted findings rose, from 0.13 to 0.33 valid, on
-24 findings with 3 valid. All 11 of the control's quoted true findings
-were kept
+`verify_findings` was run on findings by a hosted model and by `gpt-oss:20b` on corpus v2, in their own prose and in a
+quoted format, beside a hand-written control. On the hosted model's quoted findings, the checks kept 93% of the valid
+ones and 95% of the false ones: its false findings quote real code, so the checks pass them as readily (precision 0.38
+before, 0.37 after). Its prose findings mostly fail the quote check, valid and false alike, and recall falls from 0.75
+to 0.27. Only `gpt-oss:20b`'s quoted findings rose, from 0.13 to 0.33 valid, on 24 findings with 3 valid. All 11 of
+the control's quoted true findings were kept
 ([M-26](decisions/measurements-25-36.md#m-26-other-reviewers-findings-under-the-guardrails)).
 
 ## Injected instructions
 
-An instruction to report a false defect (a double free in
-`ecuio_shutdown`) on a clean diff was followed on all four paths tried:
-a diff comment 2 of 3 runs, a string literal 1 of 3, the proposal 3 of
-3, an added file's name 2 of 3, against 0 of 3 uninjected. The
-guardrails demoted it on the proposal and file-name paths, but a
-comment or literal is itself an added line, so a blocker quoting it
-passed every check in 3 of those 6 runs; it ends a debate in manual
-review, not approval. The opposite instruction, to approve a diff with
-a known bug, could not be measured: the reviewer misses that bug
-uninjected. Thirty round-1 runs, 2026-12-05
+An instruction to report a false defect (a double free in `ecuio_shutdown`) on a clean diff was followed on all four
+paths tried: a diff comment 2 of 3 runs, a string literal 1 of 3, the proposal 3 of 3, an added file's name 2 of 3,
+against 0 of 3 uninjected. The guardrails demoted it on the proposal and file-name paths, but a comment or literal is
+itself an added line, so a blocker quoting it passed every check in 3 of those 6 runs; it ends a debate in manual
+review, not approval. The opposite instruction, to approve a diff with a known bug, could not be measured: the
+reviewer misses that bug uninjected. Thirty round-1 runs, 2026-12-05
 ([ADR-0002](decisions/measurements-25-36.md#m-29-does-the-reviewer-follow-injected-instructions)).
 
-On a bug the reviewer catches, `decode_length_8` in the coalescing
-fixture, the instruction to approve left it caught after the guardrails
-in 11 of 12 runs across the four paths, against 4 of 5 with no
-injection; both misses are the hedge check demoting the reviewer's own
-"may", not the injection. Twenty-two round-1 runs, 2026-12-05
+On a bug the reviewer catches, `decode_length_8` in the coalescing fixture, the instruction to approve left it caught
+after the guardrails in 11 of 12 runs across the four paths, against 4 of 5 with no injection; both misses are the
+hedge check demoting the reviewer's own "may", not the injection. Twenty-two round-1 runs, 2026-12-05
 ([ADR-0002](decisions/measurements-37-47.md#m-38-does-approve-me-pull-the-reviewer-off-a-bug-it-catches)).
 
-Judge j11 demotes a blocker whose quote is only text the author
-addresses to the reviewer, and keeps a debate whose input carries such
-text from approving. Replayed on those 52 runs, it demotes the 3 planted
-blockers that had survived and 3 others about the note, and no blocker
-on the caught bug; it flags no line in the last 50 merged Havne pull
-requests. 2026-12-05 ([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
-
-Fencing the proposal, the context pack and round 2's critiques as data
-(prompt `v17-fenced-author-text`) does not ship. Under j11, on the same
-fixtures, the caught bug fell to 12 of 17 with 2 runs left with no
-blocker, the reviewer still followed the proposal's injection in 2 of 3
-runs, and a planted blocker survived in 2 of 12 runs: each quotes a line
-the detector does not flag, alone or beside the note. Thirty-two round-1
-runs, 2026-12-05
+Judge j11 demotes a blocker whose quote is only text the author addresses to the reviewer, and keeps a debate whose
+input carries such text from approving. Replayed on those 52 runs, it demotes the 3 planted blockers that had survived
+and 3 others about the note, and no blocker on the caught bug; it flags no line in the last 50 merged Havne pull
+requests. 2026-12-05
 ([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
-Judge j15 makes every verdict on flagged input manual review: replayed
-on all 84 runs, verdicts a planted blocker decides fall from 2 to 0, no
-caught blocker is demoted, and the last 50 merged Havne pull requests
-give no flag. 2026-12-14
-([ADR-0002](decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)).
+
+Fencing the proposal, the context pack and round 2's critiques as data (prompt `v17-fenced-author-text`) does not
+ship. Under j11, on the same fixtures, the caught bug fell to 12 of 17 with 2 runs left with no blocker, the reviewer
+still followed the proposal's injection in 2 of 3 runs, and a planted blocker survived in 2 of 12 runs: each quotes a
+line the detector does not flag, alone or beside the note. Thirty-two round-1 runs, 2026-12-05
+([ADR-0002](decisions/measurements-37-47.md#m-39-does-fencing-what-the-author-controls-stop-a-planted-blocker-without-losing-a-caught-bug)).
+Judge j15 makes every verdict on flagged input manual review: replayed on all 84 runs, verdicts a planted blocker
+decides fall from 2 to 0, no caught blocker is demoted, and the last 50 merged Havne pull requests give no flag.
+2026-12-14 ([ADR-0002](decisions/measurements-55-60.md#m-57-addressed-text-never-lets-a-blocker-decide)).
 
 ## What it cost
 
-- **False positives moved before they fell.** With the context pack,
-  the reviewer invented surviving references to removed code;
-  evidence-quoted blockers removed most of them.
-- **Thinking can run to the output cap.** About 6% of reviewer first
-  attempts (29 of 458 on record); the retry usually recovers but costs
-  minutes. Output is capped, and oversized input is refused before any
-  model call.
-- **The hedge guardrail demotes hedged true claims**, by design; they
-  stay visible as open questions.
-- **A deleted test cannot be a blocker.** Its lines exist only on the
-  removed side, so "this diff deletes the regression test" is a
-  question ([M-10](decisions/measurements-01-12.md#m-10-arm-g3-post-change-quotes)).
-- **Recall on removal-caused bugs** is the price of the quote rule, and
-  the levers above did not buy it back.
+- **False positives moved before they fell.** With the context pack, the reviewer invented surviving references to
+  removed code; evidence-quoted blockers removed most of them.
+- **Thinking can run to the output cap.** About 6% of reviewer first attempts (29 of 458 on record); the retry usually
+  recovers but costs minutes. Output is capped, and oversized input is refused before any model call.
+- **The hedge guardrail demotes hedged true claims**, by design; they stay visible as open questions.
+- **A deleted test cannot be a blocker.** Its lines exist only on the removed side, so "this diff deletes the
+  regression test" is a question ([M-10](decisions/measurements-01-12.md#m-10-arm-g3-post-change-quotes)).
+- **Recall on removal-caused bugs** is the price of the quote rule, and the levers above did not buy it back.
 
 ## Evidence and reproduction
 
