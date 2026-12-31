@@ -212,7 +212,7 @@ def _mutation(cfg: Config, src: str, plan: Path, out: Path, log: Path) -> list:
 
 def _locked(root: Path, tplan, top: str, env: dict, argv: list, proj) -> int:
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")[1]
-    q = test_lock.Queue(root, tplan.queue, test_lock.who(top, tplan.stale_hours))
+    q = test_lock.Queue(root, tplan.queue, test_lock.who(top, tplan.stale_hours), environ=env)
     try:
         slot = turn.slot_lock(q, tplan, env)
         build_home.attach(slot, proj, top, build_lock.say_stderr)
