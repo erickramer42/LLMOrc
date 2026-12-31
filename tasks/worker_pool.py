@@ -14,6 +14,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from llmorch.data_fence import fence
 from llmorch.diff_reader import diff_paths
 from tasks import (
+    pipe_inbox,
     pool_budget,
     pool_parse,
     pool_replay,
@@ -781,6 +782,8 @@ def send_inbox(board: Board, project: str, texts: List[str]) -> str:
         return str(exc)
     if where is None:
         return "the project has no notify entry"
+    if pipe_inbox.held(where, texts):
+        return ""
     inbox, why = pr_notify.read_inbox(where)
     if inbox is None:
         return why

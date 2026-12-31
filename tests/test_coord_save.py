@@ -244,7 +244,7 @@ class HoldsTests(SaveCase):
                                 ("a call after", [result("r1", "t1"), said("z1", "mz", call("t2", "git status"))], "more than one"),
                                 ("no result", [reply], "its result"),
                                 ("a person typed", [result("r1", "t1"), {"type": "user", "uuid": "u1", "message": {
-                                    "role": "user", "content": "wait"}}, reply], "more than one")):
+                                    "role": "user", "content": "wait"}}, reply], "a message from the owner")):
             with self.subTest(name):
                 self.write(saved_rows(*tail))
                 found = self.holds()

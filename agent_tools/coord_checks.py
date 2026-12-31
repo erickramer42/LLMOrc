@@ -127,8 +127,9 @@ def measurement(rows, ctx) -> Optional[str]:
 
 
 def typing(rows, ctx) -> Optional[str]:
-    said = [r for r in rows if r.get("type") == "user" and not r.get("isSidechain") and not any(
-        b.get("type") == "tool_result" for b in coord_save._blocks(r))]
+    """A message of the owner's, or one whose origin cannot be read, within input_idle_s, or machine-wide input idle
+    under it; an agent's line (coord_save.from_agent) is not a person typing."""
+    said = [r for r in coord_save.messages(rows) if not coord_save.from_agent(r)]
     wait = ctx.cfg.input_idle_s
     if said and ctx.readers.clock() - _stamp(said[-1]) < wait:
         return f"a person is typing: a user entry within {wait} s"

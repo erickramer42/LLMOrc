@@ -49,9 +49,27 @@ def tell_for(proj, projects_file=None):
     return tell
 
 
-def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None) -> list:
+def hold_lines(proj, rule, session_id: str, projects_file=None) -> str:
+    """From the ask on, and again from a confirmed save on (a Stop between them may have sent the held lines to the
+    session), the notifier's lines for the coordinator's inbox are held (tasks/coord_hold.py). "" when held or the
+    project has no inbox, else why the hold did not open, which goes into the log and stops nothing."""
+    from tasks import coord_hold, projects
+
+    try:
+        inbox = pr_notify.inbox_file(Board(projects_file=projects_file), proj.name)
+        if inbox is not None:
+            coord_hold.open_window(proj.name, rule.coordinator, inbox, session_id)
+        return ""
+    except (projects.ProjectError, TimeoutError, OSError) as exc:
+        why = str(exc) or type(exc).__name__
+    coord_save.log(proj.name, rule.coordinator, "hold failed", why=why)
+    return why
+
+
+def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None, projects_file=None) -> list:
     """The confirm, run from the coordinator's session: its record is the one LLMORCH_COORD_RECORD names, as the hook
-    reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote."""
+    reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote. The confirm holds the notifier's
+    lines (hold_lines) through the idle wait before the restart."""
     rule = rule_of(proj)
     where = coord_save.save_path(proj.name, rule.coordinator)
     named = environ.get(coord_save.RECORD_ENV)
@@ -64,6 +82,9 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
     from agent_tools import coord_checks
 
     coord_save.write_json(where, {**out, "tree": (tree or coord_checks.tree_now)(record.get("pid"), os.getpid())})
+    coord_save.log(proj.name, rule.coordinator, "save", again=bool(out.get("again")), questions=len(questions),
+                   running=len(running))
+    hold_lines(proj, rule, record.get("session_id"), projects_file)
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
             f"{where}; end the turn with this one reply, word for word: {coord_save.closing_reply(rule.restart)}"]
 

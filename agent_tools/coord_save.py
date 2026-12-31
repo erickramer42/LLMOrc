@@ -15,6 +15,8 @@ from tasks.coord_restart_config import RECORD_ENV  # noqa: F401
 
 SAVED = re.compile(r"\bcoord\s+saved\b")
 TALK = ("user", "assistant")
+AGENT_ORIGINS = ("peer", "task-notification")
+AGAIN = "an agent's line came after the save"
 
 
 class SaveError(Exception):
@@ -153,13 +155,35 @@ def confirm_mark(rows: list) -> str:
     raise SaveError("no running `coord saved` call in the coordinator's transcript: run it from the coordinator's session")
 
 
+def from_agent(row: dict) -> bool:
+    """Whether a user entry came from an agent: its origin's kind is a peer's message or a task notification. An
+    entry whose origin cannot be read counts as the owner's."""
+    origin = row.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") in AGENT_ORIGINS
+
+
+def messages(rows: list) -> list:
+    """The main thread's user entries that are messages, not tool results."""
+    return [r for r in rows if r.get("type") == "user" and not r.get("isSidechain")
+            and not any(b.get("type") == "tool_result" for b in _blocks(r))]
+
+
 def tail_problem(rows: list, mark: str) -> Optional[str]:
     """None when, after the entry `mark`, the transcript holds nothing but the confirm's call, its result and one
-    closing reply (rows that are not user or assistant talk are not counted); else what it holds."""
+    closing reply (rows that are not user or assistant talk are not counted); else what it holds: a message from the
+    owner (or of an origin that cannot be read) names itself, and a tail whose only messages are agents' starts AGAIN,
+    which asks for the save again instead of dropping it."""
     at = next((i for i, r in enumerate(rows) if r.get("uuid") == mark), None)
     if at is None:
         return "the save's recorded entry is not in the transcript"
-    tail = _talk(rows[at + 1:])
+    said = messages(rows[at + 1:])
+    if any(not from_agent(r) for r in said):
+        return "a message from the owner, or one whose origin cannot be read, came after the save"
+    why = _shape(_talk(rows[at + 1:]))
+    return f"{AGAIN}: ask for the save again" if why and said else why
+
+
+def _shape(tail: list) -> Optional[str]:
     call_rows = []
     while tail and tail[0].get("type") == "assistant" and (not call_rows or _message_id(tail[0]) == _message_id(call_rows[0])):
         call_rows.append(tail.pop(0))
@@ -194,6 +218,30 @@ def ask_reason(project: str) -> str:
             "with the one reply it prints; nothing else in between.")
 
 
+def again_reason(project: str) -> str:
+    return ("prepare to clear, again: an agent's line came after your save, and this coordinator still restarts once "
+            "it is idle. Put what that line brought into the notes section and the board (leave them as they are when "
+            "it brought nothing to keep), then run `python -m agent_tools coord saved --project " + project +
+            " --question \"<text and context>\" ... --running \"<item and how to find it>\" ...` with every open "
+            "question and running item again, and end the turn with the one reply it prints; nothing else in between.")
+
+
+def log_path(project: str, coordinator: str) -> Path:
+    return records_dir() / "coord" / f"{schedule_os.slug(project)}-{schedule_os.slug(coordinator)}-log.jsonl"
+
+
+def log(project: str, coordinator: str, event: str, when: Callable = now_utc, **fields) -> None:
+    """One JSON line per ask, save, refusal (with its condition), retry and restart, with its time, so a trial counts
+    them; a line that cannot be written is left out and never stops the restart."""
+    where = log_path(project, coordinator)
+    try:
+        where.parent.mkdir(parents=True, exist_ok=True)
+        with open(where, "a", encoding="utf-8") as out:
+            out.write(json.dumps({"utc": when(), "event": event, **fields}) + "\n")
+    except OSError:
+        pass
+
+
 def closing_reply(cfg) -> str:
     """The one reply after a confirmed save. Machine-wide input idle does not see a person typing over SSH, so the
     reply tells that person when the session restarts and that a message keeps it: a user entry after the confirm
@@ -207,8 +255,10 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     """(the block reason or None, the save record to write or None) for one Stop: one ask per crossing of
     context_tokens, none under min_turns, while stop_hook_active or while the session's confirmed save holds (one that
     no longer holds is dropped, so the next Stop asks again), and past max_asks a person is told once instead: tell
-    returns whether the line went out, and one that did not is tried again on the next Stop. No size or ask count
-    confirms a save: only `coord saved` does, and the restart runs only on a confirmed save that holds."""
+    returns whether the line went out, and one that did not is tried again on the next Stop. A save that holds but for
+    an agent's line after it (AGAIN) is asked for again at once, outside max_asks, at most max_reasks times; past that
+    it is dropped as a stale one is. No size or ask count confirms a save: only `coord saved` does, and the restart
+    runs only on a confirmed save that holds."""
     cfg = rule.restart
     if cfg is None or data.get("stop_hook_active"):
         return None, None
@@ -222,9 +272,15 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     if read["size"] < cfg.context_tokens:
         return None, ({**fresh, "crossing_asked": False} if fresh.get("crossing_asked") else None)
     if fresh.get("confirmed_utc"):
-        if holds(fresh, record, digests, pause) is None:
+        why = holds(fresh, record, digests, pause)
+        if why is None:
             return None, None if fresh == save else fresh
         fresh = {k: v for k, v in fresh.items() if k != "confirmed_utc"}
+        if why.startswith(AGAIN) and fresh.get("reasks", 0) < cfg.max_reasks:
+            notes, board = digests()
+            fresh.update(reasks=fresh.get("reasks", 0) + 1, again=True, crossing_asked=True, asked_utc=when(),
+                         notes_at_ask=notes, board_at_ask=board)
+            return again_reason(proj.name), fresh
         return None, {**fresh, "crossing_asked": False}
     if turns < cfg.min_turns or fresh.get("crossing_asked"):
         return None, None if fresh == save else fresh
@@ -237,6 +293,7 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
             return None, None if fresh == save else fresh
         return None, {**fresh, "told_asks": True}
     notes, board = digests()
+    fresh = {k: v for k, v in fresh.items() if k not in ("again", "reasks")}
     fresh.update(asks=fresh.get("asks", 0) + 1, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,
                  board_at_ask=board)
     return ask_reason(proj.name), fresh
@@ -245,7 +302,8 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
 def confirm(proj, rule, record: dict, save: dict, digests: Callable, pause: Callable, questions: list,
             running: list, when: Callable = now_utc) -> dict:
     """The save record `coord saved` writes; raises SaveError naming the fix when the ask is missing, the notes or the
-    board did not change since it, `start --pause` names something or the confirm's call is not in the transcript."""
+    board did not change since it (after an ask again, which an agent's line made, they may stay as they were),
+    `start --pause` names something or the confirm's call is not in the transcript."""
     if rule.restart is None:
         raise SaveError("coordination.restart is not set for this project: nothing restarts, so there is nothing to save")
     rows = entries(session_of(record))
@@ -255,7 +313,7 @@ def confirm(proj, rule, record: dict, save: dict, digests: Callable, pause: Call
     for name, now, then in (("notes file", notes, save.get("notes_at_ask")), ("board", board, save.get("board_at_ask"))):
         if now is None:
             raise SaveError(f"the {name} cannot be read: set start.notes and start.section, and keep the board in place")
-        if now == then:
+        if now == then and not save.get("again"):
             raise SaveError(f"the {name} did not change since the ask: write it, then run `coord saved` again")
     left = pause()
     if left:
