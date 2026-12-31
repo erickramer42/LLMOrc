@@ -42,9 +42,11 @@ _program: list = []
 
 def report_wait(kind: str, environ: dict | None = None) -> None:
     """The wait this run is in (`slot`, `memory` or `test`) written at each poll of its wait to `$AGENT_TOOLS_WAIT_DIR/<pid>`
-    when a caller set that folder, so the dispatcher that started the agent above this run counts the time as a wait and not
-    as the call's work; a run that stops polling stops counting once the file is older than WAIT_FRESH_S."""
-    folder = (os.environ if environ is None else environ).get(WAIT_DIR)
+    when the environment given sets that folder, so the dispatcher that started the agent above this run counts the time as
+    a wait and not as the call's work; a run that stops polling stops counting once the file is older than WAIT_FRESH_S.
+    With no environment nothing is written, never the process's own: a queue of a test, which carries none, would then
+    count its wait for the job that runs the test and a hung test run would never reach `max_tool_min`."""
+    folder = (environ or {}).get(WAIT_DIR)
     if not folder or kind not in WAIT_KINDS:
         return
     try:
@@ -101,9 +103,9 @@ def in_line(names: list[str], now: float, aged_s: float = RELEASE_AGE_S) -> list
     return sorted(names, key=rank)
 
 
-def pause(sleep, kind: str) -> None:
-    """One poll of a wait: the wait reported (`report_wait`), then the sleep."""
-    report_wait(kind)
+def pause(sleep, kind: str, environ: dict | None = None) -> None:
+    """One poll of a wait: the wait reported to the environment given (`report_wait`), then the sleep."""
+    report_wait(kind, environ)
     (sleep or time.sleep)(POLL_S)
 
 
@@ -340,7 +342,9 @@ def ticket_alive(path: Path, me: Who, now: float, is_alive=lane_status.alive, wi
 
 @dataclass
 class Queue:
-    """One named queue's folders: `<name>.lock`, `<name>.queue`, `<name>.priority` and `<name>.hold`."""
+    """One named queue's folders: `<name>.lock`, `<name>.queue`, `<name>.priority` and `<name>.hold`. `environ` is the
+    environment of the run that waits in it, the one whose `AGENT_TOOLS_WAIT_DIR` its polls report to; a queue given none
+    (a test's) reports no wait."""
     root: Path
     name: str
     me: Who
@@ -361,6 +365,7 @@ class Queue:
     gate: object = None
     seed: object = None
     for_release: bool = False
+    environ: dict | None = None
 
     @property
     def lock(self) -> Path:
@@ -614,7 +619,7 @@ class Queue:
             else:
                 text = self.waiting_text(bool(command))
                 self.say_once(say, f"lock {text}" if command else "lock", f"waiting for the {what} ({text})")
-            pause(self.sleep, "slot" if "build" in what else "test")
+            pause(self.sleep, "slot" if "build" in what else "test", self.environ)
 
     def holder_text(self, detail: bool = False) -> str:
         """The line's holders: each one's tree, and with detail its command and the time it took the lock."""
@@ -748,7 +753,7 @@ class Lent(Queue):
         while not self.attempt(self.priority):
             self.say_gone(say)
             self.say_once(say, "reclaim", f"taking the test lock back for {self.me.tree} ({self.waiting_text(True)})")
-            pause(self.sleep, "test")
+            pause(self.sleep, "test", self.environ)
 
     def settle(self) -> None:
         """The folder is the holder's again, or the holder's to clean up: this run keeps nothing of it, and the loan's
@@ -776,7 +781,7 @@ def lent(environ: dict, like: Queue) -> Lent | None:
     began = like.start_of(like.me.winpid)
     q = Lent(folder.parent, named.group(1), me, is_alive=like.is_alive, clock=like.clock, sleep=like.sleep,
              windows=like.windows, table=like.table, start_of=like.start_of, nonce=nonce, saved=saved, folder=folder,
-             lender=f"{like.me.winpid}{'' if began is None else f' {began}'}", seed=like.seed)
+             lender=f"{like.me.winpid}{'' if began is None else f' {began}'}", seed=like.seed, environ=like.environ)
     if like.seed is not None:
         q.gate = like.seed.for_line(q.name, Path(saved["tmp"]) if saved.get("tmp") else None)
         q.room = q.gate.room

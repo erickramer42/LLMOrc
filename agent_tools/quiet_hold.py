@@ -29,7 +29,7 @@ class Quiet:
             if not said:
                 say(f"turn: {why}: this job's build waits for its slot claim until then (its running work is not stopped)")
                 said = True
-            test_lock.report_wait("quiet", environ)
+            test_lock.report_wait("quiet", os.environ if environ is None else environ)
             (self.sleep or time.sleep)(test_lock.POLL_S)
 
 
