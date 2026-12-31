@@ -42,14 +42,14 @@ class HoldCase(RunCase):
         self.small = SimpleNamespace(coordinator="coord1", restart=RestartConfig(min_turns=1, context_tokens=1))
         self.box = self.tmp / "box.json"
         self.inbox("old")
-        self.sent, self.fail = [], ""
+        self.sent, self.refuse = [], ""
 
     def inbox(self, socket):
         self.box.write_text(json.dumps({"socket": socket, "token": "k"}), encoding="utf-8")
 
     def deliver(self, to, lines):
-        if self.fail:
-            return self.fail
+        if self.refuse:
+            return self.refuse
         self.sent.append((Path(to), list(lines)))
         return ""
 
@@ -76,7 +76,7 @@ class OriginTests(HoldCase):
                 self.assertEqual(why.startswith(coord_save.AGAIN), agent, why)
                 self.assertEqual("a message from the owner" in why, not agent, why)
 
-                reason, fresh = coord_save.on_stop(self.proj, self.rule, {"session_id": "s1"}, self.record,
+                reason, fresh = coord_save.on_stop(self.proj, self.small, {"session_id": "s1"}, self.record,
                                                    {**self.save, "asks": 2}, lambda: ("n1", "b1"), self.told.append,
                                                    lambda: [], when=lambda: "T")
                 self.assertNotIn("confirmed_utc", fresh)
@@ -128,6 +128,7 @@ class HeldLineTests(HoldCase):
             self.assertEqual(pipe_inbox.send_texts(other, ["lane line"]), "")
         self.assertEqual([c.args for c in raw.call_args_list], [(other, ["lane line"])])
         self.assertEqual(self.held(), ["l1", "l2", "l3"])
+        self.request()
         with mock.patch.object(coord_checks, "never_while", return_value=None):
             lines = self.restart()
         self.assertIn("restarted;", lines[0])
@@ -136,10 +137,10 @@ class HeldLineTests(HoldCase):
         self.inbox("new")
         coord_save.write_json(coord_save.session_path(self.where), {"session_id": "s2",
                                                                   "transcript_path": str(self.transcript)})
-        self.fail = "pipe new closed"
+        self.refuse = "pipe new closed"
         self.sweep()
         self.assertEqual((self.sent, self.held()), ([], ["l1", "l2", "l3"]), "a failed send keeps every line")
-        self.fail = ""
+        self.refuse = ""
         self.sweep()
         self.sweep()
         self.assertEqual(self.sent, [(self.box, ["l1", "l2", "l3"])])
