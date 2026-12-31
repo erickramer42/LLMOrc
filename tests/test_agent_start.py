@@ -295,17 +295,39 @@ class DispatcherTreesTest(Repo):
         named = {Path(row.removeprefix("worktree ").partition(": open")[0]).name for row in checked.lines if row.startswith("worktree ")}
         self.assertEqual(named, {name for name, kind in self.kinds.items() if not kind})
         self.assertEqual(checked.left_out, sum(1 for kind in self.kinds.values() if kind))
-        self.assertTrue(any(row.startswith("branch dispatch/a:") for row in checked.lines), checked.lines)
+        self.assertFalse(any(row.startswith("branch dispatch/") for row in checked.lines), checked.lines)
+        self.assertEqual(checked.left_branches, 1)
         args = SimpleNamespace(pause=True, health=False, project=None, no_fetch=True, json=False)
         out, cwd = io.StringIO(), os.getcwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, cwd)
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli_lanes.start_command(args), 1)
-        self.assertTrue(out.getvalue().endswith("left out 6 worktrees the dispatcher or the run queue has a record of\n"))
+        self.assertTrue(out.getvalue().endswith("left out 6 worktrees and 1 branch the dispatcher or the run queue has a record of\n"))
+
+    def test_a_branch_is_left_out_only_while_its_job_runs_or_its_pull_request_is_open_or_merged(self):
+        base_tree = git(self.root, "rev-parse", "main^{tree}")
+        table = [
+            ("running", None, True), ("blocked", None, True), ("question", None, True), ("failed", None, True),
+            ("ready", 7, True), ("armed", 7, True), ("merged", 7, True), ("done", 7, True),
+            ("closed", 7, False), ("dropped", 7, False), ("stale", 7, False),
+            ("merged", None, False), ("done", None, False), ("dropped", None, False), ("reported", None, False)]
+        for n, (state, pr, _left) in enumerate(table):
+            git(self.root, "branch", f"dispatch/t{n}", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", f"t{n}"))
+            dispatch_state.write(self.demo_state, {**dispatch_state.new_record(f"t{n}", "code", "t", "m", "low", False, None),
+                                                   "state": state, "pr": pr})
+        git(self.root, "branch", "dispatch/norecord", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "n"))
+        git(self.root, "branch", "dispatch/zzz", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "z"))
+        (dispatch_state.jobs_dir(self.demo_state) / "zzz-0.json").write_text("{", encoding="utf-8")
+        self.notes("nothing here")
+        checked = start.pause_check(self.root, fetch=False)
+        named = {row.split(":")[0].removeprefix("branch ") for row in checked.lines if row.startswith("branch ")}
+        want = {f"dispatch/t{n}" for n, (_, _, left) in enumerate(table) if not left} | {"dispatch/norecord", "dispatch/zzz"}
+        self.assertEqual(named, want)
+        self.assertEqual(checked.left_branches, 1 + sum(left for *_, left in table))
 
     def test_coord_saved_passes_with_a_job_running_once_the_notes_name_the_rest(self):
-        self.notes("cccccccccccc rq-open locked-alone plain; dispatch/a is job a, running")
+        self.notes("cccccccccccc rq-open locked-alone plain")
         transcript = self.root.parent / "t.jsonl"
         transcript.write_text("".join(json.dumps(r) + "\n" for r in saved_rows()), encoding="utf-8")
         record = self.root.parent / "records" / "lanes" / "demo-lane1.json"
