@@ -18,7 +18,7 @@ PAUSE_SHARE = 0.9
 COST_PAUSE_SHARE = 0.8
 PAUSE_LEAD_MIN = 5.0
 PAUSE_MARK = "budget pause:"
-TOOL_WAIT_MIN = 120.0
+TOOL_WAIT_MIN = 240.0
 CONTEXT = ("input_tokens", "cache_creation_input_tokens", CACHE_READ)
 SUBAGENT_TOOLS = ("Task", "Agent")
 
