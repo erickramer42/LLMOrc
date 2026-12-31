@@ -733,8 +733,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
 
 def usage(cfg: Config, log: Path) -> Tuple[int, int, float, bool]:
     """Tokens (input, output and cache creation), cache reads, cost, and whether the stream ended in a result, from the stream log."""
-    tokens, cache, cost, done = 0, 0, 0.0, False
-    client = client_adapter.of(cfg)
+    (tokens, cache, cost, done), client = (0, 0, 0.0, False), client_adapter.of(cfg)
     for event in client.results(log):
         tokens, cache = client.usage(event)
         cost, done = client.cost(event), client.ended_clean(event)
@@ -749,8 +748,7 @@ def final(cfg: Config, log: Path) -> List[str]:
 
 
 def wrong_model(cfg: Config, log: Path, model: str) -> str:
-    """Why the stream's last result is refused when it ends clean without listing the requested model (the client's own
-    modelUsage); empty when it lists it, or when the stream has no clean result to check."""
+    """Why the stream's last clean result is refused for not listing the requested model (the client's own modelUsage); empty when it lists it or there is none."""
     client = client_adapter.of(cfg)
     ends = client.results(log)
     return client.not_ran(ends[-1], model) if ends and client.ended_clean(ends[-1]) else ""
@@ -765,9 +763,8 @@ def asked(cfg: Config, log: Path, report_to: Optional[str] = None, branch: str =
 
 
 def _closing(message: List[str], branch: str = "") -> Optional[str]:
-    """The last `QUESTION:` line of the message when it is the message's last line, or at most QUESTION_TAIL lines
-    follow it: after a blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the
-    job's `branch`); None when the message goes on past it."""
+    """The last `QUESTION:` line of the message when it is the last line, or at most QUESTION_TAIL lines follow it: after a
+    blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the job's `branch`); else None."""
     for i in range(len(message) - 1, -1, -1):
         hit = QUESTION_LINE.match(message[i].strip())
         if hit:
@@ -799,7 +796,7 @@ def clean_end(cfg: Config, log: Path) -> bool:
 
 
 def _sent_question(cfg: Config, log: Path, report_to: str) -> Optional[str]:
-    found, client = None, client_adapter.of(cfg)
+    client, found = client_adapter.of(cfg), None
     for event in client.events(log):
         for block in client.blocks(event):
             if block.get("type") == "tool_use" and block.get("name") == "SendMessage":
@@ -817,8 +814,7 @@ def denials(cfg: Config, log: Path) -> Tuple[int, Optional[str]]:
 
 
 def outage(cfg: Config, log: Path):
-    """Why the stream's run could not go on, when its client ended on an authentication, usage, rate or server error
-    (client_adapter.Outage), else None."""
+    """Why the run could not go on, when the client ended on an authentication, usage, rate or server error (client_adapter.Outage), else None."""
     return client_adapter.of(cfg).outage(log)
 
 

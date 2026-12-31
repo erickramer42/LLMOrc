@@ -400,11 +400,16 @@ def _free(entry: dict, name: str) -> float:
     return float(value)
 
 
-def _gpu(entry: dict, name: str) -> bool:
-    value = entry.get("wait_gpu", False)
+def _switch(entry: dict, key: str, name: str, takes: str) -> bool:
+    """A true-or-false key of the dispatch block, false when absent; `takes` finishes the config error's "takes ...", so it is the key's own text."""
+    value = entry.get(key, False)
     if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false (the default)")
+        raise DispatchError(f"project {name!r}: dispatch.{key} takes {takes}")
     return value
+
+
+def _gpu(entry: dict, name: str) -> bool:
+    return _switch(entry, "wait_gpu", name, "true (a start waits while an Ollama model is loaded) or false (the default)")
 
 
 def _quiet(value, name: str) -> Tuple[dispatch_quiet.Window, ...]:
@@ -424,11 +429,8 @@ def _quiet(value, name: str) -> Tuple[dispatch_quiet.Window, ...]:
 
 
 def _pause(entry: dict, name: str) -> bool:
-    value = entry.get("pause_fill", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.pause_fill takes true (the webhook, a job's exit and the scheduled task start no fill; "
-                            "a hand `dispatch fill` still does) or false (the default)")
-    return value
+    return _switch(entry, "pause_fill", name, "true (the webhook, a job's exit and the scheduled task start no fill; "
+                   "a hand `dispatch fill` still does) or false (the default)")
 
 
 def _share(value: object) -> bool:
@@ -466,21 +468,15 @@ def _usage_windows(entry: dict, name: str) -> Tuple[Tuple[str, float], ...]:
 
 
 def _red_past_cap(entry: dict, name: str) -> bool:
-    value = entry.get("red_past_cap", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.red_past_cap takes true (a non-safety draft past the round cap that is red on CI alone "
-                            "gets one more round, its brief naming the failing jobs and log lines; a second red tells the coordinator) "
-                            "or false (the default)")
-    return value
+    return _switch(entry, "red_past_cap", name, "true (a non-safety draft past the round cap that is red on CI alone "
+                   "gets one more round, its brief naming the failing jobs and log lines; a second red tells the coordinator) "
+                   "or false (the default)")
 
 
 def _one_list(entry: dict, name: str) -> bool:
-    value = entry.get("one_list", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.one_list takes true (one list of every read's findings per head, a fix round "
-                            "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
-                            "(the default)")
-    return value
+    return _switch(entry, "one_list", name, "true (one list of every read's findings per head, a fix round "
+                   "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
+                   "(the default)")
 
 
 def _light_start(value, name: str) -> Optional[LightStart]:
@@ -523,30 +519,21 @@ def _job_lookup(value, name: str) -> Optional[JobLookup]:
 
 
 def _end_at_push(entry: dict, name: str) -> bool:
-    value = entry.get("end_at_push", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.end_at_push takes true (a job ends its turn at its push and never "
-                            "waits on CI; the webhook or the scheduled pass settles its head, and red starts a fix round) or "
-                            "false (the default: the job waits on CI with ci-wait --block)")
-    return value
+    return _switch(entry, "end_at_push", name, "true (a job ends its turn at its push and never "
+                   "waits on CI; the webhook or the scheduled pass settles its head, and red starts a fix round) or "
+                   "false (the default: the job waits on CI with ci-wait --block)")
 
 
 def _premise(entry: dict, name: str) -> bool:
-    value = entry.get("premise_check", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.premise_check takes true (before its first round a queued item is checked against "
-                            "the trunk, its blockers and the open pull requests' files, and held with the reason in `plan` and `status` "
-                            "on a hit or on a check that could not be read) or false (the default, also when the key is absent)")
-    return value
+    return _switch(entry, "premise_check", name, "true (before its first round a queued item is checked against "
+                   "the trunk, its blockers and the open pull requests' files, and held with the reason in `plan` and `status` "
+                   "on a hit or on a check that could not be read) or false (the default, also when the key is absent)")
 
 
 def _cost_pause(entry: dict, name: str) -> bool:
-    value = entry.get("cost_pause", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.cost_pause takes true (a job at 80 percent of max_cost_usd by the estimated spend is "
-                            "told once to commit, push, open its draft pull request when none is open and end on a `RESUME:` line) or false "
-                            "(the default, also when the key is absent)")
-    return value
+    return _switch(entry, "cost_pause", name, "true (a job at 80 percent of max_cost_usd by the estimated spend is "
+                   "told once to commit, push, open its draft pull request when none is open and end on a `RESUME:` line) or false "
+                   "(the default, also when the key is absent)")
 
 
 def _fresh(value: object, name: str) -> Optional[Fresh]:
@@ -565,29 +552,20 @@ def _fresh(value: object, name: str) -> Optional[Fresh]:
 
 
 def _stale(entry: dict, name: str) -> bool:
-    value = entry.get("fix_stale", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.fix_stale takes true (pr-watch starts one fix round for a non-safety pull request "
-                            "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
-                            "the rest) or false (the default)")
-    return value
+    return _switch(entry, "fix_stale", name, "true (pr-watch starts one fix round for a non-safety pull request "
+                   "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
+                   "the rest) or false (the default)")
 
 
 def _areas(entry: dict, name: str) -> bool:
-    value = entry.get("area_trees", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.area_trees takes true (a task job of an area starts in the area's kept "
-                            "worktree, its build files kept) or false (the default: a fresh worktree per job)")
-    return value
+    return _switch(entry, "area_trees", name, "true (a task job of an area starts in the area's kept "
+                   "worktree, its build files kept) or false (the default: a fresh worktree per job)")
 
 
 def _web(entry: dict, name: str) -> bool:
-    value = entry.get("web_guard", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.web_guard takes true (once a job's session used WebSearch or WebFetch, "
-                            "no shell command sends data out, and its pull request's hand-check packet and pre-read say it "
-                            "used the web, with flags from the diff; ADR-0196) or false (the default)")
-    return value
+    return _switch(entry, "web_guard", name, "true (once a job's session used WebSearch or WebFetch, "
+                   "no shell command sends data out, and its pull request's hand-check packet and pre-read say it "
+                   "used the web, with flags from the diff; ADR-0196) or false (the default)")
 
 
 def _rel(value) -> bool:
