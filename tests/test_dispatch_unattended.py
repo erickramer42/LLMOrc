@@ -340,7 +340,8 @@ class RefusedPid(Base):
         self.assertEqual((dispatch_state.refused(os.getpid()), dispatch_state.refused(ended.pid), dispatch_state.refused(0)),
                          (False, False, False))
         if os.name == "nt":
-            self.assertEqual((dispatch_state.refused(4), lane_status.alive(4)), (True, False))
+            # trap: the hosted runner's elevated administrator token may open pid 4, which an ordinary user is refused
+            self.assertEqual(dispatch_state.refused(4), not lane_status.alive(4))
 
     def fresh_soon(self, log: Path, wait_s: float = 5.0) -> bool:
         """Whether the log reads fresh to a refused pid's check within `wait_s`, the beat being a thread of its own."""
