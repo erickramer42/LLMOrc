@@ -8,9 +8,20 @@ from urllib.parse import quote
 
 from tasks import github_host, host_cli, stop_writes
 from tasks.board import TaskError
-from tasks.host_cli import GH_BACKOFF_S, GH_TIMEOUT_S, RATE_LIMITED
-from tasks.host_types import (PASSED_CHECKS, PULL_REQUEST_EVENTS, Checks, NotGreen, _created, _origin, _pull,
-                              _started, _unsettled, newest_workflow_runs, pull_request_runs)
+from tasks.host_cli import GH_BACKOFF_S, GH_TIMEOUT_S, RATE_LIMITED  # noqa: F401  (re-exported)
+from tasks.host_types import (  # noqa: F401  (some are only re-exported)
+    PASSED_CHECKS,
+    PULL_REQUEST_EVENTS,
+    Checks,
+    NotGreen,
+    _created,
+    _origin,
+    _pull,
+    _started,
+    _unsettled,
+    newest_workflow_runs,
+    pull_request_runs,
+)
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
 USER_DROPS = ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_VAR)
