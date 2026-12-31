@@ -200,6 +200,19 @@ class ReportNotices(ReportCase):
         self.report(GOOD, "--dry-run")
         self.assertEqual(len(self.sent), 1)
 
+    def test_the_notice_goes_out_at_the_low_level_and_a_kept_line_counts_as_unsent(self):
+        path = self.dir / "projects.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["projects"]["p"]["notify"]["level"] = "low"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.report()
+        new = self.reports()[0]["id"]
+        self.assertEqual(self.sent, [("pipe-p", f"bug report {new} from havne")])
+        self.sent.clear()
+        kept = report_bug.tell("p", "wait-line", "dispatch #5: its job is still running")
+        self.assertTrue(kept.startswith("kept:"), kept)
+        self.assertEqual(self.sent, [])
+
     def test_the_done_line_goes_to_the_reporting_project_once(self):
         self.report()
         key = self.reports()[0]["id"]

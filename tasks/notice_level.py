@@ -25,9 +25,6 @@ WAITS = (
     ("fix-round-wait", re.compile(r"\bwait for the fix round's push\b")),
     ("job-running", re.compile(r"\bits job is still running\b")),
 )
-QUIET = (
-    ("bug-report", re.compile(r"^bug report \S+ from \S+$")),
-)
 REPEATS = (
     ("drafted", re.compile(r"#(\d+) draft\b")),
     ("merged", re.compile(r"#(\d+) merged\b|\bmerged:? #(\d+)\b")),
@@ -56,7 +53,7 @@ def judge(text: str, sent: Sequence[str], where: str, item: Optional[dict] = Non
             return kind, SENT, []
     if item and item.get("clean") and str(item.get("need", "")).startswith(CLEAN_COMMENT):
         return "clean-comment", KEPT, []
-    for kind, pattern in WAITS + QUIET:
+    for kind, pattern in WAITS:
         if pattern.search(body):
             return kind, KEPT, []
     for kind, pattern in REPEATS:

@@ -184,14 +184,14 @@ def bump(cfg: roadmap.Config, key: str) -> int:
 
 def tell(project: str, key: str, text: str, board=None) -> str:
     """One line to the project's inbox through the existing notifier, once per key; "" when sent or nothing is configured,
-    else why not."""
+    else why not; a line the notify level kept ("kept:") was not sent either."""
     from tasks import pr_notify
     from tasks.board import Board
     try:
         said = pr_notify.note(board or Board(), project, key, text)
     except (ProjectError, OSError, ValueError) as exc:
         said = f"notify: {exc}"
-    return said if said.startswith("notify:") else ""
+    return said if said.startswith(("notify:", pr_notify.KEPT)) else ""
 
 
 def tell_done(item: dict, board=None) -> None:
