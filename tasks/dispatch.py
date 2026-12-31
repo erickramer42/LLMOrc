@@ -239,8 +239,7 @@ def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable
                 if stale:
                     say(f"would skip {e.item.id}: stale, {stale}")
                     continue
-                rec = _new(cfg, e.item, records, e.batch)
-                say(f"would run: {' '.join(dispatch_job.argv(cfg, rec, dispatch_env.paths(cfg, rec)))}")
+                say(dispatch_job.would_run(cfg, _new(cfg, e.item, records, e.batch)))
             return 0
         try:
             dispatch_job.fetch(cfg, run=run)
@@ -583,7 +582,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         return 0
     if reread or carried:
         return _reread(cfg, hub, rec, others, number, say, notify, asked, records, popen)
-    if rec["state"] == "unverified":
+    if rec["state"] == "unverified" and not (takes and dispatch_own.reads(hub, rec["pr"])):
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
         return 0
     if dry and asked and dispatch_docs.not_docs_only(rec):

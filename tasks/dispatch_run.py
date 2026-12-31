@@ -53,6 +53,7 @@ from tasks import (
     dispatch_web,
     dispatch_wip,
     hidden_console,
+    routes,
     scratch_run,
     stop_writes,
 )
@@ -613,6 +614,7 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
     if rec.get("pass_end"):
         return _end_round(cfg, proj, hub, rec, Path(rec["worktree"]), log, None, notify, run, popen, fill, started)
     try:
+        dispatch_job.route_check(cfg, rec)
         _memory_gate(cfg)
         files = dispatch_env.build(cfg, rec, run)
         tree = dispatch_job.make_worktree(cfg, rec, run)
@@ -908,6 +910,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
     first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
     model, effort = dispatch_saver.pick(cfg, who["safety"], cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"], _raised(first["effort"], rnd))
+    refused = routes.client_refused(cfg, model)
+    if refused:
+        return f"no fix job for #{rec['pr']}: {refused}"
     new = dispatch_state.new_record(who["item"], "fix", who["text"], model, effort,
                                     who["safety"], who["area"], who["round"] + 1, who.get("intent"))
     dispatch_state.carry(new, rec, lineage=who)

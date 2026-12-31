@@ -29,11 +29,17 @@ from tasks import (
     dispatch_state_table,
     git_seal,
     job_guard,
+    routes,
     scratch_run,
 )
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.dispatch_memory import free_gb as free_gb
+from tasks.dispatch_stream import capped as capped
+from tasks.dispatch_stream import ended as ended
+from tasks.dispatch_stream import outage as outage
+from tasks.dispatch_stream import usage as usage
+from tasks.dispatch_stream import wrong_model as wrong_model
 from tasks.dispatch_unpushed import BODY_FILE, dirty
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
@@ -199,13 +205,32 @@ def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
     return text if (now or datetime.now().astimezone()) < until else ""
 
 
+def route_check(cfg: Config, rec: dict) -> None:
+    """JobError, naming the line to add, when the project's routes block does not list the job's model on its client
+    (tasks/routes.py): a job's start and each fix round ask here before anything is sent."""
+    try:
+        routes.client_send(cfg, rec.get("model") or "")
+    except routes.RouteRefused as exc:
+        raise JobError(str(exc)) from None
+
+
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
-    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in on stdin."""
+    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in
+    on stdin. JobError when the project's routes block does not list the job's model (route_check)."""
+    route_check(cfg, rec)
     denied = (*DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
               *(REPORT_DISALLOWED if rec.get("report") else ()))
     return client_adapter.of(cfg).job_argv(cfg.client, rec["model"], rec["effort"], (cfg.settings_flag, files.settings),
                                            (cfg.mcp_flag, files.mcp) if cfg.mcp_flag and files.mcp else None,
                                            cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
+
+
+def would_run(cfg: Config, rec: dict) -> str:
+    """A dry fill's line for a job: its command line, or why its start refuses it (a model its routes block does not list)."""
+    try:
+        return f"would run: {' '.join(argv(cfg, rec, dispatch_env.paths(cfg, rec)))}"
+    except JobError as exc:
+        return f"would not run {rec['item']}: {exc}"
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "", tree: Optional[Path] = None) -> dict:
@@ -731,27 +756,11 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     return brief.build(proj, lane, task_file=str(task))
 
 
-def usage(cfg: Config, log: Path) -> Tuple[int, int, float, bool]:
-    """Tokens (input, output and cache creation), cache reads, cost, and whether the stream ended in a result, from the stream log."""
-    (tokens, cache, cost, done), client = (0, 0, 0.0, False), client_adapter.of(cfg)
-    for event in client.results(log):
-        tokens, cache = client.usage(event)
-        cost, done = client.cost(event), client.ended_clean(event)
-    return tokens, cache, cost, done
-
-
 def final(cfg: Config, log: Path) -> List[str]:
     """The lines of the client's final message, from the stream log's last result; empty when there is none or the stream ended in an error."""
     client = client_adapter.of(cfg)
     ends = client.results(log)
     return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
-
-
-def wrong_model(cfg: Config, log: Path, model: str) -> str:
-    """Why the stream's last clean result is refused for not listing the requested model (the client's own modelUsage); empty when it lists it or there is none."""
-    client = client_adapter.of(cfg)
-    ends = client.results(log)
-    return client.not_ran(ends[-1], model) if ends and client.ended_clean(ends[-1]) else ""
 
 
 def asked(cfg: Config, log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
@@ -811,23 +820,6 @@ def denials(cfg: Config, log: Path) -> Tuple[int, Optional[str]]:
     """The count of tools the client was denied and the first one with its input (tasks/dispatch_denials.py)."""
     from tasks import dispatch_denials
     return dispatch_denials.denials(cfg, log)
-
-
-def outage(cfg: Config, log: Path):
-    """Why the run could not go on, when the client ended on an authentication, usage, rate or server error (client_adapter.Outage), else None."""
-    return client_adapter.of(cfg).outage(log)
-
-
-def ended(cfg: Config, log: Path) -> bool:
-    """Whether the stream closed in a result of the client's own, clean or not."""
-    return bool(client_adapter.of(cfg).results(log))
-
-
-def capped(cfg: Config, log: Path) -> bool:
-    """Whether the stream's result says the client stopped at its own cost cap."""
-    client = client_adapter.of(cfg)
-    ends = client.results(log)
-    return bool(ends) and client.capped(ends[-1])
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:

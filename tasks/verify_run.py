@@ -12,7 +12,7 @@ from typing import Callable, List, Optional, Tuple
 from agent_tools import affected
 from llmorch import config
 from llmorch.data_fence import fence
-from tasks import repro_runner
+from tasks import repro_runner, routes
 from tasks.projects import Project, ReproRule
 
 VERIFY_RUN = "verify_run"
@@ -130,10 +130,14 @@ def cli_worker(proj: Project, head: str, subject: str, diff: str, *,
     """{probe, cost_usd, turns, result, error?}: one call of the setting's command (holding
     {system_file}, which gets instructions) in a worktree made at the head and removed after;
     probe is the text of probe_file it left, else None; preface comes before the message. With no
-    command set, no call."""
+    command set, or a command whose route and model the project's routes block does not list
+    (tasks/routes.py), no call."""
     command = tuple(config.VERIFY_COMMAND) if command is None else command
     if not command:
         return {"probe": None, "cost_usd": None, "error": "no worker command: LLMORCH_VERIFY_COMMAND is unset"}
+    refused = routes.refused(proj.name, *routes.command_route(command), getattr(proj, "projects_file", None))
+    if refused:
+        return {"probe": None, "cost_usd": None, "error": refused}
     env = worker_env(config.VERIFY_PASS_HOSTS if pass_hosts is None else pass_hosts)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8", newline="") as t:
         t.write(instructions)

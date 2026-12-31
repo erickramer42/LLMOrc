@@ -241,6 +241,25 @@ class Claimed(Base):
             with self.subTest(bad), self.assertRaises(dispatch_hub.HubError):
                 dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(bad))).open_pulls()
 
+    def test_a_fill_beside_a_pull_request_of_over_100_files_is_admitted_when_no_path_overlaps_and_held_when_one_does_or_the_list_is_short(self):
+        def hub(last, rest):
+            """One open pull request of 101 files, the 101st `last`, which gh's list does not show; the files read gives `rest` of them."""
+            paths = [f"src/f{i}.py" for i in range(100)] + [last]
+
+            def run(argv, **kw):
+                if argv[1] == "api":
+                    return completed("".join(json.dumps(p) + "\n" for p in paths[:rest]))
+                return completed(json.dumps([{"number": 9, "headRefName": "lane/x", "changedFiles": 101,
+                                              "files": [{"path": p} for p in paths[:100]]}]))
+            return dispatch_hub.Hub("o/demo", run=mock.Mock(side_effect=run))
+        for name, last, rest, want in (("no overlap", "docs/z.md", 101, None),
+                                       ("the 101st file overlaps", "core/src/a.cpp", 101, "waits for #9 (lane/x)"),
+                                       ("a short read", "docs/z.md", 100, "the open pull requests could not be read (gh api pulls/9/files: "
+                                                                          "100 of 101 changed files listed")):
+            with self.subTest(name):
+                got = self.admission(hub(last, rest)).hold(item(BOUND))
+                self.assertEqual(got, None) if want is None else self.assertIn(want, got)
+
     def test_admission_reads_only_pull_requests_into_the_trunk_so_a_release_pull_request_cannot_block_it(self):
         run = mock.Mock(return_value=completed("[]"))
         self.assertIsNone(self.admission(dispatch_hub.Hub("o/demo", run=run)).claimed(item(BOUND)))

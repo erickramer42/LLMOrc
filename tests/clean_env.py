@@ -1,4 +1,4 @@
-"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults."""
+"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults, then allows every model route (route_default), so a run of one test module has both."""
 
 import os
 import sys
@@ -26,3 +26,5 @@ def stop_log_state(path=STOP_LOG):
 
 
 STOP_LOG_AT_START = stop_log_state()
+
+import route_default  # noqa: E402, F401
