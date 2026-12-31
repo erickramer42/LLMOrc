@@ -218,13 +218,15 @@ def tree_stem(rec: dict) -> str:
 
 def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
-    head of the earlier members' commits, and the dispatch.light_start arm, or the arm's absence, of `lineage` (the round
-    before of the round's own item, `rec` unless a fold member's round names it; only round 0 draws one, ADR-0216)."""
+    head of the earlier members' commits, and the dispatch.light_start and dispatch.multi_read arms, or an arm's absence, of
+    `lineage` (the round before of the round's own item, `rec` unless a fold member's round names it; only round 0 draws one,
+    ADR-0216, ADR-0217)."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
     arm = rec if lineage is None else lineage
-    new.pop("light_start", None)
-    if "light_start" in arm:
-        new["light_start"] = arm["light_start"]
+    for field in ("light_start", "multi_read"):
+        new.pop(field, None)
+        if field in arm:
+            new[field] = arm[field]
     if rec.get("urgent"):
         new["urgent"] = True
     if rec.get("release"):

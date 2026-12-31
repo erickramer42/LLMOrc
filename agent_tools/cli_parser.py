@@ -4,7 +4,7 @@ import argparse
 import difflib
 import textwrap
 
-from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log
+from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log, where_multi
 
 PROG = "python -m agent_tools"
 DESCRIPTION = "Short answers about builds, tests, findings, mutants and symbols."
@@ -79,10 +79,19 @@ def _add_log_commands(sub) -> None:
     m.add_argument("--recover", action="store_true", help="put back a killed run's backup, even over an edited file")
     m.add_argument("--step", help=argparse.SUPPRESS)
     m.add_argument("--logs", help=argparse.SUPPRESS)
-    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit")
-    w.add_argument("symbol", help="a name, Class::name or Class.name")
+    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit; with --grep and --read, "
+                                     "several searches and file ranges in one call under an output cap")
+    w.add_argument("symbol", nargs="*", help="a name, Class::name or Class.name")
     w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
-    w.add_argument("--commit", default="HEAD")
+    w.add_argument("--commit", help="the commit to read (default: HEAD for a symbol; the working tree for --grep and --read)")
+    w.add_argument("--grep", action="append", default=[], metavar="PATTERN",
+                   help="an extended regular expression to search for, as often as needed")
+    w.add_argument("--read", action="append", default=[], metavar="PATH[:A[-B]]",
+                   help="a file's lines A to B (a bare path: the whole file), as often as needed")
+    w.add_argument("--in", dest="paths", action="append", default=[], metavar="PATHSPEC",
+                   help="limit every --grep to these paths, as often as needed")
+    w.add_argument("--cap", type=int, default=where_multi.DEFAULT_CAP,
+                   help="the most lines printed for all answers, the cut named (default %(default)s)")
     y = sub.add_parser("why", help="One line's history: its commit, pull request, recorded review and "
                                    "blockers, cited ADRs and later commits")
     y.add_argument("target", help="file:line, the file relative to the checkout")

@@ -8,6 +8,7 @@ from tasks.pr_github import JOB_VAR
 
 ENV = JOB_VAR
 BASES_ENV = "LLMORCH_JOB_BASES"
+MULTI_READ_ENV = "LLMORCH_MULTI_READ"
 HAND_COMMANDS = ("pr-hand-check", "pr-hand-check-blocker", "pr-decide", "pr-hold-clear", "pr-check-pass")
 
 
