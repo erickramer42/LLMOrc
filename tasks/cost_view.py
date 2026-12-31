@@ -243,10 +243,10 @@ class Sessions:
 def job(log: Path, prices) -> dict:
     """One job's priced spend and wall time split into model, tool and wait, from the usage ledger beside its stream log
     when there is one, else from the log's own rows (no times then, so no wall split). `prices` is dispatch.prices. A message
-    that waited on the build slot or the memory floor in a tool call counts as wait, one that called a tool as tool, and one
-    that called none as model; the same split gives the wall time: model is the time from the last input to the message's
-    end, tool a tool call's time less its wait (a helper's own tool, Task or Agent, counts through the helper's lines) and
-    wait the time on the slot or the floor. `by_tool` shares a message's spend among the tools it called."""
+    that waited on the build slot, the memory floor or the test line in a tool call counts as wait, one that called a tool as
+    tool, and one that called none as model; the same split gives the wall time: model is the time from the last input to the
+    message's end, tool a tool call's time less its wait (a helper's own tool, Task or Agent, counts through the helper's
+    lines) and wait the time on the slot, the floor or the test line. `by_tool` shares a message's spend among the tools it called."""
     lines, source = dispatch_ledger.lines_of(log)
     spend = {"model": 0.0, "tool": 0.0, "wait": 0.0}
     wall = {"model": 0.0, "tool": 0.0, "wait": 0.0}

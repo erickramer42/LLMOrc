@@ -168,6 +168,27 @@ class Keeping(unittest.TestCase):
         self.assertEqual(view["by_tool"], {"Read": 7.5, "Bash": 7.5, "Task": 15.0})
         self.assertEqual(view["wall_s"], {"model": 11.0 + 0.0 + 0.0 + 3.0 + 8.0, "tool": 2.0 + 61.0, "wait": 40.0})
 
+    def test_rows_of_two_parallel_helpers_interleaved_keep_one_line_per_message_and_each_helpers_own_last_input(self):
+        ledger = dispatch_ledger.Ledger(self.log.with_name("p.usage.jsonl"))
+        usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+
+        def row(parent, mid):
+            return {"type": "assistant", "parent_tool_use_id": parent, "message": {"id": mid, "model": "m-haiku-5", "usage": usage, "content": []}}
+        ledger.feed({"type": "assistant", "message": {"id": "m", "model": "m-opus-5", "usage": usage, "content": [
+            {"type": "tool_use", "id": "t1", "name": "Task", "input": {}}, {"type": "tool_use", "id": "t2", "name": "Task", "input": {}}]}}, 10.0)
+        for at, parent, mid in ((11.0, "t1", "x"), (12.0, "t2", "y"), (13.0, "t1", "x"), (14.0, "t2", "y")):
+            ledger.feed(row(parent, mid), at)
+        ledger.feed({"type": "user", "parent_tool_use_id": "t1", "message": {"content": []}}, 15.0)
+        ledger.feed(row("t1", "z"), 16.0)
+        ledger.feed(row("t2", "w"), 17.0)
+        ledger.close()
+        self.assertEqual(ledger.error, "")
+        lines = [json.loads(line) for line in ledger.path.read_text(encoding="utf-8").splitlines()] if ledger.path else []
+        self.assertEqual(sorted(line["id"] for line in lines), ["m", "w", "x", "y", "z"])
+        by_id = {line["id"]: line for line in lines}
+        self.assertEqual([(i, by_id[i]["start"], by_id[i]["end"]) for i in "xyzw"], [("x", 11.0, 13.0), ("y", 12.0, 14.0), ("z", 15.0, 16.0), ("w", 17.0, 17.0)])
+        self.assertEqual({i: by_id[i].get("sub") for i in "mxyzw"}, {"m": None, "x": True, "y": True, "z": True, "w": True})
+
 
 if __name__ == "__main__":
     unittest.main()

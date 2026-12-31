@@ -45,8 +45,8 @@ def _blocks(event: dict) -> List[dict]:
 
 class Ledger:
     """The ledger of one stream, fed each event with its time on the job's clock. A message is written once it will get no more
-    rows and each of its tools has its result (or at close); `idle` gives the seconds the job has waited on the build slot or the
-    memory floor so far, so a tool's wait is kept apart from its work. With no path the lines are kept in `lines`. A ledger that
+    rows and each of its tools has its result (or at close); `idle` gives the seconds the job has waited on the build slot, the
+    memory floor or the test line so far, so a tool's wait is kept apart from its work. With no path the lines are kept in `lines`. A ledger that
     cannot be opened or written ends itself, says so once in `error`, and never raises into the job."""
 
     def __init__(self, path: Optional[Path] = None, start: float = 0.0, idle: Callable[[float], float] = lambda now: 0.0) -> None:
@@ -100,7 +100,7 @@ class Ledger:
             self._fail(exc)
 
     def _feed(self, event: dict, at: float) -> None:
-        chain = "sub" if event.get("parent_tool_use_id") else "main"
+        chain = str(event.get("parent_tool_use_id") or "main")
         if event.get("type") == "assistant":
             self._assistant(event, chain, at)
         elif event.get("type") == "user":
@@ -126,7 +126,7 @@ class Ledger:
         if mid not in self._rows:
             self._chain_of[mid] = chain
             self._rows[mid] = {"id": mid, "model": "", "usage": {}, "tools": [], "start": self._last_in.get(chain, at), "end": at,
-                               **({"sub": True} if chain == "sub" else {})}
+                               **({"sub": True} if chain != "main" else {})}
         row = self._rows[mid]
         row["end"] = at
         if isinstance(message.get("model"), str):
