@@ -81,8 +81,8 @@ NOUN_PASS = re.compile(r"\b(?:a|the|kept|its|one|each)\s*$", re.I)
 QUALIFIED = re.compile(r"\bexcept\b|\bpass(?:es|ed)?\s+but\b|\b(?:also|still)\s+fail|\bfail(?:s|ed|ing)?\s+on\s+(?:origin/)?(?:dev|main)\b", re.I)
 NEAR = 40
 HEDGED = re.compile(r"\b(?:should|would|will|may|might|could|must|to)\s+(?:\w+\s+)?pass"
-                    r"|\b(?:if|once|until|unless|when)\b[^.;:]{0,50}\bpass", re.I)
-HANDOVER = re.compile(r"^\W*(?:RESUME|left|done|open):", re.I)
+                    r"|\b(?:if|once|until|unless|when)\b[^.;:]{0,50}\bpass|\bafter\b[^.;:]{0,50}\bpass(?:es)?\b", re.I)
+HANDOVER = re.compile(r"^\W*(?:RESUME|left|done(?: when)?|open):", re.I)
 NOT_RUN = re.compile(r"\b(?:not|never|nothing|no|didn't|did not|without)\b[^.;:]{0,40}\b(?:run|ran|pass\w*)\b", re.I)
 TEST_RUN = re.compile(r"\s-m\s+(?:unittest|pytest)\b|(?:^|[\s/\\\"'])(?:pytest|ctest)(?:\.exe)?(?=[\s\"';&|]|$)|\btest_run\.py\b")
 SUMMARY = re.compile(r"^(?:OK|FAILED)\b|\b\d+ (?:\w+ )?(?:passed|failed|errors?)\b.* in [\d.]+s\b|^\d+ modules, \d+ failed\b"
