@@ -24,9 +24,13 @@ QUOTED = r"""(?:"(?![/\\]|[A-Za-z]:)(?:(?!""" + INSIDE + r""")[^"])*"|'(?![/\\]|
 GREP_STAGE = r"""[ \t]*(?:git[ \t]+grep|[ef]?grep|rg)[ \t](?:""" + QUOTED + r"""|(?!""" + OUTSIDE + r""").)*"""
 GREP_ONLY = "(?is)" + GREP_STAGE
 GREP_PIPE = ("(?is)" + GREP_STAGE + r"(?:\|(?:" + GREP_STAGE + r"|[ \t]*(?:head|tail|wc)(?:[ \t]+-[A-Za-z0-9]+)*(?:[ \t]+\d+)?[ \t]*))*")
-SEGMENT_UNITS = (r"""\\.|\$'(?:[^'\\\n]|\\.)*'|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\$\((?:[^()\n]|\([^()\n]*\))*\)|`[^`\n]*`"""
+PAREN_WORD = r"""(?:\\.|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|[^()\n'"\\])"""
+SEGMENT_UNITS = (r"""\\.|\$'(?:[^'\\\n]|\\.)*'|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\((?:""" + PAREN_WORD + r"|\(" + PAREN_WORD + r"*\))*\)"
+                 r"""|\$\{(?:\\.|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|[^}\n'"\\])*\}|`[^`\n]*`"""
                  r"""|(?<=[<>])&|&(?=>)""")
-WRITE_IN_COMMAND = r"(?=(?>(?:" + SEGMENT_UNITS + r"|(?!" + WRITE_FLAG + r")[^\n|;&])*)" + WRITE_FLAG + ")"
+OPENED = r"(?:\(|\$\{)"
+WRITE_IN_COMMAND = (r"(?=(?>(?:" + SEGMENT_UNITS + r"|(?!" + WRITE_FLAG + r")(?!\$\{)[^\n|;&(])*)(?:" + WRITE_FLAG
+                    + r"|" + OPENED + r"[^\n]*?" + WRITE_FLAG + "))")
 TAG_ARG = r"""(?:[\w.*?/\[\]^~@{}+=:%(),-]+|'[^'\n]*'|"[^"\n$`\\]*")"""
 TAG_LISTS = r"(?:-l|--list|-n\d*|--(?:contains|no-contains|merged|no-merged|points-at))"
 TAG_FLAG = (r"(?:" + TAG_LISTS + r"|--column|--no-column|-i|--ignore-case|--omit-empty"
