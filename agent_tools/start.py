@@ -356,6 +356,20 @@ def job_branch(rec: dict) -> str:
     return branch if state not in dispatch_state.SETTLED or state in ("merged", "done") else ""
 
 
+def _newest_per_branch(recs: list) -> list:
+    """The newest record (dispatch_state.newest) of each branch: a round an answer or a fix round followed is not the
+    branch's state, so an answered question or a blocked round does not hide a branch whose newest round was dropped."""
+    from tasks import dispatch_state
+
+    found: dict = {}
+    for rec in recs:
+        branch = rec.get("branch")
+        if isinstance(branch, str) and branch and (branch not in found
+                                                  or dispatch_state.newest(rec) >= dispatch_state.newest(found[branch])):
+            found[branch] = rec
+    return list(found.values())
+
+
 def _under(path: str, folder: str) -> bool:
     return path.startswith(folder.rstrip("/") + "/")
 
@@ -400,9 +414,9 @@ def dispatcher_records(project: Optional[str] = None) -> Owned:
         except (dispatch_config.DispatchError, OSError):
             continue
         own.runtimes.add(build_lock.normal(str(cfg.state_dir / dispatch_runtime.FOLDER)))
+        if name == project:
+            own.branches |= {job_branch(rec) for rec in _newest_per_branch(recs)} - {""}
         for rec in recs:
-            if name == project and job_branch(rec):
-                own.branches.add(rec["branch"])
             for tree in (rec.get("worktree"), rec.get("prev_worktree")):
                 if isinstance(tree, str) and tree:
                     own.jobs.add(build_lock.normal(tree))
