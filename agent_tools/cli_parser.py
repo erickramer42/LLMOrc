@@ -375,6 +375,11 @@ def _add_round_command(sub) -> None:
                                                          "draft, armed and hold state; capped at 2400 bytes")
     rd.add_argument("--checked", action="store_true", help="with --pr: record the head as hand-checked, so the next "
                                                            "packet lists only the commits after it")
+    ch = sub.add_parser("changes", help="Only the rows of round, pr-actions and dispatch status that differ from this "
+                                        "caller's last call; round and dispatch are read now, the action file's age is printed")
+    ch.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ch.add_argument("--full", action="store_true", help="print every row, not only the changed ones, and keep them as the "
+                                                        "baseline of the next call")
 
 
 def _add_report_commands(sub) -> None:
