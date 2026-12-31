@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import (  # noqa: E402
+    client_adapter,
     dispatch_config,
     dispatch_hand_read,
     dispatch_iso,
@@ -108,13 +109,18 @@ class ClientHost(unittest.TestCase):
              {**dict.fromkeys(KINDS, OK), "job": "names no host", "job run_in": "names no host"}),
             ("an inherited address with a space", KEY_ONLY, {"ANTHROPIC_BASE_URL": "http://gw example"}, None, [plain],
              {**dict.fromkeys(KINDS, "names no host"), "job run_in": OK}),
-            ("a provider switch with no address", KEY_ONLY, {"CLAUDE_CODE_USE_BEDROCK": "1"}, None, [plain],
-             {**dict.fromkeys(KINDS, "cloud provider's host"), "job run_in": OK}),
-            ("a provider switch with its address", KEY_ONLY,
-             {"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BEDROCK_BASE_URL": "https://br.example"}, None, ["agent:m@br.example"],
-             {**dict.fromkeys(KINDS, OK), "job run_in": 'add "agent:m" to its routes.allow'}),
             ("a provider switch that is off", KEY_ONLY, {"CLAUDE_CODE_USE_BEDROCK": "0"}, None, [plain], dict.fromkeys(KINDS, OK)),
+            ("Foundry with only its resource name", KEY_ONLY,
+             {"CLAUDE_CODE_USE_FOUNDRY": "1", "ANTHROPIC_FOUNDRY_RESOURCE": "res"}, None, [plain, "agent:m@res.example"],
+             {**dict.fromkeys(KINDS, "cloud provider's host"), "job run_in": OK}),
         ]
+        for i, (switch, base) in enumerate(client_adapter.PrintMode.provider_env.items()):
+            cases += [
+                (f"{switch} with no address", KEY_ONLY, {switch: "1"}, None, [plain],
+                 {**dict.fromkeys(KINDS, "cloud provider's host"), "job run_in": OK}),
+                (f"{switch} with {base}", KEY_ONLY, {switch: "1", base: f"https://p{i}.example"}, None, [f"agent:m@p{i}.example"],
+                 {**dict.fromkeys(KINDS, OK), "job run_in": 'add "agent:m" to its routes.allow'}),
+            ]
         for name, file_text, inherited, secret, allow, want in cases:
             for kind in KINDS:
                 with self.subTest(name, kind=kind), mock.patch.dict(os.environ, inherited):
