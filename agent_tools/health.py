@@ -94,6 +94,7 @@ class Report:
     unnamed_tools: list = field(default_factory=list)
     shadow_cap: Optional[dict] = None
     state_backup: Optional[str] = None
+    stuck_held: list = field(default_factory=list)
 
     @property
     def verdict(self) -> str:
@@ -372,4 +373,5 @@ def build(name: str, records: Path, projects_file: Optional[Path] = None, now: O
                   budget(board, name, now), holds, cfg, records,
                   unnamed_tools=lane_doc_sync.missing(proj.root, proj.lane_docs) if proj.lane_docs else [],
                   shadow_cap=keeper_cap(board, now),
-                  state_backup=state_backup_record.health_problem(entry, name, records, now))
+                  state_backup=state_backup_record.health_problem(entry, name, records, now),
+                  stuck_held=pr_notify.stuck_held(board, name, now))
