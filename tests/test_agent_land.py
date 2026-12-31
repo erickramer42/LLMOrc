@@ -86,7 +86,7 @@ class LandCase(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)})
         env.start()
         self.addCleanup(env.stop)
-        self.proj = SimpleNamespace(name="llmorch", root=self.root, github="o/r")
+        self.proj = SimpleNamespace(name="llmorch", root=self.root, github="o/r", github_host="github.com")
         self.cfg = land.Config(str(self.tree), SERVICES, ("tasks/", "llmorch/"))
         self.out = []
 

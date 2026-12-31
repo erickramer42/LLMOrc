@@ -207,7 +207,7 @@ class ServesThePush(Repo):
         super().setUp()
         git(self.repo, "remote", "add", "origin", self.dir.name)
         self.calls, self.section, self.fail = 0, dict(self.SECTION), False
-        proj = SimpleNamespace(name="p", github="", profile=None, root=Path(self.repo))
+        proj = SimpleNamespace(name="p", github="", github_host="github.com", profile=None, root=Path(self.repo))
         for target, value in ((cli_precheck, {"_precheck_project": lambda args: proj, "_blast_radius": lambda *a: []}),
                               (cli_precheck.lane_config, {"precheck": lambda p: self.section}),
                               (cli_precheck.precheck, {"check": self.check}),

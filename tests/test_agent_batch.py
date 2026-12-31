@@ -316,7 +316,7 @@ class Integration(Repo):
                 {"number": 2, "headRefOid": child, "headRefName": "feat/c", "baseRefName": "feat/p", "isDraft": False,
                  "latestReviews": []}]
         listed = subprocess.CompletedProcess([], 0, json.dumps(rows).encode("utf-8"), b"")
-        proj = types.SimpleNamespace(github="o/p", name="p", root=self.root, unrun_cancels=())
+        proj = types.SimpleNamespace(github="o/p", github_host="github.com", name="p", root=self.root, unrun_cancels=())
         with mock.patch.object(batch_pick, "_ci", return_value=lambda head: ""), \
                 mock.patch.object(batch_pick, "_approval", return_value=lambda n, h, latest: ""), \
                 mock.patch.object(batch_pick, "_tags", return_value={}):

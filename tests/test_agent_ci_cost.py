@@ -242,6 +242,7 @@ class CommandTest(unittest.TestCase):
         fake = FakeGh(data)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(ci.subprocess, "run", fake), mock.patch.object(cli, "_hold_of", return_value=hold), \
+                mock.patch.object(cli, "_ci_host", return_value="github.com"), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = cli.run(["ci-cost", *argv, "--repo", "owner/name"])
         return status, out.getvalue(), err.getvalue(), fake

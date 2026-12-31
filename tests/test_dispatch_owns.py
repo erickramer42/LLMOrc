@@ -420,7 +420,7 @@ class DeepBrief(Base):
 
     def setUp(self):
         super().setUp()
-        self.proj = SimpleNamespace(github="o/demo", owner="owner1")
+        self.proj = SimpleNamespace(github="o/demo", github_host="github.com", owner="owner1")
         self.answer = SimpleNamespace(pr=7, state="open", head=HEAD, title="t", branch="dispatch/x", holders=[], cross_repo=False)
         for target in (mock.patch.object(review, "posted", return_value=[]),
                        mock.patch.object(brief_deep.pr_hand_check, "read", return_value={"body": "checked by hand:\nrow two"}),

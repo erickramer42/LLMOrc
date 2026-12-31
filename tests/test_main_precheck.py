@@ -63,7 +63,7 @@ class Clone:
                 return git(cwd or root, *args)
             except subprocess.CalledProcessError as exc:
                 raise main_precheck.ProjectError(exc.stderr.decode("utf-8", "replace")) from None
-        return SimpleNamespace(root=root, github="o/r", git=run_git, resolve=lambda s: git(root, "rev-parse", s))
+        return SimpleNamespace(root=root, github="o/r", github_host="github.com", git=run_git, resolve=lambda s: git(root, "rev-parse", s))
 
 
 def fake_scripts(repo: str, main: str):

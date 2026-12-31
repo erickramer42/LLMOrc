@@ -308,7 +308,7 @@ class MarkerTest(Case):
 
         out = io.StringIO()
         with mock.patch.object(cli_precheck.precheck, "check", check), \
-                mock.patch.object(cli.open_claims, "precheck_results", lambda *a: []), \
+                mock.patch.object(cli.open_claims, "precheck_results", lambda *a, **kw: []), \
                 mock.patch.object(precheck_hook, "pre_push", hook), \
                 mock.patch.object(precheck_hook, "main_stdin", lambda: []), contextlib.redirect_stdout(out):
             cli.main(["precheck", "origin/main..HEAD", "--repo", str(wt), "--project", "havne"])
@@ -559,7 +559,7 @@ class CommandTest(Case):
         status, out, _ = self.call("havne5", pull=pull)
         self.assertEqual(status, 0)
         self.assertIn("(by #77)", out)
-        pull.assert_called_once_with("o/p", 77, None)
+        pull.assert_called_once_with("o/p", 77, None, "github.com")
         status, out, err = self.call("havne5")
         self.assertEqual((status, out.strip(), err), (1, f"havne5: {lane_status.NOT_FOUND}", ""))
 
@@ -567,7 +567,7 @@ class CommandTest(Case):
     def test_lanes_makes_one_gh_pr_list_and_no_lookup_per_lane_and_says_a_gh_failure(self):
         listed = mock.Mock(return_value=[{"number": 77, "headRefName": "feat/no-upstream"}])
         status, out, err = self.lanes_call(listed)
-        listed.assert_called_once_with("o/p", None)
+        listed.assert_called_once_with("o/p", None, "github.com")
         self.assertEqual((status, err), (0, ""))
         self.assertIn("havne5: feat/no-upstream@", out)
         self.assertEqual(self.lanes_call(listed, "--all")[0], 0)
