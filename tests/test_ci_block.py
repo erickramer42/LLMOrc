@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import ci_block, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import ci_block, dispatch_ci_note, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
 from tasks.board import TaskError  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
@@ -88,12 +88,12 @@ class Block(unittest.TestCase):
 
 class JobNote(unittest.TestCase):
     def test_a_job_that_pushes_is_told_the_blocking_command_and_a_report_job_is_not(self):
-        cfg = type("Cfg", (), {"project": "demo"})()
-        text = dispatch_job.ci_note(cfg, {"branch": "dispatch/x"})
+        cfg = type("Cfg", (), {"project": "demo", "end_at_push": False})()
+        text = dispatch_ci_note.ci_note(cfg, {"branch": "dispatch/x"})
         for part in ("scripts/run_tasks.py ci-wait --project demo --branch dispatch/x", "--block", "has no inbox"):
             with self.subTest(part=part):
                 self.assertIn(part, text)
-        self.assertEqual(dispatch_job.ci_note(cfg, {"branch": "dispatch/x", "report": True}), "")
+        self.assertEqual(dispatch_ci_note.ci_note(cfg, {"branch": "dispatch/x", "report": True}), "")
         self.assertTrue(dispatch_job.prompt("Task: x", (), None, text).endswith(text))
 
     def test_the_runner_gives_the_client_the_note_in_its_prompt(self):
