@@ -1,8 +1,10 @@
 """The settled ends of a job: done with no change, a hold on a named item, and a kept tree the trunk changed under."""
 
 import clean_env  # noqa: F401  # isort: skip
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tasks import dispatch_done, dispatch_m68, dispatch_queue, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
+from tasks.dispatch_config import DispatchError, _test_claims  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, completed, raw_pull, with_hooks  # noqa: E402
 from tests.dispatch_fakes import result as result_event  # noqa: E402
@@ -54,6 +57,14 @@ class NoChange(Base):
         self.assertTrue(any("remove" in c for c in self.calls))
         self.assertIn("done: no change", self.sent[0])
         self.assertIn("drop its roadmap line", self.sent[0])
+
+    def test_the_job_record_keeps_the_check_of_its_test_claim_under_the_key(self):
+        for on, want in ((False, None), (True, "unknown")):
+            with self.subTest(on=on):
+                self.cfg = self.cfg._replace(test_claims=on)
+                out = self.go([finished("The seven tests pass on the trunk, so no code change is needed.")])
+                self.assertEqual((out.get("test_claim") or {}).get("outcome"), want)
+                self.assertEqual(out["state"], "done")
 
     def test_any_sign_of_work_or_a_bad_end_is_not_done(self):
         cases = [
@@ -149,6 +160,69 @@ class RunnerMemory(Base):
                 self.assertEqual(out["state"], "blocked")
                 self.assertIn(want or "stop here", out["note"])
                 self.assertEqual(bool(out.get("transient")), want is not None)
+
+
+INIT = {"type": "system", "subtype": "init"}
+UNIT = "python -m unittest tests.test_x"
+
+
+def called(n, tool, args, text=None, error=False):
+    out = [dispatch_fakes.assistant(f"m{n}", tool=tool, args=args, call_id=f"c{n}")]
+    if text is not None:
+        out.append({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": f"c{n}", "content": text, "is_error": error}]}})
+    return out
+
+
+class TestClaim(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.tree = self.root / "tree"
+        self.tree.mkdir()
+
+    def log(self, name, events):
+        path = self.root / name
+        path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        return path
+
+    def test_the_stream_logs_of_the_job_bear_out_its_claim_or_not(self):
+        edit = called(1, "Edit", {"file_path": "tasks/x.py"}, "updated")
+        passed, failed = called(2, "Bash", {"command": UNIT}, "Ran 3 tests\n\nOK"), \
+            called(3, "Bash", {"command": UNIT}, "FAILED (errors=1)", True)
+        said = finished("Fixed it. All 3 tests pass.")
+        cases = [
+            ("backed", {"x-0.stream.log": [INIT, *edit, *passed, said]}, "backed"),
+            ("contradicted", {"x-0.stream.log": [INIT, *edit, *failed, said]}, "contradicted"),
+            ("unbacked", {"x-0.stream.log": [INIT, *passed, *edit, said]}, "unbacked"),
+            ("an earlier round's run", {"x-0.stream.log": [INIT, *edit, *passed], "x-1.stream.log": [INIT, said]}, "backed"),
+            ("an earlier round cut", {"x-0.stream.log": [*edit, *failed], "x-1.stream.log": [*passed], "x-2.stream.log": [INIT, said]},
+             "backed"),
+            ("a cut log", {"x-0.stream.log": [*called(4, "Bash", {"command": "git status"}, "clean"), said]}, "unknown"),
+            ("a cut log with a kept fail", {"x-0.stream.log": [*edit, *failed, said]}, "unknown"),
+            ("a log with no closing result", {"x-0.stream.log": [INIT, *edit, *failed]}, "unknown"),
+            ("a missing log", {}, "unknown"),
+        ]
+        for name, logs, want in cases:
+            with self.subTest(name):
+                for old in self.root.glob("*.stream.log"):
+                    old.unlink()
+                paths = [self.log(n, e) for n, e in logs.items()]
+                (self.tree / dispatch_done.dispatch_job.BODY_FILE).write_text("Tests: the 3 tests pass.\n", encoding="utf-8")
+                log = paths[-1] if paths else self.root / "x-0.stream.log"
+                self.assertEqual(dispatch_done.claim_of(dispatch_fakes.make_config(self.root), log, self.tree)["outcome"], want)
+
+    def test_no_claim_is_no_check_and_the_key_is_off_by_default(self):
+        log = self.log("x-0.stream.log", [INIT, *called(1, "Bash", {"command": UNIT}, "FAILED (errors=1)", True),
+                                          finished("Moved the bound check before the read.")])
+        self.assertIsNone(dispatch_done.claim_of(dispatch_fakes.make_config(self.root), log, self.tree))
+        self.assertEqual(dispatch_done.test_claim(dispatch_fakes.make_config(self.root), log, self.tree), {})
+        log = self.log("x-0.stream.log", [finished("The tests pass.")])
+        on = dispatch_done.test_claim(dispatch_fakes.make_config(self.root, test_claims=True), log, self.tree)
+        self.assertEqual(on, {"test_claim": {"outcome": "unknown", "command": "", "claim": "The tests pass."}})
+        with self.assertRaises(DispatchError):
+            _test_claims({"test_claims": "yes"}, "demo")
 
 
 class Needs(unittest.TestCase):
