@@ -16,8 +16,6 @@ import threading
 import time
 from typing import Callable, List, Optional, Tuple
 
-import requests
-
 from llmorch import gpu_guard, job_guard
 from llmorch.config import (
     CALL_TIMEOUT_S,
@@ -32,6 +30,18 @@ from llmorch.config import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def __getattr__(name: str):
+    """`agent_client.requests`, the requests module, imported on first use: the coordinator hooks run under `python -I`,
+    without the user site-packages a `pip install --user` of requests lives in, and reach this module only for
+    note_request, so the import waits for the one function that sends a request."""
+    if name == "requests":
+        import requests
+
+        return requests
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # What a call returns when every attempt failed. Its verdict fails closed
 # in the judge (adjudication.derive_verdict) and in every scorer.
@@ -178,6 +188,8 @@ def provider_ready(role: str) -> Optional[str]:
         url = spec["url"].rsplit("/api/", 1)[0] + "/api/tags"
     else:
         url = spec["url"].rsplit("/chat/completions", 1)[0] + "/models"
+    import requests
+
     key = os.environ.get(spec.get("api_key_env") or "", "")
     _guard(url, requests.get)
     try:
@@ -353,6 +365,8 @@ def unload_models() -> List[dict]:
     """Asks Ollama to unload each model this process sent a request to, one
     keep_alive 0 request per model, apart from any debate payload; a failure
     is returned, never raised. Returns [{model, unloaded, error}]."""
+    import requests
+
     out = []
     for model in sorted(USED_OLLAMA_MODELS):
         spec = PROVIDERS["ollama"]
@@ -370,10 +384,14 @@ def unload_models() -> List[dict]:
 
 def _guard(url: str, sender) -> None:
     """Refuses a live request under a dispatcher job (llmorch/job_guard.py): every request this module sends asks here."""
+    import requests
+
     job_guard.check(url, sender, (requests.api.post, requests.api.get))
 
 
 def _post(spec: dict, payload: dict, timeout: float):
+    import requests
+
     _guard(spec["url"], requests.post)
     if spec["kind"] == "ollama":
         return requests.post(spec["url"], json=payload, timeout=timeout)
@@ -389,6 +407,8 @@ def _attempt(spec: dict, payload: dict, validate: Optional[Validator], timeout: 
     correction is the message for the model's next attempt when it replied
     with unusable content; it is None for transport failures. A 429 or 5xx
     is a request failure on every backend, retried after the backoff."""
+    import requests
+
     kind = spec["kind"]
     body = {}
     try:

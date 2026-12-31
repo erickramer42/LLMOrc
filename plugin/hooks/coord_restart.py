@@ -66,12 +66,38 @@ def run(ns, data: dict, environ=os.environ, owns=None, handoff_env=None) -> str:
     return json.dumps({"decision": "block", "reason": reason}) if reason else ""
 
 
+def error_log(where: Path) -> Path:
+    """The file beside the coordinator's record that a hook's swallowed exception goes to."""
+    return where.with_name(where.stem + "-hook-error.log")
+
+
+def note_failure(data: dict, environ=os.environ) -> None:
+    """Appends the exception being handled, with the event, to error_log: with no session file written, no ask and no
+    save follows, so a broken hook has to leave a trace. Standard library only, as the import that broke may be the
+    one the rest of the hook needs; a log that cannot be written stops nothing."""
+    where = environ.get(RECORD_ENV)
+    if not where:
+        return
+    try:
+        import traceback
+        from datetime import datetime, timezone
+
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        path = error_log(Path(where))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"{stamp} {data.get('hook_event_name')} {traceback.format_exc()}\n")
+    except Exception:  # trap: a trace that cannot be written (a full disk, a locked file) stops nothing
+        pass
+
+
 def main(argv=None) -> int:
     ns = common.parse(argv)
     data = common.stdin_json()
     try:
         out = run(ns, data)
     except Exception:  # trap: a broken entry, record or transcript must never stop the session
+        note_failure(data)
         return 0
     if out:
         print(out)
