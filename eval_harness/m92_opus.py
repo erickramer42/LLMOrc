@@ -1,6 +1,7 @@
 """The Ninety-Second Measurement's Opus baseline: one hosted read of each of corpus v4's 57 diffs and its ten clean ones, through the local reader's own request, appended to a JSON Lines file; no scoring here."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -10,22 +11,45 @@ import tempfile
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from eval_harness.corpus import REPO_ROOT, load_manifest
-
+REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFESTS = ("docs/fixtures/corpus_v4.json", "docs/fixtures/corpus_v4_clean.json")
 READS = 67
 CAP_USD, CALL_USD = 6.0, 0.30
 M44_USD, M44_READS = 2.28, 27
 NUM_CTX, NUM_PREDICT, REQUEST_TIMEOUT_S = 32768, 20480, 1200
+HELD = {"limits": [NUM_CTX, NUM_PREDICT, REQUEST_TIMEOUT_S, NUM_CTX, NUM_PREDICT, 1],
+        "labels": ["v11.4-marked-intent+combined6", "f11-diff-facts-lean-flow-unread-base",
+                   "j37-comment-state-hosted-refuted"]}
 FENCE = re.compile(r"\A\s*```[A-Za-z]*\n(.*)\n```\s*\Z", re.DOTALL)
 
 Reader = Callable[[dict, float], dict]
 
 
 def listing(root: Path = REPO_ROOT) -> List[dict]:
-    """The 67 fixtures, corpus v4 first and its clean ones after, each with the manifest it came from."""
-    return [{"id": f["id"], "manifest": name}
-            for name in MANIFESTS for f in load_manifest(root / name)["fixtures"]]
+    """The 67 fixtures, corpus v4 first and its clean ones after, each with the manifest and index it names."""
+    return [{"id": f["id"], "manifest": name, "index": f["index"]}
+            for name in MANIFESTS for f in json.loads((root / name).read_text(encoding="utf-8"))["fixtures"]]
+
+
+def index_hash(path: Path) -> Optional[str]:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def wrong_indexes(listed: List[dict], shas: dict, root: Path = REPO_ROOT) -> int:
+    """How many fixtures have an index file that is missing or whose SHA-256 is not the pinned one."""
+    return sum(index_hash(root / f["index"]) != shas.get(f["id"]) for f in listed)
+
+
+def held_now() -> dict:
+    """The limits and labels the pipeline's own modules hold: config's are set first and the modules
+    imported after, as the local arms' run does, so one imported earlier shows its older value."""
+    from llmorch import config
+    config.NUM_CTX, config.NUM_PREDICT, config.REQUEST_TIMEOUT_S = NUM_CTX, NUM_PREDICT, REQUEST_TIMEOUT_S
+    from llmorch import adjudication, agent_client, debate, retrieval
+    agent_client.MAX_ATTEMPTS = 1
+    return {"limits": [agent_client.NUM_CTX, agent_client.NUM_PREDICT, agent_client.REQUEST_TIMEOUT_S,
+                       debate.NUM_CTX, debate.NUM_PREDICT, agent_client.MAX_ATTEMPTS],
+            "labels": [debate.PROMPT_VERSION, retrieval.PACK_FORMAT_VERSION, adjudication.JUDGE_VERSION]}
 
 
 def done(out: Path) -> List[dict]:
@@ -81,11 +105,8 @@ def reply_body(answer: dict) -> dict:
 def pipeline_read(fixture: dict, client: str, model: str, budget: float, root: Path = REPO_ROOT) -> dict:
     """One read through the corpus runner with the request sent to the client instead of Ollama; the
     row has the call's cost and the record's name."""
-    from llmorch import config
-    config.NUM_CTX, config.NUM_PREDICT, config.REQUEST_TIMEOUT_S = NUM_CTX, NUM_PREDICT, REQUEST_TIMEOUT_S
     from eval_harness import corpus
     from llmorch import agent_client
-    agent_client.MAX_ATTEMPTS = 1
     calls: List[dict] = []
 
     class Reply:
@@ -144,8 +165,11 @@ def run_all(listed: List[dict], out: Path, read: Reader, cap_usd: float = CAP_US
     return rows
 
 
-def dry_run(listed: List[dict], out: Path, cap_usd: float = CAP_USD, say: Callable[[str], None] = print) -> None:
-    """The plan's counts and the estimated cost; no call and no record."""
+def dry_run(listed: List[dict], out: Path, cap_usd: float = CAP_USD, say: Callable[[str], None] = print,
+            shas: Optional[dict] = None, root: Path = REPO_ROOT) -> None:
+    """The plan's counts, the index check's count and the estimated cost; no call and no record."""
+    say("indexes not checked: no --indexes-sha" if shas is None
+        else f"{wrong_indexes(listed, shas, root)} indexes missing or different")
     rows = done(out)
     left = [f for f in listed if f["id"] not in {r["fixture"] for r in rows if r["status"] == "read"}]
     spent = spent_usd(rows)
@@ -161,18 +185,29 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--client", help="the headless client program a run calls; not needed by a dry run")
     ap.add_argument("--model", help="the hosted model id a run reads with; not needed by a dry run")
     ap.add_argument("--dry-run", action="store_true", help="counts and the estimated cost; no call")
+    ap.add_argument("--indexes-sha", type=Path,
+                    help="JSON object, fixture id to the SHA-256 of its index: the indexes map of the local run's pin")
     args = ap.parse_args(argv)
     listed = listing()
     if len(listed) != READS:
         raise SystemExit(f"ERROR: {len(listed)} fixtures, not {READS}")
+    shas = json.loads(args.indexes_sha.read_text(encoding="utf-8")) if args.indexes_sha else None
     if args.dry_run:
-        dry_run(listed, args.out, args.cap_usd)
+        dry_run(listed, args.out, args.cap_usd, shas=shas)
         return 0
     if not args.client or not args.model:
         raise SystemExit("ERROR: a run needs --client and --model")
+    if shas is None:
+        raise SystemExit("ERROR: a run needs --indexes-sha")
     for name, want in (("LLMORCH_LOCAL_READER_COMBINED", "1"), ("LLMORCH_PACK_FACTS_REPO", None)):
         if not os.environ.get(name) or (want and os.environ[name] != want):
             raise SystemExit(f"ERROR: set {name} as the local models' run does")
+    wrong = wrong_indexes(listed, shas, REPO_ROOT)
+    if wrong:
+        raise SystemExit(f"ERROR: {wrong} indexes missing or different from the pinned ones")
+    held = held_now()
+    if held != HELD:
+        raise SystemExit(f"ERROR: the pipeline holds other limits or labels than the entry names: {held}")
     run_all(listed, args.out, lambda f, budget: pipeline_read(f, args.client, args.model, budget), args.cap_usd)
     return 0
 

@@ -68,9 +68,68 @@ class BaselineTests(unittest.TestCase):
 
     def test_a_dry_run_names_counts_and_cost_and_makes_no_row(self):
         m92_opus.dry_run(fixtures(67), self.out, say=self.said.append)
-        self.assertIn("67 left", self.said[0])
-        self.assertIn("$5.66", self.said[1])
+        self.assertIn("not checked", self.said[0])
+        self.assertIn("67 left", self.said[1])
+        self.assertIn("$5.66", self.said[2])
         self.assertFalse(self.out.exists())
+
+    def indexed(self, files):
+        root = self.out.parent
+        listed = []
+        for i, text in enumerate(files):
+            (root / f"i{i}.json").write_text(text, encoding="utf-8")
+            listed.append({"id": f"f{i}", "manifest": "m.json", "index": f"i{i}.json"})
+        return root, listed
+
+    def pins(self, root, listed):
+        return {f["id"]: m92_opus.index_hash(root / f["index"]) for f in listed}
+
+    def test_a_missing_or_changed_index_is_counted_and_a_dry_run_says_so_without_refusing(self):
+        root, listed = self.indexed(["a", "b", "c"])
+        shas = self.pins(root, listed)
+        self.assertEqual(m92_opus.wrong_indexes(listed, shas, root), 0)
+        (root / "i1.json").write_text("changed", encoding="utf-8")
+        (root / "i2.json").unlink()
+        self.assertEqual(m92_opus.wrong_indexes(listed, shas, root), 2)
+        m92_opus.dry_run(listed, self.out, say=self.said.append, shas=shas, root=root)
+        self.assertEqual(self.said[0], "2 indexes missing or different")
+
+    def main_with(self, shas, held=None):
+        root, listed = self.indexed(["a", "b"])
+        sha_file = root / "shas.json"
+        sha_file.write_text(json.dumps(shas(root, listed)), encoding="utf-8")
+        env = {"LLMORCH_LOCAL_READER_COMBINED": "1", "LLMORCH_PACK_FACTS_REPO": "x"}
+        with mock.patch.object(m92_opus, "listing", return_value=listed), \
+                mock.patch.object(m92_opus, "READS", 2), mock.patch.object(m92_opus, "REPO_ROOT", root), \
+                mock.patch.object(m92_opus, "held_now", return_value=held or m92_opus.HELD), \
+                mock.patch.object(m92_opus, "run_all") as run, mock.patch.dict(m92_opus.os.environ, env):
+            args = ["--out", str(self.out), "--client", "c", "--model", "m", "--indexes-sha", str(sha_file)]
+            try:
+                m92_opus.main(args)
+                error = None
+            except SystemExit as exc:
+                error = str(exc)
+        return run.call_count, error
+
+    def test_a_run_refuses_before_any_call_on_a_wrong_index_and_names_only_a_count(self):
+        calls, error = self.main_with(lambda root, listed: {**self.pins(root, listed), "f1": "0" * 64})
+        self.assertEqual(calls, 0)
+        self.assertIn("1 indexes missing or different", error)
+        self.assertNotIn("f1", error)
+        calls, error = self.main_with(self.pins)
+        self.assertEqual((calls, error), (1, None))
+
+    def test_a_run_refuses_before_any_call_on_other_limits_or_labels_than_the_entry_names(self):
+        for held in ({**m92_opus.HELD, "limits": [24576, 12288, 1200, 24576, 12288, 1]},
+                     {**m92_opus.HELD, "limits": [32768, 20480, 1200, 32768, 20480, 3]},
+                     {**m92_opus.HELD, "labels": ["other", *m92_opus.HELD["labels"][1:]]}):
+            calls, error = self.main_with(self.pins, held=held)
+            self.assertEqual(calls, 0)
+            self.assertIn("other limits or labels", error)
+
+    def test_the_held_limits_and_labels_are_the_entrys(self):
+        self.assertEqual(m92_opus.HELD["limits"], [32768, 20480, 1200, 32768, 20480, 1])
+        self.assertEqual(m92_opus.HELD["labels"][0], "v11.4-marked-intent+combined6")
 
     def test_one_wrapping_fence_is_stripped_and_nothing_else(self):
         self.assertEqual(m92_opus.unfenced("```json\n{\"a\": 1}\n```"), "{\"a\": 1}")
