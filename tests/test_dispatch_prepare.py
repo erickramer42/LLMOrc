@@ -72,7 +72,7 @@ class Prepare_(unittest.TestCase):
         (args, kw), = calls
         self.assertEqual(args[:2], ["bash", "seed.sh"])
         self.assertEqual(args[2], self.tree.as_posix())
-        self.assertEqual(args[3], (self.root / "repo").resolve().as_posix())
+        self.assertEqual(args[3], (self.root / "repo").as_posix())
         self.assertEqual((kw["cwd"], kw["timeout"], kw["env"]["ProgramFiles(x86)"]), (str(self.tree), 300, "C:/pf86"))
         self.assertEqual(self.order, ["take dispatch prepare x", "ran", "drop"])
 
