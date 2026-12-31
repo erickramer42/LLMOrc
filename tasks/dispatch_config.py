@@ -9,7 +9,9 @@ from typing import NamedTuple, Optional, Tuple
 
 from tasks import (
     client_adapter,
+    code_host,
     dispatch_client_env,
+    dispatch_config_host,
     dispatch_iso,
     dispatch_paths,
     dispatch_quiet,
@@ -206,6 +208,8 @@ class Config(NamedTuple):
     saver: Optional[Saver] = None
     pace: Pace = Pace()
     github_host: str = github_host.DEFAULT_HOST
+    host_kind: str = "github"
+    land: str = ""
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -855,7 +859,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
-    if not proj.github:
+    host = proj.host if isinstance(getattr(proj, "host", None), code_host.Host) else code_host.GITHUB
+    if host.kind == "github" and not proj.github:
         raise DispatchError(f"project {name!r}: dispatch needs the project's github repository")
     coord = proj.coordination
     deny = entry.get("deny_file")
@@ -874,8 +879,10 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         run_in = dispatch_iso.parse(entry.get("run_in"))
         client_env = dispatch_client_env.parse(entry.get("client_env"), proj.root)
         checked = dispatch_paths.parse(entry.get("checked_writes"))
+        hosted = dispatch_config_host.check(entry, host, run_in, arm, method, lambda: dispatch_config_host.origin(proj))
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
+    method = hosted.merge_method
     per_area, area_limits = _per_area(entry, name)
     rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
     unrunnable = dispatch_rerun.clone_problem(rerun) if run_in and rerun else ""
@@ -894,7 +901,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
-        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, github_host=proj.github_host, client=_client(entry, name),
+        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github or "", github_host=proj.github_host, client=_client(entry, name),
+        host_kind=hosted.kind, land=hosted.land,
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",

@@ -40,7 +40,8 @@ class Switch(unittest.TestCase):
         self.records.mkdir()
         projects = Path(self.tmp.name) / "projects.json"
         projects.write_text(json.dumps({"projects": {"widgets": {"root": ".", "github": REPO},
-                                                     "other": {"root": ".", "github": "acme/other"}}}), encoding="utf-8")
+                                                     "other": {"root": ".", "github": "acme/other"},
+                                                     "plain": {"root": ".", "host": {"kind": "git"}}}}), encoding="utf-8")
         for target, value in (("LLMORCH_RECORDS_DIR", str(self.records)), ("LLMORCH_PROJECTS_FILE", str(projects))):
             patcher = mock.patch.dict(os.environ, {target: value})
             patcher.start()
@@ -64,6 +65,7 @@ class SwitchFiles(Switch):
             ("another project's, by name", ["STOP_WRITES.other"], {"project": "widgets"}, None),
             ("the project's, found by repo", ["STOP_WRITES.widgets"], {"repo": REPO}, "STOP_WRITES.widgets is set"),
             ("another project's, found by repo", ["STOP_WRITES.other"], {"repo": REPO}, None),
+            ("a project with no github repository is keyed by its name", ["STOP_WRITES.other"], {"repo": "plain"}, None),
             ("a project's file leaves a write with no project alone", ["STOP_WRITES.widgets"], {}, None),
             ("an unknown repo fails closed on any project's file", ["STOP_WRITES.other"], {"repo": "acme/unknown"},
              "STOP_WRITES.other is set"),
