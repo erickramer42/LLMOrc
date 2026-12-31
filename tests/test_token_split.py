@@ -6,6 +6,7 @@ import json
 import re
 import tempfile
 import unittest
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -107,6 +108,20 @@ class SplitTests(unittest.TestCase):
         week = utc(2026, 12, 9, 21)
         self.assertEqual({k[2]: round(c.usd, 2) for k, c in cells.items()}, {"pool read": 6.5, "measurement": 1.0})
         self.assertEqual(token_split.share(cells[(week, "alpha", "pool read")]), "n/a")
+
+    def test_a_replay_read_in_a_measurement_cell_is_not_counted_as_spend_below_200k(self):
+        week = utc(2026, 12, 9, 21)
+        found = [token_split.Call(utc(2026, 12, 10), "alpha", "measurement", "model-a-2",
+                                  dict(EMPTY, cache_read=300_000), False, 300_000),
+                 token_split.Call(utc(2026, 12, 10), "alpha", "measurement", "model-a-2",
+                                  dict(EMPTY, cache_read=100_000), False, 100_000)]
+        read = [(utc(2026, 12, 10), "alpha", "measurement", "m", 6.0)]
+        cells, _, _ = token_split.tally(found, read, PRICES, ANCHOR)
+        cell = cells[(week, "alpha", "measurement")]
+        self.assertAlmostEqual(cell.usd, 6.4, places=6)
+        self.assertEqual(token_split.share(cell), "75%")
+        lines = token_split.report(cells, {}, Counter(), {}, utc(2026, 12, 20), [])
+        self.assertTrue(any("all sized" in line and line.rstrip().endswith("75%") for line in lines), lines)
 
     def test_report_prints_each_week_beside_its_weekly_spend_before(self):
         with tempfile.TemporaryDirectory() as tmp:

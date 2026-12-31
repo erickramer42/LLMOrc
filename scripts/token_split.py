@@ -114,7 +114,7 @@ def week_start(when: datetime, anchor: datetime) -> datetime:
 
 class Cell:
     def __init__(self) -> None:
-        self.usd = self.big_usd = 0.0
+        self.usd = self.sized_usd = self.big_usd = 0.0
         self.calls = self.big_calls = 0
         self.sized = False
 
@@ -135,6 +135,7 @@ def tally(found: List[Call], pool: List[tuple], prices: dict, anchor: datetime):
         cell.usd += dollars
         cell.calls += 1
         cell.sized = True
+        cell.sized_usd += dollars
         if call.context > BIG:
             cell.big_usd += dollars
             cell.big_calls += 1
@@ -149,10 +150,11 @@ def tally(found: List[Call], pool: List[tuple], prices: dict, anchor: datetime):
 
 
 def share(cell: Cell) -> str:
-    """The share of a cell's dollars spent in calls above 200k context; n/a where no call's size is known."""
+    """The share of a cell's sized dollars (a pool or replay read has none) spent in calls above 200k context; n/a where
+    no call's size is known."""
     if not cell.sized:
         return "n/a"
-    return f"{100 * cell.big_usd / cell.usd:.0f}%" if cell.usd else "0%"
+    return f"{100 * cell.big_usd / cell.sized_usd:.0f}%" if cell.sized_usd else "0%"
 
 
 def report(cells: dict, models: dict, unpriced: Counter, before: Dict[str, Tuple[float, float]],
@@ -177,7 +179,7 @@ def report(cells: dict, models: dict, unpriced: Counter, before: Dict[str, Tuple
                                  f"{c.calls:>6} calls  above 200k context: {share(c)}")
             sized = [c for c in mine.values() if c.sized]
             if sized:
-                usd = sum(c.usd for c in sized)
+                usd = sum(c.sized_usd for c in sized)
                 lines.append(f"    {'all sized':<12} ${usd:>9,.0f}        above 200k context: "
                              f"{100 * sum(c.big_usd for c in sized) / usd if usd else 0:.0f}%")
             by_model = sorted(((m, v) for (w, p, m), v in models.items() if w == week and p == project),
