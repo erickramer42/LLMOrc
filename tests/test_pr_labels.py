@@ -72,10 +72,10 @@ class LabelTests(PullTestCase):
 
     def settling(self):
         """A reviewed head, then a push whose checks are pending: pr-watch waits on it."""
-        self.fake.status["statuses"] = PENDING
         first, = self.watch()
         self.answer(first.split()[3], [blocker()])
         self.assertRegex(self.watch()[0], r"^#5 posted: REQUEST_CHANGES")
+        self.fake.status["statuses"] = PENDING
         self.fake.pull["head"]["sha"] = self.commit_on(self.head, "core/a.cpp", "int a = 1;\n")
         self.assertRegex(self.watch()[0], r"^#5 settling: ")
 
