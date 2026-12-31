@@ -233,8 +233,8 @@ def would_run(cfg: Config, rec: dict) -> str:
         return f"would not run {rec['item']}: {exc}"
 
 
-def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "") -> dict:
-    """The client's environment; a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
+def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "", tree: Optional[Path] = None) -> dict:
+    """The client's environment, with the scratch folder of the job's own worktree `tree` in job_guard.SCRATCH_ENV beside the deny file (empty without a tree; under dispatch.run_in the clone's own environment carries neither); a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
     out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg, client_adapter.of(cfg).job_env()), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)
@@ -244,7 +244,7 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases
         out[job_guard.BASES_ENV] = bases
     if cfg.role_env:
         out[cfg.role_env] = lane
-    out[DENY_ENV] = str(files.deny)
+    out.update({DENY_ENV: str(files.deny), job_guard.SCRATCH_ENV: str(scratch_run.folder(tree)) if tree else ""})
     if dispatch_env.wait_dir(files.deny):
         out[test_lock.WAIT_DIR] = str(dispatch_env.wait_dir(files.deny))
     out.setdefault(turn_route.ENV, "1")
@@ -966,7 +966,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]), cfg.cost_pause, fresh)
-    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, ""), dispatch_env.host_token(cfg), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
+    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec), tree=tree), [os.environ.get(TOKEN_VAR, ""), dispatch_env.host_token(cfg), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:

@@ -138,7 +138,7 @@ def client_vars(cfg: Config, adapter_env: Iterable[str] = ()) -> dict:
     if not cfg.client_env:
         return {}
     reserved = (*dispatch_iso.KEEP_ENV, *GH_TOKEN_VARS, JOB_VAR, test_lock.WAIT_DIR, test_lock.RELEASE_ENV, job_guard.BASES_ENV,
-                *(k for k, _ in cfg.state_env), *filter(None, [cfg.role_env]), *adapter_env)
+                job_guard.SCRATCH_ENV, *(k for k, _ in cfg.state_env), *filter(None, [cfg.role_env]), *adapter_env)
     try:
         return dispatch_client_env.read(cfg.client_env, reserved)
     except ValueError as exc:
