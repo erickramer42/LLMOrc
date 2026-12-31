@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -232,8 +233,9 @@ def _release_held(board: Board, project: str, group: List[dict]) -> None:
 
 def _release(board: Board, project: str, skip: str = "") -> List[str]:
     """Sends alone each inbox's held lines whose oldest has waited batch_min minutes, oldest first, except those for the
-    inbox `skip`, which the caller's own line is about to go to; the pass's lines, with one that says why a group stays
-    held. The caller holds the lock."""
+    inbox `skip`, which the caller's own line is about to go to; a group whose inbox names a closed pipe goes to the
+    project's notify inbox when that one answers, and leaves the held file either way it goes. The pass's lines, with one
+    that says why a group stays held (neither inbox took it). The caller holds the lock."""
     minutes = notice_level.batch_min(_entry(board, project))
     entries = notice_hold.read(held_path(board, project))
     lines: List[str] = []
@@ -241,13 +243,46 @@ def _release(board: Board, project: str, skip: str = "") -> List[str]:
         group = notice_hold.due(entries, to, minutes, notice_hold.now()) if to != skip else []
         if not group:
             continue
-        why = _deliver(Path(to), [e["text"] for e in group])
+        body = [e["text"] for e in group]
+        why = _deliver(Path(to), body)
+        shared = _fallback(board, project, to) if why else None
+        if shared is not None:
+            also = _deliver(shared, body)
+            why = f"{why}; and the project's inbox {shared}: {also}" if also else ""
         if why:
             lines.append(f"notify: {len(group)} held lines unsent, {why}")
             continue
         _release_held(board, project, group)
-        lines += [f"noted: {e['text']}" for e in group]
+        lines += [f"noted: {e['text']}" + (f" (to {shared}: the pipe of {to} is closed)" if shared else "") for e in group]
     return lines
+
+
+def _fallback(board: Board, project: str, to: str) -> Optional[Path]:
+    """The project's notify inbox, for a held group whose own inbox names a pipe that is closed (its session ended and no
+    fresh one saved its pipe there), else None: that one's lines stay held for its own inbox."""
+    try:
+        shared = inbox_file(board, project)
+    except ProjectError:
+        return None
+    inbox, _ = read_inbox(Path(to))
+    if shared is None or str(shared) == to or inbox is None or pipe_inbox.pipe_alive(inbox["socket"]):
+        return None
+    return shared
+
+
+def stuck_held(board: Board, project: str, when: datetime) -> List[str]:
+    """One line per inbox whose held group has waited past twice batch_min at `when` (its releases keep failing), for
+    start --health; none when the project has no batch_min. Read without the lock: a report, no write."""
+    minutes = notice_level.batch_min(_entry(board, project))
+    entries = notice_hold.read(held_path(board, project)) if minutes else []
+    out = []
+    for to in dict.fromkeys(e["to"] for e in entries):
+        mine = notice_hold.due(entries, to, 2 * minutes, when)
+        if mine:
+            oldest = max(notice_hold.age_s(e, when) for e in mine)
+            waited = "an unreadable time" if oldest == float("inf") else f"{int(oldest // 60)} min"
+            out.append(f"{len(mine)} notify lines held for {to} for {waited}, past twice batch_min ({minutes} min)")
+    return out
 
 
 def release(board: Board, project: str) -> List[str]:

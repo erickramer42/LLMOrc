@@ -123,8 +123,10 @@ class Wired(unittest.TestCase):
         self.now = START
         self.down = set()
         self.slow = 0.0
+        self.closed, self.alive = set(), set()
         for patch in (mock.patch.object(pr_notify, "read_inbox", side_effect=self.read_inbox),
                       mock.patch.object(pr_notify, "send", side_effect=self.send),
+                      mock.patch.object(pr_notify.pipe_inbox, "pipe_alive", side_effect=lambda a: a in self.alive),
                       mock.patch.object(notice_hold, "now", side_effect=lambda: self.now)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -140,6 +142,8 @@ class Wired(unittest.TestCase):
 
     def send(self, address, data):
         time.sleep(self.slow)
+        if address in self.closed:
+            raise BrokenPipeError(address)
         self.writes.append((address, frames(data)))
 
     def note(self, key, text, to=INBOX):
@@ -253,6 +257,23 @@ class Wired(unittest.TestCase):
         self.down.clear()
         self.assertEqual(self.note("q", QUESTION)[:6], "noted:")
         self.assertEqual(self.writes, [(INBOX, [MERGED, QUESTION])])
+
+    def test_a_due_group_whose_pipe_is_closed_goes_once_to_the_project_inbox_and_one_neither_takes_stays_held(self):
+        cases = (("the lane's pipe closed, the project inbox answers", {LANE}, set(), [(INBOX, [MERGED])], []),
+                 ("both pipes closed", {LANE, INBOX}, set(), [], [MERGED]),
+                 ("the lane's pipe live but not taking the write", {LANE}, {LANE}, [], [MERGED]))
+        for n, (name, closed, alive, writes, held) in enumerate(cases):
+            with self.subTest(name):
+                notice_hold.write(pr_notify.held_path(self.board, "demo"), [])
+                self.writes.clear()
+                self.closed, self.alive = set(closed), set(alive)
+                self.note(f"m{n}", MERGED, to=LANE)
+                self.now += timedelta(minutes=31)
+                said = pr_notify.release(self.board, "demo")
+                self.assertEqual((self.writes, self.held()), (writes, held))
+                self.assertEqual(said[0].startswith("noted:"), bool(writes), said)
+                pr_notify.release(self.board, "demo")
+                self.assertEqual(self.writes, writes)
 
     def test_without_batch_min_every_line_is_sent_at_once_as_before(self):
         for entry in ({}, {"batch_min": 0}, {"batch_min": "30"}, {"level": "low"}):

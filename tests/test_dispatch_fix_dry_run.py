@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch, dispatch_docs, dispatch_run, dispatch_state  # noqa: E402
+from tasks import dispatch, dispatch_docs, dispatch_own, dispatch_run, dispatch_state  # noqa: E402
 from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
 
@@ -45,6 +45,26 @@ class FixDryRun(unittest.TestCase):
         with mock.patch.object(dispatch_run, "start_fix", return_value="fix job 1 for #7 started") as start:
             self.run_fix(False)
         start.assert_called_once()
+
+
+class FixDryRunUnverified(unittest.TestCase):
+    def test_an_unverified_job_says_what_the_real_run_does_by_whether_its_pull_request_reads(self):
+        cases = [("reads", True, "nothing to fix"), ("does not read", False, "would read the pull request again")]
+        for name, reads, said in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                cfg = make_config(Path(tmp))
+                rec = dispatch_state.new_record("x", "job", "do x", "sonnet", "high", False, "tests", 1)
+                rec.update(pr=7, head="a" * 40, lane="dispatch1", state="unverified", docs=True,
+                           note=dispatch_docs.NOT_DOCS + " (src/a.py): move the other files")
+                dispatch_state.write(cfg.state_dir, rec)
+                lines = []
+                with mock.patch.object(dispatch_own, "reads", return_value=reads), \
+                        mock.patch.object(dispatch_run, "start_fix") as start:
+                    code = dispatch.handle_pull(cfg, 7, lines.append, FakeHub(raw_pull(review="APPROVED")),
+                                                lambda key, text: text, mock.Mock(), None, True, True)
+                self.assertEqual(code, 0)
+                start.assert_not_called()
+                self.assertTrue(len(lines) == 1 and "dry run" in lines[0] and said in lines[0], lines)
 
 
 class WriteFails(FakeHub):

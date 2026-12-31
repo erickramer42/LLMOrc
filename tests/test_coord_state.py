@@ -178,6 +178,28 @@ class CiInboxTests(CoordCase):
         self.run_as({"CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="other")
         self.assertEqual(self.saved(self.shared)["socket"], "sock-b")
 
+    def test_a_second_coordinator_session_takes_the_named_inbox_once_the_first_ones_pipe_is_closed(self):
+        named = self.mine("lane1")
+        for role in (None, "LANE_ROLE"):
+            with self.subTest(role=role):
+                self.block(**({"role_env": role} if role else {}))
+                named.unlink(missing_ok=True)
+                boss = {"LANE_ROLE": "lane1"} if role else {}
+                live = self.tmp / "live-pipe"
+                live.write_text("", encoding="utf-8")
+                self.run_as({**boss, "CLAUDE_CODE_MESSAGING_SOCKET": str(live)}, session="boss")
+                self.assertEqual(self.saved(named)["socket"], str(live))
+                lane3 = {"LANE_ROLE": "lane3"} if role else {}
+                for name, env, cwd in (("helper in the main checkout", {}, self.main),
+                                       ("lane", lane3, self.tree(f"lane-{role}", "lane3"))):
+                    self.run_as({**env, "CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session=name, cwd=cwd)
+                    self.assertEqual(self.saved(named)["socket"], str(live), name)
+                live.unlink()
+                self.run_as({**lane3, "CLAUDE_CODE_MESSAGING_SOCKET": "sock-b"}, session="lane", cwd=self.tmp / f"lane-{role}")
+                self.assertEqual(self.saved(named)["socket"], str(live))
+                self.run_as({**boss, "CLAUDE_CODE_MESSAGING_SOCKET": "sock-c"}, session="boss2")
+                self.assertEqual(self.saved(named)["socket"], "sock-c")
+
     def test_with_no_role_only_a_main_checkout_session_with_no_lane_mark_is_the_coordinator(self):
         self.block()
         for name, cwd in (("marked", self.tree("marked", "lane3")), ("unmarked", self.tree("unmarked")), ("elsewhere", self.tmp)):
@@ -453,7 +475,8 @@ class ImportTests(CoordCase):
                 loaded = set(json.loads(done.stdout.splitlines()[-1]))
                 self.assertEqual(loaded - baseline - self.ALLOWED, set(), script)
         self.assertTrue((self.tmp / "box.json").exists())
-        self.assertEqual(len(list((self.tmp / ".claude" / "demo-inbox").glob("*.json"))), 1)
+        saved = [p.name for p in (self.tmp / ".claude" / "demo-inbox").glob("*.json")]
+        self.assertEqual((len(saved), "lane1.json" in saved), (2, True))
 
     def test_the_coordinator_hook_loads_its_heavy_modules_only_once_the_variable_and_coordination_restart_pass(self):
         """Every lane's SessionStart and Stop runs coord_restart: with no LLMORCH_COORD_RECORD, or one set under a project
