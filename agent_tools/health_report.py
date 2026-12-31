@@ -111,6 +111,10 @@ def problems(report: Report) -> list:
     if report.state_backup:
         out.append(Problem(WARN, "state-backup", report.state_backup, f"mcp_records/state_backup/{report.project}.json",
                            f"python -m agent_tools state-backup --project {report.project} --apply"))
+    out += [Problem(WARN, "notify-held", line, f"mcp_records/pr_watch/{report.project}.held.json",
+                    "start the session that inbox is for again so its ci_inbox hook saves its live pipe there, or run "
+                    f"`python -m tasks pr-notify-inbox --project {report.project} --to <inbox file>` in a live session")
+            for line in report.stuck_held]
     return sorted(out, key=lambda p: p.level != FAIL)
 
 

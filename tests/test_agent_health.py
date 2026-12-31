@@ -115,6 +115,23 @@ class VerdictTests(HealthCase):
                 self.assertIn(fix, one.fix)
                 self.assertEqual(health_report.describe(report)[-1], f"{level}: 1 problem")
 
+    def test_a_held_notify_group_past_twice_batch_min_is_a_problem_line(self):
+        stamp = lambda minutes: (NOW - timedelta(minutes=minutes)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        cases = [("under twice the limit", 30, 59, set()), ("past twice the limit", 30, 61, {("WARN", "notify-held")}),
+                 ("no batch_min", None, 600, set())]
+        for label, minutes, waited, want in cases:
+            with self.subTest(label):
+                self.entry["notify"] = {"inbox_file": "C:/inbox/coord.json", **({"batch_min": minutes} if minutes else {})}
+                self.write_projects()
+                put(self.records / "pr_watch" / "demo.held.json", {"held": [
+                    {"key": "m", "to": "C:/inbox/lane1.json", "kind": "merged", "text": "merged: #608", "at": stamp(waited)}]})
+                report = self.report()
+                self.assertEqual(self.found(), want)
+                if want:
+                    [one] = report.problems
+                    self.assertIn("C:/inbox/lane1.json for 61 min", one.text)
+                    self.assertEqual(one.file, "mcp_records/pr_watch/demo.held.json")
+
     def test_a_project_with_no_pr_watch_shows_the_row_off_not_failed(self):
         health_file = self.records / "pr_watch" / "demo.health.json"
         cases = [("configured, no pass yet", True, False, "absent", {("FAIL", "pr-watch")}),

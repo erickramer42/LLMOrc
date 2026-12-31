@@ -107,6 +107,7 @@ def main(argv=None, environ: Optional[Dict[str, str]] = None, home: Optional[Pat
         where = pipe_inbox.inbox_path(common.projects_file(ns), ns.project)
         if where is not None and may_write_shared(where, rule, env, cwd):
             write_shared(where, env)
+        write_named(ns.project, rule, env, cwd, home or Path.home())
         notice = " ".join(n for n in (missing_role_notice(rule, env, cwd),
                                       saver_notice(ns.project, common.projects_file(ns), rule, env, cwd)) if n)
         if notice:
@@ -123,8 +124,19 @@ def write_lane(project: str, cwd: str, env: Dict[str, str], home: Path) -> None:
         pipe_inbox.write_inbox(pipe_inbox.lane_inbox(project, lane, home), env, datetime.now())
 
 
+def write_named(project: str, rule: CoordinationRule, env: Dict[str, str], cwd: str, home: Path) -> None:
+    """Writes the inbox named for coordination.coordinator, where the dispatcher's lines go, when this session is the
+    coordinator, under may_write_shared's rule: a fresh coordinator session takes it from one whose pipe is closed, and a
+    lane or a helper session in the main checkout never takes a live one."""
+    if not rule.coordinator or not is_coordinator(rule, env, cwd):
+        return
+    named = pipe_inbox.lane_inbox(project, rule.coordinator, home)
+    if may_write_shared(named, rule, env, cwd):
+        write_shared(named, env)
+
+
 def write_shared(where: Path, env: Dict[str, str]) -> None:
-    """Writes the shared inbox; one another tool has locked is left alone, untouched and unreported."""
+    """Writes the shared inbox (or the coordinator's named one); one another tool has locked is left alone, untouched and unreported."""
     if where.exists() and not os.access(where, os.W_OK):
         return
     try:
