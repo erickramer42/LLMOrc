@@ -175,12 +175,19 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
          machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False,
          admission: Optional[dispatch_admit.Admission] = None,
          queue_step: Callable[[str], List[str]] = lambda project: run_queue.step(Board(), project)) -> int:
-    """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
-    reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
-    retries, restarts and resumes, and starts nothing. A scheduled run that is not a dry run first takes one pass over the
-    project's queued local runs (queue_step), whether the fill is paused, held or has no free slot."""
+    """A scheduled fill that is not a dry run first takes one pass over the project's queued local runs (queue_step), whether
+    the fill is paused, held by usage or has no free slot, then starts the items (_fill_items)."""
     if scheduled and not dry:
         _run_queue(cfg, say, queue_step)
+    return _fill_items(cfg, say, dry, popen, run, free, hub, notify, machine, scheduled, admission)
+
+
+def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable, free: Callable, hub: Optional[Hub],
+                notify: Optional[dispatch_run.Notify], machine: Callable[[Config], Optional[str]], scheduled: bool,
+                admission: Optional[dispatch_admit.Admission]) -> int:
+    """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
+    reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
+    retries, restarts and resumes, and starts nothing."""
     admission = admission or dispatch_admit.Admission(cfg, hub)
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why and not dry:
