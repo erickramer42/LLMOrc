@@ -29,6 +29,7 @@ from tasks import (
     dispatch_hold,
     dispatch_iso,
     dispatch_job,
+    dispatch_job_lookup,
     dispatch_late,
     dispatch_leave,
     dispatch_list_check,
@@ -290,13 +291,15 @@ RELAY_NOTE = (
 def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     """The brief's closing notes: how to wait on CI and where scripts go (a pull request text is the job's own only when it
     opens the pull request); for a job in a sandbox, the requests it makes of the runner instead (none for a report job, which
-    pushes nothing)."""
+    pushes nothing). An armed dispatch.job_lookup task round ends in the files and symbols its item names, looked up at the
+    tree's HEAD, and its record gains the pack's counts (ADR-0220)."""
     if cfg.run_in:
         return "" if rec.get("report") else RELAY_NOTE
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
     found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())
-    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch, found) if x)
+    looked = dispatch_job_lookup.note(rec, tree)
+    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch, found, looked) if x)
 
 
 def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
