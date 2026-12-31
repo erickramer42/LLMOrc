@@ -230,21 +230,9 @@ reads once each commit on the main line's first-parent history (default
 as its change from its first parent. It never posts to GitHub and never gates; its
 findings feed the escape labels (ADR-0068).
 
-**The read.** Each merge is a `large_diff_read` at the merge commit, base its
-first parent, held for `merge-review-*` so no other worker claims it. The pool's
-read answers it through the pool's `uncopied_route` command and model (ADR-0077),
-whatever the shadow-only mode. Only checked blockers and concerns are findings. A
-diff over the board's read cap, or with no change, is recorded `not read` with
-why; a merge read is never split.
+**The read.** Each merge is a `large_diff_read` at the merge commit, base its first parent, held for `merge-review-*` so no other worker claims it. The pool's read answers it through the pool's `uncopied_route` command and model (ADR-0077), whatever the shadow-only mode. Only checked blockers and concerns are findings. A diff over the board's read cap, or with no change, is recorded `not read` with why; a merge read is never split.
 
-**The cap.** `"merge_review": {"daily_usd": <dollars>}` in the `pool` entry;
-without it or the route, the command names the fix and reads nothing. A read is
-a ledger row with `route: "merge_review"`; the day's spend is those rows' dollars
-on the local day, failed reads included. At or past the cap before a read, the
-merge is `cap reached` and stays unread, so a run passes the cap by one read at
-most. The other caps and stages count only their own rows; the uncopied route's
-estimate (ADR-0023) takes the model's rows of both. The per pull request flag
-(ADR-0045) leaves these rows out.
+**The cap.** `"merge_review": {"daily_usd": <dollars>}` in the `pool` entry; without it or the route, the command names the fix and reads nothing. A read is a ledger row with `route: "merge_review"`; the day's spend is those rows' dollars on the local day, failed reads included. At or past the cap before a read, the merge is `cap reached` and stays unread, so a run passes the cap by one read at most. The other caps and stages count only their own rows; the uncopied route's estimate (ADR-0023) takes the model's rows of both. The per pull request flag (ADR-0045) leaves these rows out.
 
 **Once per merge.** A done read writes `<records>/merge_reviews/<repo>_<sha12>.json`:
 the merge, its pull request (from the subject, as ADR-0068 finds it), the task,
