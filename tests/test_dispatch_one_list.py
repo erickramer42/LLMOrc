@@ -84,28 +84,74 @@ class OneRound(Base):
         rec = self.job(pre_read=pre([pf(), pf("src/b.py", 9, "y leaks.", "Close y.")]))
         self.coordinator([hf(), hf("src/c.py", 2, "z is wrong.", "Fix z.", "minor")])
         said = self.post(rec)
-        self.assertEqual("fix round started", said)
+        self.assertEqual("fix round started; 1 concern(s) filed as follow-ups", said)
         self.assertEqual(1, len(self.sent))
         note = self.sent[0]
-        self.assertIn("3 finding(s), from coordinator, pre-read (alpha)", note)
+        self.assertIn("2 blocker(s), from coordinator, pre-read (alpha)", note)
         self.assertEqual(1, note.count("src/a.py:3"))
-        self.assertIn("src/a.py:3 (coordinator, pre-read (alpha)) [serious]: x is dead. / x is never read. Fix: Drop x. / Read x.", note)
+        self.assertIn("src/a.py:3 (coordinator, pre-read (alpha)): x is dead. / x is never read. Fix: Drop x. / Read x.", note)
         self.assertIn("src/b.py:9 (pre-read (alpha))", note)
-        self.assertIn("src/c.py:2 (coordinator)", note)
+        self.assertNotIn("src/c.py", note, "a concern is no part of the round")
         self.assertLess(note.index("src/a.py:3"), note.index("src/b.py:9"))
+        self.assertEqual([("dispatch:x:0:read-concerns:bbbbbbb", "#7 at bbbbbbb: 1 concern(s), filed as follow-ups (no fix round, "
+                                                                 "no hold): src/c.py:2 z is wrong.")], self.told)
+        kept = dispatch_one_list.sent(self.cfg, 7, HEAD)
+        self.assertEqual(([2, 1], True), ([len(kept["blockers"]), len(kept["concerns"])], kept["round"]))
         self.assertIsNone(self.post(rec), "the list at a head is sent once")
-        self.assertEqual(1, len(self.sent))
+        self.assertEqual((1, 1), (len(self.sent), len(self.told)))
 
-    def test_a_sealed_headless_read_stays_out_until_the_coordinators_findings_are_recorded(self):
+    def test_a_sealed_headless_read_goes_into_the_round_but_not_into_a_persons_view(self):
         rec = self.job(pre_read=pre([pf()]))
         self.hand(state="done", findings=[hf("src/h.py", 5, "h is wrong.", "Fix h.")])
         listing = dispatch_one_list.gather(self.cfg, rec, 7, HEAD)
-        self.assertEqual(["pre-read (alpha)"], listing.readers)
-        self.assertEqual([dispatch_one_list.SEALED], listing.notes)
-        self.coordinator([])
-        listing = dispatch_one_list.gather(self.cfg, rec, 7, HEAD)
         self.assertEqual({"pre-read (alpha)", "headless read (beta)"}, set(listing.readers))
-        self.assertEqual([], listing.notes)
+        view = dispatch_one_list.gather(self.cfg, rec, 7, HEAD, sealed=False)
+        self.assertEqual((["pre-read (alpha)"], [dispatch_one_list.SEALED]), (view.readers, view.notes))
+        self.assertEqual("fix round started", self.post(rec))
+        self.assertIn("src/h.py:5 (headless read (beta)): h is wrong.", self.sent[0])
+        self.coordinator([])
+        view = dispatch_one_list.gather(self.cfg, rec, 7, HEAD, sealed=False)
+        self.assertEqual(({"pre-read (alpha)", "headless read (beta)"}, []), (set(view.readers), view.notes))
+
+    def test_each_readers_severity_is_a_blocker_or_a_concern(self):
+        cases = [
+            ("a hand read's serious finding", "hand", hf(severity="serious"), "blocker"),
+            ("a hand read's minor finding", "hand", hf(severity="minor"), "concern"),
+            ("a pre-read's blocker", "pre", {**pf(), "severity": "blocker"}, "blocker"),
+            ("a pre-read's concern", "pre", {**pf(), "severity": "concern"}, "concern"),
+            ("a pre-read from before the severity", "pre", pf(), "blocker"),
+            ("a pre-read's word the list does not know", "pre", {**pf(), "severity": "minor"}, "blocker"),
+            ("a cold read's finding", "cold", pf(), "blocker"),
+            ("a cold read's finding marked a concern", "cold", {**pf(), "severity": "concern"}, "blocker"),
+        ]
+        for name, kind, found, want in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                self.cfg = self.config()
+                rec = self.job(pre_read=pre([found]) if kind == "pre" else None)
+                if kind == "hand":
+                    self.coordinator([found])
+                elif kind == "cold":
+                    dispatch_hand_read._write(dispatch_safety_read.findings_path(self.cfg, 7, HEAD),
+                                              {"pr": 7, "head": HEAD, "state": "done", "model": "gamma", "findings": [found]})
+                got = dispatch_one_list.gather(self.cfg, rec, 7, HEAD).entries
+                self.assertEqual([want], [g["severity"] for g in got])
+        both = dispatch_one_list.merged(dispatch_one_list._items("c", [hf(severity="minor")], "claim", True)
+                                        + dispatch_one_list._items("p", [pf()], "problem"))
+        self.assertEqual([("blocker", ["c", "p"])], [(e["severity"], e["readers"]) for e in both], "a place one reader blocks is a blocker")
+
+    def test_a_list_of_concerns_alone_starts_no_round_and_no_second_read(self):
+        rec = self.job(pre_read=pre([{**pf(), "severity": "concern"}]))
+        self.coordinator([hf("src/c.py", 2, "z is odd.", "Name z.", "minor")])
+        said = self.post(rec)
+        self.assertEqual("no blocker at bbbbbbb, so no fix round and no second read; 2 concern(s) filed as follow-ups", said)
+        self.assertEqual([], self.sent)
+        self.assertIn("src/c.py:2 z is odd. | src/a.py:3 x is never read.", self.told[0][1])
+        kept = dispatch_one_list.sent(self.cfg, 7, HEAD)
+        self.assertEqual((dispatch_one_list.CONCERNS_BY, False, []), (kept["by"], kept["round"], kept["blockers"]))
+        self.assertIsNone(dispatch_one_list.earlier_round(self.cfg, 7, OLD), "a list of concerns is no round")
+        self.assertEqual({}, dispatch_one_list.carried(self.cfg, rec), "a red round carries no concern")
+        self.assertIsNone(self.post(rec))
 
     def test_nothing_is_sent_with_the_key_off_or_no_finding(self):
         rec = self.job(pre_read=pre([pf()]))
@@ -211,6 +257,31 @@ class HeadMoves(Base):
         self.assertIn("src/n.py:1", self.sent[0])
         self.assertNotIn("src/a.py", self.sent[0])
 
+    def test_one_round_per_pull_request_from_its_reads(self):
+        cases = [
+            ("a round started from it", dict(by=dispatch_one_list.BY, round=True, findings=1), False),
+            ("a red round carried it", dict(by="red CI", round=True, findings=1), False),
+            ("a list record from before the mark", dict(by=dispatch_one_list.BY, findings=2), False),
+            ("concerns alone", dict(by=dispatch_one_list.CONCERNS_BY, round=False, findings=1), True),
+            ("a safety list told", dict(by=dispatch_one_list.BY, round=False, findings=1), True),
+        ]
+        for name, earlier, rounds in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                self.cfg = self.config()
+                self.sent.clear()
+                self.told.clear()
+                dispatch_hand_read._write(dispatch_one_list.sent_path(self.cfg, 7, OLD), {"pr": 7, "head": OLD, **earlier})
+                rec = self.job(pre_read=pre([pf()]))
+                said = self.post(rec)
+                if rounds:
+                    self.assertEqual(("fix round started", 1, []), (said, len(self.sent), self.told))
+                else:
+                    self.assertEqual(("told", []), (said, self.sent))
+                    self.assertIn("had its one fix round from its reads at aaaaaaa, so no second one starts", self.told[0][1])
+                    self.assertFalse(dispatch_one_list.sent(self.cfg, 7, HEAD)["round"])
+                    self.assertEqual({}, dispatch_one_list.carried(self.cfg, rec))
+
     def test_a_head_that_cannot_be_read_is_not_posted(self):
         rec = self.job(pre_read=pre([pf()]))
 
@@ -233,6 +304,19 @@ class SafetyPull(Base):
         self.assertIsNone(self.post(rec))
         self.assertEqual(1, len(self.told))
 
+    def test_a_safety_pull_requests_list_told_before_the_mark_is_no_round(self):
+        cases = [
+            ("its list told before the mark", dispatch_one_list.BY, True),
+            ("a red round that carried its list before the mark", "red CI", False),
+        ]
+        for name, by, carries in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                self.cfg = self.config()
+                dispatch_hand_read._write(dispatch_one_list.sent_path(self.cfg, 7, OLD), {"pr": 7, "head": OLD, "by": by, "findings": 1})
+                self.assertEqual(carries, "read_list" in dispatch_one_list.carried(self.cfg, self.job(safety=True, pre_read=pre([pf()]))))
+                self.assertEqual({}, dispatch_one_list.carried(self.cfg, self.job(pre_read=pre([pf()]))), "on another pull request it is a round")
+
 
 class CarriedList(Base):
     def test_a_red_round_carries_the_list_as_it_stands_and_no_second_round_follows(self):
@@ -248,6 +332,18 @@ class CarriedList(Base):
         self.assertEqual("red CI", dispatch_one_list.sent(self.cfg, 7, HEAD)["by"])
         self.assertIsNone(self.post(rec), "the head's list went with the red round")
         self.assertEqual([], self.sent)
+
+    def test_a_round_that_takes_the_list_keeps_the_head_it_was_read_at(self):
+        rec = self.job()
+        cases = [
+            ("a carried list", self.cfg, {"read_list": "n"}, {}, {"read_list": "n", "list_head": HEAD}),
+            ("a round started by read-list", self.cfg, {}, {"started_by": dispatch_one_list.BY}, {"list_head": HEAD}),
+            ("a round on another note", self.cfg, {}, {"started_by": "pre-read"}, {}),
+            ("the key off", self.config(one_list=False), {}, {"started_by": dispatch_one_list.BY}, {}),
+        ]
+        for name, cfg, listed, scope, want in cases:
+            with self.subTest(name):
+                self.assertEqual(want, dispatch_one_list.taking(cfg, rec, listed, scope))
 
     def test_the_cause_of_a_list_round(self):
         self.assertEqual(dispatch_cause.LIST, dispatch_cause.BY_STARTER[dispatch_cause.LIST_BY])
@@ -277,8 +373,9 @@ class Command(Base):
         with mock.patch.object(dispatch_state, "alive_pid", return_value=True):
             self.assertEqual(0, dispatch_one_list.command(self.cfg, 7, None, out.append))
         text = "\n".join(out)
-        self.assertIn("#7 at bbbbbbb: 1 finding(s) from coordinator, pre-read (alpha)", text)
-        self.assertIn("1. src/a.py:3 (coordinator, pre-read (alpha)) [serious]", text)
+        self.assertIn("#7 at bbbbbbb: 1 blocker(s), 0 concern(s) from coordinator, pre-read (alpha)", text)
+        self.assertIn("  blockers:\n    1. src/a.py:3 (coordinator, pre-read (alpha)): x is dead.", text)
+        self.assertNotIn("concerns (", text)
         self.assertIn("waiting for: the headless hand read", text)
         self.assertNotIn("sent ", text)
         self.hand(state="failed")

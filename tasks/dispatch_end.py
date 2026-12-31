@@ -496,8 +496,9 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
-    from tasks import dispatch_safety_read
-    unread = dispatch_preread.unavailable(rec) or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
+    from tasks import dispatch_list_check, dispatch_safety_read
+    unread = (dispatch_preread.unavailable(rec) or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
+              or dispatch_list_check.held(rec, pull["head"]))
     if unread:
         held = {"state": "held", "note": unread}
         return held if rec["safety"] or rec.get("owner_armed") else _disarmed(hub, pull, held)

@@ -32,6 +32,7 @@ from tasks import (
     dispatch_hold_text,
     dispatch_job,
     dispatch_late,
+    dispatch_list_check,
     dispatch_m68,
     dispatch_mark,
     dispatch_nightly,
@@ -895,6 +896,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
         if line:
             print(f"dispatch: {line}", file=sys.stderr)
         if cfg.one_list and done.get("pr"):
+            dispatch_list_check.tell(done, notify)
             said = list_post(cfg, done["pr"], lambda text: None, hub, notify, subprocess.Popen)
             if said:
                 print(f"dispatch: #{done['pr']}: {said}", file=sys.stderr)
