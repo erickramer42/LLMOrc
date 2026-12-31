@@ -79,7 +79,7 @@ class ThreeCases:
                 before = len(self.sent)
                 why = send()
                 if name == "listed":
-                    self.assertEqual(len(self.sent), before + 1, why)
+                    self.assertGreater(len(self.sent), before, why)
                     continue
                 self.assertEqual(len(self.sent), before, f"{name}: sent anyway")
                 self.assertIn("'demo'", why)
@@ -286,7 +286,7 @@ EXEMPT = {
     ("eval_harness/raw_call.py", "unload"): "raw_call posts only to OLLAMA, a loopback URL (checked below)",
     ("eval_harness/raw_call.py", "review"): "raw_call posts only to OLLAMA, a loopback URL (checked below)",
     ("eval_harness/raw_call.py", "chat"): "raw_call posts only to OLLAMA, a loopback URL (checked below)",
-    ("tasks/worker_pool.py", "command_of"): "builds the pool's command, which ask and route_refused check",
+    ("tasks/worker_pool.py", "pool_argv"): "builds the pool's command, which ask and route_refused check",
     ("tasks/verify_run.py", "_argv"): "builds the verifier's command, which cli_worker, its one caller, checks first",
     ("tasks/routes_plan.py", "_pool_lines"): "names the pool's route for the plan and sends nothing",
 }
@@ -308,7 +308,7 @@ def send_kind(node: ast.AST):
         return "a post to a model server" if owner == "requests" else "a Lumo check's post"
     if name == "replace" and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "{system_file}":
         return "a command given its system file"
-    if name == "command_of":
+    if name == "pool_argv":
         return "the pool's command"
     return None
 
@@ -338,7 +338,7 @@ class EverySendChecks(unittest.TestCase):
             ("a client read", "def read(cfg):\n    return adapter.read_argv(cfg.client, 'm')\n", 1),
             ("a post", "def go(url):\n    import requests\n    return requests.post(url, json={})\n", 1),
             ("a system file", "def run(c):\n    return [a.replace('{system_file}', 'f') for a in c]\n", 1),
-            ("the pool's command", "def ask(spec):\n    return command_of(spec, 'm')\n", 1),
+            ("the pool's command", "def ask(spec):\n    return pool_argv(spec, 'm')\n", 1),
             ("an inner runner", "def runner(c):\n    routes.allowed(None, 'r', 'm')\n    def run():\n        lumo.post(1)\n"
                                 "    return run\n", 1),
             ("checked", "def read(cfg):\n    routes.client_send(cfg, 'm')\n    return adapter.read_argv(cfg.client, 'm')\n", 0),

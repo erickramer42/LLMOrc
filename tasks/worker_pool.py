@@ -318,7 +318,7 @@ def retry_prompt(first: str, reply: str, answer: dict) -> str:
             + " Reply with the same JSON object, holding those items only.\n")
 
 
-def command_of(spec: pool_budget.PoolSpec, model: str) -> List[str]:
+def pool_argv(spec: pool_budget.PoolSpec, model: str) -> List[str]:
     """The pool's command with the model in its model slot."""
     return [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
 
@@ -327,7 +327,7 @@ def route_refused(project: str, spec: pool_budget.PoolSpec, model: str, worker: 
     """Why the project's routes block (in the projects file at path, the live one by default) refuses a read by this
     worker on this model (the worker's family and the pool command's route, tasks/routes.py), or "" when it lists both."""
     return (routes.refused(project, routes.WORKER, routes.worker_family(worker), path)
-            or routes.refused(project, routes.command_route(command_of(spec, model))[0], model, path))
+            or routes.refused(project, routes.command_route(pool_argv(spec, model))[0], model, path))
 
 
 def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subprocess.run,
@@ -338,7 +338,7 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
     is_error and modelUsage, which must name the model. Raises PoolError,
     with the call's spend (failed_call) once the command has started."""
     env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS}
-    argv = command_of(spec, model)
+    argv = pool_argv(spec, model)
     try:
         routes.allowed(routes.current(), routes.command_route(argv)[0], model)
     except routes.RouteRefused as exc:
@@ -496,10 +496,10 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
     if bundle["task_id"] != row["task_id"]:
         out["part"] = bundle["task_id"]
     with routes.sending_for(project):
-        return _answer(board, project, spec, row, model, run, timeout, worker, bundle, out, started)
+        return _read_answer(board, project, spec, row, model, run, timeout, worker, bundle, out, started)
 
 
-def _answer(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, model: str, run: Callable,
+def _read_answer(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, model: str, run: Callable,
             timeout: float, worker: str, bundle: dict, out: dict, started: float) -> dict:
     """read_one past its claim: the model's answer, sent."""
     try:
