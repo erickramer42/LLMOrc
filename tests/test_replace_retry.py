@@ -1,6 +1,7 @@
 """The record write's replace: tried again while Windows refuses it, then raised as it came."""
 
 import clean_env  # noqa: F401  # isort: skip
+import ast
 import json
 import os
 import sys
@@ -15,8 +16,17 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import dispatch_hand_read, replace_retry  # noqa: E402
 
-OWN_LOOP = {"dispatch_hold.py", "dispatch_pause.py", "dispatch_pool.py", "dispatch_settings.py", "dispatch_state.py",
-            "dispatch_strand.py", "dispatch_usage.py"}
+NOT_A_RECORD = {("dispatch_pool.py", "_break")}
+
+
+def _names(node):
+    nodes = node.elts if isinstance(node, ast.Tuple) else [node]
+    return {n.id for n in nodes if isinstance(n, ast.Name)}
+
+
+def _is_replace(node):
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "replace"
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "os")
 
 
 class ReplaceRetry(unittest.TestCase):
@@ -62,9 +72,23 @@ class ReplaceRetry(unittest.TestCase):
         return source
 
     def test_no_dispatch_record_write_calls_a_bare_replace(self):
-        bare = sorted(p.name for p in (REPO_ROOT / "tasks").glob("dispatch*.py")
-                      if "os.replace(" in p.read_text(encoding="utf-8") and p.name not in OWN_LOOP)
-        self.assertEqual(bare, [])
+        bare = []
+        for p in sorted((REPO_ROOT / "tasks").glob("dispatch*.py")):
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            for fn in ast.walk(tree):
+                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or (p.name, fn.name) in NOT_A_RECORD:
+                    continue
+                for loop in ast.walk(fn):
+                    if isinstance(loop, ast.Try):
+                        retried = any(_names(h.type) & {"PermissionError", "OSError"} for h in loop.handlers)
+                        for stmt in loop.body:
+                            for call in ast.walk(stmt):
+                                if _is_replace(call) and retried:
+                                    call.retried = True
+                for call in ast.walk(fn):
+                    if _is_replace(call) and not getattr(call, "retried", False):
+                        bare.append(f"{p.name}:{call.lineno}")
+        self.assertEqual(sorted(set(bare)), [])
 
 
 if __name__ == "__main__":
