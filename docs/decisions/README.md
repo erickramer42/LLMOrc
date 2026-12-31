@@ -143,7 +143,7 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 
 ## [Task Board Claims](task-board-claims.md)
 
-How a worker takes a task: the lease, one claim per worker, worker names, claim order and stranded tasks.
+How a worker takes a task: the lease, one claim per worker, worker names, claim order and stranded tasks, and the model routes a project's text may go to (ADR-0226, placed here for want of room in dispatch.md).
 
 - Claim Lease, One Claim per Worker, the Pool as Fallback (0022)
 - A Worker Name per Local Client (0029)
@@ -155,6 +155,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - The Reader Queue Moves With No Session Online (0096)
 - Each Job Reserves Its Own ADR Number Before It Writes One (0203)
 - The Board Numbers Findings, Prefills the Note and Gives Facts Behind facts_workers (0205)
+- A Project's Text Goes Only to a Model Route Its Routes Block Lists (0226)
 
 ## [Task Board Split Reads](task-board-splits.md)
 

@@ -706,7 +706,8 @@ def credit_check(board: Board, project: str, spec: pool_budget.PoolSpec, ledger:
     probe = side._replace(command=pool_budget.with_max_tokens(side.command, 1),
                           max_output_tokens=1)
     try:
-        ask(probe, spec.route.model, CHECK_PROMPT, run, CHECK_TIMEOUT_S)
+        with routes.sending_for(project):
+            ask(probe, spec.route.model, CHECK_PROMPT, run, CHECK_TIMEOUT_S)
     except PoolError as exc:
         if pool_budget.fault_of(str(exc)) != pool_budget.FAULT_CREDIT:
             return []
