@@ -71,7 +71,7 @@ def _reread(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[int,
     since = None if full else pr_reapprove.delta_since_approval(board, proj, number, pull)
     try:
         record = pr_review.submit(board, proj.name, number, gh, fresh=exists, full=full,
-                                  since=since)
+                                  since=since, asked=True)
     except pr_review.NotReplaced as exc:
         return f"no read: {exc}"
     if record["task_id"] is None:

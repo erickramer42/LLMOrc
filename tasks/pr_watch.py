@@ -446,13 +446,17 @@ def _next(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         carried = _carried_over_read(board, proj, gh, number, head, record)
         if carried:
             return carried
+    if view["state"] == OPEN and not record.get("asked"):
+        why = pr_pool_hold.reason(board, proj, gh, pull)
+        if why:
+            return _withdraw_held_read(board, record, why)
     if view["state"] in (OPEN, CLAIMED) and "sides" in view:
         return "waiting: " + pr_pair.waiting(view)
     if view["state"] in (OPEN, CLAIMED):
         by = f" by {view['worker']}" if view.get("worker") else ""
         return f"waiting: read {record['task_id']} is {view['state']}{by}{_reopened(view)}"
     if (view["state"] in (FAILED, WITHDRAWN)
-            and len(record.get("earlier_reads") or []) < pr_review.FRESH_READS):
+            and pr_review.fresh_used(record.get("earlier_reads") or []) < pr_review.FRESH_READS):
         out = _submit(board, proj, gh, pull, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} ({view['state']})"
     if view["state"] == WITHDRAWN:
@@ -464,7 +468,7 @@ def _next(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
                               lambda: pr_review._save(path, record))
     if checking:
         return checking
-    if (len(record.get("earlier_reads") or []) < pr_review.FRESH_READS and not record.get("full_read")
+    if (pr_review.fresh_used(record.get("earlier_reads") or []) < pr_review.FRESH_READS and not record.get("full_read")
             and pr_review.unanswered(board, proj, record)):
         out = _submit(board, proj, gh, pull, fresh=True)
         return _submitted(out, head) + f", replacing {record['task_id']} (done, not approvable)"
@@ -481,6 +485,16 @@ def _next(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     if out.get("hand_waiting"):
         return pr_notify.hand_waiting(board, proj.name, number, head, out["hand_waiting"])
     return f"posted: {out['review']['event']} at {head[:12]}{_noted(out)}"
+
+
+def _withdraw_held_read(board: Board, record: dict, why: str) -> str:
+    """Takes an unclaimed read of a head that is no longer final off the board, with its pair and parts, so no pool
+    worker claims it; the read is submitted again, once, when the hold ends (its fresh-read slot is not used)."""
+    ids = [record["task_id"], record.get("pair_task"), *(record.get("group_tasks") or [])]
+    for task_id in filter(None, ids):
+        if board.peek(task_id)["state"] == OPEN:
+            board.withdraw(task_id, pr_review.POOL_HELD + why)
+    return why
 
 
 def _reviewed(board: Board, proj: Project, gh: GitHub, number: int, head: str, path: Path,
@@ -593,6 +607,8 @@ def _new_head(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
             out = pr_reapprove.submit_resolution(board, proj.name, number, gh, found)
             return (f"submitted: resolution read {out['task_id']} at {head[:12]}, carrying the "
                     f"approval at {found.prior['head'][:12]}" + note)
+        except pr_pool_hold.PoolHeld as held:
+            return str(held) + note
         except (TaskError, ProjectError) as exc:
             note += f" (no resolution read: {exc})"
     except NotEligible:
@@ -600,7 +616,10 @@ def _new_head(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     settling = pr_settle.wait(board, proj, gh, number, head, first_seen)
     if settling:
         return settling + note
-    return _submitted(_submit(board, proj, gh, pull), head) + note
+    try:
+        return _submitted(_submit(board, proj, gh, pull), head) + note
+    except pr_pool_hold.PoolHeld as held:
+        return str(held) + note
 
 
 

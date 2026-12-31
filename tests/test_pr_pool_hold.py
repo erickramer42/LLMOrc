@@ -105,6 +105,40 @@ class PoolHoldTests(PullTestCase):
                     self.assertEqual(self.watch(), [line])
                 self.assertFalse(self.read_at_head())
 
+    def test_a_read_still_unclaimed_when_the_head_stops_being_final_is_withdrawn_and_read_again_once(self):
+        cases = [("red checks", "failure", None, "checks failed at"),
+                 ("running checks", "pending", None, "checks running at"),
+                 ("a dispatcher job", "success", 5, "dispatcher job fix runs")]
+        first, = self.watch()
+        self.assertRegex(first, r"^#5 submitted: read ")
+        for round_, (name, state, pr, why) in enumerate(cases, 1):
+            with self.subTest(name):
+                record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head).read_text())
+                self.fake.status["statuses"] = [{"context": "ci-result", "state": state}]
+                with ExitStack() as stack:
+                    if pr:
+                        for patch in self.job("task", pr):
+                            stack.enter_context(patch)
+                    for _ in range(2):
+                        line, = self.watch()
+                        self.assertRegex(line, rf"^#5 skipped: no pool read: {why}")
+                    self.assertEqual(self.board.peek(record["task_id"])["state"], "withdrawn")
+                    self.assertTrue(self.board.peek(record["task_id"])["withdrawn"]["reason"].startswith("pool hold: "))
+                self.fake.status["statuses"] = [{"context": "ci-result", "state": "success"}]
+                line, = self.watch()
+                self.assertRegex(line, rf"^#5 submitted: read .*, replacing {record['task_id']} \(withdrawn\)")
+                again = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head).read_text())
+                self.assertEqual((len(again["earlier_reads"]), pr_review.fresh_used(again["earlier_reads"])), (round_, 0))
+                self.assertEqual(self.board.peek(again["task_id"])["state"], "open")
+
+    def test_a_claimed_read_is_left_alone_when_checks_turn_red(self):
+        self.watch()
+        record = json.loads(pr_review.record_path(self.board, "owner/demo", 5, self.head).read_text())
+        self.board.claim(record["task_id"], "worker-1")
+        self.fake.status["statuses"] = [{"context": "ci-result", "state": "failure"}]
+        self.assertRegex(self.watch()[0], r"^#5 waiting: read .* is claimed")
+        self.assertEqual(self.board.peek(record["task_id"])["state"], "claimed")
+
     def test_a_person_s_hold_gets_no_read_either(self):
         pr_watch.hold(self.board, "demo", 5, "owner is looking")
         self.assertEqual(self.watch(), ["#5 held: owner is looking"])
@@ -123,6 +157,15 @@ class PoolHoldTests(PullTestCase):
         self.fake.status["statuses"] = [{"context": "ci-result", "state": "success"}]
         self.assertRegex(self.watch()[0], r"^#5 submitted: read ")
         self.assertRegex(self.watch()[0], r"^#5 waiting: read ")
+
+    def test_the_skipped_head_note_survives_a_pool_hold_on_the_new_head(self):
+        self.fake.status["statuses"] = [{"context": "ci-result", "state": "failure"}]
+        skipped = self.head
+        self.assertRegex(self.watch()[0], r"^#5 skipped: no pool read: checks failed")
+        self.fake.pull["head"]["sha"] = self.commit_on(skipped, "core/a.cpp", "int b = 1;\n")
+        line, = self.watch()
+        self.assertRegex(line, rf"^#5 skipped: no pool read: checks failed at {self.fake.pull['head']['sha'][:12]} .*"
+                               rf"\(skipped {skipped[:12]}, replaced before it settled")
 
     def test_a_head_with_no_check_at_all_is_read(self):
         self.fake.status["statuses"] = []
