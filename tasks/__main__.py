@@ -89,7 +89,7 @@ def _profile_init(args) -> int:
     except profile_init.NameTaken as exc:
         print(json.dumps({"error": str(exc)}))
         return 2
-    except (profile_init.InitError, ProjectError, ProfileError, OSError) as exc:
+    except (profile_init.InitError, job_guard.JobRefused, ProjectError, ProfileError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))

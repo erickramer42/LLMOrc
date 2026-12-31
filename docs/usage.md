@@ -26,7 +26,7 @@ python orchestrator.py --proposal "Describe the change" --diff change.diff [--pr
 python orchestrator.py --proposal "Describe the header" --context header.h --header
 python orchestrator.py --golden                     # 3 model fixtures, 7 guardrail units
 python orchestrator.py --index <repo> --no-llm   # build the context index of the repository at <repo>; --index-out PATH for another tree
-python -m tasks profile-init <repo> --name <name>   # draft a profile, its index and its projects.json entry
+python -m tasks profile-init <repo> --name <name>   # draft a profile, its index and its projects.json entry; refused to a dispatcher job unless LLMORCH_PROJECTS_FILE names a file in its scratch folder (so is `python plugin install` when it must add an entry)
 ```
 
 Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision (a person reviews it). A record goes to `coach_artifacts/`. Another codebase takes a profile ([portability_guide.md](portability_guide.md)). A reviewer reply takes a median of 83 s on a 12 GB GPU.

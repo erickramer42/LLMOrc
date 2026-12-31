@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from llmorch import profiles
+from tasks import job_guard
 from tasks.projects import REPO_ROOT, projects_path
 
 PROFILES_DIR = REPO_ROOT / "profiles"
@@ -236,6 +237,7 @@ def init(repo: str, name: str, profiles_dir: Optional[Path] = None,
     if target.exists():
         raise NameTaken(f"{target} exists; pick another name or edit that profile")
     projects_file = Path(projects_file or projects_path())
+    job_guard.refuse_projects_write(projects_file, "profile-init (and plugin install, which calls it)")
     data = _projects(projects_file, name)
     stage = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=profiles_dir))
     try:
