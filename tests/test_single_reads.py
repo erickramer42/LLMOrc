@@ -74,10 +74,10 @@ class Hook(CoordCase):
                   "ls &> out", "sed -n 1,5p -i a.py", "sed -n -i.bak 1,5p a.py", "sed -n --in-place 1,5p a.py",
                   "sed -n --in-place=.bak 1,5p a.py", "sed -n -si 1,5p a.py")
         cases += tuple((f"{c} writes or deletes", [READ] * 3 + [shell(c)], 0) for c in writes)
-        for label, turns, count in cases:
+        for n, (label, turns, count) in enumerate(cases):
             with self.subTest(label):
                 self.write(*turns)
-                line = self.call(session=label)
+                line = self.call(session=f"case{n}")
                 self.assertEqual(line != "", count > 0, line)
                 if count:
                     self.assertTrue(line.startswith(f"single_reads: the last {count} turns each made one search or read call; "), line)
