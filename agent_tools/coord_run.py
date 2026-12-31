@@ -55,6 +55,12 @@ def _parse(text) -> Optional[datetime]:
         return None
 
 
+def carried(proj, rule, save: dict) -> bool:
+    """True when the done file names this save's confirm: a restart already carried this save out."""
+    stamp = save.get("confirmed_utc")
+    return bool(stamp) and coord_save.read_json(path_of(proj, rule, "done")).get("confirmed_utc") == stamp
+
+
 def record_path(proj, rule) -> Path:
     return lane_open.record_path(proj, lane_status.lane_row(proj, rule.coordinator)[0])
 
@@ -116,9 +122,11 @@ def check(proj, rule, record: dict, save: dict, env: Env) -> Optional[str]:
 
 def handoff(proj, rule, where: Path, save: dict, env: Env) -> Optional[int]:
     """On a confirmed save that holds, the request and `coord restart --run` started outside the client's tree, through
-    a middle process that exits at once; the run's pid, None when a request for this save is there or the save fails."""
+    a middle process that exits at once; the run's pid, None when a request for this save is there, a restart already
+    carried this save out or the save fails."""
     path = path_of(proj, rule, "restart")
-    if coord_save.read_json(path).get("confirmed_utc") == save.get("confirmed_utc") or not save.get("confirmed_utc"):
+    if (coord_save.read_json(path).get("confirmed_utc") == save.get("confirmed_utc") or not save.get("confirmed_utc")
+            or carried(proj, rule, save)):
         return None
     if coord_save.holds(save, coord_save.load_record(where), env.digests, env.pause):
         return None
@@ -203,15 +211,16 @@ def run(proj, rule, env: Env) -> list:
         env.sleep(POLL_S)
     done = path_of(proj, rule, "done")
     kept = [t for t in coord_save.read_json(done).get("utc") or [] if (_parse(t) or env.now()) > env.now() - DAY]
-    coord_save.write_json(done, {"utc": [*kept, _utc(env.now())]})
+    coord_save.write_json(done, {"utc": [*kept, _utc(env.now())], "confirmed_utc": save["confirmed_utc"]})
     path.unlink(missing_ok=True)
     return [f"{rule.coordinator}: restarted; session pid {fresh['pid']}; the old one resumes with: {resume}"]
 
 
 def sweep(proj, rule, env: Env) -> list:
     """The 10-minute sweep: retries a refused request while its save holds, at most max_retries times, and carries out
-    a request whose run died or a confirmed save whose handoff never ran; past the size with no such save it tells a
-    person once per crossing and stops nothing."""
+    a request whose run died before it refused, counting no retry, or a confirmed save whose handoff never ran; a save
+    a restart already carried out (the done file's confirmed_utc) is not run again; past the size with no such save it
+    tells a person once per crossing and stops nothing."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     if coord_save.read_json(path_of(proj, rule, "hold")):
         return [f"{rule.coordinator}: held; a person runs `coord restart --clear-hold`"]
@@ -221,6 +230,8 @@ def sweep(proj, rule, env: Env) -> list:
         pid = request.get("run_pid")
         if isinstance(pid, int) and env.readers.is_alive(pid) and env.readers.start_of(pid) == request.get("run_start"):
             return [f"{rule.coordinator}: a restart run is on (pid {pid})"]
+        if not request.get("refused"):
+            return run(proj, rule, env)
         if request.get("retries", 0) >= cfg.max_retries:
             path.unlink(missing_ok=True)
             env.tell(f"coord-retries-{request.get('confirmed_utc')}", f"{rule.coordinator}: the restart was refused "
@@ -236,6 +247,9 @@ def sweep(proj, rule, env: Env) -> list:
     confirmed = _parse(save.get("confirmed_utc"))
     wait = timedelta(seconds=max(cfg.idle_s, cfg.input_idle_s))
     if confirmed and not coord_save.holds(save, record, env.digests, env.pause):
+        if carried(proj, rule, save):
+            return [f"{rule.coordinator}: the save confirmed {save['confirmed_utc']} was restarted already; "
+                    "it waits for a new save"]
         if env.now() - confirmed < wait:
             return [f"{rule.coordinator}: a confirmed save waits for its handoff"]
         coord_save.write_json(path, {"confirmed_utc": save["confirmed_utc"], "record": str(where), "retries": 0})

@@ -366,19 +366,25 @@ class SweepTests(RunCase):
         self.assertIn("a restart run is on", self.sweep()[0])
         self.alive.discard(555)
         with mock.patch.object(coord_checks, "never_while", return_value=None):
-            self.assertIn("restarted", self.sweep()[0])
+            self.assertIn("restarted;", self.sweep()[0])
+            self.assertEqual(self.read("done")["confirmed_utc"], STAMP)
             self.alive, self.opened = {100, 101}, []
             coord_save.write_json(self.where, self.record)
+            self.assertIn("restarted already", self.sweep()[0], "the session file still names s1: no second restart")
+            self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, self.save, self.env()))
+            self.assertEqual((self.read("restart"), self.opened, self.started), ({}, [], []))
+            coord_run.path_of(self.proj, self.rule, "done").unlink()
             self.now = T0 + timedelta(seconds=60)
             self.assertIn("waits for its handoff", self.sweep()[0])
             self.now = T0 + timedelta(seconds=5_000)
-            self.assertIn("restarted", self.sweep()[0])
+            self.assertIn("restarted;", self.sweep()[0])
         self.assertEqual(len(self.opened), 1)
 
-    def test_a_refused_request_is_retried_at_most_max_retries_times_then_dropped_with_a_notice(self):
+    def test_a_refused_request_is_retried_at_most_max_retries_times_then_dropped_and_a_dead_run_counts_none(self):
         self.idle = 5.0
-        self.request()
-        self.restart()
+        self.request(run_pid=555, run_start="t555")
+        self.assertIn("a person is typing", self.sweep()[0])
+        self.assertEqual(self.read("restart")["retries"], 0)
         for n in range(1, 7):
             self.assertIn("a person is typing", self.sweep()[0])
             self.assertEqual(self.read("restart")["retries"], n)
