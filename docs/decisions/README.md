@@ -294,3 +294,4 @@ The guardrails applied to findings that did not come from a debate (other review
 - A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
 - Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
 - A Full Read Carries the Last Read's Standing Blockers (0181)
+- One Fix Round per Pull Request, for Its Blockers Only; Concerns Are Filed as Follow-Ups (0215)
