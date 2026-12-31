@@ -287,7 +287,8 @@ RELAY_NOTE = (
     "answers; each prints its answer and exits 0 when it did the work. `llmorc-job ask \"$LLMORC_CLONE\" push` pushes your branch. "
     "Write the pull request body to .dispatch-body.md, then `llmorc-job ask \"$LLMORC_CLONE\" text \"<type(scope): verb ...>\"` pushes "
     "and opens the pull request as a draft or updates its text. `llmorc-job ask \"$LLMORC_CLONE\" wait` pushes and waits for CI on "
-    "your head (exit 1 when it is red, with what failed). A refusal names the rule it hit (the push guard, the text checks, the "
+    "your head (exit 1 when it is red, with what failed); give that call the shell tool's longest timeout (86400000 ms), so one "
+    "wait covers the whole CI run and is not cut off and asked again. A refusal names the rule it hit (the push guard, the text checks, the "
     "owner's name on every commit): fix that and ask again. Your commits on the branch are pushed when you end either way.")
 
 
