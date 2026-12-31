@@ -23,7 +23,7 @@ class JobLookup(NamedTuple):
 
 
 class FixModelArm(NamedTuple):
-    """dispatch.fix_model_arm (absent: off; ADR-0228): one in `one_in` new non-safety items, by a hash of the item, takes its
+    """dispatch.fix_model_arm (absent: off; docs/usage-dispatch.md): one in `one_in` new non-safety items, by a hash of the item, takes its
     fix rounds on `model` until a mechanical sign moves its lineage to the model the rounds get without the key
     (tasks/dispatch_fix_arm.py); the arm and the sign are in the job record."""
     model: str

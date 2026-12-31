@@ -219,7 +219,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     drawn into `rec` and a light job's settings file gains dispatch_light.SETTINGS beside the same hooks (ADR-0216). Under dispatch.multi_read the job's arm is drawn into `rec` too, and an armed job's env gains
     dispatch_multi_read.ENV, the switch of the single-reads hint (ADR-0219). Under dispatch.job_lookup the job's arm is drawn
     into `rec` as well; it changes nothing here, only the brief (ADR-0220). Under dispatch.fix_model_arm a non-safety item's
-    arm is drawn into `rec` too, under run_in as well; it changes only its fix rounds' model (ADR-0228)."""
+    arm is drawn into `rec` too, under run_in as well; it changes only its fix rounds' model."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'

@@ -1,4 +1,4 @@
-"""dispatch.fix_model_arm (ADR-0228): which new items take their fix rounds on the arm's model, and the signs that move them up."""
+"""dispatch.fix_model_arm: which new items take their fix rounds on the arm's model, and the signs that move them up."""
 
 import hashlib
 import re

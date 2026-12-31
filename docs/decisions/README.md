@@ -188,12 +188,6 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - One `where` Call Runs Several Searches and File Ranges, and a Hook Names It After Four Single Reads (0219)
 - One in N New Jobs Starts With the Files and Symbols Its Item Names Already Looked Up (0220)
 
-## [Task Board Job Arms](task-board-arms.md)
-
-Splits of the dispatcher's items, drawn by a hash of the item, that try a change on one part and keep the rest as they were.
-
-- One in N New Items Takes Its Fix Rounds on a Cheaper Model Until a Mechanical Sign Moves It Up (0228)
-
 ## [Agent Tools](agent-tools.md)
 
 The model-free `agent_tools` package: its rules, the log digests, the usage log, the run wrapper, the tests a change names, the moves check, a lane's start footer and coordination row and the local CI precheck.

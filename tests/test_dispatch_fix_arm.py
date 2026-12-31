@@ -1,4 +1,4 @@
-"""dispatch.fix_model_arm (ADR-0228): the draw, the signs that move an armed item's fix rounds up, the key off as today, and the report's split by arm."""
+"""dispatch.fix_model_arm: the draw, the signs that move an armed item's fix rounds up, the key off as today, and the report's split by arm."""
 
 import clean_env  # noqa: F401  # isort: skip
 import sys

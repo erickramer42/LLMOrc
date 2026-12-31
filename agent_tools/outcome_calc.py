@@ -233,7 +233,7 @@ def escape_part(prs: List[dict], commits: object, culprits: Callable[[dict], Lis
 
 
 def arm_part(rows: List[dict], escape: dict) -> Optional[dict]:
-    """The merged items by their dispatch.fix_model_arm arm (ADR-0228; the round-0 record's: its model, or `control` for an
+    """The merged items by their dispatch.fix_model_arm arm (the round-0 record's: its model, or `control` for an
     item the draw left out), each with its cost per merged item (item_cost, the items with whole figures), its fix rounds
     per item (as fix_part counts them), its candidate escapes per merged pull request (escape_part's, a pull request
     counted under each arm among its items) and how many items a sign moved off the arm, by sign. None when no merged
