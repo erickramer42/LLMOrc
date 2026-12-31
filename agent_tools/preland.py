@@ -285,7 +285,7 @@ def command(args, proj) -> int:
                          generated=section.get("generated"), checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj),
                          ui_flows=lane_config.ui_flows(proj),
                          build=turn.project_build_lock(proj, repo, slot=cfg.slot if cfg else None),
-                         extra=lambda r, spec: open_claims.precheck_results(r, spec, proj.github or r))
+                         extra=lambda r, spec: open_claims.precheck_results(r, spec, proj.github or r, host=proj.github_host))
     status = 1 if precheck.failed(results) else 0
     if args.json:
         print(json.dumps({"repo": shown} | precheck.as_json(results), indent=1))

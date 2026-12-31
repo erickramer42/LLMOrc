@@ -49,7 +49,7 @@ def pr(args, proj, run=None) -> int:
     settle = None
     if args.merged:
         try:
-            sha = board_pr.merge_commit(proj.github, n, run)
+            sha = board_pr.merge_commit(proj.github, n, run, proj.github_host)
         except (board_pr.BoardPrError, ValueError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 1

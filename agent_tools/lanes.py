@@ -11,6 +11,7 @@ from pathlib import Path
 
 from agent_tools import bounded, lane_config, lane_status, owner
 from agent_tools.logtext import shorten
+from tasks import github_host
 
 MAX_PULLS = 100
 WORKERS = 8
@@ -49,12 +50,13 @@ class Lanes:
     seconds: float = 0.0
 
 
-def open_pulls(github: str, run=None) -> list[dict]:
+def open_pulls(github: str, run=None, host: str = github_host.DEFAULT_HOST) -> list[dict]:
     """Every open pull request's number, head branch and check rollup, in one gh pr list call."""
     args = ["gh", "pr", "list", "--repo", github, "--state", "open", "--limit", str(MAX_PULLS),
             "--json", "number,headRefName,statusCheckRollup"]
     try:
-        out = (run or bounded.run)(args, capture_output=True, check=False, timeout=bounded.GH_SECS)
+        out = (run or bounded.run)(args, capture_output=True, check=False, timeout=bounded.GH_SECS,
+                                   **github_host.gh_kwargs(host))
     except subprocess.TimeoutExpired:
         raise owner.OwnerError(bounded.gave_no_answer("gh pr list", bounded.GH_SECS, "gh")) from None
     except OSError as exc:
@@ -175,7 +177,7 @@ def read(proj, run=None, pulls=None, now: float | None = None, is_alive=lane_sta
     answer.table = len(table)
     trees = owner.parse_trees(owner.git_read(proj.root, ("worktree", "list", "--porcelain"), run))
     try:
-        found = (pulls or (lambda: open_pulls(proj.github, run)))()
+        found = (pulls or (lambda: open_pulls(proj.github, run, proj.github_host)))()
         answer.pulls = len(found)
     except (owner.OwnerError, ValueError, TypeError) as exc:
         found, answer.pulls_note = [], str(exc)

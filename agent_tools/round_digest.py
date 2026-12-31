@@ -254,7 +254,7 @@ def drift_lines(ctx: Context) -> list[str]:
     gone, unread, unchecked = [], [], len(unlisted[DRIFT_LOOKUPS:])
     for n in unlisted[:DRIFT_LOOKUPS]:
         try:
-            state = owner.pull(ctx.proj.github, n, ctx.run)["state"].lower()
+            state = owner.pull(ctx.proj.github, n, ctx.run, ctx.proj.github_host)["state"].lower()
         except FAILS:
             unread.append(f"#{n}")
             continue
@@ -272,7 +272,7 @@ def drift_lines(ctx: Context) -> list[str]:
 
 
 def orphan_lines(ctx: Context) -> list[str]:
-    pulls = prune.read_pulls(ctx.proj.github, ctx.run)
+    pulls = prune.read_pulls(ctx.proj.github, ctx.run, ctx.proj.github_host)
     return round_orphans.read(ctx.proj, ctx.records, ctx.run, ctx.ci_gh, pulls, ctx.now.timestamp())
 
 

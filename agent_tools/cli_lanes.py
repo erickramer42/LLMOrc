@@ -118,7 +118,7 @@ def owner_command(args) -> int:
 def lane_status_command(args) -> int:
     try:
         proj = review.project(args.project)
-        status = lane_status.find(proj, args.lane, branch_of=lane_status.gh_branch(proj.github))
+        status = lane_status.find(proj, args.lane, branch_of=lane_status.gh_branch(proj.github, None, proj.github_host))
     except (lane_status.LaneStatusError, lane_config.LaneConfigError, owner.OwnerError, review.ReviewError,
             OSError, UnicodeDecodeError) as exc:
         print(f"cannot read the lane: {exc}", file=sys.stderr)

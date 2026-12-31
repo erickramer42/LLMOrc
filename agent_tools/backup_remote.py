@@ -8,7 +8,7 @@ import sys
 from typing import Callable, List, NamedTuple, Optional
 
 from agent_tools import VERSION, review
-from tasks import stop_writes
+from tasks import github_host, stop_writes
 
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15")
 TIMEOUT_S = 120
@@ -222,7 +222,7 @@ def main(args, runner: Runner = run_process) -> int:
     except (BackupError, review.ReviewError, stop_writes.WritesStopped) as exc:
         print(f"cannot pair the backup: {exc}", file=sys.stderr)
         return 2
-    pairing = Pairing(str(proj.root), f"https://github.com/{proj.github}.git", args.host, args.path,
+    pairing = Pairing(str(proj.root), github_host.clone_url(proj.github, proj.github_host), args.host, args.path,
                       args.remote_name, runner, bool(getattr(args, "mirror_hook", False)))
     rows = execute(pairing, args.apply)
     failed = any(r["state"] == "error" for r in rows)

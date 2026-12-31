@@ -3,6 +3,7 @@
 import os
 import re
 from typing import Mapping, Optional
+from urllib.parse import urlsplit
 
 DEFAULT_HOST = "github.com"
 SETTING = "github_host"
@@ -37,6 +38,15 @@ def parse(value: object, where: str = "github_host") -> str:
     return host
 
 
+def server_host(url: Optional[str]) -> str:
+    """The host a server address (the GITHUB_SERVER_URL a workflow run gets) names; DEFAULT_HOST when it names none."""
+    name = urlsplit(url or "").hostname or ""
+    try:
+        return parse(name) if name else DEFAULT_HOST
+    except HostError:
+        return DEFAULT_HOST
+
+
 def clone_url(repo: str, host: str = DEFAULT_HOST) -> str:
     """The address git fetches the repository (OWNER/NAME) from."""
     return f"https://{host}/{repo}.git"
@@ -45,6 +55,18 @@ def clone_url(repo: str, host: str = DEFAULT_HOST) -> str:
 def page_url(repo: str, path: str = "", host: str = DEFAULT_HOST) -> str:
     """The address of a page of the repository, such as pull/7; the repository's own page for no path."""
     return f"https://{host}/{repo}" + (f"/{path.lstrip('/')}" if path else "")
+
+
+def remote_repo(url: str, host: str = DEFAULT_HOST) -> Optional[str]:
+    """OWNER/NAME from a git remote url (https, ssh or scp form) that names the host; None for another host."""
+    found = re.search(rf"(?:^|[@/]){re.escape(host)}[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url.strip(), re.I)
+    return found.group(1) if found else None
+
+
+def page_pattern(host: str = DEFAULT_HOST) -> "re.Pattern[str]":
+    """The pattern of a pull request, workflow run or commit page address on the host, as named groups repo, kind and n."""
+    return re.compile(rf"https?://{re.escape(host)}/(?P<repo>[\w.-]+/[\w.-]+)/(?P<kind>pull|actions/runs|commit)/"
+                      r"(?P<n>[0-9a-fA-F]+)(?:[/?#].*)?")
 
 
 def forwarder_host(host: str = DEFAULT_HOST) -> str:
@@ -73,6 +95,13 @@ def gh_kwargs(host: str = DEFAULT_HOST) -> dict:
     """What a subprocess.run of gh takes for the host beyond its own arguments: nothing for github.com, so the default's
     call is unchanged, else its environment (gh_env). A call spreads it: run([...], capture_output=True, **gh_kwargs(host))."""
     return {} if host == DEFAULT_HOST else {"env": gh_env(host)}
+
+
+def gh_overlay(host: str = DEFAULT_HOST) -> dict:
+    """What a runner that lays variables over the process environment (precheck.run_process) takes for the host: nothing
+    for github.com, else GH_HOST and every token name emptied, which gh reads as unset, so none made for github.com
+    reaches the other host."""
+    return {} if host == DEFAULT_HOST else {**dict.fromkeys(TOKEN_VARS, ""), "GH_HOST": host}
 
 
 def gh_env(host: str = DEFAULT_HOST, env: Optional[Mapping[str, str]] = None, secret: Optional[str] = None) -> Optional[dict]:

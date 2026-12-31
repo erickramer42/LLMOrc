@@ -8,7 +8,7 @@ import sys
 from typing import Callable, Dict, Iterable, List, Optional
 from urllib.parse import quote
 
-from tasks import stop_writes
+from tasks import github_host, stop_writes
 
 PASSED = frozenset({"success", "neutral", "skipped"})
 STUCK = frozenset({"cancelled", "failure"})
@@ -99,7 +99,10 @@ Run = Callable[[List[str]], subprocess.CompletedProcess]
 
 
 def _gh(args: List[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT_S)
+    """gh against the server the workflow runs on (GITHUB_SERVER_URL), with that run's own token for it."""
+    host = github_host.server_host(os.environ.get("GITHUB_SERVER_URL"))
+    extra = {} if host == github_host.DEFAULT_HOST else {"env": github_host.gh_env(host, secret=os.environ.get("GH_TOKEN"))}
+    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT_S, **extra)
 
 
 def _get(run: Run, path: str):

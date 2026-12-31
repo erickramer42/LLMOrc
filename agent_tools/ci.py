@@ -25,8 +25,6 @@ FORMS = ("a pull request as N, #N or its URL, a workflow run as its id or URL, o
          "(7 to 40 hex digits) or its URL")
 
 _NUMBER = re.compile(r"#?(\d+)")
-_URL = re.compile(r"https?://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?P<kind>pull|actions/runs|commit)/"
-                  r"(?P<n>[0-9a-fA-F]+)(?:[/?#].*)?")
 _SHA = re.compile(r"(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}")
 
 _EXIT = re.compile(r"^Process completed with exit code \d+\.?\s*$")
@@ -69,15 +67,15 @@ class Target:
     sha: str = ""
 
 
-def target(text: str) -> Target:
-    """The pull request, workflow run or commit a ci argument names."""
+def target(text: str, host: str = github_host.DEFAULT_HOST) -> Target:
+    """The pull request, workflow run or commit a ci argument names; a URL names a page on the project's github_host."""
     text = text.strip()
     plain = _NUMBER.fullmatch(text)
     if plain:
         return Target(int(plain.group(1)))
     if _SHA.fullmatch(text.lower()):
         return Target(0, sha=text.lower())
-    url = _URL.fullmatch(text)
+    url = github_host.page_pattern(host).fullmatch(text)
     if url and url["kind"] == "commit" and _SHA.fullmatch(url["n"].lower()):
         return Target(0, url["repo"], sha=url["n"].lower())
     if url and url["kind"] != "commit" and url["n"].isdigit():

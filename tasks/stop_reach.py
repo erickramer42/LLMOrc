@@ -5,7 +5,15 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_config, dispatch_retry, dispatch_state, dispatch_stop, services_install, stop_writes
+from tasks import (
+    dispatch_config,
+    dispatch_retry,
+    dispatch_state,
+    dispatch_stop,
+    github_host,
+    services_install,
+    stop_writes,
+)
 from tasks.dispatch_budget import SWITCH_BY
 from tasks.dispatch_config import Config, DispatchError, NoDispatch
 from tasks.projects import projects_path
@@ -44,9 +52,19 @@ def configs(project: Optional[str], load: Callable[[str], Config] = dispatch_con
     return out
 
 
-def _gh(run: Callable, *args: str) -> subprocess.CompletedProcess:
+def _host(project: str, path: Optional[Path] = None) -> str:
+    """The project's github_host from the projects file; github.com when it names none. HostError when it names a bad one."""
     try:
-        return run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=GH_S, check=False)
+        entry = json.loads(Path(path or projects_path()).read_text(encoding="utf-8"))["projects"][project]
+    except (OSError, ValueError, KeyError, TypeError):
+        return github_host.DEFAULT_HOST
+    return github_host.parse(entry.get(github_host.SETTING) if isinstance(entry, dict) else None, f"{project}: {github_host.SETTING}")
+
+
+def _gh(run: Callable, *args: str, host: str = github_host.DEFAULT_HOST) -> subprocess.CompletedProcess:
+    try:
+        return run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=GH_S, check=False,
+                   **github_host.gh_kwargs(host))
     except (OSError, subprocess.SubprocessError) as exc:
         return subprocess.CompletedProcess(list(args), 1, "", str(exc))
 
@@ -55,9 +73,10 @@ def _said(out: subprocess.CompletedProcess) -> str:
     return " ".join(((out.stderr or "") + " " + (out.stdout or "")).split())[:SHOWN] or f"gh exited {out.returncode}"
 
 
-def armed(repo: str, run: Callable = subprocess.run) -> List[int]:
+def armed(repo: str, run: Callable = subprocess.run, host: str = github_host.DEFAULT_HOST) -> List[int]:
     """The open pull requests of the repository with auto-merge on, by number; OSError when gh cannot list them."""
-    out = _gh(run, "pr", "list", "--repo", repo, "--state", "open", "--json", "number,autoMergeRequest", "--limit", str(LIMIT))
+    out = _gh(run, "pr", "list", "--repo", repo, "--state", "open", "--json", "number,autoMergeRequest", "--limit", str(LIMIT),
+              host=host)
     if out.returncode != 0:
         raise OSError(_said(out))
     try:
@@ -67,10 +86,11 @@ def armed(repo: str, run: Callable = subprocess.run) -> List[int]:
         raise OSError(f"gh printed no pull request list ({type(exc).__name__})") from None
 
 
-def _disable(repo: str, number: int, run: Callable, records: Optional[Path] = None) -> Optional[str]:
+def _disable(repo: str, number: int, run: Callable, records: Optional[Path] = None,
+             host: str = github_host.DEFAULT_HOST) -> Optional[str]:
     """Auto-merge turned off on one pull request, the one write the switch lets through; what gh said when it refused."""
     stop_writes.check("stop-writes disarm", repo=repo, records=records, disarm=True)
-    out = _gh(run, "pr", "merge", str(number), "--repo", repo, "--disable-auto")
+    out = _gh(run, "pr", "merge", str(number), "--repo", repo, "--disable-auto", host=host)
     return None if out.returncode == 0 else _said(out)
 
 
@@ -78,19 +98,20 @@ def _numbers(numbers: List[int]) -> str:
     return ", ".join(f"#{n}" for n in numbers)
 
 
-def disarm(repo: str, say: Say, run: Callable = subprocess.run, dry: bool = False, records: Optional[Path] = None) -> List[str]:
+def disarm(repo: str, say: Say, run: Callable = subprocess.run, dry: bool = False, records: Optional[Path] = None,
+           host: str = github_host.DEFAULT_HOST) -> List[str]:
     """Each open pull request of the repository with auto-merge on turned off, then the list read again; one line for each
     that is still armed or could not be read, naming it. Dry lists them and turns nothing off."""
     try:
-        numbers = armed(repo, run)
+        numbers = armed(repo, run, host)
     except OSError as exc:
         return [f"{repo}: the open pull requests could not be listed: {exc}"]
     if dry:
         say(f"{repo}: would turn auto-merge off on " + (_numbers(numbers) or "nothing (no open pull request has it on)"))
         return []
-    refused = {n: why for n in numbers if (why := _disable(repo, n, run, records))}
+    refused = {n: why for n in numbers if (why := _disable(repo, n, run, records, host))}
     try:
-        left = armed(repo, run)
+        left = armed(repo, run, host)
     except OSError as exc:
         return [f"{repo} {_numbers(numbers) or '(none armed at the first list)'}: the read-back failed, so each counts as "
                 f"still armed and one armed since is unseen: {exc}"]
@@ -131,8 +152,13 @@ def on(project: Optional[str], why: str, with_disarm: bool, say: Say, dry: bool 
         found = repos(project) if targets is None else targets
         if not found:
             bad.append(f"{project or 'every project'}: no repository found (projects file unreadable or no github key)")
-        for _, repo in found:
-            bad += disarm(repo, say, run, dry, records)
+        for name, repo in found:
+            try:
+                host = _host(name)
+            except github_host.HostError as exc:
+                bad.append(f"{repo}: {exc}")
+                continue
+            bad += disarm(repo, say, run, dry, records, host)
     for line in bad:
         say(f"not disarmed: {line}")
     if dry:

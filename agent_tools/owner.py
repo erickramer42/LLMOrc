@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from agent_tools import board_rows, bounded, lane_config
 from agent_tools.logtext import shorten
+from tasks import github_host
 
 GIT_READS = (("worktree", "list", "--porcelain"), ("status", "--porcelain"))
 OPEN_SEGMENT = re.compile(r";\s+(?=#\d+)")
@@ -49,9 +50,9 @@ class Answer:
     title: str = ""
 
 
-def _run(run, args: list[str], what: str, secs: float = bounded.GIT_SECS):
+def _run(run, args: list[str], what: str, secs: float = bounded.GIT_SECS, host: str = github_host.DEFAULT_HOST):
     try:
-        out = run(args, capture_output=True, check=False, timeout=secs)
+        out = run(args, capture_output=True, check=False, timeout=secs, **github_host.gh_kwargs(host))
     except subprocess.TimeoutExpired:
         raise OwnerError(bounded.gave_no_answer(what, secs, args[0])) from None
     except OSError as exc:
@@ -69,11 +70,11 @@ def git_read(root, args: tuple[str, ...], run=None) -> str:
     return _run(run or bounded.run, ["git", "-C", str(root), *args], f"git {args[0]}")
 
 
-def pull(github: str, number: int, run=None) -> dict:
+def pull(github: str, number: int, run=None, host: str = github_host.DEFAULT_HOST) -> dict:
     """The pull request's head branch, head commit, state and whether it comes from a fork."""
     args = ["gh", "pr", "view", str(number), "--repo", github, "--json",
             "headRefName,headRefOid,state,isCrossRepository,title"]
-    return json.loads(_run(run or bounded.run, args, f"gh pr view {number}", bounded.GH_SECS))
+    return json.loads(_run(run or bounded.run, args, f"gh pr view {number}", bounded.GH_SECS, host))
 
 
 def parse_trees(text: str) -> list[Tree]:
