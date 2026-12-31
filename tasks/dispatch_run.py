@@ -501,8 +501,23 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
     dispatch_state.write(cfg.state_dir, rec)
     if hub is not None:
         late_round(cfg, hub, rec, notify, popen)
+    green_after(cfg, rec, notify)
     fill()
     return rec
+
+
+def green_after(cfg: Config, rec: dict, notify: Notify, board=None, github: Optional[Callable] = None) -> List[str]:
+    """The green CI lines the low notify level kept while this job worked on its pull request's head, sent now that it ended
+    when the head needs a hand check (ci_green.after_end); nothing for a job with no pull request."""
+    if not rec.get("pr"):
+        return []
+    from tasks import ci_green, pr_github
+    from tasks.board import Board
+    try:
+        return ci_green.after_end(board or Board(), cfg.project, github or (lambda: pr_github.GitHub(cfg.github, user=True)),
+                                  rec["pr"], notify)
+    except (OSError, ValueError) as exc:
+        return [f"green line after the job: {exc}"]
 
 
 def late_round(cfg: Config, hub: Hub, rec: dict, notify: Notify, popen: Callable) -> str:
