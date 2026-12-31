@@ -42,8 +42,9 @@ def window(project: str, coordinator: str) -> dict:
 
 
 def open_window(project: str, coordinator: str, inbox: Path, session_id: str) -> None:
-    """From the ask on, every line for the inbox is held; the socket the old session saved is kept, so the release to
-    the fresh session waits for a new one. A window already open is kept with its time."""
+    """From the ask on, every line for the inbox is held; the socket the old session saved and the time are kept, so
+    the release to the fresh session waits for an inbox written after them. A window already open is kept with its
+    time."""
     where = path_of(project, coordinator, "window.json")
     with notice_hold.locked(path_of(project, coordinator, "held.lock")):
         if _read(where).get("to"):
@@ -86,11 +87,20 @@ def gate(where: Path, lines: List[str]) -> bool:
     return False
 
 
+def _written_since(box: dict, shut: dict) -> bool:
+    """Whether the inbox was written for a session after the window's: it names a socket other than the old session's
+    (a fresh process), or the same one written later than the window opened (a /clear, which keeps the process and its
+    socket). An inbox neither is the old session's still, whose process a restart has stopped."""
+    since, at = shut.get("since"), box.get("written_utc")
+    return box.get("socket") != shut.get("socket") or (
+        isinstance(since, str) and isinstance(at, str) and bool(since) and at > since)
+
+
 def release(project: str, coordinator: str, deliver: Optional[Callable] = None, fresh: bool = False) -> str:
     """Sends the held lines, oldest first in one write, to the inbox the window names and closes the window; with
-    fresh, only once that inbox names a socket other than the old session's. "" when sent or no window is open, else
-    why they stay held (the next release tries again). A releaser that dies after the send and before the write sends
-    them again: a line can come twice, never not at all."""
+    fresh, only once that inbox was written for the fresh session (_written_since). "" when sent or no window is open,
+    else why they stay held (the next release tries again). A releaser that dies after the send and before the write
+    sends them again: a line can come twice, never not at all."""
     where = path_of(project, coordinator, "window.json")
     with notice_hold.locked(path_of(project, coordinator, "held.lock")):
         shut = _read(where)
@@ -99,7 +109,7 @@ def release(project: str, coordinator: str, deliver: Optional[Callable] = None, 
         to = Path(shut["to"])
         if fresh:
             box, why = pipe_inbox.read_inbox(to)
-            if box is None or box.get("socket") == shut.get("socket"):
+            if box is None or not _written_since(box, shut):
                 return why or f"the fresh session has not written {to} yet"
         held = path_of(project, coordinator, "held.json")
         lines = [e["text"] for e in notice_hold.read(held)]

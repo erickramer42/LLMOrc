@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -194,10 +195,10 @@ class HookHoldTests(CoordCase):
                        notify={"inbox_file": str(self.box)})
         self.env = {coord_save.RECORD_ENV: str(self.record)}
 
-    def run_hook(self, event, **data):
+    def run_hook(self, event, make=None, **data):
         return hook.run(common.parse(self.argv()), {"hook_event_name": event, "session_id": "s1",
                                                     "transcript_path": str(self.transcript), **data}, self.env,
-                        owns=lambda pid: pid == 7)
+                        owns=lambda pid: pid == 7, handoff_env=make)
 
     def test_the_ask_opens_the_hold_a_stop_with_no_confirmed_save_sends_the_lines_and_the_confirm_holds_again(self):
         self.run_hook("SessionStart")
@@ -226,6 +227,41 @@ class HookHoldTests(CoordCase):
                 self.assertIn("prepare to clear", json.loads(self.run_hook("Stop"))["reason"])
                 self.assertEqual([(r["event"], r.get("why")) for r in log_events("demo", "lane1")],
                                  [("ask", None), ("hold failed", str(exc))])
+
+    def test_after_a_clear_the_stop_and_the_sweep_send_the_held_lines_once_the_inbox_was_written_again(self):
+        """A /clear gives a new session id in the same process, whose inbox keeps its socket: the lines go to it once
+        its inbox was written after the hold opened, and stay held while the inbox is the one from before the hold."""
+        small = self.tmp / "t2.jsonl"
+        small.write_text(json.dumps(said("b1", text("x"))) + "\n", encoding="utf-8")
+        proj, rule = load_project("demo", self.projects), common.load(common.parse(self.argv()))
+        sent = []
+        env = coord_run.Env(None, lambda: ("n1", "b1"), lambda: [], lambda key, line: True, lambda words: 0,
+                            deliver=lambda to, lines: sent.append((Path(to), list(lines))) or "")
+
+        def sweep():
+            with mock.patch.object(coord_run, "record_path", return_value=self.record):
+                coord_run.sweep(proj, rule, env)
+
+        self.run_hook("SessionStart")
+        self.run_hook("SessionStart", session_id="s2", source="clear", transcript_path=str(small))
+        steps = (("Stop", lambda: self.run_hook("Stop", lambda *a: env, session_id="s2")), ("sweep", sweep))
+        opened = datetime(2027, 1, 15, 9, 20, tzinfo=timezone.utc)
+        cases = ((None, []), ("2027-01-15T09:19:00Z", []), ("2027-01-15T09:21:00Z", [(self.box, ["l1"])]))
+        for name, step in steps:
+            for written, out in cases:
+                with self.subTest(name, written=written):
+                    sent.clear()
+                    coord_hold.notice_hold.write(coord_hold.path_of("demo", "lane1", "held.json"), [])
+                    coord_hold.path_of("demo", "lane1", "window.json").unlink(missing_ok=True)
+                    with mock.patch.object(coord_hold.notice_hold, "now", return_value=opened):
+                        coord_hold.open_window("demo", "lane1", self.box, "s1")
+                    self.assertTrue(coord_hold.gate(self.box, ["l1"]))
+                    self.box.write_text(json.dumps({"socket": "old", "token": "k", "written_utc": written}),
+                                        encoding="utf-8")
+                    step()
+                    step()
+                    self.assertEqual(sent, out)
+                    self.assertEqual(coord_hold.window("demo", "lane1").get("session_id"), None if out else "s1")
 
 
 if __name__ == "__main__":
