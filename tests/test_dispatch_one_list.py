@@ -122,11 +122,19 @@ class OneRound(Base):
             ("a pre-read from before the severity", "pre", pf(), "blocker"),
             ("a pre-read's word the list does not know", "pre", {**pf(), "severity": "minor"}, "blocker"),
             ("a cold read's finding", "cold", pf(), "blocker"),
+            ("a cold read's finding marked a concern", "cold", {**pf(), "severity": "concern"}, "blocker"),
         ]
         for name, kind, found, want in cases:
-            with self.subTest(name):
-                key = "claim" if kind == "hand" else "problem"
-                got = dispatch_one_list._items(kind, [found], key, hand=kind == "hand")
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                self.cfg = self.config()
+                rec = self.job(pre_read=pre([found]) if kind == "pre" else None)
+                if kind == "hand":
+                    self.coordinator([found])
+                elif kind == "cold":
+                    dispatch_hand_read._write(dispatch_safety_read.findings_path(self.cfg, 7, HEAD),
+                                              {"pr": 7, "head": HEAD, "state": "done", "model": "gamma", "findings": [found]})
+                got = dispatch_one_list.gather(self.cfg, rec, 7, HEAD).entries
                 self.assertEqual([want], [g["severity"] for g in got])
         both = dispatch_one_list.merged(dispatch_one_list._items("c", [hf(severity="minor")], "claim", True)
                                         + dispatch_one_list._items("p", [pf()], "problem"))
@@ -295,6 +303,19 @@ class SafetyPull(Base):
         self.assertIn("src/s.py:4", self.told[0][1])
         self.assertIsNone(self.post(rec))
         self.assertEqual(1, len(self.told))
+
+    def test_a_safety_pull_requests_list_told_before_the_mark_is_no_round(self):
+        cases = [
+            ("its list told before the mark", dispatch_one_list.BY, True),
+            ("a red round that carried its list before the mark", "red CI", False),
+        ]
+        for name, by, carries in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                self.cfg = self.config()
+                dispatch_hand_read._write(dispatch_one_list.sent_path(self.cfg, 7, OLD), {"pr": 7, "head": OLD, "by": by, "findings": 1})
+                self.assertEqual(carries, "read_list" in dispatch_one_list.carried(self.cfg, self.job(safety=True, pre_read=pre([pf()]))))
+                self.assertEqual({}, dispatch_one_list.carried(self.cfg, self.job(pre_read=pre([pf()]))), "on another pull request it is a round")
 
 
 class CarriedList(Base):

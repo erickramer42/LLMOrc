@@ -56,9 +56,9 @@ def _severity(raw: object, hand: bool) -> str:
     return CONCERN if raw == (dispatch_hand_read.MINOR if hand else CONCERN) else BLOCKER
 
 
-def _items(reader: str, found: object, key: str, hand: bool = False) -> List[dict]:
-    """A reader's well-formed findings as (reader, file, line, problem, fix, severity); one without a file, a line from 1 and a
-    problem is left out."""
+def _items(reader: str, found: object, key: str, hand: bool = False, cold: bool = False) -> List[dict]:
+    """A reader's well-formed findings as (reader, file, line, problem, fix, severity), a cold read's (`cold`) a blocker
+    whatever severity it carries; one without a file, a line from 1 and a problem is left out."""
     out = []
     for f in found if isinstance(found, list) else []:
         f = f if isinstance(f, dict) else {}
@@ -67,7 +67,7 @@ def _items(reader: str, found: object, key: str, hand: bool = False) -> List[dic
                 and line >= 1 and _words(f.get(key) or "")):
             continue
         out.append({"reader": reader, "file": f["file"].strip().replace("\\", "/").lstrip("/"), "line": line,
-                    "problem": _words(f[key]), "fix": _words(f.get("fix") or ""), "severity": _severity(f.get("severity"), hand)})
+                    "problem": _words(f[key]), "fix": _words(f.get("fix") or ""), "severity": BLOCKER if cold else _severity(f.get("severity"), hand)})
     return out
 
 
@@ -110,7 +110,7 @@ def gather(cfg: Config, rec: dict, pr: int, head: str, sealed: bool = True) -> L
     if pre.get("head") == head and pre.get("state") == dispatch_preread.FINDINGS:
         items += _items(f"pre-read ({pre.get('model')})", pre.get("findings"), "problem")
     if cold.get("head") == head and cold.get("state") == dispatch_safety_read.DONE:
-        items += _items(f"cold read ({cold.get('model')})", cold.get("findings"), "problem")
+        items += _items(f"cold read ({cold.get('model')})", cold.get("findings"), "problem", cold=True)
     entries = merged(items)
     return Listing(entries, list(dict.fromkeys(r for e in entries for r in e["readers"])), notes)
 
@@ -188,12 +188,14 @@ def _claim(cfg: Config, rec: dict, pr: int, head: str, by: str, listing: Listing
                                                                  "blockers": blockers(listing), "concerns": concerns(listing)})
 
 
-def earlier_round(cfg: Config, pr: int, head: str) -> Optional[str]:
+def earlier_round(cfg: Config, pr: int, head: str, safety: bool = False) -> Optional[str]:
     """The head whose list a round already took on this pull request (a list record of another head marked `round`, or one
-    from before the mark with findings), else None: one round per pull request comes from its reads."""
+    from before the mark with findings), else None: one round per pull request comes from its reads. On a safety pull request
+    (`safety`) a record from before the mark by the list is its told list, never a round, so it does not count."""
     for path in sorted((cfg.state_dir / FOLDER / f"pr-{pr}").glob("*.json")):
         got = dispatch_hand_read._load(path)
-        if got.get("head") != head and got.get("round", bool(got.get("findings"))) and got.get("by") != CONCERNS_BY:
+        taken = got["round"] if "round" in got else bool(got.get("findings")) and not (safety and got.get("by") == BY)
+        if got.get("head") != head and taken and got.get("by") != CONCERNS_BY:
             return str(got.get("head") or path.stem)
     return None
 
@@ -253,7 +255,7 @@ def post(cfg: Config, rec: dict, fix: Fix, tell: Tell, head_now: Optional[Callab
             return f"not posted: the head of #{pr} could not be read: {_words(exc)}"
         if live != head:
             return f"not posted: #{pr} moved on to {str(live)[:7]}, so the list at {head[:7]} is old"
-    found, earlier = blockers(listing), earlier_round(cfg, pr, head)
+    found, earlier = blockers(listing), earlier_round(cfg, pr, head, bool(fresh.get("safety")))
     rounds = bool(found) and not fresh.get("safety") and not earlier
     if not _claim(cfg, fresh, pr, head, BY if found else CONCERNS_BY, listing, rounds):
         return None
@@ -276,7 +278,7 @@ def carried(cfg: Config, rec: dict, now: Optional[datetime] = None) -> dict:
     blockers there now, saying which reads are not in yet. {} with the key off, no blocker at the head, or a round taken from
     an earlier head's list."""
     pr, head = rec.get("pr"), rec.get("head")
-    if not (cfg.one_list and pr and head) or earlier_round(cfg, pr, head):
+    if not (cfg.one_list and pr and head) or earlier_round(cfg, pr, head, bool(rec.get("safety"))):
         return {}
     listing = gather(cfg, rec, pr, head)
     return {"read_list": note(listing, pr, head, pending(cfg, rec, pr, head, now))} if blockers(listing) else {}
