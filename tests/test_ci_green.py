@@ -198,6 +198,51 @@ class Late(Case):
         self.assertEqual(self.after(FakeGitHub(), [job("draft", round=1)]), [])
         self.assertEqual(self.sent, [OVER])
 
+    def test_a_job_ending_between_the_judge_read_and_the_pending_write_loses_no_line(self):
+        """after_end ran on an empty file when the job ended after the judge read it: the judge reads again once its entry is
+        written, drops the entry when no job works and sends the line, once; a table of what the second read finds."""
+        for name, pull, then, sent, left, kept in (
+                ("the job ended, rounds over", {}, job("draft"), [OVER], 0, None),
+                ("the job ended, head moved", {"head": OTHER}, job("draft"), [], 0, "green-not-newest"),
+                ("the job still runs", {}, job("running"), [], 1, "green-job")):
+            with self.subTest(name):
+                self.sent.clear()
+                for p in (ci_green.pending_path(self.board, "demo"), pr_notify.noted_path(self.board, "demo"),
+                          pr_notify.kept_log(self.board, "demo")):
+                    p.unlink(missing_ok=True)
+                got, reads = self.end_between_reads(pull, then)
+                self.assertEqual(reads, 2)
+                self.assertEqual(self.sent, sent)
+                if kept is None:
+                    self.assertEqual((got, self.kept_log()), ([f"noted: {OVER}"], ""))
+                else:
+                    self.assertEqual(len(got), 1)
+                    self.assertTrue(got[0].startswith(pr_notify.KEPT) and kept in got[0], got)
+                    self.assertIn(f"kept ({kept})", self.kept_log())
+                self.assertEqual(len(ci_green._pending(self.board, "demo")), left)
+                self.assertEqual(self.after(FakeGitHub(pull), [then]), [])
+                self.assertEqual(self.sent, sent)
+
+    def end_between_reads(self, pull, then):
+        """Announce a green line whose job record turns to then right after the judge's first read; (the lines, the reads)."""
+        self.records([job("running")])
+        real, reads = ci_green.facts, []
+
+        def facts(*args, **kwargs):
+            reads.append(1)
+            got = real(*args, **kwargs)
+            if len(reads) == 1:
+                self.records([then])
+            return got
+
+        with mock.patch.object(ci_green, "facts", side_effect=facts):
+            gh = FakeGitHub()
+            gh.the_pull["head"] = SHA
+            if "head" in pull:
+                real_pull = gh.pull
+                gh.pull = lambda number: {**real_pull(number), "head": pull["head"]} if len(reads) > 1 else real_pull(number)
+            return self.announce(gh), len(reads)
+
     def test_a_kept_line_whose_head_moved_by_the_job_end_is_dropped(self):
         self.records([job("running")])
         self.announce(FakeGitHub())
