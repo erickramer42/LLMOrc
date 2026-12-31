@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import cli_lanes, coord, coord_save, owner, start, start_notes  # noqa: E402
+from agent_tools import cli_lanes, coord, coord_checks, coord_save, owner, start, start_notes  # noqa: E402
 from tasks import dispatch_state, profile_pin  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
 from tests.test_coord_save import saved_rows  # noqa: E402
@@ -358,7 +358,8 @@ class DispatcherTreesTest(Repo):
         coord_save.write_json(coord_save.save_path("demo", "lane1"), {"session_id": "s1", "asks": 1, "asked_utc": "T",
                                                                      "notes_at_ask": "n1", "board_at_ask": "b1"})
         proj = load_project("demo", self.projects)
-        line = coord.saved(proj, [], ["job a"], environ={coord_save.RECORD_ENV: str(record)}, tree=lambda *_: [])[0]
+        line = coord.saved(proj, [], ["job a"], environ={coord_save.RECORD_ENV: str(record)}, tree=lambda *_: [],
+                           readers=coord_checks.Readers(markers=self.root.parent / "no-markers"))[0]
         self.assertIn("save confirmed", line)
 
 

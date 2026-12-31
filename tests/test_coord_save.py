@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from agent_tools import coord, coord_save, lane_open
+from agent_tools import coord, coord_checks, coord_save, lane_open
 from plugin import settings_hooks
 from plugin.hooks import common
 from plugin.hooks import coord_restart as hook
@@ -353,9 +353,29 @@ class HookTests(CoordCase):
             with self.subTest(block=block):
                 self.restart_on({"restart": block})
                 with mock.patch.object(coord_save, "confirm", return_value={}):
-                    line = coord.saved(load_project("demo", self.projects), [], [], environ=self.env)[0]
+                    line = coord.saved(load_project("demo", self.projects), [], [], environ=self.env,
+                                       readers=coord_checks.Readers(markers=self.tmp / "no-markers"))[0]
                 self.assertTrue(line.endswith(f"word for word: Saved. This session restarts once it has been idle for "
                                               f"{wait} s; any message to it cancels this restart."), line)
+
+    def test_a_save_that_leaves_out_a_running_measurement_is_refused_naming_the_text_to_add(self):
+        markers = self.tmp / "gpu-run"
+        markers.mkdir()
+        (markers / "9-x.run").write_text("9 t9\nM-92 gpu run\n", encoding="utf-8")
+        readers = coord_checks.Readers(markers=markers, is_alive=lambda pid: True, start_of=lambda pid: f"t{pid}")
+        self.restart_on({"restart": {}})
+        proj = load_project("demo", self.projects)
+        for running, refused in ((["m92-gpu-run"], True), ([], True), (["bench M-92 gpu run"], False), (["pid 9 bench"], False),
+                                (["bench M-92 gpu run-2"], True), (["bench XM-92 gpu run"], True)):
+            with self.subTest(running=running), mock.patch.object(coord_save, "confirm", return_value={}):
+                try:
+                    coord.saved(proj, [], running, environ=self.env, readers=readers, tree=lambda *a: [])
+                    error = ""
+                except coord_save.SaveError as exc:
+                    error = str(exc)
+                self.assertEqual(bool(error), refused, error)
+                if refused:
+                    self.assertIn("add `M-92 gpu run` (or `pid 9`)", error)
 
     def test_coord_open_refuses_a_project_without_coordination_restart_before_it_writes_or_launches(self):
         start = self.tmp / "start.txt"
