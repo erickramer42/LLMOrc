@@ -134,8 +134,8 @@ def status(proj) -> dict:
 
 def tidy(proj) -> dict:
     """The project's optional tidy section: out_dirs, the folders whose files expire (log_dir's parent when absent), and
-    keep, fnmatch globs of branch and worktree folder names the scheduled pass never removes; days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
-    return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs", "keep"))
+    keep, fnmatch globs of branch and worktree folder names the scheduled pass never removes; days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes; branch_days, the age in days of its tip commit at which the scheduled pass bundles and deletes a local branch that holds work no remote has (7)."""
+    return _paths(proj, "tidy", numbers=("days", "out_days", "branch_days"), lists=("out_dirs", "keep"))
 
 
 def build_home(proj) -> dict:
