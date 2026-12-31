@@ -79,7 +79,7 @@ def _send(board: Board, entry: dict) -> Tuple[bool, str]:
         line = pr_notify.note(board, LLMORC, _key(entry), text)
     except OSError as exc:
         return False, f"the bug report could not be sent: {exc}"
-    if line.startswith(("noted:", pr_notify.KEPT)):
+    if line.startswith(("noted:", pr_notify.KEPT, pr_notify.HELD)):
         return True, line
     return False, line or f"the LLMOrc coordinator has no inbox (the {LLMORC} project's notify entry)"
 

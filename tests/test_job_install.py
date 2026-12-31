@@ -63,6 +63,8 @@ TABLE = {
                        *daily(2, 0)),
     "state-backup": ("llmorch state-backup demo", ["-m", "agent_tools", "state-backup", "--project", "demo", "--apply"],
                      *daily(1, 15)),
+    "coord restart": ("llmorch coord-restart demo", ["-m", "agent_tools", "coord", "restart", "--project", "demo"],
+                      *every(10)),
     "prune": ("llmorch prune demo", ["-m", "agent_tools", "tidy", "--scheduled", "--project", "demo", "--apply"],
               *daily(5, 15)),
 }
