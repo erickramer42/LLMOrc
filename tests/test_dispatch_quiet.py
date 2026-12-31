@@ -118,6 +118,12 @@ class BuildWait(BuildCase):
             quiet.wait(lambda text: None, {test_lock.WAIT_DIR: folder})
             self.assertEqual(test_lock.reported_wait(Path(folder), time.time()), "quiet")
 
+    def test_a_wait_given_no_environment_writes_no_mark_even_with_the_variable_set_in_the_process(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", {test_lock.WAIT_DIR: folder}):
+            box, sleep = self.clocked(at(3, 55))
+            quiet_hold.Quiet(NIGHT, clock=lambda: box[0], sleep=sleep).wait(lambda text: None)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
     def test_only_a_dispatch_job_of_a_project_with_quiet_hours_is_held(self):
         proj = mock.Mock()
         proj.name = "demo"

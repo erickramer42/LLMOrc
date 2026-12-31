@@ -533,7 +533,7 @@ class Breaker(Base):
     def test_a_usage_file_that_is_torn_reads_as_empty(self):
         dispatch_usage.path(self.cfg).parent.mkdir(parents=True, exist_ok=True)
         dispatch_usage.path(self.cfg).write_text("{not json", encoding="utf-8")
-        self.assertEqual(dispatch_usage.read(self.cfg), {"windows": {}, "strikes": [], "breaker": None})
+        self.assertEqual(dispatch_usage.read(self.cfg), {"windows": {}, "strikes": [], "breaker": None, "history": {}})
         self.assertIsNone(dispatch_usage.hold(self.cfg))
 
 

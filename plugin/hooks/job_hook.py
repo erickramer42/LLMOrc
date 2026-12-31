@@ -26,7 +26,7 @@ class Part(NamedTuple):
 
 PRE = (Part("deny_commands", None), Part("root_clutter", ("Write",) + SHELLS), Part("where_hint", SHELLS, advises=True))
 POST = (Part("context_warn", None, advises=True), Part("premise_loop", SHELLS, advises=True),
-        Part("state_check", ("Edit", "Write"), ("--hook",), advises=True))
+        Part("state_check", ("Edit", "Write"), ("--hook",), advises=True), Part("single_reads", None, advises=True))
 EVENTS = {"pre": ("PreToolUse", PRE), "post": ("PostToolUse", POST)}
 
 

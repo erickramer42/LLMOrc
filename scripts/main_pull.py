@@ -470,6 +470,8 @@ def when_green(run: Run = _run, hold: Hold = hold_pools, runners: Optional[Runne
 
 def tell(inbox: Path, text: str) -> str:
     """Sends the text to the inbox file's session; returns why not, or ""."""
+    if pr_notify.pipe_inbox.held(inbox, [f"main_pull: {text}"]):
+        return ""
     box, why = pr_notify.read_inbox(inbox)
     if box is None:
         return why

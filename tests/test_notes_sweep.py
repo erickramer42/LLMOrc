@@ -306,11 +306,11 @@ class HookTests(NotesSweepCase):
 class NightlyTests(NotesSweepCase):
 
     def nightly(self):
-        from tasks import dispatch
+        from tasks import dispatch_nightly
         said = []
         with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.projects)}), \
                 mock.patch.object(notes_sweep, "live_facts", return_value=facts(pulls={1: "MERGED"})):
-            dispatch._sweep_notes("demo", NOW, said.append)
+            dispatch_nightly.sweep_notes("demo", NOW, said.append)
         return said
 
     def test_the_nightly_applies_the_sweep_says_its_lines_and_never_stops_on_a_failure(self):

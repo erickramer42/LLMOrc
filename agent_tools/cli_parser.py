@@ -4,7 +4,7 @@ import argparse
 import difflib
 import textwrap
 
-from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log
+from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log, where_multi
 
 PROG = "python -m agent_tools"
 DESCRIPTION = "Short answers about builds, tests, findings, mutants and symbols."
@@ -79,10 +79,19 @@ def _add_log_commands(sub) -> None:
     m.add_argument("--recover", action="store_true", help="put back a killed run's backup, even over an edited file")
     m.add_argument("--step", help=argparse.SUPPRESS)
     m.add_argument("--logs", help=argparse.SUPPRESS)
-    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit")
-    w.add_argument("symbol", help="a name, Class::name or Class.name")
+    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit; with --grep and --read, "
+                                     "several searches and file ranges in one call under an output cap")
+    w.add_argument("symbol", nargs="*", help="a name, Class::name or Class.name")
     w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
-    w.add_argument("--commit", default="HEAD")
+    w.add_argument("--commit", help="the commit to read (default: HEAD for a symbol; the working tree for --grep and --read)")
+    w.add_argument("--grep", action="append", default=[], metavar="PATTERN",
+                   help="an extended regular expression to search for, as often as needed")
+    w.add_argument("--read", action="append", default=[], metavar="PATH[:A[-B]]",
+                   help="a file's lines A to B (a bare path: the whole file), as often as needed")
+    w.add_argument("--in", dest="paths", action="append", default=[], metavar="PATHSPEC",
+                   help="limit every --grep to these paths, as often as needed")
+    w.add_argument("--cap", type=int, default=where_multi.DEFAULT_CAP,
+                   help="the most lines printed for all answers, the cut named (default %(default)s)")
     y = sub.add_parser("why", help="One line's history: its commit, pull request, recorded review and "
                                    "blockers, cited ADRs and later commits")
     y.add_argument("target", help="file:line, the file relative to the checkout")
@@ -375,6 +384,11 @@ def _add_round_command(sub) -> None:
                                                          "draft, armed and hold state; capped at 2400 bytes")
     rd.add_argument("--checked", action="store_true", help="with --pr: record the head as hand-checked, so the next "
                                                            "packet lists only the commits after it")
+    ch = sub.add_parser("changes", help="Only the rows of round, pr-actions and dispatch status that differ from this "
+                                        "caller's last call; round and dispatch are read now, the action file's age is printed")
+    ch.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ch.add_argument("--full", action="store_true", help="print every row, not only the changed ones, and keep them as the "
+                                                        "baseline of the next call")
 
 
 def _add_report_commands(sub) -> None:
@@ -537,7 +551,10 @@ def _add_project_commands(sub) -> None:
     st.add_argument("--health", action="store_true", help="instead: only the review loop's health (each service's last pass, the reads waiting, the keeper STOP, the pool budget and the holds); exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
     st.add_argument("--pause", action="store_true", help="before /clear: list each open worktree and unlanded branch the "
-                                                         "notes section does not name; exit 1 when any, silent when none")
+                                                         "notes section does not name, leaving out (and counting) the "
+                                                         "worktrees the dispatcher or the run queue has a record of; exit 1 "
+                                                         "when any, 0 when none (silent only when nothing was left out "
+                                                         "either)")
     dc = sub.add_parser("doc-check", help="Claims in a project's committed docs that no longer match its code or records: "
                                            "links, cited paths, commands and flags, cited ADRs, symbols, versions and counts; "
                                            "each finding gives file:line, the claim, what is true now and the fix; exit 1 on any")

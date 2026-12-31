@@ -463,7 +463,8 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
         raise TurnError(f"build slot {slot!r} is an ssh slot, which takes only the parity build (ADR-0168): name a slot "
                         f"on this machine")
     env = dict(os.environ) if environ is None else environ
-    q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours), for_release=test_lock.release_of(env))
+    q = test_lock.Queue(root, plan.queue, test_lock.who(tree, plan.stale_hours), for_release=test_lock.release_of(env),
+                        environ=env)
     found = _git(tree, "rev-parse", "--abbrev-ref", "HEAD") if branch is None else branch
     lock = slot_lock(q, plan, env, plan.rules[slot or build_slots.DEFAULT], priority=_priority(q, found, env))
     build_home.attach(lock, proj, tree, build_lock.say_stderr)
@@ -535,7 +536,8 @@ def command(args, proj, route=None) -> int:
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
-    q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours), for_release=test_lock.release_of(env))
+    q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours), for_release=test_lock.release_of(env),
+                        environ=env)
     slot = slot_lock(q, plan, env)
     build_home.attach(slot, proj, top, build_lock.say_stderr)
     slot.quiet = quiet_hold.of(proj, env)

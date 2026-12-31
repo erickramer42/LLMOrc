@@ -1,0 +1,210 @@
+diff --git a/core/src/import.cpp b/core/src/import.cpp
+index 9e467f466..abee0505a 100644
+--- a/core/src/import.cpp
++++ b/core/src/import.cpp
+@@ -25,7 +25,7 @@
+ #include "error_detail.h"
+ #include "folder_files.h"
+ #include "frames_csv.h"      /* kHeader */
+-#include "recording_lines.h" /* csv_quoted, signal_line */
++#include "recording_lines.h" /* csv_quoted, signal_line, frame_row */
+ #include "recording_rows.h"  /* kFormat2, kFormat3, append_value */
+ 
+ #include "ecuio/core.h"
+@@ -43,6 +43,7 @@
+ namespace {
+ 
+ namespace dump = ecuio_candump;
++using ecuio_recording_lines::append_u64;
+ namespace files = ecuio_files;
+ 
+ /* The test seam's hook (internal.h), NULL outside a test */
+@@ -183,21 +184,6 @@ std::string line_stamp(uint64_t utc_us, uint64_t since_us)
+     return buf;
+ }
+ 
+-void append_u64(std::string& out, uint64_t v)
+-{
+-    char buf[24];
+-    const int n = std::snprintf(buf, sizeof buf, "%llu",
+-                                static_cast<unsigned long long>(v));
+-    out.append(buf, static_cast<size_t>(n));
+-}
+-
+-void append_hex(std::string& out, uint32_t v)
+-{
+-    char buf[16];
+-    const int n = std::snprintf(buf, sizeof buf, "0x%X", v);
+-    out.append(buf, static_cast<size_t>(n));
+-}
+-
+ /* What the first pass found */
+ struct survey {
+     uint64_t lines = 0;
+@@ -319,25 +305,9 @@ bool write_frames(FILE* in, FILE* out, const survey& s,
+         }
+         prev = t;
+         const uint64_t at = t - first;
+-        append_u64(rows, at);
+-        rows += ',';
+-        append_u64(rows, at);
+-        rows += ',';
+-        append_hex(rows, l.id);
+-        rows += ',';
+-        append_hex(rows, l.flags);
+-        rows += ',';
+-        if ((l.flags & ECUIO_FRAME_FLAG_REMOTE) == 0) {
+-            static const char kHex[] = "0123456789ABCDEF";
+-            for (uint8_t i = 0; i < l.length; ++i) {
+-                if (i > 0) {
+-                    rows += ' ';
+-                }
+-                rows += kHex[l.data[i] >> 4];
+-                rows += kHex[l.data[i] & 0x0F];
+-            }
+-        }
+-        rows += '\n';
++        const bool remote = (l.flags & ECUIO_FRAME_FLAG_REMOTE) != 0;
++        ecuio_recording_lines::frame_row(rows, at, at, l.id, l.flags, l.data,
++                                         remote ? 0 : l.length, 0);
+         ++r.frames;
+         if ((l.flags & ECUIO_FRAME_FLAG_ERROR) != 0) {
+             ++r.error_frames;
+diff --git a/core/src/recorder_writer.cpp b/core/src/recorder_writer.cpp
+index f61db2320..49873cfe5 100644
+--- a/core/src/recorder_writer.cpp
++++ b/core/src/recorder_writer.cpp
+@@ -28,35 +28,15 @@
+ 
+ namespace ecuio_rec {
+ 
++using ecuio_recording_lines::append_hex;
++using ecuio_recording_lines::append_u64;
++
+ constexpr auto kBusyWake = std::chrono::milliseconds(10);
+ constexpr auto kIdleWake = std::chrono::milliseconds(100);
+ constexpr auto kFlushEvery = std::chrono::milliseconds(100);
+ constexpr auto kSyncEvery = std::chrono::seconds(2);
+ constexpr uint64_t kSleepLineUs = 1000000;
+ 
+-void append_u64(std::string& out, uint64_t v)
+-{
+-    char buf[24];
+-    const int n = std::snprintf(buf, sizeof buf, "%llu",
+-                                static_cast<unsigned long long>(v));
+-    out.append(buf, static_cast<size_t>(n));
+-}
+-
+-/* A frame's bytes as frames.csv holds them, "67 01 00 00": zeroes past
+- * its first kept where the frame is cut (kept 0: whole) */
+-void append_bytes(std::string& out, const uint8_t* p, uint16_t n, size_t kept)
+-{
+-    static const char kHex[] = "0123456789ABCDEF";
+-    for (uint16_t i = 0; i < n; ++i) {
+-        if (i > 0) {
+-            out += ' ';
+-        }
+-        const uint8_t b = kept != 0 && i >= kept ? 0 : p[i];
+-        out += kHex[b >> 4];
+-        out += kHex[b & 0x0F];
+-    }
+-}
+-
+ std::string cut_text(uint32_t id, const uint8_t* p, uint16_t n, size_t kept)
+ {
+     char text[ECUIO_ACCESS_CUT_TEXT + 32];
+@@ -71,13 +51,6 @@ std::string cut_text(uint32_t id, const uint8_t* p, uint16_t n, size_t kept)
+     return text;
+ }
+ 
+-void append_hex(std::string& out, uint32_t v)
+-{
+-    char buf[16];
+-    const int n = std::snprintf(buf, sizeof buf, "0x%X", v);
+-    out.append(buf, static_cast<size_t>(n));
+-}
+-
+ /* Seconds since the start to the millisecond, rounded, as "+1.234" */
+ void append_seconds(std::string& out, uint64_t host_us)
+ {
+@@ -481,19 +454,11 @@ void ecuio_recorder::take_frame(const uint8_t* body, size_t size)
+         return;
+     }
+     const uint64_t host_us = rel(fb.host_us);
+-    append_u64(frame_out, host_us);
+-    frame_out += ',';
+-    append_u64(frame_out, fb.timestamp_us);
+-    frame_out += ',';
+-    append_hex(frame_out, fb.id);
+-    frame_out += ',';
+-    append_hex(frame_out, fb.flags);
+-    frame_out += ',';
+     const size_t kept = (fb.flags & ECUIO_FRAME_FLAG_ACCESS_CUT) != 0
+                             ? ecuio_capture_kept(body + at, fb.length)
+                             : 0;
+-    append_bytes(frame_out, body + at, fb.length, kept);
+-    frame_out += '\n';
++    ecuio_recording_lines::frame_row(frame_out, host_us, fb.timestamp_us, fb.id,
++                                     fb.flags, body + at, fb.length, kept);
+     if (kept != 0) {
+         event_line(fb.host_us, "cut",
+                    cut_text(fb.id, body + at, fb.length, kept));
+diff --git a/core/src/recording_lines.h b/core/src/recording_lines.h
+index e048a0bf7..742ed6ff8 100644
+--- a/core/src/recording_lines.h
++++ b/core/src/recording_lines.h
+@@ -12,6 +12,7 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#include <cstdio>
+ #include <string>
+ 
+ namespace ecuio_recording_lines {
+@@ -70,6 +71,46 @@ keyed_signal_line(const char* key, const std::string& quoted_name,
+                .substr(8);
+ }
+ 
++inline void append_u64(std::string& out, uint64_t v)
++{
++    char buf[24];
++    const int n = std::snprintf(buf, sizeof buf, "%llu",
++                                static_cast<unsigned long long>(v));
++    out.append(buf, static_cast<size_t>(n));
++}
++
++inline void append_hex(std::string& out, uint32_t v)
++{
++    char buf[16];
++    const int n = std::snprintf(buf, sizeof buf, "0x%X", v);
++    out.append(buf, static_cast<size_t>(n));
++}
++
++/* A frames.csv row; bytes past the first kept are zeroes (kept 0: whole) */
++inline void frame_row(std::string& out, uint64_t host_us, uint64_t stamp_us,
++                      uint32_t id, uint32_t flags, const uint8_t* p, size_t n,
++                      size_t kept)
++{
++    static const char kHex[] = "0123456789ABCDEF";
++    append_u64(out, host_us);
++    out += ',';
++    append_u64(out, stamp_us);
++    out += ',';
++    append_hex(out, id);
++    out += ',';
++    append_hex(out, flags);
++    out += ',';
++    for (size_t i = 0; i < n; ++i) {
++        if (i > 0) {
++            out += ' ';
++        }
++        const uint8_t b = kept != 0 && i >= kept ? 0 : p[i];
++        out += kHex[b >> 4];
++        out += kHex[b & 0x0F];
++    }
++    out += '\n';
++}
++
+ } // namespace ecuio_recording_lines
+ 
+ #endif /* ECUIO_RECORDING_LINES_H */

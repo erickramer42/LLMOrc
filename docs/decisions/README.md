@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-**Area file** `<area>.md` (a new ADR is an entry in one, never a new file; a changed decision is rewritten in place and git holds the old text): `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`. Each entry has a `Status: Accepted` or `Status: Superseded by ADR-NNNN` line and a `Date: YYYY-MM-DD` line (the decision's first date), then the decision and why, in present tense. A superseding entry has a `Supersedes: ADR-NNNN` line under its Date. **Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision. **This index** (the measurements' sections are in `index-measurements.md`) lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). `python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
+**Area file** `<area>.md` (a new ADR is an entry in one, never a new file; a changed decision is rewritten in place and git holds the old text): `# <Area>`, one scope line, then entries `## ADR-NNNN: <title>`. Each entry has a `Status: Accepted` or `Status: Superseded by ADR-NNNN` line and a `Date: YYYY-MM-DD` line (the decision's first date), then the decision and why, in present tense. A superseding entry has a `Supersedes: ADR-NNNN` line under its Date. **Measurements** live in `measurements*.md` as `## M-NN: <title>` with a Status line, a `Registered: <full sha>` line (the commit that put the prediction in before the first sample), the prediction, the result and the decision. **This index** (the measurements' sections, and the Review Pipeline Checks area's, are in `index-measurements.md`) lists each area file as `## [<Area>](<file>.md)`, its scope line, and one bullet `- <title> (NNNN)` per entry (`(M-NN)` for a measurement). `python scripts/adr_check.py` checks the numbers, Status lines, supersede links, measurement shas and this index (ADR-0067).
 
 ## [Repo Process](repo-process.md)
 
@@ -181,6 +181,9 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields (0197)
 - A Headless Job Loads Only the Tools, Skills and Servers It Uses (0198)
 - A Headless Hand-Check Read Is Kept Sealed Until the Coordinator's Own Findings Are Recorded (0202)
+- One in N New Jobs Starts Without the Client's Git Instructions and the User's Output Style (0216)
+- One `where` Call Runs Several Searches and File Ranges, and a Hook Names It After Four Single Reads (0219)
+- One in N New Jobs Starts With the Files and Symbols Its Item Names Already Looked Up (0220)
 
 ## [Agent Tools](agent-tools.md)
 
@@ -276,21 +279,3 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Clean Headless Read Counts as the Hand Check of a Non-Safety Job Pull Request, Behind a Key That Is Off When Absent (0210)
 - One Review List per Head, and One Fix Round Started From It, Behind a Key That Is Off When Absent (0211)
 - A Token Saver Is a Softer Step Before the Usage Hold and Ends Itself at the Weekly Reset (0212)
-
-## [Review Pipeline Checks](review-pipeline-checks.md)
-
-The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, a hosted check of each stored blocker with its shadows on cheap routes and the release of a blocker it supports from the hand check, and the commands run at a head: a blocker's repro and the executable verifier of a change.
-
-- Checking Other Reviewers' Findings (0005)
-- Prompt-Injection Cases Against the Deterministic Layer (0011)
-- A Blocker Quotes Its Cause (0019)
-- Deterministic Gates on Stored Blockers (0090)
-- A Hosted Check of Each Stored Blocker, Off by Default (0091)
-- Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
-- A Blocker the Hosted Check Supports Posts Without a Hand Check, Off by Default (0167)
-- A Blocker May Carry a Repro the Board Runs at the Head, in Shadow (0105)
-- A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match (0110)
-- An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
-- A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
-- Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
-- A Full Read Carries the Last Read's Standing Blockers (0181)

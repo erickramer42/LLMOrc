@@ -304,6 +304,17 @@ class FixRound(Base):
         self.assertTrue(dispatch_batch_areas.same(self.lead, fix))
         self.assertFalse(dispatch_batch_areas.same({"item": "b", "pr": 1}, fix))
 
+    def test_a_members_fix_round_keeps_the_members_light_start_arm_not_the_pull_requests(self):
+        member = {**self.one("a"), "light_start": True}
+        dispatch_state.write(self.cfg.state_dir, member)
+        lead = {**self.lead, "light_start": False}
+        hub = FakeHub(raw_pull(number=1, branch=FOLD, head=lead["head"]))
+        with mock.patch("tasks.dispatch_end.held_items", return_value=["blocker a.txt:1: wrong"]):
+            dispatch_run.start_fix(self.cfg, hub, lead, self.records(), "held: 1 blocker", self.notify,
+                                   mock.Mock(return_value=SimpleNamespace(pid=4242)))
+        fix = next(r for r in self.records() if r["kind"] == "fix")
+        self.assertEqual((fix["item"], fix["light_start"]), ("a", True))
+
     def test_a_finding_in_no_one_members_file_is_one_job_for_all(self):
         records = self.records()
         cases = [("two members", ["blocker a.txt:1: x", "note b.txt:2: y"], "b"), ("no file", ["blocker the body says more"], "b"),

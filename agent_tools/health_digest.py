@@ -228,6 +228,8 @@ def send(projects_file: Path, to: str, text: str) -> str:
         where = pipe_inbox.inbox_path(Path(projects_file), to)
         if where is None:
             return f"project {to!r} has no notify inbox_file"
+        if pipe_inbox.held(where, [text]):
+            return ""
         inbox, why = pipe_inbox.read_inbox(where)
         if inbox is None:
             return why

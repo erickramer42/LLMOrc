@@ -97,6 +97,18 @@ class Saver(NamedTuple):
     effort: str = ""
 
 
+class Pace(NamedTuple):
+    """dispatch.pace (absent: the pace line shows while a current reading is kept and no step runs; tasks/dispatch_pace.py): `on` runs the steps against the
+    plan line, `points` the plan's (time, share) points, straight between them (an even week when none falls in the window);
+    `metering_until` and `metering_factor` a metering change inside the window: until that time each action counts `factor`
+    against the windows; `target_usd` the project's weekly spend target that `dispatch pace` sets its spend against."""
+    on: bool = False
+    points: Tuple[Tuple[datetime, float], ...] = ()
+    metering_until: Optional[datetime] = None
+    metering_factor: float = 1.0
+    target_usd: float = 0.0
+
+
 APPROVED_READERS = ("opus",)
 
 
@@ -108,6 +120,25 @@ class HeadlessCheck(NamedTuple):
     model: str
     one_in: int = 5
     first: int = 20
+
+
+class LightStart(NamedTuple):
+    """dispatch.light_start (absent: off; ADR-0216): one in `one_in` new jobs, by a hash of the item, starts without what the
+    client's settings can take out of the first turn and no job uses (tasks/dispatch_light.py); the arm is in the job record."""
+    one_in: int = 1
+
+
+class MultiRead(NamedTuple):
+    """dispatch.multi_read (absent: off; ADR-0219): one in `one_in` new jobs, by a hash of the item, has the one-call search and
+    read command named in its brief and a hint after four single search or read turns in a row (tasks/dispatch_multi_read.py);
+    the arm is in the job record."""
+    one_in: int = 1
+
+
+class JobLookup(NamedTuple):
+    """dispatch.job_lookup (absent: off; ADR-0220): one in `one_in` new jobs, by a hash of the item, has the files and symbols
+    its item names looked up at its base commit and listed in its brief (tasks/dispatch_job_lookup.py); the arm is in the job record."""
+    one_in: int = 1
 
 
 class FoldAreas(NamedTuple):
@@ -183,6 +214,9 @@ class Config(NamedTuple):
     fix_stale: bool = False
     red_past_cap: bool = False
     one_list: bool = False
+    light_start: Optional[LightStart] = None
+    multi_read: Optional[MultiRead] = None
+    job_lookup: Optional[JobLookup] = None
     end_at_push: bool = False
     premise_check: bool = False
     cost_pause: bool = False
@@ -194,6 +228,7 @@ class Config(NamedTuple):
     headless_check: Optional[HeadlessCheck] = None
     release: str = ""
     saver: Optional[Saver] = None
+    pace: Pace = Pace()
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -428,6 +463,45 @@ def _one_list(entry: dict, name: str) -> bool:
     return value
 
 
+def _light_start(value, name: str) -> Optional[LightStart]:
+    """The light_start key; None when it is absent or null."""
+    if value is None:
+        return None
+    one_in = value.get("one_in", 1) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) - set(LightStart._fields) or not isinstance(one_in, int) or isinstance(one_in, bool)
+            or one_in < 1):
+        raise DispatchError(f"project {name!r}: dispatch.light_start takes {{\"one_in\": <whole number over 0, default 1>}} (one in "
+                            "that many new jobs, by a hash of the item, starts light, the arm in the job record) or null (the default: "
+                            "off)")
+    return LightStart(one_in)
+
+
+def _multi_read(value, name: str) -> Optional[MultiRead]:
+    """The multi_read key; None when it is absent or null."""
+    if value is None:
+        return None
+    one_in = value.get("one_in", 1) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) - set(MultiRead._fields) or not isinstance(one_in, int) or isinstance(one_in, bool)
+            or one_in < 1):
+        raise DispatchError(f"project {name!r}: dispatch.multi_read takes {{\"one_in\": <whole number over 0, default 1>}} (one in "
+                            "that many new jobs, by a hash of the item, gets the one-call search and read command in its brief and "
+                            "the hint, the arm in the job record) or null (the default: off)")
+    return MultiRead(one_in)
+
+
+def _job_lookup(value, name: str) -> Optional[JobLookup]:
+    """The job_lookup key; None when it is absent or null."""
+    if value is None:
+        return None
+    one_in = value.get("one_in", 1) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) - set(JobLookup._fields) or not isinstance(one_in, int) or isinstance(one_in, bool)
+            or one_in < 1):
+        raise DispatchError(f"project {name!r}: dispatch.job_lookup takes {{\"one_in\": <whole number over 0, default 1>}} (one in "
+                            "that many new jobs, by a hash of the item, gets the files and symbols its item names looked up in its "
+                            "brief, the arm in the job record) or null (the default: off)")
+    return JobLookup(one_in)
+
+
 def _end_at_push(entry: dict, name: str) -> bool:
     value = entry.get("end_at_push", False)
     if not isinstance(value, bool):
@@ -631,6 +705,37 @@ def _saver(value, name: str) -> Optional[Saver]:
     return got._replace(weekly_share=float(got.weekly_share))
 
 
+def _when(value: object) -> Optional[datetime]:
+    try:
+        at = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.astimezone()
+
+
+def _pace(value, name: str) -> Pace:
+    """The pace block, checked; the default (off, an even line, no metering change, no target) when it is absent."""
+    if value is None:
+        return Pace()
+    problem = (f"project {name!r}: dispatch.pace takes {{\"on\": true or false (default false), \"points\": [[<ISO time, local "
+               "when it has no offset>, <share 0 to 1>], ...], \"metering\": {\"until\": <ISO time>, \"factor\": <over 0 to 1: what "
+               "each action counts until then>}, \"target_usd\": <the weekly spend target, 0 or more>}")
+    if not isinstance(value, dict) or set(value) - {"on", "points", "metering", "target_usd"}:
+        raise DispatchError(problem)
+    points, meter, target = value.get("points") or [], value.get("metering"), value.get("target_usd", 0)
+    if (not isinstance(value.get("on", False), bool) or not isinstance(points, list)
+            or not all(isinstance(p, list) and len(p) == 2 and _when(p[0]) and _share(p[1]) for p in points)
+            or isinstance(target, bool) or not isinstance(target, (int, float)) or target < 0):
+        raise DispatchError(problem)
+    until, factor = None, 1.0
+    if meter is not None:
+        if not isinstance(meter, dict) or set(meter) != {"until", "factor"} or not _when(meter["until"]) \
+                or isinstance(meter["factor"], bool) or not isinstance(meter["factor"], (int, float)) or not 0 < meter["factor"] <= 1:
+            raise DispatchError(problem)
+        until, factor = _when(meter["until"]), float(meter["factor"])
+    return Pace(value.get("on", False), tuple(sorted((_when(t), float(s)) for t, s in points)), until, factor, float(target))
+
+
 def _hand_read(value, name: str) -> Optional[HandRead]:
     """The hand_read block, checked; None when it is absent (no read, and the commands refuse)."""
     problem = (f"project {name!r}: dispatch.hand_read takes {{\"on\": true or false (default false), \"model\": <the client's model "
@@ -758,8 +863,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "end_at_push", "premise_check", "cost_pause",
-            "fresh_context", "release", "saver")
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "end_at_push", "premise_check", "cost_pause",
+            "fresh_context", "release", "saver", "pace")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -794,7 +899,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
-        release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name),
+        release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name), pace=_pace(entry.get("pace"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
         usage_holds=_usage_windows(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
@@ -808,7 +913,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), end_at_push=_end_at_push(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), light_start=_light_start(entry.get("light_start"), name), multi_read=_multi_read(entry.get("multi_read"), name), job_lookup=_job_lookup(entry.get("job_lookup"), name), end_at_push=_end_at_push(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name),
         tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,

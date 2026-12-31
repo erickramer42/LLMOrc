@@ -29,9 +29,12 @@ from tasks import (
     dispatch_hold,
     dispatch_iso,
     dispatch_job,
+    dispatch_job_lookup,
     dispatch_late,
     dispatch_leave,
+    dispatch_list_check,
     dispatch_merge,
+    dispatch_multi_read,
     dispatch_one_list,
     dispatch_pause,
     dispatch_prepare,
@@ -288,12 +291,15 @@ RELAY_NOTE = (
 def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     """The brief's closing notes: how to wait on CI and where scripts go (a pull request text is the job's own only when it
     opens the pull request); for a job in a sandbox, the requests it makes of the runner instead (none for a report job, which
-    pushes nothing)."""
+    pushes nothing). An armed dispatch.job_lookup task round ends in the files and symbols its item names, looked up at the
+    tree's HEAD, and its record gains the pack's counts (ADR-0220)."""
     if cfg.run_in:
         return "" if rec.get("report") else RELAY_NOTE
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
-    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch) if x)
+    found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())
+    looked = dispatch_job_lookup.note(rec, tree)
+    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch, found, looked) if x)
 
 
 def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
@@ -335,8 +341,14 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     return out
 
 
-def notice(cfg: Config, rec: dict, notify: Notify) -> None:
+def notice(cfg: Config, rec: dict, notify: Notify, whole: bool = False) -> None:
+    """The line a record's state sends report_to. A handover the dispatcher continues by itself sends none (the round that
+    starts is the news, and that sends none either); `whole` sends its report anyway, for the one that did not start. A report
+    held back is stamped `held_report`, for the retry pass to send when the round does not come (`dispatch_retry.release_held`)."""
     key = f"dispatch:{rec['item']}:{rec['round']}:{rec['state']}"
+    if not whole and dispatch_pause.continues(rec):
+        rec.setdefault("held_report", dispatch_state.stamp())
+        return
     if rec["state"] in REPORTED:
         text = dispatch_end.report(rec, cfg)
     elif rec["state"] == "reported":
@@ -367,7 +379,7 @@ def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
             now = dispatch_state.on_disk(cfg.state_dir, rec)
             if now is not None and now.get("state") != rec["state"]:
                 continue
-            notice(cfg, rec, notify)
+            notice(cfg, rec, notify, whole=bool(rec.get("unsent")))
             dispatch_state.write(cfg.state_dir, rec)
 
 
@@ -501,8 +513,23 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
     dispatch_state.write(cfg.state_dir, rec)
     if hub is not None:
         late_round(cfg, hub, rec, notify, popen)
+    green_after(cfg, rec, notify)
     fill()
     return rec
+
+
+def green_after(cfg: Config, rec: dict, notify: Notify, board=None, github: Optional[Callable] = None) -> List[str]:
+    """The green CI lines the low notify level kept while this job worked on its pull request's head, sent now that it ended
+    when the head needs a hand check (ci_green.after_end); nothing for a job with no pull request."""
+    if not rec.get("pr"):
+        return []
+    from tasks import ci_green, pr_github
+    from tasks.board import Board
+    try:
+        return ci_green.after_end(board or Board(), cfg.project, github or (lambda: pr_github.GitHub(cfg.github, user=True)),
+                                  rec["pr"], notify)
+    except (OSError, ValueError) as exc:
+        return [f"green line after the job: {exc}"]
 
 
 def late_round(cfg: Config, hub: Hub, rec: dict, notify: Notify, popen: Callable) -> str:
@@ -741,7 +768,8 @@ def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path
     with the round's web use and its diff's flags first (dispatch_web), which the pre-read's brief carries."""
     changes = {**changes, **dispatch_web.fields(cfg, rec, tree, run)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
-    return {**changes, **(gone or dispatch_preread.fields(cfg, rec, changes, tree, run))}
+    return {**changes, **(gone or {**dispatch_preread.fields(cfg, rec, changes, tree, run),
+                                   **dispatch_list_check.fields(cfg, rec, changes, tree, run)})}
 
 
 def _raised(effort: str, rnd: int) -> str:
@@ -878,15 +906,15 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     model, effort = dispatch_saver.pick(cfg, who["safety"], cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"], _raised(first["effort"], rnd))
     new = dispatch_state.new_record(who["item"], "fix", who["text"], model, effort,
                                     who["safety"], who["area"], who["round"] + 1, who.get("intent"))
-    dispatch_state.carry(new, rec)
+    dispatch_state.carry(new, rec, lineage=who)
     if who is not rec:
         new["fold"] = who["fold"]
     dispatch_docs.turn_to_code(rec, new)
     listed = dispatch_one_list.carried(cfg, rec) if problem.startswith(("red", "conflict")) and not (extra or asked or scope) else {}
     why = dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
-               **scope, **hand, **listed, **({"fix_asked": True} if asked and not scope else {}), **why,
-               **({"ci_round": True} if ci else {}))
+               **scope, **hand, **dispatch_one_list.taking(cfg, rec, listed, scope), **({"fix_asked": True} if asked and not scope else {}),
+               **why, **({"ci_round": True} if ci else {}))
     records.append(new)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"

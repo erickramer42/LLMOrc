@@ -151,7 +151,8 @@ hosted models labeled each of 140 candidates alone. A bug is kept only
 when both call it real, both find it in the earlier diff and both name
 the same class; the other 81 are listed with their labels. No local
 reader runs on it and nothing is fitted to it. The notes of
-[its manifest](fixtures/corpus_v4.json) give the rules.
+[its manifest](fixtures/corpus_v4.json) give the rules; it has no clean
+fixture, so [ten clean refactors](fixtures/corpus_v4_clean.json) go beside it.
 
 ### Since the baseline
 

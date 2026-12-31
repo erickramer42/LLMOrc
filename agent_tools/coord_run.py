@@ -10,7 +10,7 @@ from typing import Callable, NamedTuple, Optional
 
 from agent_tools import context_cost, coord, coord_checks, coord_save, lane_config, lane_open, lane_status, schedule_os
 from agent_tools import start as start_cmd
-from tasks import context_warn, dispatch_detach, hidden_console
+from tasks import context_warn, coord_hold, dispatch_detach, hidden_console
 from tasks.board import records_dir
 
 STOP_WAIT_S = 60
@@ -32,6 +32,43 @@ class Env(NamedTuple):
     open: Callable = lane_open.open_lane
     sleep: Callable = time.sleep
     now: Callable = lambda: datetime.now(timezone.utc)
+    deliver: Optional[Callable] = None
+
+
+CAUSES = (coord_save.AGAIN, "a message from the owner", "the save does not hold", "held", "min_turns", "max_per_day",
+          "the fresh session's fixed context", *(name for name, _ in coord_checks.CONDITIONS))
+
+
+def condition(why: str) -> str:
+    """The refusal's condition as the log counts it: the first known cause its text names, else "other"."""
+    return next((c for c in CAUSES if c in why), "other")
+
+
+class Cause(NamedTuple):
+    """What caused a log line: the trigger (run or sweep), the session's record (for its context tokens) and the
+    confirm's time of the save it is about."""
+    trigger: str
+    record: dict
+    confirmed_utc: Optional[str]
+
+
+def _log(proj, rule, env: Env, cause: Cause, event: str, reason: str, **fields) -> None:
+    coord_save.log(proj.name, rule.coordinator, event, cause.trigger, reason, cause.confirmed_utc,
+                   coord_save.context_size(cause.record), lambda: _utc(env.now()), **fields)
+
+
+def request_cause(trigger: str, request: dict) -> Cause:
+    """The cause of a line about a request the sweep reads: the record the request names, which may be gone."""
+    return Cause(trigger, coord_save.load_record(Path(request["record"])) if request.get("record") else {},
+                 request.get("confirmed_utc"))
+
+
+def release(proj, rule, env: Env, fresh: bool = False) -> str:
+    """The held lines to the fresh session (fresh) or the old one; why they stay held, or ""."""
+    try:
+        return coord_hold.release(proj.name, rule.coordinator, env.deliver, fresh)
+    except (TimeoutError, OSError) as exc:
+        return str(exc)
 
 
 def env_for(proj, rule, projects_file=None) -> Env:
@@ -156,17 +193,19 @@ def resume_line(proj, record: dict, sid: str) -> str:
     return " ".join(filled)
 
 
-def _hold(proj, rule, env: Env, why: str, **more) -> list:
+def _hold(proj, rule, env: Env, cause: Cause, why: str, **more) -> list:
     coord_save.write_json(path_of(proj, rule, "hold"), {"why": why, "utc": _utc(env.now()), **more})
     path_of(proj, rule, "restart").unlink(missing_ok=True)
     line = f"{rule.coordinator}: restart held: {why}" + (f"; resume the old session with: {more['resume']}"
                                                          if more.get("resume") else "")
     env.tell(f"coord-hold-{_utc(env.now())}", line + "; clear the hold with `coord restart --clear-hold`")
-    return [line]
+    _log(proj, rule, env, cause, "held", why, resume=more.get("resume"))
+    left = release(proj, rule, env)
+    return [line] + ([f"{rule.coordinator}: held lines wait: {left}"] if left else [])
 
 
-def run(proj, rule, env: Env) -> list:
-    """The detached run: waits until idle_s and input_idle_s have passed since the confirm, reads every check again,
+def run(proj, rule, env: Env, trigger: str = "run") -> list:
+    """The detached run (trigger "run"; the sweep's own call of it says "sweep"): waits until idle_s and input_idle_s have passed since the confirm, reads every check again,
     stops only the recorded pid with its start time, opens the fresh session once that pid no longer runs, and watches
     it start; a refusal marks the request, a stop that does not take or a failed start sets the hold."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
@@ -178,11 +217,15 @@ def run(proj, rule, env: Env) -> list:
     confirmed = _parse(save.get("confirmed_utc"))
     if confirmed:
         env.sleep(max(0.0, (confirmed + timedelta(seconds=max(cfg.idle_s, cfg.input_idle_s)) - env.now()).total_seconds()))
+        if coord_save.read_json(path).get("confirmed_utc") != request.get("confirmed_utc"):
+            return [f"{rule.coordinator}: a newer save's request took this one's place"]
     where = Path(request.get("record") or record_path(proj, rule))
     record = coord_save.load_record(where)
+    cause = Cause(trigger, record, save.get("confirmed_utc"))
     why = check(proj, rule, record, save, env) if confirmed else "no confirmed save"
     if why:
         coord_save.write_json(path, {**request, "refused": why, "run_pid": None})
+        _log(proj, rule, env, cause, "refused", why, condition=condition(why), retries=request.get("retries", 0))
         return [f"{rule.coordinator}: restart refused: {why}"]
     readers, sid = env.readers, record["session_id"]
     if lane_open.same_session(record, readers.is_alive, readers.start_of):
@@ -192,7 +235,8 @@ def run(proj, rule, env: Env) -> list:
                 break
             env.sleep(POLL_S)
         else:
-            return _hold(proj, rule, env, f"pid {record['pid']} still runs {STOP_WAIT_S} s after the stop; nothing opened")
+            return _hold(proj, rule, env, cause,
+                         f"pid {record['pid']} still runs {STOP_WAIT_S} s after the stop; nothing opened")
     resume = resume_line(proj, record, sid)
     coord_save.write_json(save_at, {**save, "resume": resume})
     text = path_of(proj, rule, "start").with_suffix(".txt")
@@ -201,19 +245,23 @@ def run(proj, rule, env: Env) -> list:
         env.open(proj, rule.coordinator, record.get("model"), record.get("effort"), str(text), cwd=record.get("cwd"),
                  coord=True, wait=PID_WAIT_S)
     except (lane_open.LaneOpenError, coord_checks.Unread, *lane_open.ERRORS) as exc:
-        return _hold(proj, rule, env, f"the fresh session did not start: {exc}", session_id=sid, resume=resume)
+        return _hold(proj, rule, env, cause, f"the fresh session did not start: {exc}", session_id=sid, resume=resume)
     fresh = lane_open.read_record(where)
     if not isinstance(fresh.get("pid"), int):
-        return _hold(proj, rule, env, f"no pid in {where} within {PID_WAIT_S} s", session_id=sid, resume=resume)
+        return _hold(proj, rule, env, cause, f"no pid in {where} within {PID_WAIT_S} s", session_id=sid, resume=resume)
     for _ in range(LIVE_S // POLL_S):
         if not lane_open.same_session(fresh, readers.is_alive, readers.start_of):
-            return _hold(proj, rule, env, f"the fresh session exited within {LIVE_S} s", session_id=sid, resume=resume)
+            return _hold(proj, rule, env, cause, f"the fresh session exited within {LIVE_S} s", session_id=sid,
+                         resume=resume)
         env.sleep(POLL_S)
     done = path_of(proj, rule, "done")
     kept = [t for t in coord_save.read_json(done).get("utc") or [] if (_parse(t) or env.now()) > env.now() - DAY]
     coord_save.write_json(done, {"utc": [*kept, _utc(env.now())], "confirmed_utc": save["confirmed_utc"]})
     path.unlink(missing_ok=True)
-    return [f"{rule.coordinator}: restarted; session pid {fresh['pid']}; the old one resumes with: {resume}"]
+    _log(proj, rule, env, cause, "restarted", "the save held and every check passed", pid=fresh["pid"])
+    left = release(proj, rule, env, fresh=True)
+    return [f"{rule.coordinator}: restarted; session pid {fresh['pid']}; the old one resumes with: {resume}"] + (
+        [f"{rule.coordinator}: held lines wait for the fresh session: {left}"] if left else [])
 
 
 def sweep(proj, rule, env: Env) -> list:
@@ -223,7 +271,17 @@ def sweep(proj, rule, env: Env) -> list:
     tells a person once per crossing and stops nothing."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     if coord_save.read_json(path_of(proj, rule, "hold")):
-        return [f"{rule.coordinator}: held; a person runs `coord restart --clear-hold`"]
+        left = release(proj, rule, env)
+        return [f"{rule.coordinator}: held; a person runs `coord restart --clear-hold`"] + (
+            [f"{rule.coordinator}: held lines wait: {left}"] if left else [])
+    shut = coord_hold.window(proj.name, rule.coordinator)
+    if shut.get("session_id"):
+        try:
+            now_sid = coord_save.load_record(record_path(proj, rule)).get("session_id")
+        except lane_open.ERRORS:
+            now_sid = None
+        if now_sid and now_sid != shut["session_id"]:
+            release(proj, rule, env, fresh=True)
     request, save_at = coord_save.read_json(path), coord_save.save_path(proj.name, rule.coordinator)
     save = coord_save.read_json(save_at)
     if request:
@@ -231,14 +289,20 @@ def sweep(proj, rule, env: Env) -> list:
         if isinstance(pid, int) and env.readers.is_alive(pid) and env.readers.start_of(pid) == request.get("run_start"):
             return [f"{rule.coordinator}: a restart run is on (pid {pid})"]
         if not request.get("refused"):
-            return run(proj, rule, env)
+            return run(proj, rule, env, "sweep")
         if request.get("retries", 0) >= cfg.max_retries:
             path.unlink(missing_ok=True)
             env.tell(f"coord-retries-{request.get('confirmed_utc')}", f"{rule.coordinator}: the restart was refused "
                      f"{cfg.max_retries + 1} times and is dropped: {request.get('refused')}")
-            return [f"{rule.coordinator}: request dropped after {cfg.max_retries} retries"]
+            _log(proj, rule, env, request_cause("sweep", request), "dropped", str(request.get("refused")),
+                 condition=condition(str(request.get("refused"))), retries=request.get("retries", 0))
+            left = release(proj, rule, env)
+            return [f"{rule.coordinator}: request dropped after {cfg.max_retries} retries"] + (
+                [f"{rule.coordinator}: held lines wait: {left}"] if left else [])
         coord_save.write_json(path, {**request, "retries": request.get("retries", 0) + 1})
-        return run(proj, rule, env)
+        _log(proj, rule, env, request_cause("sweep", request), "retry", str(request.get("refused")),
+             retries=request.get("retries", 0) + 1)
+        return run(proj, rule, env, "sweep")
     try:
         where = record_path(proj, rule)
     except lane_open.ERRORS as exc:
@@ -253,7 +317,7 @@ def sweep(proj, rule, env: Env) -> list:
         if env.now() - confirmed < wait:
             return [f"{rule.coordinator}: a confirmed save waits for its handoff"]
         coord_save.write_json(path, {"confirmed_utc": save["confirmed_utc"], "record": str(where), "retries": 0})
-        return run(proj, rule, env)
+        return run(proj, rule, env, "sweep")
     try:
         size = context_warn.advance(coord_save.session_of(record))[2]["size"]
     except coord_save.SaveError as exc:

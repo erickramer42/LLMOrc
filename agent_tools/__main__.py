@@ -20,6 +20,7 @@ from agent_tools import (  # noqa: E402
     asks_count,
     backup_remote,
     build_log,
+    changes,
     ci,
     ci_cost,
     clear_stale,
@@ -73,6 +74,7 @@ from agent_tools import (  # noqa: E402
     unittest_log,
     usage_log,
     where,
+    where_multi,
     why,
 )
 from agent_tools.cli_batch import batch_command  # noqa: E402
@@ -348,15 +350,32 @@ def mutants_command(args) -> int:
     return status
 
 
-def where_command(args) -> int:
+def where_multi_command(args) -> int:
     try:
-        answer = where.find(args.repo, args.symbol, args.commit)
+        shown, sections = where_multi.run(args.repo, args.commit, args.symbol, args.grep, args.read, args.paths, args.cap)
+    except where.WhereError as exc:
+        print(f"cannot answer where: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        return _json(where_multi.as_json(shown, sections, args.cap), shown.status)
+    print("\n".join(shown.lines))
+    return shown.status
+
+
+def where_command(args) -> int:
+    if len(args.symbol) != 1 or args.grep or args.read:
+        if not (args.symbol or args.grep or args.read):
+            print("cannot answer where: name a symbol, a --grep pattern or a --read file", file=sys.stderr)
+            return 2
+        return where_multi_command(args)
+    try:
+        answer = where.find(args.repo, args.symbol[0], args.commit or "HEAD")
     except where.WhereError as exc:
         print(f"cannot answer where: {exc}", file=sys.stderr)
         return 2
     status = 0 if answer.definitions else 1
     if not (answer.definitions or answer.callers or answer.tests or answer.left_out):
-        print(f"no {args.symbol} in the code files at {answer.commit[:12]}", file=sys.stderr)
+        print(f"no {args.symbol[0]} in the code files at {answer.commit[:12]}", file=sys.stderr)
         return 1
     if args.json:
         return _json(where.as_json(answer) | {"digest": where.describe(answer)}, status)
@@ -891,7 +910,7 @@ def dispatch(args) -> int:
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command, "adr-reserve": adr_reserve_command,
             "lane-gate": lane_gates.main, "lane": lane_open.main, "coord": coord.main, "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
-            "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
+            "round": round_command, "changes": changes.main, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
             "reap": reap.main, "clear-stale": clear_stale.main, "start": start_command, "batch": batch_command,
             "outcome-report": outcome_report.main, "asks-count": asks_count.main, "notes-sweep": notes_sweep.main, "gpu-stop": gpu_stop.main}[args.command](args)

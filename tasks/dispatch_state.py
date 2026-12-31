@@ -216,10 +216,17 @@ def tree_stem(rec: dict) -> str:
     return tail if tail.startswith(f"{rec['item']}-") and tail[len(rec["item"]) + 1:].isdigit() else rec["item"]
 
 
-def carry(new: dict, rec: dict) -> dict:
+def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
-    head of the earlier members' commits."""
+    head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read and dispatch.job_lookup arms, or an
+    arm's absence, of `lineage` (the round before of the round's own item, `rec` unless a fold member's round names it; only
+    round 0 draws one, ADR-0216, ADR-0219, ADR-0220)."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    arm = rec if lineage is None else lineage
+    for field in ("light_start", "multi_read", "job_lookup"):
+        new.pop(field, None)
+        if field in arm:
+            new[field] = arm[field]
     if rec.get("urgent"):
         new["urgent"] = True
     if rec.get("release"):
