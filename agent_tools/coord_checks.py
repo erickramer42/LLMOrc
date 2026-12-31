@@ -100,9 +100,12 @@ def background(rows, ctx) -> Optional[str]:
     rows = [r for r in rows if not r.get("isSidechain")]
     results = {b.get("tool_use_id"): json.dumps(b.get("content")) for r in rows for b in coord_save._blocks(r)
                if b.get("type") == "tool_result"}
+    failed = {b.get("tool_use_id") for r in rows for b in coord_save._blocks(r)
+              if b.get("type") == "tool_result" and b.get("is_error")}
     notices = [_text(r) for r in rows if r.get("type") == "user" and NOTICE.search(_text(r))]
     notices += [t for t in map(_queued, rows) if NOTICE.search(t)]
-    notices += [results[c["id"]] for r in rows for c in coord_save._calls(r) if c.get("name") == "TaskStop" and c.get("id") in results]
+    notices += [results[c["id"]] for r in rows for c in coord_save._calls(r)
+                if c.get("name") == "TaskStop" and c.get("id") in results and c["id"] not in failed]
     for call in (c for r in rows if r.get("type") == "assistant" for c in coord_save._calls(r)):
         if not (isinstance(call.get("input"), dict) and call["input"].get("run_in_background")) or call.get("id") not in results:
             continue
