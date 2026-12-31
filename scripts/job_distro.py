@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A WSL distro for dispatcher jobs alone (ADR-0184): `setup` makes it, `check` says what it lacks, `steps` says what a person does once."""
+"""A WSL distro for dispatcher jobs alone (ADR-0184): `setup` makes it, `check` says what it lacks, `renew` updates its job script."""
 
 import argparse
 import subprocess
@@ -30,16 +30,38 @@ def distros(run: Callable = subprocess.run) -> List[str]:
     return [line.strip() for line in _decode(out.stdout or b"").splitlines() if line.strip()]
 
 
+def install(name: str) -> List[dict]:
+    """The commands that put the checkout's job script into the distro, a setup's and a renewal's."""
+    return [
+        {"argv": [WSL, "-d", name, "-u", "root", "--cd", "/", "--exec", "tee", ENTRY], "stdin": JOB},
+        {"argv": [WSL, "-d", name, "-u", "root", "--cd", "/", "--exec", "chmod", "755", ENTRY], "stdin": None},
+    ]
+
+
 def plan(name: str, user: str, folder: str, rootfs: str, root: str, package: str) -> List[dict]:
     """The commands of a setup in order, each with the file that goes to its stdin, if any."""
     return [
         {"argv": [WSL, "--import", name, folder, rootfs], "stdin": None},
         {"argv": [WSL, "-d", name, "-u", "root", "--cd", "/", "--exec", "sh", "-s", "--", user, root, *([package] if package else [])],
          "stdin": SETUP},
-        {"argv": [WSL, "-d", name, "-u", "root", "--cd", "/", "--exec", "tee", ENTRY], "stdin": JOB},
-        {"argv": [WSL, "-d", name, "-u", "root", "--cd", "/", "--exec", "chmod", "755", ENTRY], "stdin": None},
+        *install(name),
         {"argv": [WSL, "--terminate", name], "stdin": None},
     ]
+
+
+def _steps(steps: List[dict], dry_run: bool, run: Callable, out) -> bool:
+    """Each command run in order (or printed under a dry run); false, with the failure said, at the first that fails."""
+    for step in steps:
+        shown = " ".join(step["argv"])
+        if dry_run:
+            print(shown + (f" < {step['stdin']}" if step["stdin"] else ""), file=out)
+            continue
+        data = Path(step["stdin"]).read_bytes() if step["stdin"] else None
+        done = run(step["argv"], input=data, capture_output=True, check=False)
+        if done.returncode != 0:
+            print(f"job_distro: {shown} failed (exit {done.returncode}): {_decode(done.stderr or b'').strip()[-300:]}", file=out)
+            return False
+    return True
 
 
 def setup(args, run: Callable = subprocess.run, out=sys.stdout) -> int:
@@ -57,19 +79,36 @@ def setup(args, run: Callable = subprocess.run, out=sys.stdout) -> int:
     if folder.exists() and any(folder.iterdir()):
         print(f"job_distro: {folder} is not empty: the distro's disk goes in a folder of its own", file=out)
         return 1
-    steps = plan(args.distro, args.user, args.folder, args.rootfs, args.root, args.client_package or "")
-    for step in steps:
-        shown = " ".join(step["argv"])
-        if args.dry_run:
-            print(shown + (f" < {step['stdin']}" if step["stdin"] else ""), file=out)
-            continue
-        data = Path(step["stdin"]).read_bytes() if step["stdin"] else None
-        done = run(step["argv"], input=data, capture_output=True, check=False)
-        if done.returncode != 0:
-            print(f"job_distro: {shown} failed (exit {done.returncode}): {_decode(done.stderr or b'').strip()[-300:]}", file=out)
-            return 1
+    if not _steps(plan(args.distro, args.user, args.folder, args.rootfs, args.root, args.client_package or ""), args.dry_run, run, out):
+        return 1
     print(steps_text(args.distro, args.user, args.client or "<the client>", args.root), file=out)
     return 0
+
+
+def renew(args, run: Callable = subprocess.run, out=sys.stdout) -> int:
+    """The distro's installed job script replaced by the checkout's, as setup put it there; 0 when it went through."""
+    try:
+        taken = distros(run)
+    except OSError as exc:
+        print(f"job_distro: {exc}", file=out)
+        return 1
+    if args.distro not in taken:
+        print(f"missing: no distro named {args.distro}: run setup first", file=out)
+        return 1
+    if not _steps(install(args.distro), False, run, out):
+        return 1
+    print(f"ok: {ENTRY} in {args.distro} is this checkout's {JOB.relative_to(ROOT).as_posix()}", file=out)
+    return 0
+
+
+def stale(args, run: Callable = subprocess.run) -> str:
+    """The missing: line for a distro whose installed job script is not the checkout's (an older copy, from an earlier
+    setup), empty when they are the same bytes."""
+    done = run([WSL, "-d", args.distro, "-u", args.user, "--cd", "/", "--exec", "cat", ENTRY], capture_output=True, check=False)
+    if done.returncode == 0 and done.stdout == JOB.read_bytes():
+        return ""
+    return (f"missing: {ENTRY} in {args.distro} is an older copy than this checkout's {JOB.relative_to(ROOT).as_posix()}: "
+            f"renew it with python scripts/job_distro.py renew --distro {args.distro}")
 
 
 def steps_text(name: str, user: str, client: str, root: str = CLONES) -> str:
@@ -85,7 +124,8 @@ def steps_text(name: str, user: str, client: str, root: str = CLONES) -> str:
 
 
 def check(args, run: Callable = subprocess.run, out=sys.stdout) -> int:
-    """What the distro lacks for a job, one line each (the job script's own `check` run as the job user); 1 when anything is."""
+    """What the distro lacks for a job, one line each (the job script's own `check` run as the job user, then whether that
+    script is the checkout's); 1 when anything is."""
     try:
         taken = distros(run)
     except OSError as exc:
@@ -98,13 +138,16 @@ def check(args, run: Callable = subprocess.run, out=sys.stdout) -> int:
     done = run(argv, capture_output=True, check=False)
     text = _decode(done.stdout or b"").strip()
     print(text or f"missing: llmorc-job check printed nothing (exit {done.returncode}): {_decode(done.stderr or b'').strip()[:200]}", file=out)
-    return 0 if done.returncode == 0 and text and "missing:" not in text else 1
+    old = stale(args, run)
+    if old:
+        print(old, file=out)
+    return 0 if done.returncode == 0 and text and "missing:" not in text and not old else 1
 
 
 def main(argv: Optional[Sequence[str]] = None, run: Callable = subprocess.run, out=sys.stdout) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("setup", "check", "steps"):
+    for name in ("setup", "check", "renew", "steps"):
         p = sub.add_parser(name)
         p.add_argument("--distro", required=True, help="the job distro's own name")
         p.add_argument("--user", default="job")
@@ -119,7 +162,7 @@ def main(argv: Optional[Sequence[str]] = None, run: Callable = subprocess.run, o
     if args.command == "steps":
         print(steps_text(args.distro, args.user, args.client or "<the client>", args.root), file=out)
         return 0
-    return (setup if args.command == "setup" else check)(args, run, out)
+    return {"setup": setup, "check": check, "renew": renew}[args.command](args, run, out)
 
 
 if __name__ == "__main__":

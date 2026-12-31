@@ -99,7 +99,10 @@ run)
     cd "$dir"
     echo $$ > .git/llmorc-job.pid
     LLMORC_CLONE="$dir"
-    export LLMORC_CLONE
+    # trap: the host's settings file, which sets this limit (dispatch_env.CLIENT_TOOL_CEILING_MIN), is not passed in here
+    BASH_MAX_TIMEOUT_MS=${BASH_MAX_TIMEOUT_MS:-86400000}
+    BASH_DEFAULT_TIMEOUT_MS=${BASH_DEFAULT_TIMEOUT_MS:-86400000}
+    export LLMORC_CLONE BASH_MAX_TIMEOUT_MS BASH_DEFAULT_TIMEOUT_MS
     exec "$@"
     ;;
 bundle)
@@ -111,6 +114,10 @@ ask)
     d="$dir/.git/llmorc"
     mkdir -p "$d"
     id="$(date +%s)-$$"
+    # trap: an ask ended by its shell call's limit never reads the answer that comes after it
+    for old in "$d"/answer.*; do
+        case "$old" in *.tmp) ;; *) rm -f "$old" ;; esac
+    done
     {
         echo "$id"
         echo "$kind"
@@ -149,7 +156,14 @@ answer)
     mkdir -p "$dir/.git/llmorc"
     cat > "$dir/.git/llmorc/answer.$id.tmp"
     mv "$dir/.git/llmorc/answer.$id.tmp" "$dir/.git/llmorc/answer.$id"
-    rm -f "$dir/.git/llmorc/request"
+    # trap: the job may have asked again while the runner served this id, and its request is the one in the file now
+    pending=$(head -n 1 "$dir/.git/llmorc/request" 2>/dev/null || true)
+    if [ "$pending" = "$id" ]; then
+        rm -f "$dir/.git/llmorc/request"
+    fi
+    for old in "$dir/.git/llmorc"/answer.*; do
+        case "${old##*/answer.}" in *.tmp | "$id" | "$pending") ;; *) rm -f "$old" ;; esac
+    done
     ;;
 state)
     git -C "$dir" rev-parse HEAD

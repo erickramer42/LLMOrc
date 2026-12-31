@@ -26,8 +26,9 @@ def listed(*names):
 
 
 class FakeWsl:
-    def __init__(self, names=("Ubuntu",), check_out=b"ok: git on the path\n", check_code=0, fail_on=None):
+    def __init__(self, names=("Ubuntu",), check_out=b"ok: git on the path\n", check_code=0, fail_on=None, installed=None):
         self.names, self.check_out, self.check_code, self.fail_on = names, check_out, check_code, fail_on
+        self.installed = job_distro.JOB.read_bytes() if installed is None else installed
         self.calls = []
 
     def __call__(self, argv, input=None, **kw):
@@ -38,6 +39,10 @@ class FakeWsl:
             return done(b"", 1, b"boom")
         if "llmorc-job" in argv and "check" in argv:
             return done(self.check_out, self.check_code)
+        if argv[-2:] == ["cat", job_distro.ENTRY]:
+            return done(self.installed) if self.installed else done(b"", 1, b"cat: no such file")
+        if argv[-2:] == ["tee", job_distro.ENTRY]:
+            self.installed = input
         return done()
 
 
@@ -172,6 +177,23 @@ class Check(unittest.TestCase):
         wsl = FakeWsl(names=("llmorc-jobs",), check_out=b"ok: git on the path\nmissing: python3 on the path\n", check_code=1)
         self.assertEqual(job_distro.check(self.args(), wsl, out), 1)
         self.assertIn("missing: python3 on the path", out.getvalue())
+
+    def test_an_installed_job_script_older_than_the_checkouts_is_named_by_the_check_and_renew_replaces_it(self):
+        old = job_distro.JOB.read_bytes().replace(b'rm -f "$dir/.git/llmorc/request"', b"")
+        named = (f"missing: {job_distro.ENTRY} in llmorc-jobs is an older copy than this checkout's deploy/llmorc-job.sh: "
+                 "renew it with python scripts/job_distro.py renew --distro llmorc-jobs")
+        for label, installed in (("an older copy", old), ("none at all", b"")):
+            with self.subTest(label):
+                out, wsl = io.StringIO(), FakeWsl(names=("llmorc-jobs",), installed=installed)
+                self.assertEqual(job_distro.check(self.args(), wsl, out), 1)
+                self.assertEqual(out.getvalue().splitlines(), ["ok: git on the path", named])
+                out = io.StringIO()
+                self.assertEqual(job_distro.main(["renew", "--distro", "llmorc-jobs"], wsl, out), 0)
+                self.assertEqual([argv[-3:] for argv, _ in wsl.calls[-2:]], [["--exec", "tee", job_distro.ENTRY],
+                                                                             ["chmod", "755", job_distro.ENTRY]])
+                out = io.StringIO()
+                self.assertEqual(job_distro.check(self.args(), wsl, out), 0)
+                self.assertEqual(out.getvalue().strip(), "ok: git on the path")
 
     def test_a_job_script_that_says_nothing_fails_the_check_even_at_exit_zero(self):
         out = io.StringIO()

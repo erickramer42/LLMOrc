@@ -18,7 +18,15 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_budget, dispatch_config, dispatch_iso, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_budget,
+    dispatch_config,
+    dispatch_env,
+    dispatch_iso,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+)
 from tasks.dispatch_config import DispatchError, Pool  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
 from tasks.dispatch_iso import IsoError, RunIn  # noqa: E402
@@ -478,6 +486,54 @@ class JobScript(unittest.TestCase):
             self.assertEqual(self.step("answer", clone.as_posix(), "../x", data=b"ok\n").returncode, 2)
             silent = self.step("ask", clone.as_posix(), "push", wait=0)
             self.assertEqual(silent.returncode, 124)
+
+    def test_a_second_ask_made_before_the_first_is_answered_keeps_its_request_and_gets_its_own_answer(self):
+        """#620, #621: the job's shell call cut off the first ask while the runner waited on CI, the job asked again, and the
+        runner's answer to the first took the second's request with it; an answer no ask reads is not kept either."""
+        env = {**os.environ, **clean_env.GIT_WITHOUT_BACKGROUND_WORK, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "30"}
+        script = str(REPO_ROOT / "deploy" / "llmorc-job.sh")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            clone = Path(tmp) / "c"
+            subprocess.run(["git", "init", "-q", str(clone)], check=True, env=env)
+            box = clone / ".git" / "llmorc"
+            box.mkdir()
+            (box / "answer.1-1").write_bytes(b"ok\nfor an ask that was ended\n")
+
+            def ask():
+                return subprocess.Popen(["sh", script, "ask", clone.as_posix(), "wait"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+
+            def asked(other=""):
+                for _ in range(150):
+                    rid = self.text(self.step("request", clone.as_posix())).partition("\n")[0]
+                    if rid and rid != other:
+                        return rid
+                    time.sleep(0.2)
+                self.fail("no request came")
+
+            first = ask()
+            one = asked()
+            second = ask()
+            two = asked(one)
+            self.assertEqual(self.step("answer", clone.as_posix(), one, data=b"ok\nCI is green at abc1234\n").returncode, 0)
+            self.assertEqual(first.communicate(timeout=60)[0], b"CI is green at abc1234\n")
+            self.assertEqual(asked(), two)
+            (box / "answer.2-2").write_bytes(b"ok\nleft over\n")
+            self.assertEqual(self.step("answer", clone.as_posix(), two, data=b"ok\nCI is green at abc1234 again\n").returncode, 0)
+            self.assertEqual(second.communicate(timeout=60)[0], b"CI is green at abc1234 again\n")
+            self.assertEqual((first.returncode, second.returncode), (0, 0))
+            self.assertEqual(sorted(p.name for p in box.iterdir()), [], "no request and no answer left, answer.1-1 and answer.2-2 included")
+
+    def test_run_gives_the_client_the_runners_shell_call_ceiling_unless_set(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            clone = Path(tmp) / "c"
+            (clone / ".git").mkdir(parents=True)
+            ceiling = str(dispatch_env.CLIENT_TOOL_CEILING_MIN * 60_000)
+            for given, want in ((None, ceiling), ("1000", "1000")):
+                with self.subTest(given=given), mock.patch.dict(os.environ, {"BASH_MAX_TIMEOUT_MS": given} if given else {}):
+                    if not given:
+                        os.environ.pop("BASH_MAX_TIMEOUT_MS", None)
+                    out = self.step("run", clone.as_posix(), "sh", "-c", 'echo "$BASH_MAX_TIMEOUT_MS"')
+                    self.assertEqual(self.text(out).strip(), want)
 
     def test_check_names_each_thing_the_machine_has_or_lacks(self):
         with tempfile.TemporaryDirectory() as tmp:
