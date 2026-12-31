@@ -222,7 +222,7 @@ A dispatcher job that ends blocked gets the same recovery. The owner approves on
 
 ### UI copy review
 
-Interface strings carry repeated warnings and legal boilerplate that a reviewer should flag. `precheck` already warns on per-string rules, flow word budgets and risk phrases ([agent-tools-github.md](decisions/agent-tools-github.md)). A reviewer prompt note that flags these in a diff is built behind `LLMORCH_UI_COPY_PROMPT` and stays off: [M-67](decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy) found it flags 85% of seeded problems against 40%, but 10 of 20 clean controls were flagged where the rule allows 1.
+Interface strings carry repeated warnings and legal boilerplate that a reviewer should flag. `precheck` already warns on per-string rules, flow word budgets and risk phrases ([agent-tools-github.md](decisions/agent-tools-github.md)). A reviewer prompt note that flags these in a diff is built behind `LLMORCH_UI_COPY_PROMPT` and stays off: [M-67](decisions/measurements-61-on.md#m-67-a-reviewer-prompt-that-flags-repeated-warnings-and-legal-boilerplate-in-ui-copy) found it flags 85% of seeded problems against 40%, but 10 of 20 clean controls were flagged where the rule allows 1. The same note as a short read of its own meets its rule in [M-83](decisions/measurements-82-on.md#m-83-the-ui-copy-note-as-its-own-read-on-ui-copy-diffs), 12 of 20 seeded problems (exactly the 60% line) and 1 of 20 clean controls; reviews do not run it yet.
 
 ### Proof that a test failed first
 

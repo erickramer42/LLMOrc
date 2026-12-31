@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from plugin.hooks import deny_rules
-from tasks import dispatch_deny, dispatch_job, dispatch_run, dispatch_state, scratch_run
+from tasks import dispatch_ci_note, dispatch_deny, dispatch_job, dispatch_run, dispatch_state, scratch_run
 from tests.coord_support import EXAMPLE_DENY
 from tests.dispatch_fakes import make_config
 
@@ -212,12 +212,12 @@ class Brief(unittest.TestCase):
     def test_the_job_notes_follow_the_ci_note_and_leave_a_sandbox_and_a_report_job_their_share(self):
         cfg, rec = make_config(Path(self.tmp.name)), {"safety": False, "kind": "task", "item": "x", "branch": "dispatch/x"}
         both = dispatch_run.job_notes(cfg, rec, self.tree)
-        self.assertTrue(both.startswith(dispatch_job.ci_note(cfg, rec)))
+        self.assertTrue(both.startswith(dispatch_ci_note.ci_note(cfg, rec)))
         self.assertIn("Your scratch folder is", both)
         self.assertIn("gh pr create --body-file", both)
         for changed in ({"safety": True}, {"batch": "b"}, {"kind": "fix"}):
             self.assertNotIn("gh pr create", dispatch_run.job_notes(cfg, {**rec, **changed}, self.tree))
-        self.assertEqual(dispatch_run.job_notes(cfg, {**rec, "report": True}, self.tree), dispatch_job.ci_note(cfg, {**rec, "report": True}))
+        self.assertEqual(dispatch_run.job_notes(cfg, {**rec, "report": True}, self.tree), dispatch_ci_note.ci_note(cfg, {**rec, "report": True}))
         sandbox = dispatch_run.job_notes(cfg._replace(run_in="host"), rec, self.tree)
         self.assertEqual(sandbox, dispatch_run.RELAY_NOTE)
         self.assertNotIn("ci-wait --project", sandbox)

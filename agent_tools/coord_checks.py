@@ -15,7 +15,8 @@ from agent_tools import coord_save, gpu_level, lane_status, push_notice, schedul
 from tasks import dispatch_detach
 
 HELPERS = ("Task", "Agent")
-BACKGROUND_ID = re.compile(r"\bID:?\s*([\w-]+)")
+# trap: no \b before agentId; the result is matched as JSON text, where the line break before it reads \n.
+BACKGROUND_ID = re.compile(r"(?:agentId|\bID):?\s*([\w-]+)")
 NOTICE = re.compile(r"(task|bash)-notification")
 IDLE_NS = re.compile(r'"HIDIdleTime"\s*=\s*(\d+)')
 READ_S = 10

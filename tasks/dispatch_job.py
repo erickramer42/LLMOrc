@@ -84,10 +84,6 @@ TOOL_RULES = ("Tool rules; each of these is denied and costs a turn: "
               "agent_tools clear-stale, never rm.")
 STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} in your environment: read it from there "
               "and never run `find` from a drive or filesystem root to look for it.")
-CI_NOTE = ("No CI line can reach this session: it has no inbox. When a step above says to wait for a CI callback or to register a "
-           "CI waiter, run `python {root}/scripts/run_tasks.py ci-wait --project {project} --branch {branch} --sha <the pushed "
-           "commit, 40 characters> --block` in the foreground instead: it prints the result and exits 0 on green, 1 on red, 2 "
-           "when nothing finished in time.")
 AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
               "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
@@ -178,13 +174,6 @@ def prompt(footer: str, state_env: Tuple[Tuple[str, str], ...] = (), avoid: Opti
     if avoid:
         parts.append(AVOID_NOTE.format(call=avoid))
     return "\n\n".join(parts)
-
-
-def ci_note(cfg: Config, rec: dict) -> str:
-    """The job's note on waiting for CI itself; none for a report job, which pushes nothing."""
-    if rec.get("report"):
-        return ""
-    return CI_NOTE.format(root=dispatch_env.REPO_ROOT.as_posix(), project=cfg.project, branch=rec["branch"])
 
 
 def task_with_land(text: str, safety_body: Optional[Path] = None, report: bool = False, note: str = "",
