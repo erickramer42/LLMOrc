@@ -114,6 +114,7 @@ The measurements M-65 to M-69 and M-87: each prediction as registered, the resul
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
 - The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out (M-87)
+- The Coordinator Restart for Two Weeks on LLMOrchestrator (M-93)
 
 ## [Measurements 70, 71, 77 and 79](measurements-70-71.md)
 
