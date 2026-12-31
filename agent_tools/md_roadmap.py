@@ -1,6 +1,5 @@
 """A markdown roadmap settled with no model: a merged pull request marks the lines it finished, and a scan lists the lines and board rows a merge left behind (ADR-0143)."""
 
-import os
 import re
 import tempfile
 from dataclasses import dataclass
@@ -209,7 +208,7 @@ def settle_file(path: Path, merges: Iterable[Merge], s: Settings, other: Optiona
 
 
 def config_path(cfg: dict) -> Path:
-    path = os.path.expandvars(cfg["roadmap"])
+    path = followups.roadmap_path(cfg)
     if "$" in path:
         raise followups.FollowupsError(f"the roadmap path {cfg['roadmap']} names an unset variable")
     return Path(path)

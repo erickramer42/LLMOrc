@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agent_tools import followups
 from tasks import github_host
 from tasks.projects import profile_dir
 
@@ -58,6 +59,8 @@ def load_config(project: str, given: str | None = None) -> dict:
         cfg = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ReleaseError(f"no release config for {project}: {exc}") from None
+    if isinstance(cfg, dict):
+        cfg[followups.PROJECT_KEY] = project
     missing = [k for k in REQUIRED if k not in cfg] + [
         f"commands.{k}" for k in COMMANDS if k not in cfg.get("commands", {})]
     if missing:
@@ -70,7 +73,7 @@ def load_config(project: str, given: str | None = None) -> dict:
 
 
 def roadmap_text(cfg: dict) -> str:
-    path = _expand(cfg["roadmap"])
+    path = followups.roadmap_path(cfg)
     if "$" in path:
         raise ReleaseError(f"the roadmap path {cfg['roadmap']} names an unset variable")
     try:

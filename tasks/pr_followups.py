@@ -1,7 +1,6 @@
 """A merged pull request's posted review follow-ups as markdown Follow-ups bullets, under the roadmap lock, deduped by file:line (ADR-0143)."""
 
 import json
-import os
 import re
 import tempfile
 import zlib
@@ -144,7 +143,7 @@ def _path(cfg: dict) -> Path:
     if cfg.get("source", followups.MARKDOWN) != followups.MARKDOWN:
         raise TaskError("review_followups writes a markdown Follow-ups section; this project's followups source is "
                         "the roadmap file")
-    path = os.path.expandvars(cfg["roadmap"])
+    path = followups.roadmap_path(cfg)
     if "$" in path:
         raise Retry(f"the roadmap path {cfg['roadmap']} names an unset variable")
     return Path(path)

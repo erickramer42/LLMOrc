@@ -25,6 +25,8 @@ STALE_MINUTES = 20
 STACKS_AFTER_S = 900.0
 ERRORS_IN_A_ROW = 3
 EXPIRY_DAYS = 7
+SETTLE_RETRIES_IN_A_ROW = 6
+SETTLE_RETRY = "roadmap settle: retry next pass:"
 OK, ERROR, TOKEN_MISSING, TOKEN_REJECTED = "ok", "error", "token_missing", "token_rejected"
 REJECTED = re.compile(r"HTTP 40[13]\b")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
@@ -328,6 +330,9 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
                           "pool_budget": pool_budget.describe(pool) if pool else None},
             "last_ok": ended if result == OK else prior.get("last_ok"),
             "errors_in_a_row": 0 if result == OK else int(prior.get("errors_in_a_row", 0)) + 1,
+            "settle_retries_in_a_row": (int(prior.get("settle_retries_in_a_row", 0)) + 1
+                                        if any(line.startswith(SETTLE_RETRY) for line in lines) else 0),
+            "settle_retry": next((line for line in lines if line.startswith(SETTLE_RETRY)), None),
             "token_expires": expiry or prior.get("token_expires"),
             "finished_cursor": cursor,
             "pool_budget": _stage_key(pool),
@@ -370,6 +375,9 @@ def problems(health: Optional[dict], now: datetime, stale_minutes: float = STALE
     if failed >= errors_in_a_row:
         out.append(f"{failed} passes in a row failed; the last: "
                    f"{'; '.join(last.get('errors') or []) or last.get('result')}")
+    stuck = int(health.get("settle_retries_in_a_row", 0))
+    if stuck >= SETTLE_RETRIES_IN_A_ROW:
+        out.append(f"the roadmap settle failed {stuck} passes in a row; the last: {health.get('settle_retry')}")
     expires = _expires_at(health.get("token_expires") or "")
     if expires and expires - now <= timedelta(days=expiry_days):
         out.append(f"the token expires at {health['token_expires']}")

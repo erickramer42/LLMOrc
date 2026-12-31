@@ -17,6 +17,7 @@ from tasks.projects import ProjectError, load_project, profile_dir
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = ("roadmap", "section", "item", "trunk", "default_days", "max_days", "common", "ignore_files")
 MARKDOWN_KEYS = ("roadmap", "section", "item")
+PROJECT_KEY = "_project"
 MARKDOWN, ROADMAP = "markdown", "roadmap"
 LANDED, MAYBE, OPEN = "likely-landed", "maybe", "open"
 TEXT_WIDTH = 80
@@ -114,6 +115,7 @@ def load_config(project: str, given: str | None = None) -> dict:
     if cfg.get("source", MARKDOWN) not in (MARKDOWN, ROADMAP):
         raise FollowupsError(f"{path.name}: source is {MARKDOWN} (a roadmap file's section) or {ROADMAP} (the project's "
                              f"agent_tools roadmap)")
+    cfg[PROJECT_KEY] = project
     markdown = cfg.get("source", MARKDOWN) == MARKDOWN
     missing = [k for k in REQUIRED if k not in cfg and (markdown or k not in MARKDOWN_KEYS)]
     if missing:
@@ -131,8 +133,28 @@ def load_config(project: str, given: str | None = None) -> dict:
     return cfg
 
 
+VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
+
+
+def roadmap_path(cfg: dict) -> str:
+    """The config's roadmap path with its variables expanded: the project's own state_env variable (its name upper-cased
+    plus _STATE_DIR, valued by coordination.state_dir) first, then the environment; a name neither knows stays, so the
+    caller refuses. A project with no coordination block has only the environment."""
+    text, project = cfg["roadmap"], cfg.get(PROJECT_KEY)
+    own: dict = {}
+    if project:
+        try:
+            coord = load_project(project).coordination
+        except (ProjectError, OSError, ValueError):
+            coord = None
+        if coord:
+            own[project.upper().replace("-", "_") + "_STATE_DIR"] = str(coord.state_dir)
+    text = VARIABLE.sub(lambda m: own.get(m.group(1) or m.group(2), m.group(0)), text)
+    return os.path.expandvars(text)
+
+
 def roadmap_text(cfg: dict) -> str:
-    path = os.path.expandvars(cfg["roadmap"])
+    path = roadmap_path(cfg)
     if "$" in path:
         raise FollowupsError(f"the roadmap path {cfg['roadmap']} names an unset variable")
     try:
