@@ -39,6 +39,7 @@ class Item:
     archive: str = ""
     ref: str = ""
     force: bool = False
+    bundle: bool = False
 
 
 @dataclass
@@ -421,6 +422,7 @@ def line(item: Item) -> str:
     tag += f"; {item.archive}: its changes are saved first" if item.archive else ""
     tag += f"; tip kept as {item.ref}" if item.ref else ""
     tag += "; any uncommitted files go with it" if item.force else ""
+    tag += "; its commits are saved to a git bundle and restored from it first" if item.bundle else ""
     far = f"; also delete {REMOTE}/{item.branch} at {item.remote[:8]}" if item.remote else ""
     verb = "remove" if item.act else "keep"
     return f"{verb} {item.kind} {item.name}{where}: {item.reason}{tag}{far}"
@@ -461,6 +463,16 @@ def _steps(item: Item, answer: Plan, run) -> list[tuple[str, list[str], str]]:
     return steps
 
 
+def _origin_gone(item: Item, text: str, where: str, run) -> bool:
+    """True when the step (by its result line) deletes the item's origin branch and origin's own branch list (git ls-remote, never the tracking ref) no longer holds it, as when GitHub deleted it on merge; the stale tracking ref is dropped. A list that cannot be read raises PruneError."""
+    if not item.remote or text != f"deleted {REMOTE}/{item.branch} at {item.remote[:8]}":
+        return False
+    if _git(where, ["ls-remote", "--heads", REMOTE, f"refs/heads/{item.branch}"], run).strip():
+        return False
+    _exit(where, ["update-ref", "-d", f"refs/remotes/{REMOTE}/{item.branch}"], run)
+    return True
+
+
 def _save(item: Item, answer: Plan, run) -> str:
     """The saved file's line for a dirty tree, an empty string for any other item; ArchiveError when it could not be saved."""
     if not item.archive:
@@ -491,6 +503,9 @@ def apply(answer: Plan, run=None) -> tuple[list[str], int]:
         done += [saved] if saved else []
         for text, args, where in _steps(item, answer, run):
             try:
+                if _origin_gone(item, text, where, run):
+                    done.append(f"{REMOTE}/{item.branch} was already gone from {REMOTE}")
+                    continue
                 _git(where, args, run)
             except PruneError as exc:
                 done.append(f"failed {item.kind} {item.name}: {exc}")

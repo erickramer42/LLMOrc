@@ -19,6 +19,7 @@ from tasks import (
     services_install,
     stop_writes,
 )
+from tasks.board import records_dir
 from tasks.projects import projects_path
 
 PROTECTED = ("main", "master", "dev")
@@ -26,6 +27,22 @@ DETACHED = "detached, not a board-claim-* or agent-* leftover"
 ENDED = ("merged", "closed")
 KEPT = "kept: tidy.keep "
 PARENT_NAME = re.compile(r"-parent(-|$)")
+KEPT_CLASSES = (
+    (r"kept: tidy\.keep", "tidy.keep"),
+    (r"pull request #\d+ is open", "open pull request"),
+    (r"never touched|the default, main|default, main or", "main, dev or a base"),
+    (r"days old, under", "under the age limit"),
+    (r"no origin/dev", "no origin/dev"),
+    (r"unpushed", "unpushed commits"),
+    (r"\bdoing\b", "doing roadmap item"),
+    (r"stash", "stash"),
+    (r"dispatch job|dispatcher", "dispatch job"),
+    (r"\block", "lock"),
+    (r"session wrote", "live session"),
+    (r"uncommitted", "uncommitted work"),
+    (r"Sessions row|lane file", "Sessions row"),
+    (r"^no pull request", "no pull request, trunk lacks it"),
+)
 
 
 class ScheduleError(Exception):
@@ -119,8 +136,8 @@ def holder(item: prune.Item, holds: Holds) -> str | None:
     return None
 
 
-def guard(item: prune.Item, ctx: dict) -> str | None:
-    """The reason to keep a removal prune allows, else None: a protected branch, a live session, unpushed commits, uncommitted paths or a holder."""
+def guard(item: prune.Item, ctx: dict, stranded: bool = False) -> str | None:
+    """The reason to keep a removal prune allows, else None: a protected branch, a live session, unpushed commits (unless the branch's commits are to be bundled, then an open pull request at its tip), uncommitted paths or a holder."""
     run = ctx["run"]
     if item.branch and (item.branch in PROTECTED or item.branch == ctx["top"]):
         return "main, dev and the default branch are never touched"
@@ -135,6 +152,10 @@ def guard(item: prune.Item, ctx: dict) -> str | None:
         if dirty:
             return f"{dirty}: never removed"
     pull = ctx["pulls"].get(item.branch or "") or ctx["detached"].get(item.head)
+    if stranded:
+        if ctx["detached"].get(item.head):
+            return f"pull request #{ctx['detached'][item.head]['number']} is open at its tip"
+        return holder(item, ctx["holds"]) or ctx["landing"].keeps(item.branch or "") or None
     ahead = lane_cleanup.unpushed(ctx["root"], item.head, pull, run)
     if ahead != 0:
         return "unpushed work unreadable" if ahead is None else f"{ahead} unpushed commit{'s' * (ahead != 1)}: never removed"
@@ -213,12 +234,44 @@ def _checked(item: prune.Item, ctx: dict) -> prune.Item:
     if item.force:
         item = dataclasses.replace(item, act=False, force=False, reason=DETACHED)
     item = _detached(item, ctx)
-    if not item.act:
+    why = _stranded(item, ctx)
+    if not item.act and not why:
         return item
-    kept = guard(item, ctx)
+    kept = guard(item, ctx, bool(why))
     if kept:
-        return dataclasses.replace(item, act=False, reason=f"{item.reason}; kept: {kept}", tag="", remote="")
-    return dataclasses.replace(_remote(item, ctx), tag="")
+        return dataclasses.replace(item, act=False, bundle=False, reason=f"{why or item.reason}; kept: {kept}", tag="", remote="")
+    if why:
+        return _bundled(item, why, ctx)
+    return dataclasses.replace(_remote(item, ctx), tag="", bundle=False)
+
+
+def _stranded(item: prune.Item, ctx: dict) -> str | None:
+    """Why a local branch no worktree holds carries commits no remote has, else None: its pull request is merged or closed and its tip is not that pull request's head, or it has no pull request and the trunk does not hold it."""
+    if item.kind != "branch" or item.path or not item.branch:
+        return None
+    state, pull = prune._state(ctx["grouped"].get(item.branch, []))
+    if state in ENDED:
+        if item.act and lane_cleanup.unpushed(ctx["root"], item.head, pull, ctx["run"]):
+            return f"pull request #{pull['number']} is {state}, its tip is not the pull request's head"
+        return None
+    return prune.NO_PULL if state == "none" and (item.reason == prune.NO_PULL or item.bundle) else None
+
+
+def tip_age(root, tip: str, now: float, run) -> float:
+    """Days since the commit at tip."""
+    return (now - float(prune._git(root, ["log", "-1", "--format=%ct", tip], run).strip() or "0")) / 86400
+
+
+def _bundled(item: prune.Item, why: str, ctx: dict) -> prune.Item:
+    """The branch as one to save to the pass's bundle and delete, once its tip is old enough and origin/dev is there to bundle against; else kept with the reason."""
+    days = tip_age(ctx["root"], item.head, ctx["now"], ctx["run"])
+    if not ctx["base"]:
+        left = f"no {prune.REMOTE}/dev to bundle against"
+    elif days < ctx["branch_days"]:
+        left = f"{days:.0f} days old, under {ctx['branch_days']:g}"
+    else:
+        return dataclasses.replace(item, act=True, bundle=True, reason=f"{why}, {days:.0f} days old", tag="", remote="")
+    return dataclasses.replace(item, act=False, bundle=False, reason=f"{why}; kept: {left}", tag="", remote="")
 
 
 def context(proj, run, now: float, pulls: list[dict], client_dir, holds: Holds) -> dict:
@@ -227,7 +280,10 @@ def context(proj, run, now: float, pulls: list[dict], client_dir, holds: Holds) 
         name = lane_status.trunk_name(proj.root, run)
     except lane_status.LaneStatusError as exc:
         raise prune.PruneError(str(exc)) from None
-    return {"run": run, "now": now, "keep": list(lane_config.tidy(proj).get("keep", [])), "client_dir": client_dir, "root": proj.root, "holds": holds, "scratch": scratch_roots(), "days": int(lane_config.tidy(proj).get("days", tidy.DAYS)),
+    base = prune._git(proj.root, ["for-each-ref", "--format=%(objectname)", prune_archive.BUNDLE_BASE], run).strip()
+    folder = prune_archive.settings(proj)[0] or records_dir() / "prune" / "archive" / proj.name
+    return {"bundles": folder / "bundles", "run": run, "now": now, "keep": list(lane_config.tidy(proj).get("keep", [])), "client_dir": client_dir, "root": proj.root, "holds": holds, "scratch": scratch_roots(), "days": int(lane_config.tidy(proj).get("days", tidy.DAYS)),
+            "branch_days": prune_archive.bundle_days(proj), "base": base,
             "top": (name or "").removeprefix(f"{prune.REMOTE}/"), "grouped": prune._by_branch(pulls),
             "pulls": {b: prune._state(g)[1] for b, g in prune._by_branch(pulls).items()},
             "detached": {p["headRefOid"]: p for p in pulls if str(p["state"]).upper() == "OPEN"},
@@ -248,13 +304,32 @@ def plan(proj, run=None, now: float | None = None, pulls: list[dict] | None = No
     return answer
 
 
+def kept_reason(reason: str) -> str:
+    """The guard a keep line's reason comes from, as one short name."""
+    return next((name for pattern, name in KEPT_CLASSES if re.search(pattern, reason)), "other")
+
+
+def kept_line(answer: prune.Plan) -> list[str]:
+    """One line counting the local branches the pass kept, by reason; none when it kept no branch."""
+    counts: dict[str, int] = {}
+    for item in answer.items:
+        if item.branch and not item.act:
+            name = kept_reason(item.reason)
+            counts[name] = counts.get(name, 0) + 1
+    if not counts:
+        return []
+    each = ", ".join(f"{n} {name}" for name, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    total = sum(counts.values())
+    return [f"kept {total} branch{'es' * (total != 1)}: {each}"]
+
+
 def describe(answer: prune.Plan, apply: bool = False, verbose: bool = False) -> list[str]:
     acts = sum(i.act for i in answer.items)
     mode = "applying" if apply else "dry run, --apply acts"
     head = (f"scheduled tidy of {answer.project}: {answer.worktrees} worktrees, {answer.branches} local branches, "
             f"{answer.pulls} pull requests read; {acts} to remove, {len(answer.items) - acts} kept ({mode})")
     shown = [i for i in answer.items if i.act or verbose or i.reason.startswith(KEPT)]
-    return ([head] + ([answer.note] if answer.note else [])
+    return ([head] + kept_line(answer) + ([answer.note] if answer.note else [])
             + [prune.line(i) + (tidy_copies.suffix(answer.copies, i.path) if i.act else "") for i in shown])
 
 
@@ -268,8 +343,46 @@ def apply(proj, answer: prune.Plan, run=None, now: float | None = None, client_d
     ctx = context(proj, run, now, found, client_dir, holds or gather(proj, run))
     again = [_checked(i, ctx) if i.act else i for i in answer.items]
     skipped = [f"skipped {i.kind} {i.name}: {j.reason}" for i, j in zip(answer.items, again) if i.act and not j.act]
-    done, failed = prune.apply(dataclasses.replace(answer, items=[i for i in again if i.act]), run)
-    return skipped + done, failed
+    done, failed = prune.apply(dataclasses.replace(answer, items=[i for i in again if i.act and not i.bundle]), run)
+    saved, bad = bundle_apply(proj.root, ctx["bundles"], [i for i in again if i.act and i.bundle], run)
+    return skipped + done + saved, failed + bad
+
+
+def _tip(root, name: str, run) -> str:
+    return prune._git(root, ["for-each-ref", "--format=%(objectname)", f"refs/heads/{name}"], run).strip()
+
+
+def bundle_apply(root, folder: Path, items: list[prune.Item], run) -> tuple[list[str], int]:
+    """Writes the commits of the branches origin/dev lacks to one bundle, proves it restores into a bare repository holding only origin/dev, then deletes each branch whose tip is still the saved one; a bundle that fails to write or restore keeps every branch. Origin's copy is never touched."""
+    lines: list[str] = []
+    ready: list[prune.Item] = []
+    try:
+        for item in items:
+            if _tip(root, item.branch, run) == item.head:
+                ready.append(item)
+            else:
+                lines.append(f"skipped branch {item.name}: its tip is no longer {item.head[:8]}")
+        base = prune_archive.BUNDLE_BASE
+        wanted = {i.branch: i.head for i in ready if prune._exit(root, ["merge-base", "--is-ancestor", i.head, base], run) != 0}
+        target = prune_archive.bundle_branches(run, root, folder, wanted)
+    except (prune.PruneError, prune_archive.ArchiveError) as exc:
+        return [f"failed branch {i.name}: {exc}; kept" for i in items], len(items)
+    if target:
+        lines.append(f"saved {len(wanted)} branch{'es' * (len(wanted) != 1)} to {target}, every tip restored from it")
+    failed = 0
+    for item in ready:
+        where = f"saved in {target.name}" if item.branch in wanted else f"its tip is on {prune.REMOTE}/dev"
+        try:
+            prune._git(root, ["update-ref", "-d", f"refs/heads/{item.branch}", item.head], run)
+        except prune.PruneError as exc:
+            moved = _tip(root, item.branch, run) != item.head
+            lines.append(f"skipped branch {item.name}: its tip moved after the save, kept ({where})" if moved
+                         else f"failed branch {item.name}: {exc}")
+            failed += not moved
+            continue
+        prune._exit(root, ["config", "--remove-section", f"branch.{item.branch}"], run)
+        lines.append(f"deleted branch {item.name} at {item.head[:8]}, {where}")
+    return lines, failed
 
 
 def log(proj_name: str, answer: prune.Plan, done: list[str]) -> Path | None:
