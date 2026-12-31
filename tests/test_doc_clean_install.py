@@ -1,5 +1,6 @@
 """The README's quick start and the clean-install CI step run the same commands."""
 
+import clean_env  # noqa: F401  # isort: skip
 import re
 import unittest
 from pathlib import Path
