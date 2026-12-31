@@ -741,8 +741,21 @@ def _without(pull: Pull, jobs: List[str]) -> Pull:
     return Pull({**pull, "rollup": [c for c in pull["rollup"] if _job_name(c) not in jobs]})
 
 
+QUOTE_CHARS = 300
+
+
+def _cut(text: object, cfg: Config, rec: dict) -> str:
+    """A note or denial quoted in the report: whole up to QUOTE_CHARS, else cut there with the path of the job record, which
+    keeps all of it (the next round reads it from there)."""
+    text = str(text)
+    if len(text) <= QUOTE_CHARS:
+        return text
+    return f"{text[:QUOTE_CHARS].rstrip()}... (all of it: {dispatch_state.record_path(cfg.state_dir, rec)})"
+
+
 def report(rec: dict, cfg: Config) -> str:
-    """The runner's report for a state that goes to the coordinator, at most report_lines lines, built from the record."""
+    """The runner's report for a state that goes to the coordinator, at most report_lines lines, built from the record; the
+    note and the first denial are quoted at most QUOTE_CHARS characters each."""
     state = rec["state"]
     if state == "merge-ready" and rec["safety"] and rec.get("owner_armed"):
         said = "merge-ready (armed by the owner)"
@@ -751,13 +764,13 @@ def report(rec: dict, cfg: Config) -> str:
     elif state == "merge-ready":
         said = "merge-ready (auto-merge armed)"
     else:
-        said = f"{state}: {rec['note']}"
+        said = f"{state}: {_cut(rec['note'], cfg, rec)}"
     nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks",
            "done": rec.get("settled") or "drop its roadmap line",
            "question": f'dispatch answer {rec["item"]} --text "<answer>" --project {cfg.project}'}.get(
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
-    denied = f", {rec['denials']} denied: {rec.get('first_denial')}" if rec.get("denials") else ""
+    denied = f", {rec['denials']} denied: {_cut(rec.get('first_denial'), cfg, rec)}" if rec.get("denials") else ""
     lines = [rec["item"], f"{rec['branch']}@{str(rec.get('head') or '-')[:7]}", f"pull request {pr}", said,
              f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min{denied}"
              + dispatch_preread.line(rec), f"next: {nxt}"]

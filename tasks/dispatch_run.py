@@ -335,8 +335,14 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     return out
 
 
-def notice(cfg: Config, rec: dict, notify: Notify) -> None:
+def notice(cfg: Config, rec: dict, notify: Notify, whole: bool = False) -> None:
+    """The line a record's state sends report_to. A handover the dispatcher continues by itself sends none (the round that
+    starts is the news, and that sends none either); `whole` sends its report anyway, for the one that did not start. A report
+    held back is stamped `held_report`, for the retry pass to send when the round does not come (`dispatch_retry.release_held`)."""
     key = f"dispatch:{rec['item']}:{rec['round']}:{rec['state']}"
+    if not whole and dispatch_pause.continues(rec):
+        rec.setdefault("held_report", dispatch_state.stamp())
+        return
     if rec["state"] in REPORTED:
         text = dispatch_end.report(rec, cfg)
     elif rec["state"] == "reported":
@@ -367,7 +373,7 @@ def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
             now = dispatch_state.on_disk(cfg.state_dir, rec)
             if now is not None and now.get("state") != rec["state"]:
                 continue
-            notice(cfg, rec, notify)
+            notice(cfg, rec, notify, whole=bool(rec.get("unsent")))
             dispatch_state.write(cfg.state_dir, rec)
 
 
