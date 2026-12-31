@@ -139,6 +139,7 @@ class InTheClone(Fixture):
         self.assertIn("changed-tests: warn", out)
         self.assertIn("tests/test_absent.py: not run, this clone's python3 has no module not_installed_here", out)
         self.change({"tests/test_bad.py": FAILING, "mod.py": "def (:\n"})
+        (self.clone / "mod.py").unlink()
         code, out = self.precheck()
         self.assertEqual(code, 1, out)
         for line in ("compile: fail", "mod.py:1:", "changed-tests: fail", "tests/test_bad.py: exit 1"):

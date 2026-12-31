@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-from agent_tools import precheck, precheck_quick
+from agent_tools import precheck, precheck_quick, where
 from agent_tools.precheck import Result
 
 HOST_KEYS = ("parity", *precheck_quick.SETTINGS.values())
@@ -26,13 +26,18 @@ def trim(section: dict) -> Tuple[dict, List[str]]:
     return {k: v for k, v in section.items() if k not in HOST_KEYS}, absent
 
 
-def _compile(repo: str, files: List[str]) -> Result:
+def _compile(repo: str, head: str, files: List[str]) -> Result:
+    """Each file as `head` holds it: the working tree may have changed or lost it since."""
     if not files:
         return Result("compile", "skipped", ["no changed Python files"])
     found = []
     for rel in files:
+        blob = where._git(repo, ["cat-file", "blob", f"{head}:{rel}"])
+        if blob.returncode != 0:
+            found.append(f"{rel}: cannot read: {blob.stderr.decode('utf-8', 'replace').strip()[:precheck.LINE_CHARS]}")
+            continue
         try:
-            compile((Path(repo) / rel).read_bytes(), rel, "exec", dont_inherit=True)
+            compile(blob.stdout, rel, "exec", dont_inherit=True)
         except (SyntaxError, ValueError) as exc:
             found.append(f"{rel}:{getattr(exc, 'lineno', None) or 1}: {getattr(exc, 'msg', exc)}")
     return Result("compile", "fail" if found else "pass", found[:precheck.FIRST_LINES])
@@ -73,5 +78,5 @@ def results(repo: str, spec: str, absent: List[str], run: precheck.Runner = prec
     base, head, _ = precheck.resolve_range(run, repo, spec)
     python = [p for p in precheck.changed_files(run, repo, base, head) if p.endswith(".py") and not precheck.is_doc(p)]
     tests = [p for p in python if Path(p).name.startswith("test_")]
-    return [_compile(repo, python), _tests(repo, tests, run),
+    return [_compile(repo, head, python), _tests(repo, tests, run),
             Result("clone", "note", [f"not run here, each needs the host: {', '.join(absent)}; CI runs the full suites"])]
