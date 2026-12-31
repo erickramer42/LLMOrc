@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import dispatch_iso, dispatch_quiet, dispatch_rerun, profile_pin
+from tasks import dispatch_iso, dispatch_paths, dispatch_quiet, dispatch_rerun, profile_pin
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
@@ -206,6 +206,7 @@ class Config(NamedTuple):
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
     run_in: Optional[dispatch_iso.RunIn] = None
+    checked_writes: dispatch_paths.Policy = dispatch_paths.Policy()
     safety_read: Optional[SafetyRead] = None
     state_table: str = ""
     state_table_body: bool = False
@@ -845,6 +846,38 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     return value.get("done_when", False), value.get("max_size")
 
 
+CHECKED_WRITES = ("refuse_paths", "held_paths", "max_files", "max_lines", "max_blob_kb", "binary_allow", "secrets_allow", "workflows_allow")
+
+
+def _checked_writes(value, name: str) -> dispatch_paths.Policy:
+    """The checked_writes block (ADR-0225), checked; the defaults when it is absent. The checks run on every job under run_in, so
+    the block only sets what they allow and add."""
+    problem = (f"project {name!r}: dispatch.checked_writes takes {', '.join(CHECKED_WRITES)}: refuse_paths, held_paths, binary_allow and "
+               "workflows_allow are lists of strings (path globs, and for workflows_allow roadmap item ids), max_files, max_lines "
+               "and max_blob_kb whole numbers above 0, and secrets_allow a list of {\"path\": <glob>, \"shape\": <token shape>}")
+    if value is None:
+        return dispatch_paths.Policy()
+    if not isinstance(value, dict) or set(value) - set(CHECKED_WRITES):
+        raise DispatchError(problem)
+    out = {}
+    for key in ("refuse_paths", "held_paths", "binary_allow", "workflows_allow"):
+        items = value.get(key, [])
+        if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() and not i.startswith("/") for i in items):
+            raise DispatchError(problem)
+        out[key] = tuple(items)
+    for key, default in (("max_files", 300), ("max_lines", 20000), ("max_blob_kb", 1024)):
+        number = value.get(key, default)
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise DispatchError(problem)
+        out[key] = number
+    allow = value.get("secrets_allow", [])
+    if not isinstance(allow, list) or not all(isinstance(a, dict) and set(a) == {"path", "shape"} and all(isinstance(v, str) and v.strip() for v in a.values())
+                                              for a in allow):
+        raise DispatchError(problem)
+    out["secrets_allow"] = tuple((a["path"], a["shape"]) for a in allow)
+    return dispatch_paths.Policy(**out)
+
+
 def _safety_read(value, name: str) -> Optional[SafetyRead]:
     """The safety_read block, checked; None when it is absent."""
     if value is None:
@@ -862,7 +895,7 @@ def _safety_read(value, name: str) -> Optional[SafetyRead]:
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
+            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "checked_writes", "safety_read", "state_table",
             "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "end_at_push", "premise_check", "cost_pause",
             "fresh_context", "release", "saver", "pace")
     name = proj.name
@@ -897,7 +930,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     hand_read = _hand_read(entry.get("hand_read"), name)
     return Config(
-        run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
+        run_in=run_in, checked_writes=_checked_writes(entry.get("checked_writes"), name), safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
         release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name), pace=_pace(entry.get("pace"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),

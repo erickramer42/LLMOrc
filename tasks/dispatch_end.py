@@ -15,6 +15,7 @@ from tasks import (
     dispatch_env,
     dispatch_hold,
     dispatch_job,
+    dispatch_paths,
     dispatch_preread,
     dispatch_state,
     post_text,
@@ -39,6 +40,8 @@ ITEMS_QUOTED = 3
 CLAIM_CHARS = 90
 UNREAD = (review.ReviewError, OSError, ValueError, KeyError, TypeError)
 HELD = "arm held: check it, then arm it"
+GUARD_LABEL = "guard-change"
+GUARD_HELD = "arm held: the pull request changes code that runs as the owner once merged"
 TEXT_HELD = "held for a person, no fix job: "
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 REREAD = ("moved:", "no auto-merge")
@@ -102,6 +105,28 @@ def labeled(cfg: Config, hub: Hub, pull: Pull) -> Tuple[Pull, Optional[str]]:
     if cfg.safety_label not in fresh["labels"]:
         return fresh, f"the {cfg.safety_label} label did not read back"
     return fresh, None
+
+
+def guard_paths(cfg: Config, rec: dict, pull: Pull) -> List[str]:
+    """The guard paths (dispatch_paths.held) a job's pull request changes, which keep it out of the auto-arm (ADR-0225): the
+    runner's `held` of the record, taken from the branch's commits, and under run_in the paths of the pull request's file list
+    too, since a later round's record (a fix round that pushed nothing) does not carry the first round's `held`."""
+    seen = list(rec.get("held") or [])
+    if cfg.run_in:
+        seen += dispatch_paths.held([dispatch_paths.Change("M", "100644", f) for f in pull["files"]], cfg.checked_writes)
+    return list(dict.fromkeys(seen))
+
+
+def guard_labeled(hub: Hub, pull: Pull) -> Tuple[Pull, Optional[str]]:
+    """The pull request with the guard label, added and read back; the reason when it cannot be (the pull request stays unarmed)."""
+    if GUARD_LABEL in pull["labels"]:
+        return pull, None
+    try:
+        hub.label(pull["number"], GUARD_LABEL)
+        fresh = hub.view(pull["number"])
+    except (HubError, WritesStopped) as exc:
+        return pull, f"the {GUARD_LABEL} label could not be added: {exc}"
+    return fresh, None if GUARD_LABEL in fresh["labels"] else f"the {GUARD_LABEL} label did not read back"
 
 
 def trouble(pull: Pull) -> Optional[str]:
@@ -508,6 +533,12 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     safety = is_safety(cfg, pull)
     if safety or rec["safety"]:
         return _safety(cfg, hub, rec, pull, safety)
+    guard = guard_paths(cfg, rec, pull)
+    if guard:
+        pull, fail = guard_labeled(hub, pull)
+        if not pull["armed"]:
+            return {"state": "ready", "note": f"{GUARD_HELD} ({', '.join(guard[:3])}{', ...' if len(guard) > 3 else ''}): check it, then arm it"
+                    + (f"; {fail}" if fail else "")}
     if pull["armed"]:
         held = dispatch_hold.arm_held(cfg)
         read_armed = (rec.get("headless") or {}).get("verdict") == "passed" and not rec.get("hand_armed") and not rec.get("owner_armed")

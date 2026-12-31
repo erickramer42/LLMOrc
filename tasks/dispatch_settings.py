@@ -93,6 +93,7 @@ NEVER = {
     "deny_file": f"it holds what a job is denied ({WIDENS})",
     "web_guard": f"it guards a job's use of the web ({WIDENS})",
     "run_in": f"it says where a job's commands run ({WIDENS})",
+    "checked_writes": f"it holds what the runner refuses in a job's branch ({WIDENS})",
     "prepare": f"it is a command run on the host before a job ({WIDENS})",
     "prices": "it is what a job's cost is counted with, so what its budgets mean",
     "worktree_root": f"it is where a job's files are ({WIDENS})",

@@ -15,13 +15,17 @@ from agent_tools import pr_create, prose_tells
 from tasks import (
     dispatch_env,
     dispatch_iso,
+    dispatch_paths,
     dispatch_push,
     dispatch_push_guard,
     dispatch_readback,
+    dispatch_scrub,
+    dispatch_secrets,
     dispatch_state_table,
     stop_writes,
 )
 from tasks.dispatch_unpushed import BODY_FILE
+from tasks.pr_github import TOKEN_VAR
 
 POLL_S = 3.0
 STEP_S = dispatch_iso.STOP_S
@@ -229,6 +233,11 @@ class Relay:
         if self.hub is None:
             raise Refused("the runner has no GitHub access for a pull request here")
         body = self._body()
+        known = self._known()
+        leaks = [*dispatch_secrets.scan_text("the title", args[0], known), *dispatch_secrets.scan_text("the body", body, known)]
+        if leaks:
+            raise Refused(f"the pull request text is refused, and nothing of it was pushed: {'; '.join(leak.said() for leak in leaks[:6])}. "
+                          "Take the secret out and ask again")
         note = self._sync()
         docs = self.docs(dispatch_readback.head_of(self.tree, self.run))
         if docs:
@@ -359,7 +368,8 @@ class Relay:
         """The bundle checked in a scratch repository of the runner's own (the host's objects read through alternates, the
         bundle's written to the scratch alone): the job's branch only, a fast-forward of `base`, every commit the host tree's own
         origin/<trunk> lacks by the owner as author and committer with a message the text rules pass (so a trunk merge brings
-        GitHub's commits in), fsck on, no hook or config of the clone read; then its tip fetched into the host tree and
+        GitHub's commits in), fsck on, no hook or config of the clone read, and what the branch changes checked (_checked: no
+        workflow file, unsafe path, oversize change or secret on an added line; the guard paths it touches kept as held); then its tip fetched into the host tree and
         fast-forwarded there. The tip."""
         branch, tree, run = self.rec["branch"], self.tree, self.run
         who = dispatch_iso.identity(tree, run)
@@ -401,6 +411,7 @@ class Relay:
                               f"that the host's origin/{self.cfg.trunk} lacks")
             for record in records:
                 self._commit(record, who)
+            self._checked(git, base, tip, trunk)
             got = run(host_git(tree, hooks, "-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-recurse-submodules", str(repo), INCOMING),
                       capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=GIT_S)
             merged = run(host_git(tree, hooks, "merge", "--ff-only", "--quiet", tip),
@@ -410,6 +421,34 @@ class Relay:
             return tip
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+
+    def _known(self) -> List[bytes]:
+        """The values a branch's lines and a pull request's text must never hold: the job's secrets and the review account's token."""
+        env = self.job.env or {}
+        mine = [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token(), *(env.get(name, "") for name, _ in self.cfg.run_in.secrets)]
+        return dispatch_scrub.known_values(env, mine)
+
+    def _checked(self, git: Callable, base: str, tip: str, trunk: str) -> None:
+        """What the branch changes from where it left the trunk (or, with no trunk, from `base`), read from the commits in the
+        scratch repository and never from what the job says (ADR-0225): refused for a workflow file, an unsafe path, an oversize
+        change or a secret on an added line, with each cause named by path (and line) and never by content; otherwise the
+        guard paths it changes are kept in the record's `held`, which keeps its pull request out of the auto-arm."""
+        policy = self.cfg.checked_writes
+        merge = (git("merge-base", trunk, tip).stdout or "").strip() if trunk else ""
+        since = merge if SHA.match(merge) else base
+        try:
+            found = dispatch_paths.changes(git, since, tip, policy.max_files)
+            causes = dispatch_paths.refusals(found, policy, self.rec["item"])
+            if not causes:
+                leaks = dispatch_secrets.scan(dispatch_secrets.added_lines(git, since, tip), self._known(), policy.secrets_allow)
+                causes = [f"{leak.said()} (an added line)" for leak in leaks]
+        except dispatch_paths.PathsError as exc:
+            raise Refused(str(exc)) from None
+        if causes:
+            more = f" and {len(causes) - 6} more" if len(causes) > 6 else ""
+            raise Refused(f"the branch's changes are refused, and nothing of it was taken or pushed: {'; '.join(causes[:6])}{more}. "
+                          "Take them out of the branch, commit that and ask again")
+        self.rec["held"] = dispatch_paths.held(found, policy)
 
     @staticmethod
     def _commit(record: str, who: Tuple[str, str]) -> None:
