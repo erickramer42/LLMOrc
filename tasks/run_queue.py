@@ -7,7 +7,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from agent_tools import lane_status, roadmap
 from tasks import dispatch_config, dispatch_detach, dispatch_notify, hidden_console, pr_notify, pr_service
@@ -102,11 +102,10 @@ def outcome(att: dict, now: datetime, alive: Callable[[int], bool], denied: Call
     return RUNNING if alive(att["pid"]) or denied(att["pid"]) else GONE
 
 
-def busy_resources(board: Board, now: datetime, alive: Callable[[int], bool], denied: Callable[[int], bool]) -> set:
-    """The resources a run holds now, read from the start records of every project under the state folder: the last attempt of each
-    item, whether or not its roadmap line still carries the run."""
-    held = set()
-    root = board.dir.parent / "run_queue"
+def latest(root: Path) -> Tuple[List[dict], List[Path]]:
+    """The last attempt of each item of every project folder under `root` (the state folder's run_queue), each with its project
+    as `project`, whether or not its roadmap line still carries the run; and the start records that cannot be read."""
+    found, unreadable = [], []
     for folder in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
         last: dict = {}
         for path in folder.glob("*.json"):
@@ -115,9 +114,18 @@ def busy_resources(board: Board, now: datetime, alive: Callable[[int], bool], de
                 last[named["stem"]] = (int(named["n"]), path)
         for n, path in last.values():
             att = _attempt(path, n)
-            if att is not None and outcome(att, now, alive, denied) == RUNNING:
-                held.add(att.get("resource") or RESOURCE)
-    return held
+            if att is None:
+                unreadable.append(path)
+            else:
+                found.append({**att, "project": folder.name})
+    return found, unreadable
+
+
+def busy_resources(board: Board, now: datetime, alive: Callable[[int], bool], denied: Callable[[int], bool]) -> set:
+    """The resources a run holds now, read from the start records of every project under the state folder: the last attempt of each
+    item, whether or not its roadmap line still carries the run."""
+    atts, _ = latest(board.dir.parent / "run_queue")
+    return {att.get("resource") or RESOURCE for att in atts if outcome(att, now, alive, denied) == RUNNING}
 
 
 def spec(item) -> Optional[dict]:

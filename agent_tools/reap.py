@@ -11,11 +11,15 @@ from dataclasses import dataclass, field
 
 from agent_tools import reap_guards, review
 from agent_tools.reap_table import Family, Proc, ReapError, families, parse, read_msys, read_table
+from tasks import run_queue
 from tasks.board import records_dir
 
 STOP_TIMEOUT_S = 30
 JOB = re.compile(r"(?i)\bdispatch\s+job\s+(\S+)")
 CANARY = re.compile(r"(?i)\bdispatch\s+canary\b")
+QUEUE_EXEC = re.compile(r"(?i)\brun-queue\s+exec\b")
+COORD_RESTART = re.compile(r"(?i)\bcoord\s+restart\b.*--run\b")
+QUEUE_EARLY_S = 5.0
 SPARED = frozenset({"conhost.exe", "openconsole.exe"})
 COMMAND_CHARS = 160
 NO_MSYS = "the MSYS process table cannot be read, so a pipeline's peers cannot be told apart"
@@ -48,6 +52,13 @@ def guarded(proc: Proc, guards: reap_guards.Guards) -> str | None:
         return guards.pids[proc.pid]
     if CANARY.search(proc.command) and not guards.canary_known:
         return "is a prepare canary and the canary files cannot all be read"
+    queued = guards.queued.get(proc.pid)
+    if queued and queued[1] - QUEUE_EARLY_S <= proc.started <= queued[1] + run_queue.GRACE_S:
+        return queued[0]
+    if QUEUE_EXEC.search(proc.command) and not guards.queue_known:
+        return "is a run-queue run and the run records cannot all be read"
+    if COORD_RESTART.search(proc.command) and not guards.restart_known:
+        return "is a coord restart and the request files cannot all be read"
     job = JOB.search(proc.command)
     if job and not guards.jobs_known:
         return "is a dispatch job runner and the job records cannot all be read"
