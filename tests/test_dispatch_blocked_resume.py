@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import test_lock  # noqa: E402
-from tasks import dispatch_batch_run, dispatch_env, dispatch_job, dispatch_retry, dispatch_state  # noqa: E402
+from tasks import dispatch_batch_run, dispatch_budget, dispatch_env, dispatch_job, dispatch_retry, dispatch_state  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
 HEAD = "42f80c1ff194dbe96db47c27671d05c1d5c4924c"
@@ -148,17 +149,49 @@ class ReportedWaits(unittest.TestCase):
         self.folder = Path(tmp.name) / "deny.waits"
 
     def test_a_poll_of_a_turn_wait_is_reported_in_the_folder_the_job_set(self):
-        with mock.patch.dict(os.environ, {test_lock.WAIT_DIR: str(self.folder)}):
-            test_lock.pause(lambda s: None, "slot")
+        test_lock.pause(lambda s: None, "slot", {test_lock.WAIT_DIR: str(self.folder)})
         self.assertEqual(test_lock.reported_wait(self.folder, time.time()), "slot")
         self.assertIsNone(test_lock.reported_wait(self.folder, time.time() + test_lock.WAIT_FRESH_S + 1))
 
     def test_no_folder_set_reports_nothing(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(test_lock.WAIT_DIR, None)
-            test_lock.pause(lambda s: None, "test")
+        test_lock.pause(lambda s: None, "test", {})
         self.assertFalse(self.folder.exists())
         self.assertIsNone(test_lock.reported_wait(None, time.time()))
+
+    def poll_queue(self, environ):
+        """One poll of a queue another run holds, in a folder of its own, taken with the job's variable set in this process."""
+        class Polled(Exception):
+            pass
+
+        def sleep(_):
+            raise Polled
+
+        root = self.folder.parent / "queue"
+        (root / "verify.lock").mkdir(parents=True)
+        (root / "verify.lock" / "winpid").write_text("4242\n", encoding="utf-8")
+        q = test_lock.Queue(root, "verify", test_lock.Who(1, 1, "/w/a"), is_alive=lambda pid: True, sleep=sleep,
+                            start_of=lambda pid: None, environ=environ)
+        with mock.patch.dict(os.environ, {test_lock.WAIT_DIR: str(self.folder)}):
+            with self.assertRaises(Polled):
+                q.take_lock(False, "", lambda text: None)
+
+    def test_only_a_queue_that_carries_the_jobs_environment_reports_its_wait_and_a_hung_run_on_a_fake_one_is_stopped(self):
+        call = {"type": "assistant", "message": {"id": "m1", "usage": {}, "content": [
+            {"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "test"}}]}}
+        for label, environ, reported, stopped in (
+                ("a fake queue, with the job's variable in the process alone", None, None, "tool"),
+                ("the real queue, its run's environment", {test_lock.WAIT_DIR: str(self.folder)}, "test", None)):
+            with self.subTest(label):
+                shutil.rmtree(self.folder.parent / "queue", ignore_errors=True)
+                shutil.rmtree(self.folder, ignore_errors=True)
+                self.poll_queue(environ)
+                self.assertEqual(test_lock.reported_wait(self.folder, time.time()), reported)
+                files = dispatch_env.Files(self.folder.parent / "s.json", None, self.folder.parent / "deny.json")
+                monitor = dispatch_budget.Monitor({"max_tool_min": 30.0}, 0.0)
+                monitor.feed(call, 0.0)
+                monitor.observe(0.0, dispatch_env.reported(files.deny, lambda: None)())
+                trip = monitor.tripped(31 * 60.0)
+                self.assertEqual(trip.kind if trip else None, stopped)
 
     def test_the_job_env_names_the_wait_folder_and_its_reader_counts_a_reported_wait(self):
         files = dispatch_env.Files(self.folder.parent / "s.json", None, self.folder.parent / "deny.json")
@@ -168,8 +201,7 @@ class ReportedWaits(unittest.TestCase):
                              str(self.folder))
         read = dispatch_env.reported(files.deny, lambda: None)
         self.assertIsNone(read())
-        with mock.patch.dict(os.environ, {test_lock.WAIT_DIR: str(self.folder)}):
-            test_lock.report_wait("test")
+        test_lock.report_wait("test", {test_lock.WAIT_DIR: str(self.folder)})
         self.assertEqual(read(), "test")
         self.assertEqual(dispatch_env.reported(files.deny, lambda: "memory")(), "memory")
 

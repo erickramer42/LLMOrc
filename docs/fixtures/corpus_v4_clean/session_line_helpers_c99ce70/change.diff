@@ -1,0 +1,312 @@
+diff --git a/cli/log_lines.h b/cli/log_lines.h
+index ef662ae91..f8c4c1505 100644
+--- a/cli/log_lines.h
++++ b/cli/log_lines.h
+@@ -89,6 +89,44 @@ inline bool parse_whole(const char* text, uint64_t& out)
+     return true;
+ }
+ 
++// log's checks across its options, once they are read
++inline bool check_log_args(const LogArgs& a, std::string* why)
++{
++    if (a.uri == nullptr || a.folder == nullptr) {
++        *why = "log needs a URI and a folder for the recording";
++        return false;
++    }
++    if (*a.folder == '\0') {
++        *why = "log takes a folder";
++        return false;
++    }
++    if (a.min_sweep_ms != 0 && a.names.empty() && !a.pick_ranked) {
++        *why = "--min-sweep goes with --signal or --pick ranked: it paces "
++               "the picked signals";
++        return false;
++    }
++    if (a.signals != nullptr && a.plugin != nullptr) {
++        *why = "--signals and --plugin each give the profile: one at a time";
++        return false;
++    }
++    if (a.armed && a.conditions == nullptr) {
++        *why = "--armed goes with --conditions: a condition with record "
++               "opens each window";
++        return false;
++    }
++    return true;
++}
++
++// log's options that take no value; false for any other word
++inline bool flag_option(const std::string& s, LogArgs& a)
++{
++    if (s == "--armed") {
++        a.armed = true;
++        return true;
++    }
++    return false;
++}
++
+ // The arguments after `log`; false with *why, a usage error
+ inline bool parse_log(int argc, char** argv, LogArgs& a, std::string* why)
+ {
+@@ -129,8 +167,7 @@ inline bool parse_log(int argc, char** argv, LogArgs& a, std::string* why)
+                 return false;
+             }
+             a.conditions = argv[++i];
+-        } else if (s == "--armed") {
+-            a.armed = true;
++        } else if (flag_option(s, a)) {
+         } else if (s == "--pick") {
+             if (!has_value || !parse_pick(argv[++i])) {
+                 *why = pick_why();
+@@ -149,29 +186,7 @@ inline bool parse_log(int argc, char** argv, LogArgs& a, std::string* why)
+             return false;
+         }
+     }
+-    if (a.uri == nullptr || a.folder == nullptr) {
+-        *why = "log needs a URI and a folder for the recording";
+-        return false;
+-    }
+-    if (*a.folder == '\0') {
+-        *why = "log takes a folder";
+-        return false;
+-    }
+-    if (a.min_sweep_ms != 0 && a.names.empty() && !a.pick_ranked) {
+-        *why = "--min-sweep goes with --signal or --pick ranked: it paces "
+-               "the picked signals";
+-        return false;
+-    }
+-    if (a.signals != nullptr && a.plugin != nullptr) {
+-        *why = "--signals and --plugin each give the profile: one at a time";
+-        return false;
+-    }
+-    if (a.armed && a.conditions == nullptr) {
+-        *why = "--armed goes with --conditions: a condition with record "
+-               "opens each window";
+-        return false;
+-    }
+-    return true;
++    return check_log_args(a, why);
+ }
+ 
+ // The picks' ids in the names' order, each name a signal's key or a name
+diff --git a/cli/session_lines.cpp b/cli/session_lines.cpp
+index 97cfb803e..7670b3836 100644
+--- a/cli/session_lines.cpp
++++ b/cli/session_lines.cpp
+@@ -117,6 +117,23 @@ const char* backend_name(uint32_t backend)
+     }
+ }
+ 
++// The session info's flags a reader can't tell from the rest
++void flag_keys(cli::Line& l, const ecuio_session_info_t& info)
++{
++    if (info.flags & ECUIO_SESSION_INFO_PENDING_OFF) {
++        l.key("pending_off");
++        l.raw("true");
++    }
++    if (info.flags & ECUIO_SESSION_INFO_LISTEN_ONLY) {
++        l.key("listen_only");
++        l.raw("true");
++    }
++    if (info.flags & ECUIO_SESSION_INFO_PICK_ONLY) {
++        l.key("pick_only");
++        l.raw("true");
++    }
++}
++
+ } // namespace
+ 
+ void write_session(Output& out, const ecuio_session_t* session,
+@@ -162,18 +179,7 @@ void write_session(Output& out, const ecuio_session_t* session,
+         l.key("api_version");
+         l.string(info.api_version, sizeof info.api_version);
+     }
+-    if (info.flags & ECUIO_SESSION_INFO_PENDING_OFF) {
+-        l.key("pending_off");
+-        l.raw("true");
+-    }
+-    if (info.flags & ECUIO_SESSION_INFO_LISTEN_ONLY) {
+-        l.key("listen_only");
+-        l.raw("true");
+-    }
+-    if (info.flags & ECUIO_SESSION_INFO_PICK_ONLY) {
+-        l.key("pick_only");
+-        l.raw("true");
+-    }
++    flag_keys(l, info);
+     if (info.backend == ECUIO_BACKEND_REPLAY) {
+         l.key("replay");
+         l.ch('{');
+diff --git a/cli/usage.cpp b/cli/usage.cpp
+index 2f6bbe5e5..650dfc49c 100644
+--- a/cli/usage.cpp
++++ b/cli/usage.cpp
+@@ -8,6 +8,79 @@
+ 
+ namespace cmd {
+ 
++namespace {
++
++// stream's and log's paragraphs, after the synopsis
++void usage_stream_log(FILE* to)
++{
++    std::fprintf(
++        to,
++        "stream   opens the session <uri> names (mock://, replay://, "
++        "elm327://,\n"
++        "         j2534:// on Windows, socketcan:// on Linux) and writes its\n"
++        "         frames as JSON lines;\n"
++        "         --values adds the values its profile decodes. Ends at "
++        "Ctrl+C,\n"
++        "         after N frames, after S seconds, or at a replay's last "
++        "frame;\n"
++        "         --until-scanned also once uds-generic's did= ranges are "
++        "asked.\n"
++        "         --record writes the session to a folder of its own in "
++        "<folder>\n"
++        "         (frames.csv, signals.csv, events.log), named for when it\n"
++        "         started and the --label; each line typed meanwhile marks "
++        "it.\n"
++        "         --signals loads a signal file (stream and sim alike): its\n"
++        "         profile, user.<name>, is the URI's when it names none.\n"
++        "         A replay:// with neither reads with its recording's own\n"
++        "         signals.json when its hash still matches and the URI\n"
++        "         selects the recorded profile or none.\n"
++        "         --conditions attaches a condition file: a conditions\n"
++        "         line says which of its conditions the session can judge,\n"
++        "         and a condition line follows each change, at its own time;\n"
++        "         the end line's conditions_dropped counts the changes whose\n"
++        "         line was dropped, with its frame or alone. The conditions\n"
++        "         line comes again when a condition's signal turns out not\n"
++        "         received, or arrives after all. A replay:// with no\n"
++        "         --conditions judges by its recording's own conditions.json\n"
++        "         when its hash still matches (the line's source says\n"
++        "         recording).\n"
++        "         --plugin loads a plugin (a folder or a packed file) and\n"
++        "         registers its variants as plugin.<id>.<variant>; the URI's\n"
++        "         profile= names the one to read.\n"
++        "         --pick ranked asks only the profile's ranked signals (the\n"
++        "         ones a UI plots first: the app's default pick without its\n"
++        "         gauges and ticks), and a focus line names them; a profile\n"
++        "         that ranks none, a session that asks nothing (the mock, a\n"
++        "         replay) and a pick core refuses leave the whole set asked,\n"
++        "         said on standard error; a profile asked only what is\n"
++        "         picked (a car-sized set) asks none then.\n"
++        "log      records the session <uri> names to a folder of its own in\n"
++        "         <folder>, as stream --record does, asking only the signals\n"
++        "         --signal names (every one with none) so each is read as\n"
++        "         often as the bus allows; export then takes those columns\n"
++        "         by itself. --pick ranked adds the profile's ranked signals\n"
++        "         to them, the recording naming them a pick, not a log's\n"
++        "         focus; on a profile that ranks none or a session that asks\n"
++        "         nothing it adds none (no names: the whole set, but a\n"
++        "         profile asked only what is picked needs --signal or\n"
++        "         --conditions). Writes a\n"
++        "         log line every 10 s with the recording's size, no frames\n"
++        "         or values. Runs until Ctrl+C, S seconds, a failed recording\n"
++        "         or a replay's last frame; a lost link is logged and waited\n"
++        "         out. --signals, --plugin and --conditions as stream's: the\n"
++        "         recording holds the conditions' copy and each change, and\n"
++        "         no condition line is written; a replay's own copy is\n"
++        "         stream's alone. --armed writes only around the conditions\n"
++        "         with record: a folder per window, from the condition's\n"
++        "         before ahead of it to its after past the end, a recording\n"
++        "         line as each opens (its folder) and as the log is armed\n"
++        "         again; a file with no enabled condition that records is\n"
++        "         refused at the start.\n");
++}
++
++} // namespace
++
+ void usage(FILE* to)
+ {
+     std::fprintf(
+@@ -89,69 +162,10 @@ void usage(FILE* to)
+         "       havne-cli vin <VIN>\n"
+         "       havne-cli dtc <code>\n"
+         "       havne-cli --version | --help\n"
+-        "\n"
+-        "stream   opens the session <uri> names (mock://, replay://, "
+-        "elm327://,\n"
+-        "         j2534:// on Windows, socketcan:// on Linux) and writes its\n"
+-        "         frames as JSON lines;\n"
+-        "         --values adds the values its profile decodes. Ends at "
+-        "Ctrl+C,\n"
+-        "         after N frames, after S seconds, or at a replay's last "
+-        "frame;\n"
+-        "         --until-scanned also once uds-generic's did= ranges are "
+-        "asked.\n"
+-        "         --record writes the session to a folder of its own in "
+-        "<folder>\n"
+-        "         (frames.csv, signals.csv, events.log), named for when it\n"
+-        "         started and the --label; each line typed meanwhile marks "
+-        "it.\n"
+-        "         --signals loads a signal file (stream and sim alike): its\n"
+-        "         profile, user.<name>, is the URI's when it names none.\n"
+-        "         A replay:// with neither reads with its recording's own\n"
+-        "         signals.json when its hash still matches and the URI\n"
+-        "         selects the recorded profile or none.\n"
+-        "         --conditions attaches a condition file: a conditions\n"
+-        "         line says which of its conditions the session can judge,\n"
+-        "         and a condition line follows each change, at its own time;\n"
+-        "         the end line's conditions_dropped counts the changes whose\n"
+-        "         line was dropped, with its frame or alone. The conditions\n"
+-        "         line comes again when a condition's signal turns out not\n"
+-        "         received, or arrives after all. A replay:// with no\n"
+-        "         --conditions judges by its recording's own conditions.json\n"
+-        "         when its hash still matches (the line's source says\n"
+-        "         recording).\n"
+-        "         --plugin loads a plugin (a folder or a packed file) and\n"
+-        "         registers its variants as plugin.<id>.<variant>; the URI's\n"
+-        "         profile= names the one to read.\n"
+-        "         --pick ranked asks only the profile's ranked signals (the\n"
+-        "         ones a UI plots first: the app's default pick without its\n"
+-        "         gauges and ticks), and a focus line names them; a profile\n"
+-        "         that ranks none, a session that asks nothing (the mock, a\n"
+-        "         replay) and a pick core refuses leave the whole set asked,\n"
+-        "         said on standard error; a profile asked only what is\n"
+-        "         picked (a car-sized set) asks none then.\n"
+-        "log      records the session <uri> names to a folder of its own in\n"
+-        "         <folder>, as stream --record does, asking only the signals\n"
+-        "         --signal names (every one with none) so each is read as\n"
+-        "         often as the bus allows; export then takes those columns\n"
+-        "         by itself. --pick ranked adds the profile's ranked signals\n"
+-        "         to them, the recording naming them a pick, not a log's\n"
+-        "         focus; on a profile that ranks none or a session that asks\n"
+-        "         nothing it adds none (no names: the whole set, but a\n"
+-        "         profile asked only what is picked needs --signal or\n"
+-        "         --conditions). Writes a\n"
+-        "         log line every 10 s with the recording's size, no frames\n"
+-        "         or values. Runs until Ctrl+C, S seconds, a failed recording\n"
+-        "         or a replay's last frame; a lost link is logged and waited\n"
+-        "         out. --signals, --plugin and --conditions as stream's: the\n"
+-        "         recording holds the conditions' copy and each change, and\n"
+-        "         no condition line is written; a replay's own copy is\n"
+-        "         stream's alone. --armed writes only around the conditions\n"
+-        "         with record: a folder per window, from the condition's\n"
+-        "         before ahead of it to its after past the end, a recording\n"
+-        "         line as each opens (its folder) and as the log is armed\n"
+-        "         again; a file with no enabled condition that records is\n"
+-        "         refused at the start.\n"
++        "\n");
++    usage_stream_log(to);
++    std::fprintf(
++        to,
+         "play     (Linux) writes a session's frames to a virtual CAN "
+         "interface\n"
+         "         as they arrive: mock://demo drives the simulated car on it.\n"
+diff --git a/scripts/tidy-size-baseline.txt b/scripts/tidy-size-baseline.txt
+index 19e7004ed..18bf37744 100644
+--- a/scripts/tidy-size-baseline.txt
++++ b/scripts/tidy-size-baseline.txt
+@@ -39,10 +39,9 @@ cli/elm327_emulator.h	from_host	-	41
+ cli/health_lines.h	parse_health	110	61
+ cli/layout_check.h	check	190	124
+ cli/layout_json.h	value	94	53
+-cli/log_lines.h	parse_log	81	49
+ cli/signal_file_lines.h	def_line	102	-
+ cli/transfer_lines.h	parse_export	121	69
+-cli/usage.cpp	usage	331	-
++cli/usage.cpp	usage	273	-
+ core/src/candump.h	parse_line	176	77
+ core/src/computed.h	ecuio_computed_check	-	43
+ core/src/computed.h	ecuio_computed_run	121	85

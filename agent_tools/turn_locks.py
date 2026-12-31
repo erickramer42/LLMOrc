@@ -136,7 +136,7 @@ def take_both(slot: build_lock.BuildLock, tests: test_lock.Queue, priority: bool
             tests.say_gone(say)
             text = f"{slot.what()}: {q.waiting_text(True)}; test lock: {tests.waiting_text(True)}"
             tests.say_once(say, f"both {text}", f"waiting for the build slot and the test lock together ({text})")
-            test_lock.pause(tests.sleep, "slot")
+            test_lock.pause(tests.sleep, "slot", tests.environ)
     finally:
         if not done:
             tests.release()

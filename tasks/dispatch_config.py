@@ -122,6 +122,12 @@ class HeadlessCheck(NamedTuple):
     first: int = 20
 
 
+class LightStart(NamedTuple):
+    """dispatch.light_start (absent: off; ADR-0216): one in `one_in` new jobs, by a hash of the item, starts without what the
+    client's settings can take out of the first turn and no job uses (tasks/dispatch_light.py); the arm is in the job record."""
+    one_in: int = 1
+
+
 class FoldAreas(NamedTuple):
     """dispatch.fold_areas: batches of different areas close as one pull request, at most `parts` batches and `files`
     changed files, each ready to close within `window_min` minutes of the first (ADR-0189)."""
@@ -195,6 +201,7 @@ class Config(NamedTuple):
     fix_stale: bool = False
     red_past_cap: bool = False
     one_list: bool = False
+    light_start: Optional[LightStart] = None
     end_at_push: bool = False
     premise_check: bool = False
     cost_pause: bool = False
@@ -439,6 +446,19 @@ def _one_list(entry: dict, name: str) -> bool:
                             "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
                             "(the default)")
     return value
+
+
+def _light_start(value, name: str) -> Optional[LightStart]:
+    """The light_start key; None when it is absent or null."""
+    if value is None:
+        return None
+    one_in = value.get("one_in", 1) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) - set(LightStart._fields) or not isinstance(one_in, int) or isinstance(one_in, bool)
+            or one_in < 1):
+        raise DispatchError(f"project {name!r}: dispatch.light_start takes {{\"one_in\": <whole number over 0, default 1>}} (one in "
+                            "that many new jobs, by a hash of the item, starts light, the arm in the job record) or null (the default: "
+                            "off)")
+    return LightStart(one_in)
 
 
 def _end_at_push(entry: dict, name: str) -> bool:
@@ -802,7 +822,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "end_at_push", "premise_check", "cost_pause",
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "end_at_push", "premise_check", "cost_pause",
             "fresh_context", "release", "saver", "pace")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
@@ -852,7 +872,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), end_at_push=_end_at_push(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), light_start=_light_start(entry.get("light_start"), name), end_at_push=_end_at_push(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name),
         tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,
