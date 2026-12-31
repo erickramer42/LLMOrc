@@ -166,13 +166,14 @@ class Taken(unittest.TestCase):
                 self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
                 self.git(self.clone, "reset", "-q", "--hard", self.start)
 
-    def land_on_trunk(self):
+    def land_on_trunk(self, line=""):
         """A commit landed on origin's dev as GitHub makes it (another author, GitHub as committer, a message the text rules
-        hit), fetched into the host tree, then the clone prepared again: it holds the head already and gets the trunk alone."""
+        hit), fetched into the host tree, then the clone prepared again: it holds the head already and gets the trunk alone.
+        `line` is added to each file the trunk lands."""
         work = self.root / "upstream"
         subprocess.run(["git", "clone", "-q", "-b", "dev", str(self.origin), str(work)], check=True)
         for n in range(2):
-            (work / f"t{n}.txt").write_text(f"{n}\n", encoding="utf-8")
+            (work / f"t{n}.txt").write_text(f"{n}\n{line}", encoding="utf-8")
             self.git(work, "add", f"t{n}.txt")
             self.git(work, "commit", "-q", "-m", f"Trunk change {n} \u2014 landed", env=GITHUB)
         self.git(work, "push", "-q", "origin", "dev")
@@ -183,7 +184,8 @@ class Taken(unittest.TestCase):
         return trunk
 
     def test_a_merge_of_the_trunk_github_committed_is_taken_and_pushed(self):
-        self.land_on_trunk()
+        """The trunk's files hold a token-shaped fixture: a merge's lines that a parent holds are not the branch's own."""
+        self.land_on_trunk(f"{'xoxb-' + '1' * 12}\n")
         self.commit()
         self.git(self.clone, "merge", "-q", "--no-edit", "origin/dev")
         tip = self.git(self.clone, "rev-parse", "HEAD")
@@ -237,9 +239,42 @@ class Taken(unittest.TestCase):
                 self.assertNotIn(token, said)
                 self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
                 self.git(self.clone, "reset", "-q", "--hard", self.start)
-        tip = self.put("src/conf.py", b"KEY = 'not a token'\n")
+        bad = self.put("src/conf.py", f"KEY = '{token}'\n".encode())
+        self.put("src/conf.py", b"KEY = 'not a token'\n")
+        said = self.relay.sync()
+        self.assertIn(f"{bad[:7]} src/conf.py:1: a Slack token. A new commit does not take a secret out", said)
+        self.assertIn(f"git reset --soft {self.start[:7]}", said)
+        self.assertNotIn(token, said)
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+        self.git(self.clone, "reset", "-q", "--soft", self.start)
+        self.git(self.clone, "commit", "-q", "-m", "feat(x): add conf.py")
+        tip = self.git(self.clone, "rev-parse", "HEAD")
         self.assertEqual(self.relay.sync(), "")
         self.assertEqual((self.origin_head(), self.relay.rec["held"]), (tip, []))
+
+    def test_a_secret_only_a_commit_of_the_branch_holds_is_refused_by_that_commit_and_never_printed(self):
+        token = "ghp_" + "a" * 30
+
+        def in_a_message():
+            return self.commit(f"feat(x): add b\n\nThe key is {token}."), "the message:3"
+
+        def after_a_lone_carriage_return():
+            return self.commit(data=f"x = 1\r{token}\n".encode()), "b.txt:1"
+
+        def in_a_root_commit_a_merge_brings_in():
+            held = self.commit("feat(x): add k", "k.txt", f"{token}\n".encode())
+            root = self.git(self.clone, "commit-tree", f"{held}^{{tree}}", "-m", "feat(x): add k")
+            self.git(self.clone, "reset", "-q", "--hard", self.start)
+            self.git(self.clone, "merge", "-q", "--no-edit", "--allow-unrelated-histories", root)
+            return root, "k.txt:1"
+        for make in (in_a_message, after_a_lone_carriage_return, in_a_root_commit_a_merge_brings_in):
+            with self.subTest(make.__name__):
+                bad, where = make()
+                said = self.relay.sync()
+                self.assertIn(f"{bad[:7]} {where}: a GitHub token", said)
+                self.assertNotIn(token, said)
+                self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
 
     def test_a_workflow_file_a_later_commit_takes_out_again_is_no_change_of_the_branch(self):
         self.put(".github/workflows/ci.yml", b"on: push\n")
