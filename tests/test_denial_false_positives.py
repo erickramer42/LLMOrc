@@ -21,7 +21,7 @@ from llmorch import agent_client, hosted_check, job_guard  # noqa: E402
 from plugin.hooks import deny_rules  # noqa: E402
 from scripts import openai_chat_cli  # noqa: E402
 from tasks import dispatch_denials, dispatch_deny, dispatch_job, dispatch_state, pr_github  # noqa: E402
-from tests.dispatch_fakes import assistant, result  # noqa: E402
+from tests.dispatch_fakes import assistant, make_config, result  # noqa: E402
 
 OWN = "dispatch/r2-tools-a"
 JOB = {job_guard.JOB_VAR: "X:/s/job-deny.json"}
@@ -289,11 +289,12 @@ class DenialIdsInTheRecord(unittest.TestCase):
             ("d", shape + "denied: a helper's brief opens with the silent-terminal rule")),
             dict(result(), permission_denials=[{"tool_name": "Write", "tool_use_id": "e", "tool_input": {}}])]
         with tempfile.TemporaryDirectory() as tmp:
-            rec = dispatch_denials.denial_record(self.log(tmp, events))
+            cfg = make_config(Path(tmp))
+            rec = dispatch_denials.denial_record(cfg, self.log(tmp, events))
             self.assertEqual(rec["denial_ids"], ["job-no-live-model-harness", "job-own-branch", "hook:message_shape",
                                                  "permission"])
             self.assertEqual((rec["denials"], rec["hook_timeouts"]), (4, 1))
-            self.assertEqual(dispatch_job.denials(self.log(tmp, events)), (4, 'Bash {"command": "git log"}'))
+            self.assertEqual(dispatch_job.denials(cfg, self.log(tmp, events)), (4, 'Bash {"command": "git log"}'))
 
     def test_the_deny_hook_names_the_rule_ids_under_a_job_only(self):
         rules = load(dispatch_deny.builtin("dev") + [dispatch_deny.own_branch(OWN)])

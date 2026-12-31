@@ -238,12 +238,13 @@ def stream_times(path: Optional[Path]) -> Dict[str, float]:
     return out
 
 
-def stream_denials(path: Optional[Path]) -> List[str]:
-    """The rule id of each refusal in one stream log, in order, as the dispatcher records them."""
+def stream_denials(cfg: object, path: Optional[Path]) -> List[str]:
+    """The rule id of each refusal in one stream log, in order, as the dispatcher records them, read as the project's
+    client adapter (its dispatch config `cfg`, None when the project has none) writes the stream."""
     from tasks import dispatch_denials
     if path is None or not path.is_file():
         raise Unread("no stream log")
-    return dispatch_denials.denial_record(path)["denial_ids"]
+    return dispatch_denials.denial_record(cfg, path)["denial_ids"]
 
 
 def is_docs_path(path: str) -> bool:

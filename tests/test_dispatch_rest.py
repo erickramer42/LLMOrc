@@ -42,7 +42,7 @@ class RunnerIdentity(unittest.TestCase):
             rec = record(runner_pid=11, runner_start=100)
             with mock.patch("agent_tools.lane_status.start_time", return_value=999):
                 self.assertFalse(dispatch_state.live(rec, lambda pid: True))
-                lost = dispatch_state.reap_lost(Path(tmp), [rec], lambda pid: True)
+                lost = dispatch_state.reap_lost(make_config(Path(tmp), state_dir=Path(tmp)), [rec], lambda pid: True)
             self.assertEqual([r["state"] for r in lost], ["lost"])
 
     def test_a_process_has_a_stable_start_time_and_a_missing_one_has_none(self):

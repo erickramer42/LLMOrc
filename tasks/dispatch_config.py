@@ -7,7 +7,16 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import dispatch_iso, dispatch_paths, dispatch_quiet, dispatch_rerun, github_host, profile_pin
+from tasks import (
+    client_adapter,
+    dispatch_client_env,
+    dispatch_iso,
+    dispatch_paths,
+    dispatch_quiet,
+    dispatch_rerun,
+    github_host,
+    profile_pin,
+)
 from tasks.board import records_dir
 from tasks.dispatch_config_spend import Pace, Saver
 from tasks.projects import Project, ProjectError, load_project, projects_path
@@ -136,6 +145,8 @@ class Config(NamedTuple):
     state_dir: Path
     worktree_root: Path
     client: str = ""
+    adapter: str = client_adapter.DEFAULT
+    client_env: Optional[Path] = None
     max_jobs: int = 2
     lane_name: str = "dispatch"
     trunk: str = "main"
@@ -242,6 +253,15 @@ class Config(NamedTuple):
         when it is the last entry or none."""
         name = (model or "").lower()
         return next((self.fix_models[i + 1] for i, step in enumerate(self.fix_models[:-1]) if step in name), model)
+
+
+def _adapter(entry: dict, name: str) -> str:
+    """The client adapter dispatch.adapter names (tasks/client_adapter.py), the present one when it is left out."""
+    value = entry.get("adapter", client_adapter.DEFAULT)
+    if not isinstance(value, str) or value not in client_adapter.ADAPTERS:
+        raise DispatchError(f"project {name!r}: dispatch.adapter {value!r} names no client adapter: it takes one of "
+                            f"{', '.join(client_adapter.ADAPTERS)} (the default)")
+    return value
 
 
 def _client(entry: dict, name: str) -> str:
@@ -363,11 +383,16 @@ def _free(entry: dict, name: str) -> float:
     return float(value)
 
 
-def _gpu(entry: dict, name: str) -> bool:
-    value = entry.get("wait_gpu", False)
+def _switch(entry: dict, key: str, name: str, takes: str) -> bool:
+    """A true-or-false key of the dispatch block, false when absent; `takes` finishes the config error's "takes ...", so it is the key's own text."""
+    value = entry.get(key, False)
     if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false (the default)")
+        raise DispatchError(f"project {name!r}: dispatch.{key} takes {takes}")
     return value
+
+
+def _gpu(entry: dict, name: str) -> bool:
+    return _switch(entry, "wait_gpu", name, "true (a start waits while an Ollama model is loaded) or false (the default)")
 
 
 def _quiet(value, name: str) -> Tuple[dispatch_quiet.Window, ...]:
@@ -387,11 +412,8 @@ def _quiet(value, name: str) -> Tuple[dispatch_quiet.Window, ...]:
 
 
 def _pause(entry: dict, name: str) -> bool:
-    value = entry.get("pause_fill", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.pause_fill takes true (the webhook, a job's exit and the scheduled task start no fill; "
-                            "a hand `dispatch fill` still does) or false (the default)")
-    return value
+    return _switch(entry, "pause_fill", name, "true (the webhook, a job's exit and the scheduled task start no fill; "
+                   "a hand `dispatch fill` still does) or false (the default)")
 
 
 def _share(value: object) -> bool:
@@ -429,21 +451,15 @@ def _usage_windows(entry: dict, name: str) -> Tuple[Tuple[str, float], ...]:
 
 
 def _red_past_cap(entry: dict, name: str) -> bool:
-    value = entry.get("red_past_cap", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.red_past_cap takes true (a non-safety draft past the round cap that is red on CI alone "
-                            "gets one more round, its brief naming the failing jobs and log lines; a second red tells the coordinator) "
-                            "or false (the default)")
-    return value
+    return _switch(entry, "red_past_cap", name, "true (a non-safety draft past the round cap that is red on CI alone "
+                   "gets one more round, its brief naming the failing jobs and log lines; a second red tells the coordinator) "
+                   "or false (the default)")
 
 
 def _one_list(entry: dict, name: str) -> bool:
-    value = entry.get("one_list", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.one_list takes true (one list of every read's findings per head, a fix round "
-                            "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
-                            "(the default)")
-    return value
+    return _switch(entry, "one_list", name, "true (one list of every read's findings per head, a fix round "
+                   "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
+                   "(the default)")
 
 
 def _light_start(value, name: str) -> Optional[LightStart]:
@@ -486,12 +502,9 @@ def _job_lookup(value, name: str) -> Optional[JobLookup]:
 
 
 def _end_at_push(entry: dict, name: str) -> bool:
-    value = entry.get("end_at_push", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.end_at_push takes true (a job ends its turn at its push and never "
-                            "waits on CI; the webhook or the scheduled pass settles its head, and red starts a fix round) or "
-                            "false (the default: the job waits on CI with ci-wait --block)")
-    return value
+    return _switch(entry, "end_at_push", name, "true (a job ends its turn at its push and never "
+                   "waits on CI; the webhook or the scheduled pass settles its head, and red starts a fix round) or "
+                   "false (the default: the job waits on CI with ci-wait --block)")
 
 
 def _test_claims(entry: dict, name: str) -> bool:
@@ -504,21 +517,15 @@ def _test_claims(entry: dict, name: str) -> bool:
 
 
 def _premise(entry: dict, name: str) -> bool:
-    value = entry.get("premise_check", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.premise_check takes true (before its first round a queued item is checked against "
-                            "the trunk, its blockers and the open pull requests' files, and held with the reason in `plan` and `status` "
-                            "on a hit or on a check that could not be read) or false (the default, also when the key is absent)")
-    return value
+    return _switch(entry, "premise_check", name, "true (before its first round a queued item is checked against "
+                   "the trunk, its blockers and the open pull requests' files, and held with the reason in `plan` and `status` "
+                   "on a hit or on a check that could not be read) or false (the default, also when the key is absent)")
 
 
 def _cost_pause(entry: dict, name: str) -> bool:
-    value = entry.get("cost_pause", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.cost_pause takes true (a job at 80 percent of max_cost_usd by the estimated spend is "
-                            "told once to commit, push, open its draft pull request when none is open and end on a `RESUME:` line) or false "
-                            "(the default, also when the key is absent)")
-    return value
+    return _switch(entry, "cost_pause", name, "true (a job at 80 percent of max_cost_usd by the estimated spend is "
+                   "told once to commit, push, open its draft pull request when none is open and end on a `RESUME:` line) or false "
+                   "(the default, also when the key is absent)")
 
 
 def _fresh(value: object, name: str) -> Optional[Fresh]:
@@ -537,29 +544,20 @@ def _fresh(value: object, name: str) -> Optional[Fresh]:
 
 
 def _stale(entry: dict, name: str) -> bool:
-    value = entry.get("fix_stale", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.fix_stale takes true (pr-watch starts one fix round for a non-safety pull request "
-                            "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
-                            "the rest) or false (the default)")
-    return value
+    return _switch(entry, "fix_stale", name, "true (pr-watch starts one fix round for a non-safety pull request "
+                   "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
+                   "the rest) or false (the default)")
 
 
 def _areas(entry: dict, name: str) -> bool:
-    value = entry.get("area_trees", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.area_trees takes true (a task job of an area starts in the area's kept "
-                            "worktree, its build files kept) or false (the default: a fresh worktree per job)")
-    return value
+    return _switch(entry, "area_trees", name, "true (a task job of an area starts in the area's kept "
+                   "worktree, its build files kept) or false (the default: a fresh worktree per job)")
 
 
 def _web(entry: dict, name: str) -> bool:
-    value = entry.get("web_guard", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.web_guard takes true (once a job's session used WebSearch or WebFetch, "
-                            "no shell command sends data out, and its pull request's hand-check packet and pre-read say it "
-                            "used the web, with flags from the diff; ADR-0196) or false (the default)")
-    return value
+    return _switch(entry, "web_guard", name, "true (once a job's session used WebSearch or WebFetch, "
+                   "no shell command sends data out, and its pull request's hand-check packet and pre-read say it "
+                   "used the web, with flags from the diff; ADR-0196) or false (the default)")
 
 
 def _rel(value) -> bool:
@@ -852,7 +850,7 @@ def _safety_read(value, name: str) -> Optional[SafetyRead]:
 
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
-    keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
+    keys = ("client", "adapter", "client_env", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "checked_writes", "safety_read", "state_table",
             "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "end_at_push", "test_claims", "premise_check", "cost_pause",
@@ -877,6 +875,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     done_when, max_size = _admission(entry.get("admission"), name)
     try:
         run_in = dispatch_iso.parse(entry.get("run_in"))
+        client_env = dispatch_client_env.parse(entry.get("client_env"), proj.root)
         checked = dispatch_paths.parse(entry.get("checked_writes"))
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
@@ -890,7 +889,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     hand_read = _hand_read(entry.get("hand_read"), name)
     return Config(
-        run_in=run_in, checked_writes=checked, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
+        run_in=run_in, adapter=_adapter(entry, name), client_env=client_env, checked_writes=checked, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
         release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name), pace=_pace(entry.get("pace"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),

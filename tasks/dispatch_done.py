@@ -32,7 +32,7 @@ def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree
         return None
     if changes.get("denials") != 0:
         return None
-    message = dispatch_job.final(log)
+    message = dispatch_job.final(cfg, log)
     if not message or pushed or dispatch_job.dirty(tree, run):
         return None
     if rec.get("safety") and (tree / dispatch_job.BODY_FILE).exists():
@@ -79,7 +79,7 @@ def _calls(client: client_adapter.PrintMode, log: Path, events: List[dict]) -> T
     return calls + client.tool_calls(events), cut
 
 
-def claim_of(log: Path, tree: Optional[Path], cfg: Optional[Config] = None) -> Optional[dict]:
+def claim_of(cfg: Config, log: Path, tree: Optional[Path]) -> Optional[dict]:
     """The check of a job's claim that its tests passed, said in its final message or its pull request text, against
     the test runs of its stream logs, this round's and the earlier ones' (claim_checks.test_outcome, in the tree):
     {"outcome", "command", "claim"}; None when neither says it. A log that is missing or holds no closing result is
@@ -102,7 +102,7 @@ def claim_of(log: Path, tree: Optional[Path], cfg: Optional[Config] = None) -> O
 def test_claim(cfg: Config, log: Path, tree: Optional[Path]) -> dict:
     """The record's `test_claim` (claim_of) under dispatch.test_claims, else nothing: a warning for the hand check
     that no gate, hold or fix round reads."""
-    return {"test_claim": claim_of(log, tree, cfg)} if cfg.test_claims else {}
+    return {"test_claim": claim_of(cfg, log, tree)} if cfg.test_claims else {}
 
 
 def no_pull_hint(cfg: Config, rec: dict, pushed: Optional[str], tree: Path, run: Callable = subprocess.run) -> str:

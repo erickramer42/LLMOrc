@@ -398,7 +398,9 @@ ADAPTERS: Dict[str, PrintMode] = {DEFAULT: PrintMode()}
 
 
 def of(cfg: object = None) -> PrintMode:
-    """The adapter a project's dispatch config runs: the print-mode one for every project today, as no config key names
-    another yet. A second adapter adds that key and is picked here; the command lines and the read results already
-    pass their config, but the stream readers call this with none, so a config is threaded to them first."""
-    return ADAPTERS[DEFAULT]
+    """The adapter a project's dispatch config runs: the one `dispatch.adapter` names (checked when the config is parsed),
+    the print-mode one when the config names none. Every caller passes its config, so a second adapter is picked here."""
+    name = getattr(cfg, "adapter", DEFAULT)
+    if name not in ADAPTERS:
+        raise ValueError(f"no client adapter named {name!r}: one of {', '.join(ADAPTERS)}")
+    return ADAPTERS[name]

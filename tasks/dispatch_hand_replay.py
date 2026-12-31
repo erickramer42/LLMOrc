@@ -139,10 +139,10 @@ def final(rec: dict) -> bool:
     return bool(tries) and (tries[-1].get("state") == hr.DONE or sum(1 for a in tries if a.get("state") == hr.FAILED) >= 2)
 
 
-def _counting(client: Optional[hr.Client], called: List[bool]) -> hr.Client:
+def _counting(cfg: Config, client: Optional[hr.Client], called: List[bool]) -> hr.Client:
     def call(*args):
         called.append(True)
-        return (client or dispatch_preread.run_client)(*args)
+        return dispatch_preread.reader(cfg, client)(*args)
     return call
 
 
@@ -231,7 +231,7 @@ def read_one(cfg: Config, out: Path, h: dict, model: str, jobs: List[dict], prio
         try:
             task, branch = task_of(cfg, h, jobs, run)
             got = hr.at_head(reading, {"branch": branch, "text": task, "item": h.get("item")}, h["pr"], h["head"], start,
-                             run, _counting(client, called), lambda _cfg, _pr: PACKET)
+                             run, _counting(cfg, client, called), lambda _cfg, _pr: PACKET)
         except DispatchError as exc:
             got = {**start, "state": hr.FAILED, "note": f"failed: {hr._words(exc)}"}
         rec["attempts"] = rec["attempts"][:-1] + ([got] if called else [])

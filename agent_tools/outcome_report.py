@@ -40,7 +40,7 @@ def gather(proj, since: datetime, until: datetime, args, run=outcome_read.defaul
            "usage": _source(lambda: outcome_read.usage_calls(usage_log.log_path(), since, until)),
            "watch": _source(lambda: outcome_wait.parse_watch(outcome_read.watch_lines(proj.name))),
            "asks": _source(lambda: asks_count.read(proj, since, until)) if getattr(proj.coordination, "ask_first_to", None) else None,
-           "github": proj.github, "github_host": proj.github_host, "repo": repo, "own": Path(proj.root).resolve().name}
+           "cfg": None if isinstance(cfg, Unread) else cfg, "github": proj.github, "github_host": proj.github_host, "repo": repo, "own": Path(proj.root).resolve().name}
 
 
 def culprit_reader(repo: str, run=outcome_read.default_run) -> Callable[[dict], List[Tuple[str, bool]]]:
@@ -81,7 +81,7 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
           times_of: Optional[Callable] = None, denials_of: Optional[Callable] = None) -> Dict[str, dict]:
     """Each part of the report from the sources."""
     times_of = times_of or _cached(lambda rec: outcome_read.stream_times(outcome_read.log_path_of(rec)))
-    denials_of = denials_of or _cached(lambda rec: outcome_read.stream_denials(outcome_read.log_path_of(rec)))
+    denials_of = denials_of or _cached(lambda rec: outcome_read.stream_denials(got.get("cfg"), outcome_read.log_path_of(rec)))
     jobs, prs = got["jobs"], got["prs"]
     merged_total = None if isinstance(prs, Unread) else len(prs)
     parts: Dict[str, dict] = {}

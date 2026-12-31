@@ -422,7 +422,7 @@ def _call(block: dict) -> str:
     return f"{block.get('name')} {what}".strip()[:CALL_CHARS]
 
 
-def stream_end(rec: dict) -> str:
+def stream_end(cfg: object, rec: dict) -> str:
     """Where a dead runner's stream log ends: its last event's type, the tool call still pending there, and when the log was
     last touched (the runner touches it every BEAT_S from its claim to its close); empty when the log is gone or holds no event."""
     try:
@@ -431,7 +431,7 @@ def stream_end(rec: dict) -> str:
         at = datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
     except (OSError, KeyError, TypeError):
         return ""
-    last, pending, client = "", {}, client_adapter.of()
+    last, pending, client = "", {}, client_adapter.of(cfg)
     for line in lines:
         event = client.event(line)
         if not isinstance(event, dict) or not event.get("type"):
@@ -456,9 +456,11 @@ def _older(when: Optional[str], seconds: float) -> bool:
         return True
 
 
-def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
+def reap_lost(cfg: object, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
     """Records that say running with a dead runner become lost (read once, through the OS), the runner log's last line and
-    where the job's stream ends in the note, as does one with no runner pid started over PIDLESS_GRACE_S ago; returns those."""
+    where the job's stream ends in the note, as does one with no runner pid started over PIDLESS_GRACE_S ago; returns those.
+    The records are the project's (its dispatch config `cfg`: its state folder, and the adapter that reads a stream)."""
+    state_dir = cfg.state_dir
     lost = []
     for rec in records:
         if rec["state"] != "running":
@@ -468,7 +470,7 @@ def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool]
             write(state_dir, rec)
             lost.append(rec)
         elif rec.get("runner_pid") and not runner_alive(rec, alive):
-            said, end = runner_said(state_dir, rec), stream_end(rec)
+            said, end = runner_said(state_dir, rec), stream_end(cfg, rec)
             note = LOST + (f"; its log ends: {said}" if said else "") + (f"; {end}" if end else "")
             rec.update(state="lost", fault="lost", note=note, ended=stamp())
             write(state_dir, rec)

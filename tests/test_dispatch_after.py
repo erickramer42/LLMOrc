@@ -70,16 +70,17 @@ class Denials(unittest.TestCase):
             {"tool_name": "Write", "tool_use_id": "b", "tool_input": {"file_path": "y"}}])
         with tempfile.TemporaryDirectory() as tmp:
             path = self.log(tmp, [assistant("m", tool="Bash", args={"command": "rm x"}, call_id="a"), denied, final])
-            self.assertEqual(dispatch_job.denials(path), (2, 'Bash {"command": "rm x"}'))
-            self.assertEqual(dispatch_job.denials(self.log(tmp, [result()])), (0, None))
-            self.assertEqual(dispatch_job.denials(Path(tmp) / "none.log"), (0, None))
+            cfg = make_config(Path(tmp))
+            self.assertEqual(dispatch_job.denials(cfg, path), (2, 'Bash {"command": "rm x"}'))
+            self.assertEqual(dispatch_job.denials(cfg, self.log(tmp, [result()])), (0, None))
+            self.assertEqual(dispatch_job.denials(cfg, Path(tmp) / "none.log"), (0, None))
 
     def test_a_tool_result_denial_alone_names_the_tool_from_its_call(self):
         denied = {"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": "a", "is_error": True, "content": "denied by the permission mode"}]}}
         with tempfile.TemporaryDirectory() as tmp:
             path = self.log(tmp, [assistant("m", tool="Edit", args={"file_path": "z"}, call_id="a"), denied])
-            self.assertEqual(dispatch_job.denials(path), (1, 'Edit {"file_path": "z"}'))
+            self.assertEqual(dispatch_job.denials(make_config(Path(tmp)), path), (1, 'Edit {"file_path": "z"}'))
 
     def test_status_and_report_show_the_denials(self):
         with tempfile.TemporaryDirectory() as tmp:

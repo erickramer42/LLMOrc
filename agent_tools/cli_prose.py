@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 from agent_tools import affected, lane_config, pr_create, precheck, prose_check, prose_tells, review, runlog, unslop
@@ -27,7 +28,7 @@ def _pull(args) -> Optional[Tuple[str, str]]:
         return None
     try:
         body = sys.stdin.read() if args.body_file == "-" else (
-            open(args.body_file, encoding="utf-8").read() if args.body_file else "")
+            Path(args.body_file).read_text(encoding="utf-8") if args.body_file else "")
     except OSError as exc:
         raise ProseCheckError(f"cannot read {args.body_file}: {exc.strerror}") from None
     return args.title or "", body
@@ -76,7 +77,7 @@ def prose_check_command(args) -> int:
 def pr_create_command(args) -> int:
     """Exit 0 when gh opened (or with --edit, edited) the pull request, 1 when a rule refused it or gh failed, 2 when the body cannot be read."""
     try:
-        body = sys.stdin.read() if args.body_file == "-" else open(args.body_file, encoding="utf-8").read()
+        body = sys.stdin.read() if args.body_file == "-" else Path(args.body_file).read_text(encoding="utf-8")
     except OSError as exc:
         print(f"cannot read {args.body_file}: {exc.strerror}", file=sys.stderr)
         return 2

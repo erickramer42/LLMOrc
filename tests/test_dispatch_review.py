@@ -366,9 +366,9 @@ class Capped(Base):
         log = self.root / "c.log"
         log.write_text(json.dumps({"type": "result", "subtype": "error_max_budget_usd", "is_error": True}) + "\n",
                        encoding="utf-8")
-        self.assertTrue(dispatch_job.capped(log))
+        self.assertTrue(dispatch_job.capped(self.cfg, log))
         log.write_text(json.dumps(result_event()) + "\n", encoding="utf-8")
-        self.assertFalse(dispatch_job.capped(log))
+        self.assertFalse(dispatch_job.capped(self.cfg, log))
 
     def test_run_job_records_the_cap_as_stopped_cost(self):
         cfg = make_config(self.root)
