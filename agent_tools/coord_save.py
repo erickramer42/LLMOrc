@@ -234,9 +234,10 @@ TRIGGERS = ("hook", "run", "sweep")
 
 
 def context_size(record: dict) -> Optional[int]:
-    """The record's session's context tokens (the last message's size), None when its transcript cannot be read."""
+    """The record's session's context tokens (the last message's size), None when its transcript cannot be read or holds
+    no assistant message yet (advance hands back size 0 for both, which is no context size)."""
     try:
-        return context_warn.advance(session_of(record))[2]["size"]
+        return context_warn.advance(session_of(record))[2]["size"] or None
     except (SaveError, OSError, KeyError, TypeError):
         return None
 

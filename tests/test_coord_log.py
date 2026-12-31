@@ -1,8 +1,12 @@
 """ADR-0206's restart log: each event kind's line from its code path, and a log that cannot be written stops nothing."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
 import json
+import tempfile
+import unittest
 from datetime import timedelta
+from pathlib import Path
 from unittest import mock
 
 from agent_tools import coord_checks, coord_run, coord_save
@@ -52,6 +56,28 @@ class HookEventTests(saves.SaveCase):
         self.write(saves.talk(25, 10))
         self.stop(self.rule(min_turns=1))
         self.assertEqual(lines(), [])
+
+
+class ContextSizeTests(unittest.TestCase):
+
+    def test_tokens_is_none_unless_the_transcript_gave_a_message_size(self):
+        said = json.dumps(saves.said("a1", "m1", saves.text("hi"), size=1234))
+        cases = (
+            ("an assistant message", said + "\n", False, 1234),
+            ("a transcript with no assistant message yet", json.dumps(AGENT) + "\n", False, None),
+            ("an empty transcript", "", False, None),
+            ("a transcript that cannot be read", said + "\n", True, None),
+            ("a transcript that is not there", None, False, None),
+        )
+        for name, text, unreadable, want in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "t.jsonl"
+                if text is not None:
+                    path.write_text(text, encoding="utf-8")
+                record = {"session_id": "s1", "transcript_path": str(path)}
+                with mock.patch.object(Path, "open", side_effect=OSError("locked")) if unreadable \
+                        else contextlib.nullcontext():
+                    self.assertEqual(coord_save.context_size(record), want)
 
 
 class RunEventTests(restart.RunCase):
@@ -121,6 +147,4 @@ class RunEventTests(restart.RunCase):
 
 
 if __name__ == "__main__":
-    import unittest
-
     unittest.main()
