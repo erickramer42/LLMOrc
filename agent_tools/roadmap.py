@@ -12,7 +12,7 @@ from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
-from tasks import dispatch_queue, dispatch_suggest, profile_pin
+from tasks import dispatch_queue, dispatch_suggest, profile_pin, replace_retry
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
@@ -103,18 +103,13 @@ def write(path: Path, items: list[dict]) -> None:
 
 def replace(source: str, path: Path) -> None:
     """os.replace, retried while Windows refuses it because a reader or scanner holds the target open."""
-    deadline = time.monotonic() + REPLACE_WAIT_S
-    while True:
-        try:
-            os.replace(source, path)
-            return
-        except PermissionError:
-            if time.monotonic() > deadline:
-                with contextlib.suppress(OSError):
-                    os.unlink(source)
-                raise RoadmapError(f"{path.name} stayed open in another process for {REPLACE_WAIT_S:g}s, so nothing "
-                                   f"was changed: close what holds it, then retry") from None
-            time.sleep(0.05)
+    try:
+        replace_retry.replace(source, path, REPLACE_WAIT_S)
+    except PermissionError:
+        with contextlib.suppress(OSError):
+            os.unlink(source)
+        raise RoadmapError(f"{path.name} stayed open in another process for {REPLACE_WAIT_S:g}s, so nothing "
+                           f"was changed: close what holds it, then retry") from None
 
 
 @contextlib.contextmanager

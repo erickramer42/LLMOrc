@@ -11,7 +11,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage, git_seal, routes
+from tasks import (
+    client_adapter,
+    dispatch_end,
+    dispatch_env,
+    dispatch_state,
+    dispatch_usage,
+    git_seal,
+    replace_retry,
+    routes,
+)
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -78,7 +87,7 @@ def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    replace_retry.replace(tmp, path)
 
 
 def _load(path: Path) -> dict:

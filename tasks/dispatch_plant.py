@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from tasks import stop_writes
+from tasks import replace_retry, stop_writes
 from tasks.dispatch_config import Config, DispatchError
 
 CODE = (".py", ".cpp", ".h", ".hpp", ".c", ".qml", ".js", ".sh", ".ps1", ".cmake")
@@ -580,7 +580,7 @@ def _replace(where: Path, got: dict) -> None:
     """The file written whole: a temporary file beside it, then replaced, so a stop mid-write leaves the last one."""
     tmp = where.with_name(f"{where.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(got, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, where)
+    replace_retry.replace(tmp, where)
 
 
 def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
