@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from agent_tools import person_review, prose_tells
-from tasks import dispatch_acts, dispatch_env, stop_writes
+from tasks import dispatch_acts, dispatch_env, github_host, stop_writes
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
           "reviewDecision,statusCheckRollup,author,mergeStateStatus,baseRefName")
@@ -133,12 +133,14 @@ def _pull(raw: dict) -> Pull:
 
 
 class Hub:
-    def __init__(self, repo: str, run: Callable = subprocess.run, acts: Optional[Path] = None):
+    def __init__(self, repo: str, run: Callable = subprocess.run, acts: Optional[Path] = None,
+                 host: str = github_host.DEFAULT_HOST):
         """acts is the dispatcher's state folder, where each pull request write is recorded (dispatch_acts); a write with
-        none refuses, since GitHub would name the user's login for it and a reader would take it for a person's."""
-        self.repo, self._run, self.acts = repo, run, acts
+        none refuses, since GitHub would name the user's login for it and a reader would take it for a person's.
+        host is the project's github_host: gh runs against it, on the user's login for it."""
+        self.repo, self._run, self.acts, self.host = repo, run, acts, host
         # trap: the review account's token never reaches gh here, so every pull request write is the user's own login
-        self._env = {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS}
+        self._env = github_host.gh_env(host, {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS})
         if acts is not None:
             with contextlib.suppress(OSError):
                 dispatch_acts.begin(acts)

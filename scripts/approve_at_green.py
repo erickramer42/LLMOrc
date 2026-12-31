@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
@@ -15,9 +16,18 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import post_text, pr_hand_check, pr_notify, pr_owner_approval, pr_watch, stop_writes, text_stand_in  # noqa: E402
+from tasks import (  # noqa: E402
+    github_host,
+    post_text,
+    pr_hand_check,
+    pr_notify,
+    pr_owner_approval,
+    pr_watch,
+    stop_writes,
+    text_stand_in,
+)
 from tasks.board import Board, _now  # noqa: E402
-from tasks.pr_github import TOKEN_VAR, Checks, GitHub  # noqa: E402
+from tasks.pr_github import Checks, GitHub  # noqa: E402
 from tasks.pr_review import (  # noqa: E402
     APPROVE,
     COMMENT,
@@ -52,28 +62,29 @@ class Outcome(NamedTuple):
     line: str
 
 
-def _gh_env() -> dict:
+def _gh_env(host: str = github_host.DEFAULT_HOST) -> dict:
+    """The review account's token for the host, under the name gh reads it for that host, and for another host
+    GH_HOST, so a nested agent_tools ci reads the same host."""
     env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-    env["GH_TOKEN"] = os.environ.get(TOKEN_VAR, "")
-    return env
+    return github_host.gh_env(host, env, os.environ.get(github_host.token_var(host), ""))
 
 
-def watch(repo: str, number: int) -> None:
+def watch(repo: str, number: int, host: str = github_host.DEFAULT_HOST) -> None:
     """One `gh pr checks --watch` of at least WATCH_INTERVAL_S; its exit status
     is not read, the checks are read again."""
     start = time.monotonic()
     try:
         subprocess.run(["gh", "pr", "checks", str(number), "--repo", repo, "--watch",
                         "--interval", str(WATCH_INTERVAL_S)],
-                       env=_gh_env(), capture_output=True, check=False)
+                       env=_gh_env(host), capture_output=True, check=False)
     except OSError as exc:
         raise CallBack(f"gh pr checks could not run: {exc}") from None
     time.sleep(max(0.0, WATCH_INTERVAL_S - (time.monotonic() - start)))
 
 
-def ci_errors(repo: str, number: int) -> str:
+def ci_errors(repo: str, number: int, host: str = github_host.DEFAULT_HOST) -> str:
     done = subprocess.run([sys.executable, "-m", "agent_tools", "ci", str(number), "--repo", repo,
-                           "--errors"], cwd=ROOT, env=_gh_env(), capture_output=True,
+                           "--errors"], cwd=ROOT, env=_gh_env(host), capture_output=True,
                           text=True, encoding="utf-8", errors="replace")
     return (done.stdout or done.stderr or "").strip()
 
@@ -203,8 +214,11 @@ def approve(board: Board, project: str, number: int, checked: str, body: str,
             gh: Optional[GitHub] = None, wait: Watch = watch,
             errors: Errors = ci_errors) -> Outcome:
     proj = github_project(board, project)
+    if proj.github_host != github_host.DEFAULT_HOST:
+        wait = partial(wait, host=proj.github_host) if wait is watch else wait
+        errors = partial(errors, host=proj.github_host) if errors is ci_errors else errors
     body = hand_checked(board, proj, number, checked, body)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     pull, got = settle(gh, proj, number, checked, wait)
     if got.failed:
         return Outcome("red", f"#{number} {checked[:12]} is red ({', '.join(got.failed)}):\n"

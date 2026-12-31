@@ -10,6 +10,7 @@ from urllib.parse import quote
 from agent_tools import build_log, ci_found, ctest_log, pytest_log, unittest_log
 from agent_tools.logtext import clean_lines, shorten
 from agent_tools.unittest_log import _RUNNER_ROOT
+from tasks import github_host
 from tasks.pr_github import PASSED_CHECKS, newest_workflow_runs
 
 MAX_JOBS = 10
@@ -155,11 +156,12 @@ class Report:
 class Gh:
     """GET requests to one repository through gh and the account it is logged in as."""
 
-    def __init__(self, repo: str, run=None):
+    def __init__(self, repo: str, run=None, host: str = github_host.DEFAULT_HOST):
+        """host is the project's github_host, the one gh runs against (github_host.gh_env)."""
         if os.path.isdir(repo):
-            self._cwd, self._env, self.name = repo, None, os.path.abspath(repo)
+            self._cwd, self._env, self.name = repo, github_host.gh_env(host), os.path.abspath(repo)
         elif re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-            self._cwd, self._env, self.name = None, dict(os.environ, GH_REPO=repo), repo
+            self._cwd, self._env, self.name = None, github_host.gh_env(host, dict(os.environ, GH_REPO=repo)), repo
         else:
             raise CiError(f"--repo is neither a checkout nor OWNER/NAME: {repo}; pass a checkout's "
                           "path or OWNER/NAME")

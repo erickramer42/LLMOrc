@@ -396,10 +396,10 @@ def build(proj, records: Path, run=None, now: datetime | None = None, board: boo
     """Every part read in turn; a part that fails says so and the rest still read. With `readers`, the capacity line comes first."""
     ctx = Context(proj, records, run or subprocess.run, now or datetime.now().astimezone())
     ctx.capacity = readers
-    ctx.ci_gh = ci.Gh(proj.github, run)
+    ctx.ci_gh = ci.Gh(proj.github, run, proj.github_host)
     _board(ctx)
     try:
-        ctx.pulls = prs.Gh(proj.github, run).open_pulls()
+        ctx.pulls = prs.Gh(proj.github, run, proj.github_host).open_pulls()
     except FAILS as exc:
         ctx.pulls_error = _why(exc)
     if ctx.board_lines and ctx.pulls:

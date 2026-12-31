@@ -9,7 +9,7 @@ from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
 
-from tasks import pr_intent, stop_writes
+from tasks import github_host, pr_intent, stop_writes
 from tasks.board import TaskError
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
@@ -137,11 +137,13 @@ class GitHub:
     the user's own gh login and no token at all. A ready move or a label taken off is always the
     user's login: the review account only reviews."""
 
-    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run, user: bool = False):
-        token = "" if user else os.environ.get(TOKEN_VAR, "") if token is None else token
+    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run, user: bool = False,
+                 host: str = github_host.DEFAULT_HOST):
+        """host is the project's github_host; token is that host's own (github_host.token_var), never another's."""
+        token = "" if user else github_host.token(host) if token is None else token
         if not user and not token.strip():
-            raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
-        self.repo, self._token, self._run = repo, (None if user else token), run
+            raise TaskError(f"set {github_host.token_var(host)} to the reviewing account's token")
+        self.repo, self._token, self._run, self.host = repo, (None if user else token), run, host
         self._down: Optional[Tuple[str, float]] = None
 
     def _call(self, args: List[str], data: Optional[bytes] = None, user: bool = False, sub: Tuple[str, ...] = ("api",)):
@@ -151,9 +153,8 @@ class GitHub:
         what = " ".join(a for a in args if not a.startswith("-"))[:200]
         if self._down and time.monotonic() < self._down[1]:
             raise TaskError(f"gh api {what} not run: {self._down[0]}; a later pass asks again")
-        env = {k: v for k, v in os.environ.items() if k not in USER_DROPS}
-        if self._token is not None and not user:
-            env["GH_TOKEN"] = self._token
+        env = github_host.gh_env(self.host, {k: v for k, v in os.environ.items() if k not in USER_DROPS},
+                                 self._token if self._token is not None and not user else None)
         try:
             out = self._run(["gh", *sub, *args], input=data, capture_output=True, env=env,
                             check=False, timeout=GH_TIMEOUT_S)

@@ -27,7 +27,7 @@ Checker = Callable[[str, str], List[precheck.Result]]
 
 
 def remote_url(proj: Project) -> str:
-    return f"https://github.com/{proj.github}.git"
+    return proj.clone_url()
 
 
 def trunk_head(proj: Project, known: str, branch: str = "main") -> str:

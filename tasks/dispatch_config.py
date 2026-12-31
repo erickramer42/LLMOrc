@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import dispatch_iso, dispatch_paths, dispatch_quiet, dispatch_rerun, profile_pin
+from tasks import dispatch_iso, dispatch_paths, dispatch_quiet, dispatch_rerun, github_host, profile_pin
 from tasks.board import records_dir
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
@@ -230,6 +230,7 @@ class Config(NamedTuple):
     release: str = ""
     saver: Optional[Saver] = None
     pace: Pace = Pace()
+    github_host: str = github_host.DEFAULT_HOST
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -907,7 +908,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
-        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
+        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, github_host=proj.github_host, client=_client(entry, name),
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",

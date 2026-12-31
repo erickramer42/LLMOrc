@@ -480,7 +480,7 @@ def command(cfg: Config, pr: int, head: Optional[str], given: Optional[str], dry
     """`dispatch safety-read <pr>`: the read at the pull request's head, its findings file, its drafted note and one line
     to report_to; 1 when the read failed or another read holds the head. With head (the read a pr-watch pass started) it
     takes the pass's claim; a person's read (no head) may read a finished head again but never one a read still runs on."""
-    pull = (hub or Hub(cfg.github, acts=cfg.state_dir)).view(pr)
+    pull = (hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).view(pr)
     if pull["state"] != "OPEN" or not dispatch_end.is_safety(cfg, pull):
         raise DispatchError(f"#{pr} is not an open safety pull request: a safety read reads only those")
     if head and pull["head"] != head:
@@ -555,7 +555,7 @@ def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], h
     if rec is None or rec["state"] == "running":
         return ""
     try:
-        pull = (hub or Hub(cfg.github, acts=cfg.state_dir)).view(number)
+        pull = (hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).view(number)
     except HubError:
         return ""
     head = pull["head"] or ""

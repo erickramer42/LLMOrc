@@ -214,7 +214,7 @@ def command(cfg: Config, say: Say, install: bool = False, hub: Optional[Hub] = N
         records = dispatch_state.read_all(cfg.state_dir)
         for rec in dispatch_state.reap_lost(cfg.state_dir, records):
             say(f"{rec['item']} lost: its runner died")
-        hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+        hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
         dispatch_strand.sweep(cfg, records, hub, say, run)
         resume_all(cfg, hub, records, notify or notifier(cfg), say, popen, run,
                    free, machine)

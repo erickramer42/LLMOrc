@@ -245,7 +245,7 @@ def live_day(cfg, now: datetime, hours: int, run=None) -> Day:
 
     def wait() -> Optional[float]:
         try:
-            return ci_day_wait(ci.Gh(cfg.github, run), since, stamp)
+            return ci_day_wait(ci.Gh(cfg.github, run, cfg.github_host), since, stamp)
         except ci.CiError:
             return None
     return Day(idle, wait)
