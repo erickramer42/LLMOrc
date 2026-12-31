@@ -206,7 +206,7 @@ python -m agent_tools ctest <log>        # what failed, where, and whether its b
 python -m agent_tools build <log>; python -m agent_tools tests <log>   # each failed step's first error; a pytest or unittest log (a ctest log reads as ctest --no-stale reads it)
 python -m agent_tools stale --build-dir <dir>; python -m agent_tools findings <file> --repo <clone> [--commit <sha>]
 python -m agent_tools mutants <plan.json> --worktree <dir>   # --recover after a run that died
-python -m agent_tools where <symbol> [--repo <clone>] [--commit <sha>]
+python -m agent_tools where [<symbol> ...] [--grep <regex> ...] [--read <path>[:A[-B]] ...] [--in <path> ...] [--cap <n>] [--repo <clone>] [--commit <sha>]   # several searches and file ranges in one call, at most --cap (150) lines, each cut named (ADR-0219)
 python -m agent_tools why <file:line> [--repo <clone>] [--at <rev>]   # one line's history, read only: its blame commit, that commit's pull request through gh, the recorded review and its blockers, the ADRs cited and the later commits that rewrote the line
 python -m agent_tools legibility [--repo <clone>] [--config <file>]   # 7 agent-legibility metrics from the tracked files, each PASS or FAIL with its file and fix; layout in agent_tools/legibility.json, then the checkout's .legibility.json
 python -m agent_tools ci <N|#N|url|run id|sha> [--repo OWNER/NAME | --project P] [--superseded]   # failing jobs of each workflow's newest run, via gh; a run id or URL reads its pull request, or the run alone when it has none (a push to main); a sha (7 to 40 hex digits) or commit URL reads that commit's runs; from another checkout, the default project's

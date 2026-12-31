@@ -220,7 +220,7 @@ def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits, and the dispatch.light_start and dispatch.multi_read arms, or an arm's absence, of
     `lineage` (the round before of the round's own item, `rec` unless a fold member's round names it; only round 0 draws one,
-    ADR-0216, ADR-0217)."""
+    ADR-0216, ADR-0219)."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
     arm = rec if lineage is None else lineage
     for field in ("light_start", "multi_read"):

@@ -191,7 +191,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     its brief names, so a long call is not moved to the background (ADR-0191). Under dispatch.web_guard the deny hook runs
     on WebSearch and WebFetch too, to write the job's web-use mark (ADR-0196). Under dispatch.light_start the job's arm is
     drawn into `rec` and a light job's settings file gains dispatch_light.SETTINGS beside the same hooks (ADR-0216). Under dispatch.multi_read the job's arm is drawn into `rec` too, and an armed job's env gains
-    dispatch_multi_read.ENV, the switch of the single-reads hint (ADR-0217)."""
+    dispatch_multi_read.ENV, the switch of the single-reads hint (ADR-0219)."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'

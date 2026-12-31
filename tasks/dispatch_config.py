@@ -117,7 +117,7 @@ class LightStart(NamedTuple):
 
 
 class MultiRead(NamedTuple):
-    """dispatch.multi_read (absent: off; ADR-0217): one in `one_in` new jobs, by a hash of the item, has the one-call search and
+    """dispatch.multi_read (absent: off; ADR-0219): one in `one_in` new jobs, by a hash of the item, has the one-call search and
     read command named in its brief and a hint after four single search or read turns in a row (tasks/dispatch_multi_read.py);
     the arm is in the job record."""
     one_in: int = 1

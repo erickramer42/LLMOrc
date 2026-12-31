@@ -1,4 +1,4 @@
-"""PostToolUse hook, on for a job armed by dispatch.multi_read: after four turns in a row that each made one search or read call, one line names `where --grep --read`, which does several in one call; it advises and never refuses (ADR-0217)."""
+"""PostToolUse hook, on for a job armed by dispatch.multi_read: after four turns in a row that each made one search or read call, one line names `where --grep --read`, which does several in one call; it advises and never refuses (ADR-0219)."""
 
 import json
 import os

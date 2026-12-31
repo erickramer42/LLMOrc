@@ -1,4 +1,4 @@
-"""dispatch.multi_read (ADR-0217): which new jobs get the one-call search and read command named in their brief and the hint after a run of single search or read turns."""
+"""dispatch.multi_read (ADR-0219): which new jobs get the one-call search and read command named in their brief and the hint after a run of single search or read turns."""
 
 import hashlib
 from typing import Optional
