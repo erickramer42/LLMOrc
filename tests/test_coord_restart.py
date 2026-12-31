@@ -436,8 +436,8 @@ class TriggerTests(CoordCase):
         self.assertIn("sets no coordination.restart", err.getvalue())
 
     def test_the_resume_line_takes_launch_resume_with_the_session_filled(self):
-        with mock.patch.object(coord_run.lane_config, "launch", return_value={"resume": ["cl", "-r", "{session}"]}):
-            self.assertEqual(coord_run.resume_line(None, {}, "s9"), "cl -r s9")
+        with mock.patch.object(coord_run.lane_config, "launch", return_value={"resume": ["cl", "-n", "{lane}", "-r", "{session}"]}):
+            self.assertEqual(coord_run.resume_line(None, {"lane": "c1"}, "s9"), "cl -n c1 -r s9")
 
 
 if __name__ == "__main__":

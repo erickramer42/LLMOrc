@@ -188,8 +188,8 @@ def _launch(proj, path: Path, request: dict, env: Env) -> Optional[int]:
 def resume_line(proj, record: dict, sid: str) -> str:
     section = lane_config.launch(proj)
     words = section.get("resume") or [*section.get("client", lane_open.DEFAULTS["client"]), "--resume", "{session}"]
-    filled = [w.replace("{model}", str(record.get("model"))).replace("{effort}", str(record.get("effort")))
-              .replace("{session}", sid) for w in words]
+    filled = [w.replace("{lane}", str(record.get("lane"))).replace("{model}", str(record.get("model")))
+              .replace("{effort}", str(record.get("effort"))).replace("{session}", sid) for w in words]
     return " ".join(filled)
 
 
