@@ -975,7 +975,9 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]),
                                       cfg.cost_pause, fresh)
-    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, "")], secrets)
+    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)),
+                                    [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token()], secrets)
+    left: Optional[dispatch_scrub.SecretLeft] = None
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, **dispatch_budget.own_session())
@@ -988,11 +990,16 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
-        trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
-                      dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
+        try:
+            trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
+                          dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
+        except dispatch_scrub.SecretLeft as exc:
+            left, trip = exc, None
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)
     except subprocess.TimeoutExpired:
         _end(proc, kill)
+    if left:
+        raise left
     return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))

@@ -119,11 +119,21 @@ class StreamLog(unittest.TestCase):
                 self.assertEqual(text.count("\n"), 2)
                 self.assertEqual((out.code, out.stop, proc.killed), (0, None, False))
 
+    def test_a_review_token_only_stored_is_a_known_value(self):
+        with mock.patch.object(dispatch_job.dispatch_env, "stored_review_token", return_value=OWN_VALUE):
+            self.run_client(self.planted(OWN_VALUE))
+        text = self.log.read_text(encoding="utf-8")
+        self.assertNotIn(OWN_VALUE, text)
+        self.assertEqual((text.count("\n"), dispatch_scrub.PLACEHOLDER.decode() in text), (2, True))
+
     def test_a_secret_the_scrub_missed_fails_the_write_ends_the_client_and_writes_nothing_of_it(self):
         events = [assistant("m0", 5), *self.planted(GITHUB)]
-        with mock.patch.object(dispatch_scrub.Scrubber, "_scrub", lambda self, line: line):
+        with mock.patch.object(dispatch_scrub.Scrubber, "_scrub", lambda self, line: line), \
+                mock.patch.object(dispatch_job, "keep_tail") as tail, mock.patch.object(FakeClient, "wait", return_value=0) as waited:
             with self.assertRaises(dispatch_scrub.SecretLeft) as caught:
                 self.run_client(events)
+        tail.assert_called_once_with(self.log)
+        waited.assert_called_once()
         change = dispatch_run._unrun(make_config(self.root), caught.exception, None, mock.Mock())
         self.assertEqual((change["state"], change["note"].startswith("the job could not run: a secret was left")), ("blocked", True))
         text = self.log.read_text(encoding="utf-8")
