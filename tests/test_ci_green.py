@@ -208,6 +208,34 @@ class Late(Case):
         self.assertEqual(self.after(FakeGitHub(fail=True), [job("draft")]), [f"noted: {LINE}"])
         self.assertEqual(self.sent, [LINE])
 
+    def test_a_webhook_judge_while_the_job_end_runs_loses_no_line(self):
+        """judge and after_end run in two processes: a judge between after_end's read and write of the pending file waits on
+        its lock and, past the wait, says its line is unsent without marking it told; the reverse leaves the file as it was."""
+        self.records([job("running")])
+        self.announce(FakeGitHub())
+        pending = ci_green.pending_path(self.board, "demo")
+        before = pending.read_text(encoding="utf-8")
+        gh, said = FakeGitHub(), []
+        real = gh.pull
+
+        def pull(number):
+            if not said:
+                with mock.patch.object(ci_green, "facts", return_value={"pull": real(number), "working": "its job a runs"}):
+                    said.append(ci_green.judge(self.board, "demo", lambda: gh, (12, "dispatch/a", SHA), "CI 12", LINE))
+            return real(number)
+
+        gh.pull = pull
+        with mock.patch.object(ci_green.notice_hold, "LOCK_WAIT_S", 0.0):
+            self.assertEqual(self.after(gh, [job("draft", round=1)]), [f"noted: {OVER}"])
+            self.assertEqual(said[0][0], None)
+            self.assertTrue(pr_notify.unsent(said[0][1]), said)
+            self.assertFalse(pr_notify.told(self.board, "demo", "CI 12"))
+            pending.write_text(before, encoding="utf-8")
+            with ci_green.notice_hold.locked(ci_green.pending_lock(self.board, "demo")):
+                got = self.after(FakeGitHub(), [job("draft", round=1)])
+        self.assertTrue(got[0].startswith("notify: the green lines kept for #5 are unsent"), got)
+        self.assertEqual(pending.read_text(encoding="utf-8"), before)
+
 
 if __name__ == "__main__":
     unittest.main()

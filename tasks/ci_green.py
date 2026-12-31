@@ -96,6 +96,11 @@ def pending_path(board: Board, project: str) -> Path:
     return pr_notify.sent_path(board, project).with_name(f"{project}.green_kept.json")
 
 
+def pending_lock(board: Board, project: str) -> Path:
+    """The lock the webhook's judge and the dispatcher's after_end hold around each read, change and write of the pending file."""
+    return pending_path(board, project).with_name(f"{project}.green_kept.lock")
+
+
 def _pending(board: Board, project: str) -> List[dict]:
     try:
         got = json.loads(pending_path(board, project).read_text(encoding="utf-8"))
@@ -135,16 +140,29 @@ def judge(board: Board, project: str, github: Callable, run: tuple, key: str, sa
     if sent == SENT:
         return f"{said}; {add}", ""
     if why == JOB:
-        entries = [e for e in _pending(board, project) if e.get("key") != key]
-        _write(board, project, entries + [{"key": key, "pr": got["pull"]["number"], "branch": branch, "sha": sha,
-                                          "said": said}])
+        try:
+            with notice_hold.locked(pending_lock(board, project)):
+                entries = [e for e in _pending(board, project) if e.get("key") != key]
+                _write(board, project, entries + [{"key": key, "pr": got["pull"]["number"], "branch": branch, "sha": sha,
+                                                  "said": said}])
+        except TimeoutError as exc:
+            return None, f"notify: the line for {key} is unsent, {exc}"
     return None, _kept(board, project, key, why, f"{said} ({got.get('working') or why})")
 
 
 def after_end(board: Board, project: str, github: Callable, number: int, notify: Callable[[str, str], str]) -> List[str]:
     """Sends, through notify, each green line kept while a job worked on the pull request's head, now that the job ended and
     the head needs a hand check; one whose head moved, was armed or another job took is dropped from the pending file or kept
-    there, and one whose state cannot be read is sent as it is. The pass's lines."""
+    there, and one whose state cannot be read is sent as it is. The pass's lines; the pending file is left as it was, and the
+    pass says so, while the webhook's judge holds its lock past the wait."""
+    try:
+        with notice_hold.locked(pending_lock(board, project)):
+            return _after_end(board, project, github, number, notify)
+    except TimeoutError as exc:
+        return [f"notify: the green lines kept for #{number} are unsent, {exc}"]
+
+
+def _after_end(board: Board, project: str, github: Callable, number: int, notify: Callable[[str, str], str]) -> List[str]:
     entries = _pending(board, project)
     mine = [e for e in entries if e.get("pr") == number]
     if not mine:
