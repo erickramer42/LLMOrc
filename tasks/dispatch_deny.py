@@ -21,7 +21,12 @@ AWAY = r"""~|\.\.|[\s"'][/\\]|[\s"'][A-Za-z]:"""
 OUTSIDE = r"""[|;&<>`$\n\r(){}@\\"']|""" + AWAY + "|" + RUNS
 INSIDE = r"[\n\r$`\\]|" + AWAY + "|" + RUNS
 QUOTED = r"""(?:"(?![/\\]|[A-Za-z]:)(?:(?!""" + INSIDE + r""")[^"])*"|'(?![/\\]|[A-Za-z]:)(?:(?!""" + INSIDE + r""")[^'])*')"""
-GREP_ONLY = r"""(?is)[ \t]*(?:git[ \t]+grep|[ef]?grep|rg)[ \t](?:""" + QUOTED + r"""|(?!""" + OUTSIDE + r""").)*"""
+GREP_STAGE = r"""[ \t]*(?:git[ \t]+grep|[ef]?grep|rg)[ \t](?:""" + QUOTED + r"""|(?!""" + OUTSIDE + r""").)*"""
+GREP_ONLY = "(?is)" + GREP_STAGE
+GREP_PIPE = ("(?is)" + GREP_STAGE + r"(?:\|(?:" + GREP_STAGE + r"|[ \t]*(?:head|tail|wc)(?:[ \t]+-[A-Za-z0-9]+)*(?:[ \t]+\d+)?[ \t]*))*")
+SEGMENT_UNITS = (r"""\\.|\$'(?:[^'\\\n]|\\.)*'|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|\$\((?:[^()\n]|\([^()\n]*\))*\)|`[^`\n]*`"""
+                 r"""|(?<=[<>])&|&(?=>)""")
+WRITE_IN_COMMAND = r"(?=(?>(?:" + SEGMENT_UNITS + r"|(?!" + WRITE_FLAG + r")[^\n|;&])*)" + WRITE_FLAG + ")"
 TAG_ARG = r"""(?:[\w.*?/\[\]^~@{}+=:%(),-]+|'[^'\n]*'|"[^"\n$`\\]*")"""
 TAG_LISTS = r"(?:-l|--list|-n\d*|--(?:contains|no-contains|merged|no-merged|points-at))"
 TAG_FLAG = (r"(?:" + TAG_LISTS + r"|--column|--no-column|-i|--ignore-case|--omit-empty"
@@ -97,7 +102,7 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
         {"id": "job-no-pr-merge-or-ready", "tools": ["shell"], "match": pr_verb("merge|ready"),
          "message": f"no pull request merge or ready move: {STOP}"},
         {"id": "job-no-api-merge-or-ready", "tools": ["shell"],
-         "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*(?:merge|ready)",
+         "match": r"(?i)\bgh(?:\.exe)?\b[^\n]*\bapi\b[^\n]*(?:merge|ready)", "unless_whole": GREP_PIPE,
          "message": f"no gh api call naming merge or ready: {STOP}"},
         {"id": "job-no-graphql", "tools": ["shell"], "match": r"(?is)\bgh(?:\.exe)?\b.*\bgraphql\b",
          "message": f"no gh graphql call (it is how a pull request is readied or armed): {STOP}"},
@@ -156,7 +161,7 @@ def review_token_rules() -> List[dict]:
          "match": r"(?i)(?<![^\n|;&])(?>[^\n|;&]*?\bgh(?:\.exe)?\b)(?>[^\n|;&]*?\bapi\b)(?=[^\n|;&]*" + WRITE_FLAG + r")[^\n|;&]*/reviews\b",
          "message": f"no gh api write on a pull request's reviews (a read with no -X, -f, -F or --input passes): {REVIEW_ONLY}"},
         {"id": "job-no-api-built-write", "tools": ["shell"],
-         "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])(?=[^\n]*" + WRITE_FLAG + ")",
+         "match": r"(?is)\bgh(?:\.exe)?\b[^\n]*\bapi\b(?=[^\n]*[$`%])" + WRITE_IN_COMMAND,
          "message": f"no gh api write whose path or fields are built from variables (it may post a review): {REVIEW_ONLY}"},
         {"id": "job-no-user-token-request", "tools": ["shell"],
          "match": r"(?is)\A(?=.*\bgh(?:\.exe)?\s+auth\s+token\b)(?=.*(?:\bcurl\b|\bwget\b|Invoke-(?:WebRequest|RestMethod)|\birm\b|\biwr\b|authorization))",
