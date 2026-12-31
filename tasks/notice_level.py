@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 ALL, LOW = "all", "low"
-SENT, KEPT = "sent", "kept"
+SENT, KEPT, HELD = "sent", "kept", "held"
+BATCH = "batch_min"
+ROUND_DONE = re.compile(r"(?m)^done: ")
+DRAFT_PLAIN = re.compile(r"#\d+ draft$|^batch \S+ #\d+ draft: ")
+HOLDS = ("drafted", "merged", "drafted-repeat", "merged-repeat", "clean-comment", "round-done")
 FOR_LANE = re.compile(r"^for \S+ \([^)]*\): ")
 
 ALWAYS = (
@@ -60,12 +64,36 @@ def judge(text: str, sent: Sequence[str], where: str, item: Optional[dict] = Non
     return "unclassified", SENT, []
 
 
-def keep(log: Path, kind: str, key: str, text: str) -> None:
-    """Appends a dropped line to the kept log, so the log still holds it; a log that cannot be written is let go."""
+def batch_min(entry: Optional[dict]) -> Optional[int]:
+    """The minutes the oldest held line may wait alone (`batch_min` beside `level`, ADR-0191), or None when the entry has
+    none, or one that is not a whole number above zero: absent means off."""
+    value = entry.get(BATCH) if isinstance(entry, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def decide(text: str, sent: Sequence[str], where: str, item: Optional[dict], low: bool, batch: bool) -> Tuple[str, str, List[str]]:
+    """(kind, SENT, HELD or KEPT, the marks to keep when it is sent or held) for one line. low is the low level, which
+    drops what judge keeps; batch is the batch setting, which holds each kind in HOLDS instead of sending it. Without
+    either the verdict is SENT. A question, failure or decision is never held, as judge checks them first, and a drafted
+    line with anything after the word draft is sent, since what follows may be a problem."""
+    kind, verdict, marks = judge(text, sent, where, item)
+    body = FOR_LANE.sub("", text)
+    if kind == "unclassified" and ROUND_DONE.search(body):
+        kind = "round-done"
+    if low and verdict == KEPT:
+        return kind, KEPT, []
+    if batch and kind in HOLDS and (not kind.startswith("drafted") or DRAFT_PLAIN.search(body)):
+        return kind, HELD, marks
+    return kind, SENT, marks if low else []
+
+
+def keep(log: Path, kind: str, key: str, text: str, what: str = "kept") -> None:
+    """Appends a line to the kept log, so the log still holds it (what: kept when dropped, held when held, released when
+    a held line was sent); a log that cannot be written is let go."""
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as out:
-            out.write(f"{stamp} kept ({kind}) [{key}]: {text}\n")
+            out.write(f"{stamp} {what} ({kind}) [{key}]: {text}\n")
     except OSError:
         pass
