@@ -1,11 +1,12 @@
-"""The ends of a job that are settled states, not a pull request: done with no change, and a kept tree whose files the trunk changed since (ADR-0143)."""
+"""The ends of a job that are settled states, not a pull request: done with no change, a kept tree whose files the trunk changed since (ADR-0143), and the check of its claim that its tests passed."""
 
 import re
 import subprocess
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_job
+from eval_harness import claim_checks
+from tasks import client_adapter, dispatch_job
 from tasks.dispatch_config import Config
 
 NO_PULL = "no pull request for the branch"
@@ -40,6 +41,68 @@ def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree
     if ahead.returncode != 0 or (ahead.stdout or "").strip() != "0":
         return None
     return f"no change: {message[0].strip()[:NOTE_CHARS]}"
+
+
+def _body(tree: Optional[Path], calls: List[client_adapter.ToolCall]) -> str:
+    """The job's pull request text: its body file in the tree, else the last one the stream wrote."""
+    try:
+        return (tree / dispatch_job.BODY_FILE).read_text(encoding="utf-8") if tree else ""
+    except OSError:
+        pass
+    wrote = [c for c in calls if c.name == "Write" and str(c.input.get("file_path") or "").replace("\\", "/").endswith(
+        "/" + dispatch_job.BODY_FILE)]
+    return str(wrote[-1].input.get("content") or "") if wrote else ""
+
+
+def _rounds(log: Path) -> List[Path]:
+    """The stream logs of the job's earlier rounds beside its log (`<item>-<n>.stream.log`, n below its round), oldest
+    first."""
+    found = re.fullmatch(r"(.+)-(\d+)\.stream\.log", log.name)
+    if not found:
+        return []
+    paths = (log.with_name(f"{found.group(1)}-{n}.stream.log") for n in range(int(found.group(2))))
+    return [p for p in paths if p.is_file()]
+
+
+def _calls(client: client_adapter.PrintMode, log: Path, events: List[dict]) -> Tuple[List[client_adapter.ToolCall], bool]:
+    """(the tool calls of the job's rounds up to this one, oldest first, whether their start was cut): a round whose log
+    has no init had its start trimmed (dispatch_job.keep_tail), so the rounds before it are left out."""
+    if not any(client.is_start(e) for e in events):
+        return client.tool_calls(events), True
+    calls: List[client_adapter.ToolCall] = []
+    cut = False
+    for earlier in _rounds(log):
+        held = client.events(earlier)
+        if not any(client.is_start(e) for e in held):
+            calls, cut = [], True
+        calls += client.tool_calls(held)
+    return calls + client.tool_calls(events), cut
+
+
+def claim_of(log: Path, tree: Optional[Path], cfg: Optional[Config] = None) -> Optional[dict]:
+    """The check of a job's claim that its tests passed, said in its final message or its pull request text, against
+    the test runs of its stream logs, this round's and the earlier ones' (claim_checks.test_outcome, in the tree):
+    {"outcome", "command", "claim"}; None when neither says it. A log that is missing or holds no closing result is
+    unknown; a trimmed one is read as cut."""
+    client = client_adapter.of(cfg)
+    events = client.events(log)
+    calls, cut = _calls(client, log, events)
+    ends = [e for e in events if client.is_result(e)]
+    said = client.text(ends[-1]) if ends and client.ended_clean(ends[-1]) else ""
+    claims = claim_checks.test_claims(said) + claim_checks.test_claims(_body(tree, calls))
+    if not claims:
+        return None
+    if not ends:
+        outcome, command = claim_checks.UNKNOWN, ""
+    else:
+        outcome, command = claim_checks.test_outcome(calls, str(tree) if tree else None, cut)
+    return {"outcome": outcome, "command": command[:NOTE_CHARS], "claim": claims[0][:NOTE_CHARS]}
+
+
+def test_claim(cfg: Config, log: Path, tree: Optional[Path]) -> dict:
+    """The record's `test_claim` (claim_of) under dispatch.test_claims, else nothing: a warning for the hand check
+    that no gate, hold or fix round reads."""
+    return {"test_claim": claim_of(log, tree, cfg)} if cfg.test_claims else {}
 
 
 def no_pull_hint(cfg: Config, rec: dict, pushed: Optional[str], tree: Path, run: Callable = subprocess.run) -> str:
