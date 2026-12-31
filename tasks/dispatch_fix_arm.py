@@ -88,24 +88,28 @@ def serious(rec: dict, held: List[str]) -> List[Tuple[str, int]]:
     return found
 
 
-def sign(cfg: Config, rec: dict, known: List[dict], failed: Optional[List[dict]], held: Callable[[], List[str]],
+def sign(cfg: Config, who: dict, rec: dict, known: List[dict], failed: Optional[List[dict]], held: Callable[[], List[str]],
          run: Callable = subprocess.run) -> Optional[str]:
-    """The first mechanical sign, in SIGNS order, that the item's fix rounds so far (all on the arm's model while none
-    moved, a continued round of a stopped one included) need the stronger model: one stalled or stopped on a tool; a check
-    red now (`failed`, the red read's jobs) that was red when an earlier round started; one ended unverified; one ended
-    unpushed (its own push refused, its work left uncommitted, or its head where it started); a serious finding (`serious`)
-    on a line the round which ended (`rec`) wrote. None when that round is a task round, whose model is the item's own, and
-    when no sign holds."""
+    """The first mechanical sign, in SIGNS order, that the lineage's (`who`'s item's) fix rounds so far (all on the arm's
+    model while none moved, a continued round of a stopped one included) need the stronger model: one stalled or stopped on
+    a tool; a check red now (`failed`, the red read's jobs) that was red when an earlier round of the lineage started; one
+    ended unverified; one ended unpushed (its own push refused, its work left uncommitted, or its head where it started); a
+    serious finding (`serious`) on a line the round which ended (`rec`, the pull request's record) wrote. For batches closed
+    as one pull request `who` is the fold member the round goes to, so another member's rounds never count. None when the
+    round which ended is a task round, whose model is the item's own, and when no sign holds."""
     from tasks.dispatch_job import KEPT_STOP
     if rec.get("kind") != "fix":
         return None
-    rounds = {r["round"]: r for r in known if r.get("item") == rec["item"] and r.get("kind") == "fix" and r["round"] <= rec["round"]}
-    rounds = [*(r for n, r in sorted(rounds.items()) if n != rec["round"]), rec]
+    top = rec if rec["item"] == who["item"] else who
+    rounds = {r["round"]: r for r in known if r.get("item") == top["item"] and r.get("kind") == "fix" and r["round"] <= top["round"]}
+    if top.get("kind") == "fix":
+        rounds[top["round"]] = top
+    rounds = [r for _, r in sorted(rounds.items())]
     for stop, why in (("stall", STALL), ("tool", TOOL)):
         if any(r.get("stop") == stop for r in rounds):
             return why
     now = {f.get("job") for f in failed or [] if f.get("job")}
-    before = {f.get("job") for r in known if r.get("item") == rec["item"] for f in r.get("start_failed") or []}
+    before = {f.get("job") for r in known if r.get("item") == who["item"] for f in r.get("start_failed") or []}
     if now & before:
         return RED_TWICE
     if any(r.get("state") == "unverified" or r.get("fault") == "unverified" for r in rounds):
@@ -133,7 +137,7 @@ def pick(cfg: Config, who: dict, rec: dict, known: List[dict], failed: Optional[
         return (cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]), {}
     if who.get(SIGN):
         return without_key(cfg, first, rnd), {}
-    why = sign(cfg, rec, known, failed, held, run)
+    why = sign(cfg, who, rec, known, failed, held, run)
     if why:
         return without_key(cfg, first, rnd), {SIGN: why}
     return str(armed), {}

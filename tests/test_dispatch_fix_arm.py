@@ -66,6 +66,24 @@ class Draw(unittest.TestCase):
                          [("a.py", 3), ("src/b.py", 7)])
         self.assertEqual(dispatch_fix_arm.serious(stale, []), [])
 
+    def test_a_fold_member_counts_only_its_own_lineages_rounds(self):
+        cfg = make_config(Path("."), fix_models=MODELS, fix_model_arm=ARM)
+        fold = {"pr": 7, "head": HEAD, "fold": {"files": ["b.py"]}}
+        red = {"start_failed": [{"job": "tests"}]}
+        cases = [("the pull request's round stalled", {}, {"stop": "stall"}, None, None),
+                 ("the pull request's round red at its start", {}, red, [{"job": "tests"}], None),
+                 ("the pull request's round unverified", {}, {"fault": "unverified"}, None, None),
+                 ("the member's round stalled", {"stop": "stall"}, {}, None, dispatch_fix_arm.STALL),
+                 ("the member's round red at its start", red, {}, [{"job": "tests"}], dispatch_fix_arm.RED_TWICE),
+                 ("the member's round unpushed", {"round_push_failed": HEAD}, {}, None, dispatch_fix_arm.UNPUSHED)]
+        for name, mine, theirs, failed, want in cases:
+            with self.subTest(name):
+                who = {"item": "member", "kind": "fix", "round": 1, "model": "haiku", "safety": False, **ARMED, **fold, **mine}
+                pr = {"item": "lead", "kind": "fix", "round": 2, "model": "haiku", "safety": False, **ARMED, **fold, **theirs}
+                known = [{**pr, "round": 1}, pr, who]
+                got = dispatch_fix_arm.pick(cfg, who, pr, known, failed, lambda: [], "sonnet", 2)
+                self.assertEqual(got, ("opus", {dispatch_fix_arm.SIGN: want}) if want else ("haiku", {}))
+
 
 class Rounds(Base):
     """Fix rounds through start_fix: round 0 on sonnet, fix_models haiku, sonnet, opus, fix_step_from 2 (today's rounds:
