@@ -136,6 +136,7 @@ def continues(rec: dict) -> bool:
     word to anyone, so the handover's own report is not sent."""
     mine = rec["kind"] == "task" and not rec.get("pr") or bool(rec.get("pr")) and not rec["safety"] and not rec.get("adopted")
     return (rec["state"] == "stopped" and rec.get("stop") == "fresh" and bool(rec.get("paused")) and not rec.get("trunk_moved")
+            and not rec.get("unstarted")
             and mine and bool(rec.get("worktree")) and Path(rec["worktree"]).is_dir())
 
 

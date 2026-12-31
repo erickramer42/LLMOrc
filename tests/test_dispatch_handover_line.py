@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import sys
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -10,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_end, dispatch_job, dispatch_run, dispatch_state  # noqa: E402
+from tasks import dispatch_end, dispatch_job, dispatch_retry, dispatch_run, dispatch_state  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeHub, raw_pull  # noqa: E402
 from tests.test_dispatch_owns import Base, job  # noqa: E402
@@ -67,6 +68,40 @@ class HandoverLine(Base):
             self.retry([rec], FakeHub(raw_pull(armed=True)))
         self.assertEqual((len(self.sent), self.popen.call_count), (1, 0))
         self.assertIn("(all of it: ", self.sent[0])
+
+    def test_a_handover_whose_round_never_comes_is_reported_once_it_stops_qualifying_or_has_waited_too_long(self):
+        old = (datetime.now().astimezone() - timedelta(minutes=dispatch_retry.HELD_REPORT_MIN + 1)).isoformat(timespec="seconds")
+        cases = [("still waiting for its round", None, None, 0),
+                 ("its worktree was removed", "remove", None, 1),
+                 ("its pull request was adopted by a push on top", "adopt", None, 1),
+                 ("it has waited past the bound", None, old, 1)]
+        for name, change, held, sends in cases:
+            with self.subTest(name):
+                self.sent.clear()
+                tree = self.root / name.replace(" ", "-")
+                tree.mkdir()
+                rec = self.handover(kind="fix", pr=7, worktree=str(tree))
+                dispatch_run.notice(self.cfg, rec, self.notify)
+                self.assertEqual((self.sent, bool(rec.get("held_report"))), ([], True))
+                if held:
+                    rec["held_report"] = held
+                if change == "remove":
+                    tree.rmdir()
+                if change == "adopt":
+                    rec["adopted"] = [HEAD]
+                dispatch_retry.release_held(self.cfg, [rec], self.notify, self.said.append)
+                dispatch_retry.release_held(self.cfg, [rec], self.notify, self.said.append)
+                self.assertEqual((len(self.sent), "held_report" in rec), (sends, not sends))
+
+    def test_a_handover_whose_disarm_fails_is_reported_once_and_not_continued_again(self):
+        rec = self.handover(kind="fix", pr=7, head=HEAD)
+        records = [rec]
+        with mock.patch("tasks.dispatch_end.disarm_confirmed", side_effect=dispatch_end.NotUnarmed("still armed")) as disarm:
+            for _ in range(3):
+                self.retry(records, FakeHub(raw_pull(armed=True)))
+        self.assertEqual((len(self.sent), disarm.call_count, self.popen.call_count), (1, 1, 0))
+        self.assertTrue(rec["unstarted"])
+        self.assertEqual(dispatch_retry.paused(records), [])
 
 
 class QuotedText(Base):
