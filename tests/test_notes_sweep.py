@@ -244,6 +244,12 @@ class ConfigTests(NotesSweepCase):
                 self.assertEqual((self.read(f"{archive}/2026-12-29-a.md").split("\n\n", 1)[1],
                                   self.read(f"{archive}/2026-12-29-b--a.md").split("\n\n", 1)[1]), ("- top (until #1)\n", "- nested (until #1)\n"))
 
+    def test_archive_names_stay_apart_when_a_part_holds_hyphens_and_ordinary_names_are_unchanged(self):
+        names = {path: notes_sweep.archive_name(path, NOW) for path in
+                 ("a--b.md", "a/b.md", "a-/b.md", "a/-b.md", "a-b.md", "a%2D-b.md", "a--/b.md", "a/--b.md", "x/a-b.md")}
+        self.assertEqual(len(set(names.values())), len(names), names)
+        self.assertEqual((names["a/b.md"], names["a-b.md"], names["x/a-b.md"]), ("2026-12-29-a--b.md", "2026-12-29-a-b.md", "2026-12-29-x--a-b.md"))
+
     def test_a_project_with_only_a_board_sweeps_the_board_with_its_own_limits_and_one_with_no_coordination_runs_nothing(self):
         self.put("- one (until #1)\n")
         got = notes_sweep.for_project("demo", self.projects, apply=True, now=NOW, facts=facts(pulls={1: "MERGED"}))

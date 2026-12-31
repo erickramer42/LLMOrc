@@ -213,10 +213,16 @@ def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: d
         _move(root, note, path, raw, stat, lines, take, now, out, before_write)
 
 
+def _escape_part(part: str) -> str:
+    """One path part with `%` and each `-` that touches another `-` or the part's edge written as %25 and %2D, so a joining `--` can only be a separator."""
+    part = part.replace("%", "%25")
+    return "".join("%2D" if c == "-" and (i in (0, len(part) - 1) or "-" in (part[i - 1], part[i + 1])) else c for i, c in enumerate(part))
+
+
 def archive_name(note_path: str, now: datetime) -> str:
-    """The day's archive file for a notes file: the date and the file's path without its extension, folders joined by `--`, so a.md and b/a.md never share one."""
+    """The day's archive file for a notes file: the date and the file's path without its extension, folders joined by `--` (a `-` beside another `-` or at a part's edge is escaped), so two different notes paths never share one."""
     parts = Path(note_path.replace("\\", "/")).with_suffix("").parts
-    return f"{now.date().isoformat()}-{'--'.join(parts)}.md"
+    return f"{now.date().isoformat()}-{'--'.join(_escape_part(p) for p in parts)}.md"
 
 
 def _move(root: Path, note: NotesFile, path: Path, raw: bytes, stat: os.stat_result, lines: List[str],
