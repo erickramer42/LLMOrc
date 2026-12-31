@@ -249,6 +249,33 @@ def installed(projects, path: Path, entries: dict) -> tuple:
     return found, deny
 
 
+def _notify_problems(root: Path, entry: dict) -> list:
+    """The notify entry's `batch_min` that is not a whole number above zero, and `batch_now` that is not a list of the
+    kinds of the checkout's notice_level.HOLDS: each is ignored at run time, so only this names it."""
+    notify = entry.get("notify")
+    if not isinstance(notify, dict):
+        return []
+    problems = []
+    if "batch_min" in notify:
+        value = notify["batch_min"]
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            problems.append(f"notify.batch_min = {_shown(value)} is ignored, so nothing is batched: it takes a whole number of minutes above zero")
+    if "batch_now" in notify:
+        value = notify["batch_now"]
+        try:
+            sys.path.insert(0, str(root))
+            from tasks import notice_level
+            holds = tuple(notice_level.HOLDS)
+        except Exception:
+            return problems
+        if not isinstance(value, list) or not all(isinstance(k, str) for k in value):
+            problems.append(f"notify.batch_now = {_shown(value)} is ignored: it takes a list of strings, kinds from {', '.join(holds)}")
+        else:
+            for kind in dict.fromkeys(k for k in value if k not in holds):
+                problems.append(f"notify.batch_now names {kind!r}, which is not a kind a batch holds and is ignored: the kinds are {', '.join(holds)}")
+    return problems
+
+
 def _entry_problems(ctx: dict, name: str, entry: dict, read: set) -> list:
     """What the loader accepts or skips but the hooks then cannot use: a root that is not a path, a coordination key at
     the entry's top level, no coordination block though the last config that loaded had one or the hooks are installed
@@ -280,6 +307,7 @@ def _entry_problems(ctx: dict, name: str, entry: dict, read: set) -> list:
         if ctx["builtin_error"]:
             problems.append(f"the built-in job rule ids cannot be read ({ctx['builtin_error']}), so dispatch.deny_file {named!r} "
                             "is not checked for a repeated id: fix the checkout's tasks/dispatch_deny.py")
+    problems += _notify_problems(root, entry)
     return [p for p in problems if p]
 
 

@@ -158,7 +158,8 @@ def _note(board: Board, project: str, key_text: str, text: str, also: Tuple[str,
     low = notice_level.level(_entry(board, project)) == notice_level.LOW
     marks: List[str] = []
     if low or batch:
-        kind, verdict, marks = notice_level.decide(text, _sent(store), str(where), None, low, batch)
+        kind, verdict, marks = notice_level.decide(text, _sent(store), str(where), None, low, batch,
+                                                   notice_level.batch_now(_entry(board, project)))
         if verdict == notice_level.KEPT:
             return _kept(board, project, store, [key_text, *also], kind, text)
         if verdict == notice_level.HELD:
@@ -430,7 +431,8 @@ def _notify(board: Board, project: str, actions: Optional[dict], batch: bool) ->
     if new and (low or batch):
         away = []
         for i in new:
-            kind, verdict, _ = notice_level.decide(message(i), [], str(where), i, low, batch)
+            kind, verdict, _ = notice_level.decide(message(i), [], str(where), i, low, batch,
+                                                   notice_level.batch_now(_entry(board, project)))
             if verdict == notice_level.KEPT:
                 mark = kept_key(i, kind)
                 if mark not in sent:

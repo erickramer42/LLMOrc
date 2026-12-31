@@ -169,6 +169,23 @@ class ConfigCheckTests(unittest.TestCase):
                 if fragment:
                     self.assertIn(f"dispatch.deny_file {named!r} {fragment}", out)
 
+    def test_a_notify_batch_setting_the_notifier_ignores_is_a_finding(self):
+        cases = [("good", {"batch_min": 30, "batch_now": ["merged", "round-done"]}, None),
+                 ("none set", {}, None),
+                 ("zero minutes", {"batch_min": 0}, "notify.batch_min = 0 is ignored"),
+                 ("text minutes", {"batch_min": "30"}, "notify.batch_min = \"30\" is ignored"),
+                 ("bool minutes", {"batch_min": True}, "notify.batch_min = true is ignored"),
+                 ("unknown kind", {"batch_now": ["merged", "bogus"]}, "notify.batch_now names 'bogus'"),
+                 ("not a list", {"batch_now": "merged"}, "notify.batch_now = \"merged\" is ignored: it takes a list of strings"),
+                 ("not strings", {"batch_now": ["merged", 5]}, "it takes a list of strings")]
+        for label, notify, fragment in cases:
+            with self.subTest(label):
+                self.write(demo={"root": ".", "notify": {"inbox_file": "in.json", **notify}})
+                code, out, err = self.check()
+                self.assertEqual(code, 0 if fragment is None else 1, out + err)
+                if fragment:
+                    self.assertIn(fragment, out)
+
     def test_built_in_rule_ids_that_cannot_be_read_are_a_finding_not_an_empty_set(self):
         main = self.tmp / "main"
         shutil.copytree(REPO_ROOT / "tasks", main / "tasks", ignore=shutil.ignore_patterns("__pycache__"))
