@@ -1,5 +1,6 @@
 """The pre-read of a job pull request by the project's pre_read model while its CI runs, its findings sent as one fix note, or on a safety job to report_to alone (ADR-0143)."""
 
+import functools
 import json
 import os
 import re
@@ -71,9 +72,14 @@ def settings_of(cfg: Config, pr: int, head: str, run: Callable) -> Path:
         raise DispatchError(str(exc)) from None
 
 
-def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
+def run_client(cfg: Config, cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
     """The client's JSON object for one read in the worktree, the prompt on stdin; raises on a timeout or output that is not JSON."""
-    return client_adapter.of().run_read(cmd, prompt, tree, timeout_s)
+    return client_adapter.of(cfg).run_read(cmd, prompt, tree, timeout_s)
+
+
+def reader(cfg: Config, client: Optional[Callable] = None) -> Callable:
+    """The runner of a read: the given `client` (cmd, prompt, tree, timeout_s) when there is one, else run_client for the project's adapter."""
+    return client or functools.partial(run_client, cfg)
 
 
 def answer(text: str) -> object:
@@ -177,7 +183,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
     started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
     try:
-        obj = (client or run_client)(argv(cfg, pre, settings, effort), prompt, tree, pre.timeout_min * 60.0)
+        obj = reader(cfg, client)(argv(cfg, pre, settings, effort), prompt, tree, pre.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)

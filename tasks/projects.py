@@ -222,6 +222,7 @@ class Project:
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     review_followups: str = "off"
     merge_main: bool = False
+    local_only: bool = False
     run_in: bool = False
     sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
@@ -590,6 +591,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    lane_docs=_lane_docs(entry.get("lane_docs"), name),
                    review_followups=_review_followups(entry.get("review_followups", "off"), name),
                    merge_main=_flag(entry.get("merge_main", False), "merge_main", name),
+                   local_only=_flag(entry.get("local_only", False), "local_only", name),
                    run_in=isinstance(entry.get("dispatch"), dict) and entry["dispatch"].get("run_in") is not None,
                    sweeps=_sweeps(entry.get("sweeps"), name))
 

@@ -235,7 +235,7 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
 
 def _reported(cfg: Config, rec: dict, tree: Path, log: Path, run: Callable) -> dict:
     """A report job's end: its final message kept whole in the state folder and the worktree removed; blocked when it said nothing or pushed its branch."""
-    message = dispatch_job.final(log)
+    message = dispatch_job.final(cfg, log)
     if not message:
         return {"state": "blocked", "note": "the report job ended with no final message"}
     pushed = _pushed(tree, rec["branch"], run)
@@ -691,11 +691,12 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
     no pause, and its log's usage windows and outage streak are not observed (only its outage is read): the dead round's
     events would put older windows over newer ones and clear a streak counted since."""
     dispatch_job.restore_mutants(tree)
-    tokens, cache, cost, done = dispatch_job.usage(log)
-    outage = _observed(cfg, log) if client is not None else dispatch_job.outage(log)
+    tokens, cache, cost, done = dispatch_job.usage(cfg, log)
+    outage = _observed(cfg, log) if client is not None else dispatch_job.outage(cfg, log)
     client = client or NO_CLIENT
     changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
-    changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
+    changes.update(dispatch_denials.denial_record(cfg, log), context_warn=_context_warn(proj, log))
+    changes.update(dispatch_done.test_claim(cfg, log, tree))
     changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
     if not done and client.cost_est is not None:
         changes.update(cost=round(client.cost_est, 4), cost_est=True)
@@ -706,7 +707,7 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
         changes.update(left)
     elif client.stop:
         changes.update(_stopped(hub, rec, client.stop, proj))
-    elif dispatch_job.capped(log):
+    elif dispatch_job.capped(cfg, log):
         changes.update(_stopped(hub, rec, dispatch_budget.Trip("cost", "cost: the client stopped at its own max_cost_usd")))
     elif outage is not None:
         changes.update(_waiting(cfg, rec, outage, notify))
@@ -714,15 +715,15 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
         changes.update(own)
     elif client.code != 0 and not done:
         changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
-    elif dispatch_job.wrong_model(log, rec["model"]):
-        changes.update(state="failed", fault="failed", note=dispatch_job.wrong_model(log, rec["model"]))
-    elif pause is not None and pause.told and dispatch_pause.left(log, pause.told):
-        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log, pause.told), _pushed(tree, rec["branch"], run),
+    elif dispatch_job.wrong_model(cfg, log, rec["model"]):
+        changes.update(state="failed", fault="failed", note=dispatch_job.wrong_model(cfg, log, rec["model"]))
+    elif pause is not None and pause.told and dispatch_pause.left(cfg, log, pause.told):
+        changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(cfg, log, pause.told), _pushed(tree, rec["branch"], run),
                                             cfg, run))
     elif rec.get("report"):
         changes.update(_reported(cfg, rec, tree, log, run))
-    elif rec["kind"] == "task" and dispatch_job.asked(log, cfg.report_to, rec["branch"]) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
-        changes.update(_question(dispatch_job.asked(log, cfg.report_to, rec["branch"]), _pushed(tree, rec["branch"], run), tree))
+    elif rec["kind"] == "task" and dispatch_job.asked(cfg, log, cfg.report_to, rec["branch"]) and dispatch_end.end_check(hub, rec)["note"] == dispatch_done.NO_PULL:
+        changes.update(_question(dispatch_job.asked(cfg, log, cfg.report_to, rec["branch"]), _pushed(tree, rec["branch"], run), tree))
     else:
         pushed = _pushed(tree, rec["branch"], run)
         changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"]))
@@ -739,8 +740,8 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
 def _observed(cfg: Config, log: Path):
     """Why the round's client could not go on (dispatch_job.outage), None when it could; the log's usage windows kept, and the
     streak of outage ends cleared by a round that ended in a result of its own with no outage, clean or not."""
-    outage = dispatch_job.outage(log)
-    dispatch_usage.observe(cfg, [log], done=outage is None and dispatch_job.ended(log))
+    outage = dispatch_job.outage(cfg, log)
+    dispatch_usage.observe(cfg, [log], done=outage is None and dispatch_job.ended(cfg, log))
     return outage
 
 

@@ -62,20 +62,25 @@ class CiTriggers(unittest.TestCase):
         text = (WORKFLOWS / "windows.yml").read_text(encoding="utf-8")
         self.assertTrue(text.startswith("name: Windows\n"))
         block = re.search(r"^on:\r?\n((?:[ \t]+.*\n|\r?\n)+)", text, re.M)
-        self.assertEqual(re.findall(r"^  (\w+):", block.group(1), re.M), ["push", "schedule", "workflow_dispatch"])
+        self.assertEqual(re.findall(r"^  (\w+):", block.group(1), re.M), ["push", "pull_request", "schedule", "workflow_dispatch"])
         self.assertRegex(block.group(1), r"push:\s+branches: \[dev\]\n\s+paths:\n")
         for path in ("tasks/**", "tests/test_dispatch*.py", "tests/dispatch_*.py", ".github/workflows/windows.yml"):
             self.assertIn(f"- '{path}'", block.group(1))
+        pull = re.search(r"pull_request:\n    paths:\n((?:      - .*\n)+)", block.group(1)).group(1)
+        self.assertEqual(re.findall(r"- '(.*)'", pull), [".github/workflows/windows.yml", "scripts/clean_install_check.sh", "README.md",
+                                                         "examples/**", "plugin/**"])
         self.assertRegex(block.group(1), r"schedule:\s+- cron: '\d+ \d+ \* \* \*'")
         self.assertIn("runs-on: windows-latest", text)
         self.assertIn("ref: ${{ github.event_name == 'schedule' && 'dev' || github.sha }}", text)
         self.assertIn('python -m unittest discover -s tests -p "test_dispatch*.py" -v', text)
         self.assertIn('-v 2>&1 | tee "$RUNNER_TEMP/dispatch-tests.log"\n          rc=${PIPESTATUS[0]}', text)
-        job_limit, step_limit = (int(m) for m in re.findall(r"timeout-minutes: (\d+)", text))
+        job_limit, install_limit, step_limit = (int(m) for m in re.findall(r"timeout-minutes: (\d+)", text))
         self.assertLess(step_limit, job_limit)
+        self.assertLessEqual(install_limit, 5)
         self.assertIn("grep -E '^(FAIL|ERROR): '", text)
         self.assertIn('echo "::error::$line"', text)
         self.assertIn("exit $rc", text)
+        self.assertIn("each red test named in an error line\n        if: github.event_name != 'pull_request'\n", text)
 
     def test_ci_and_macos_run_one_path_rule(self):
         for name in ("ci.yml", "macos.yml"):
@@ -92,6 +97,7 @@ class CiTriggers(unittest.TestCase):
                  ("tasks/plain.py", "import sys\nx = sys.platform\n", "portability=true"),
                  ("tasks/dispatch_push_guard.py", "x = 1\n", "portability=true"),
                  ("docs/usage.md", "a\n", "code=false\nimage=false\ndashboard=false\nportability=false"),
+                 ("README.md", "a\n", "code=true\nimage=false\ndashboard=false\nportability=false"),
                  (".github/workflows/x.yml", "a: 1\n", "code=true\nimage=true\ndashboard=true\nportability=true")]
         for path, body, want in cases:
             with self.subTest(path=path, body=body), tempfile.TemporaryDirectory() as tmp:

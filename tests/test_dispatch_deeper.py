@@ -568,7 +568,7 @@ class LostCause(Base):
             with self.subTest(name):
                 log.write_text("".join(json.dumps(e) + "\n" for e in events) + "cut li", encoding="utf-8")
                 rec = job(state="running", runner_pid=99, log=str(log))
-                lost = dispatch_state.reap_lost(self.cfg.state_dir, [rec], lambda pid: False)
+                lost = dispatch_state.reap_lost(self.cfg, [rec], lambda pid: False)
                 self.assertRegex(lost[0]["note"], note)
 
 

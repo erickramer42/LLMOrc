@@ -236,7 +236,7 @@ def would_run(cfg: Config, rec: dict) -> str:
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "") -> dict:
     """The client's environment; a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
-    out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
+    out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg, client_adapter.of(cfg).job_env()), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)
     if release:
         out[test_lock.RELEASE_ENV] = release
@@ -756,25 +756,24 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
     return brief.build(proj, lane, task_file=str(task))
 
 
-def final(log: Path) -> List[str]:
+def final(cfg: Config, log: Path) -> List[str]:
     """The lines of the client's final message, from the stream log's last result; empty when there is none or the stream ended in an error."""
-    client = client_adapter.of()
+    client = client_adapter.of(cfg)
     ends = client.results(log)
     return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
-def asked(log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
+def asked(cfg: Config, log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
     """The `QUESTION:` line that closes the client's final message (see _closing, with the job's `branch`), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
-    last = _closing(final(log), branch)
+    last = _closing(final(cfg, log), branch)
     if last:
         return last
-    return _sent_question(log, report_to) if report_to and clean_end(log) else None
+    return _sent_question(cfg, log, report_to) if report_to and clean_end(cfg, log) else None
 
 
 def _closing(message: List[str], branch: str = "") -> Optional[str]:
-    """The last `QUESTION:` line of the message when it is the message's last line, or at most QUESTION_TAIL lines
-    follow it: after a blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the
-    job's `branch`); None when the message goes on past it."""
+    """The last `QUESTION:` line of the message when it is the last line, or at most QUESTION_TAIL lines follow it: after a
+    blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the job's `branch`); else None."""
     for i in range(len(message) - 1, -1, -1):
         hit = QUESTION_LINE.match(message[i].strip())
         if hit:
@@ -798,14 +797,15 @@ def lean_of(question: Optional[str]) -> Optional[str]:
     return found.group(1) if found else None
 
 
-def clean_end(log: Path) -> bool:
+def clean_end(cfg: Config, log: Path) -> bool:
     """Whether the stream's last result is a clean end, not an error; false when the log holds none or cannot be read."""
-    ends = client_adapter.of().results(log)
-    return bool(ends) and client_adapter.of().ended_clean(ends[-1])
+    client = client_adapter.of(cfg)
+    ends = client.results(log)
+    return bool(ends) and client.ended_clean(ends[-1])
 
 
-def _sent_question(log: Path, report_to: str) -> Optional[str]:
-    found, client = None, client_adapter.of()
+def _sent_question(cfg: Config, log: Path, report_to: str) -> Optional[str]:
+    client, found = client_adapter.of(cfg), None
     for event in client.events(log):
         for block in client.blocks(event):
             if block.get("type") == "tool_use" and block.get("name") == "SendMessage":
@@ -816,10 +816,10 @@ def _sent_question(log: Path, report_to: str) -> Optional[str]:
     return found
 
 
-def denials(log: Path) -> Tuple[int, Optional[str]]:
+def denials(cfg: Config, log: Path) -> Tuple[int, Optional[str]]:
     """The count of tools the client was denied and the first one with its input (tasks/dispatch_denials.py)."""
     from tasks import dispatch_denials
-    return dispatch_denials.denials(log)
+    return dispatch_denials.denials(cfg, log)
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
@@ -841,7 +841,7 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
         stream.close()
 
 
-def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
+def _watch(cfg: Config, proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
            waiting: Callable[[], Optional[str]] = lambda: None, pause=None,
            switch: Callable[[], Optional[str]] = lambda: None, scrubber: dispatch_scrub.Scrubber = dispatch_scrub.PLAIN) -> Optional[dispatch_budget.Trip]:
@@ -849,6 +849,7 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
     gone = 0
     checked = None
     read = None
+    client = client_adapter.of(cfg)
     while True:
         try:
             line = lines.get(timeout=poll_s)
@@ -863,9 +864,10 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             gone = 0
             out.write(scrubber.clean(line, lambda: kill(proc)))
             out.flush()
-            monitor.feed(client_adapter.of().event(line), clock())
+            event = client.event(line)
+            monitor.feed(event, clock())
             if pause:
-                pause.feed(client_adapter.of().event(line))
+                pause.feed(event)
         now = clock()
         if read is None or now - read >= poll_s:
             read = now
@@ -964,7 +966,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]), cfg.cost_pause, fresh)
-    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token()], secrets)
+    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
@@ -977,7 +979,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         try:
-            trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)), dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
+            trip = _watch(cfg, proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)), dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
         except dispatch_scrub.SecretLeft as exc:
             trip = exc
     keep_tail(log)

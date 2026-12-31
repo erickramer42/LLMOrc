@@ -19,6 +19,7 @@ while IFS= read -r f; do
     .github/*) all "$f changed" ;;
     docs/fixtures/*) code=true ;;
     docs/*.md) ;;
+    README.md) code=true ;;
     */*) code=true ;;
     *.md) ;;
     *) code=true ;;

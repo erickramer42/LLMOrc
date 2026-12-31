@@ -1,6 +1,7 @@
 """A safety pull request's delta cold read at each push, the last read's findings file its checklist, and the fix note it drafts for a person (ADR-0143)."""
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -276,9 +277,9 @@ def settings_of(cfg: Config, pr: int, head: str, run: Run) -> Path:
         raise DispatchError(str(exc)) from None
 
 
-def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
+def run_client(cfg: Config, cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
     """The client's JSON object for one read in the worktree, the prompt on stdin."""
-    return client_adapter.of().run_read(cmd, prompt, tree, timeout_s)
+    return client_adapter.of(cfg).run_read(cmd, prompt, tree, timeout_s)
 
 
 def parse(text: str) -> dict:
@@ -416,7 +417,7 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
     cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run)), time.monotonic(), 0.0
     adapter = client_adapter.of(cfg)
     try:
-        obj = (client or run_client)(cmd, prompt, tree, sr.timeout_min * 60.0)
+        obj = (client or functools.partial(run_client, cfg))(cmd, prompt, tree, sr.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)

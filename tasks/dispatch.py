@@ -403,7 +403,7 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
 
 
 def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify, say: Say, run: Callable) -> None:
-    for lost in dispatch_state.reap_lost(cfg.state_dir, records):
+    for lost in dispatch_state.reap_lost(cfg, records):
         say(f"{lost['item']} lost: its runner died; the worktree and branch are kept")
         if notify:
             notify(f"dispatch:{lost['item']}:{lost['round']}:lost", f"{lost['item']} lost: its runner died; the worktree and branch are kept")
@@ -484,7 +484,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     pulls = read_pulls(hub, dispatch_state.read_all(cfg.state_dir)) if hub else None
     with dispatch_state.start_lock(cfg.state_dir) if hub else contextlib.nullcontext():
         records = dispatch_state.read_all(cfg.state_dir)
-        dispatch_state.reap_lost(cfg.state_dir, records, alive)
+        dispatch_state.reap_lost(cfg, records, alive)
         if hub:
             sweep(cfg, records, hub, None, (lambda text: print(text, file=sys.stderr)) if as_json else say, run, pulls)
     now = datetime.now().astimezone()
@@ -555,7 +555,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
     if not dry:
-        dispatch_state.reap_lost(cfg.state_dir, records)
+        dispatch_state.reap_lost(cfg, records)
     rec = _pull_job(cfg, hub, records, number, say, asked, dry, extra)
     if rec is None:
         return 1

@@ -440,7 +440,7 @@ class Relay:
     def _known(self) -> List[bytes]:
         """The values a branch's lines and a pull request's text must never hold: the job's secrets and the review account's token."""
         env = self.job.env or {}
-        mine = [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token(), *(env.get(name, "") for name, _ in self.cfg.run_in.secrets)]
+        mine = [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token(), *dispatch_iso.job_secrets(self.cfg, self.job)]
         return dispatch_scrub.known_values(env, mine)
 
     def _checked(self, git: Callable, raw: Callable, base: str, tip: str, trunk: str, records: List[str]) -> None:

@@ -269,7 +269,7 @@ def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: P
                           trunk=cfg.trunk, diff=diff, packet=(packet or default_packet)(cfg, pr))
     started, cost, adapter = time.monotonic(), None, client_adapter.of(cfg)
     try:
-        obj = (client or dispatch_preread.run_client)(argv(cfg, hand, settings), prompt, tree, hand.timeout_min * 60.0)
+        obj = dispatch_preread.reader(cfg, client)(argv(cfg, hand, settings), prompt, tree, hand.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")

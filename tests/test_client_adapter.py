@@ -111,11 +111,12 @@ class Fields(Base):
                        {"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "total_cost_usd": 2.0,
                         "usage": {"input_tokens": 3, "output_tokens": 4, "cache_creation_input_tokens": 5,
                                   "cache_read_input_tokens": 6}})
-        self.assertEqual(dispatch_job.usage(log), (12, 6, 2.0, False))
-        self.assertTrue(dispatch_job.capped(log))
-        self.assertEqual(dispatch_job.final(log), [])
+        cfg = make_config(self.root)
+        self.assertEqual(dispatch_job.usage(cfg, log), (12, 6, 2.0, False))
+        self.assertTrue(dispatch_job.capped(cfg, log))
+        self.assertEqual(dispatch_job.final(cfg, log), [])
         clean = self.log({"type": "result", "subtype": "success", "result": " a\nb \n"})
-        self.assertEqual((dispatch_job.final(clean), dispatch_job.capped(clean)), (["a", "b"], False))
+        self.assertEqual((dispatch_job.final(cfg, clean), dispatch_job.capped(cfg, clean)), (["a", "b"], False))
 
     def test_a_read_succeeds_only_on_a_success_that_is_no_error(self):
         client = client_adapter.of()
