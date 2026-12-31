@@ -20,12 +20,41 @@ TAIL = 1_000_000
 SEARCH_TOOLS = {"Read", "Grep", "Glob"}
 SHELLS = ("Bash", "PowerShell")
 SEARCH_PROGRAMS = where_hint.GREPS | where_hint.READERS | {"git-grep", "ls", "dir", "find", "wc", "sed"}
+REDIRECTS = {">", ">>", ">|", "&>", "&>>", ">&"}
+NULL_TARGETS = {"/dev/null", "nul", "$null"}
+FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 Call = Tuple[str, dict]
+
+
+def writes_a_file(tokens: List[str]) -> bool:
+    """Whether the simple command sends output to a file: a `>`, `>>` or like token not aimed at the null device or, for `>&`,
+    at another descriptor (`2>&1`)."""
+    for at, token in enumerate(tokens):
+        target = tokens[at + 1] if at + 1 < len(tokens) else ""
+        if token in REDIRECTS and target.lower() not in NULL_TARGETS and not (token == ">&" and (target.isdigit() or target == "-")):
+            return True
+    return False
+
+
+def sed_in_place(args: List[str]) -> bool:
+    """Whether sed edits its files: `--in-place[=SUFFIX]`, or `-i` alone or in a cluster such as `-ni` (an `e`, `f` or `l`
+    takes the rest of a cluster as its value)."""
+    for arg in args:
+        if arg.startswith("--in-place"):
+            return True
+        if arg.startswith("-") and not arg.startswith("--"):
+            for letter in arg[1:]:
+                if letter == "i":
+                    return True
+                if letter in "efl":
+                    break
+    return False
 
 
 def is_search_or_read(call: Call) -> bool:
     """Whether the call only searches or reads: a Read, Grep or Glob, or a shell command all of whose parts are a search, a
-    reader, a listing or `sed -n`, or the `where` command itself."""
+    reader, a listing, a `find` that deletes, runs and writes nothing or a `sed -n` that edits nothing, or the `where` command
+    itself, none sending its output to a file."""
     name, given = call
     if name in SEARCH_TOOLS:
         return True
@@ -36,8 +65,13 @@ def is_search_or_read(call: Call) -> bool:
         return False
     for tokens in parts:
         program, args = where_hint.program(tokens)
-        if program == "sed":
-            if "-n" not in args:
+        if writes_a_file(tokens):
+            return False
+        if program == "find":
+            if FIND_ACTIONS.intersection(args):
+                return False
+        elif program == "sed":
+            if "-n" not in args or sed_in_place(args):
                 return False
         elif program in ("python", "python3", "py"):
             if not any(a.replace("\\", "/").endswith("agent_tools") for a in args) or "where" not in args:

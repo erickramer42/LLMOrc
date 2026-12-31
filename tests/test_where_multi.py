@@ -126,10 +126,20 @@ class Symbols(Case):
     def test_symbols_searches_and_reads_print_in_that_order_and_json_carries_the_digest(self):
         status, lines, _ = self.where("mean", "--grep", "sum", "--read", "src/stats.py:1-2")
         self.assertEqual(status, 0)
-        self.assertRegex(lines[0], r"^where in the working tree: 3 answers, \d+ lines, cap 150$")
         heads = [ln for ln in lines if not ln.startswith(" ")][1:]
         self.assertRegex(heads[0], r"^where mean at [0-9a-f]{12}: 1 definitions")
         self.assertEqual(heads[1:], ["grep sum: 1 matches in 1 files", "read src/stats.py:1-2 (of 3 lines)"])
+
+    def test_the_head_line_names_head_for_symbols_and_the_working_tree_for_searches_and_reads(self):
+        cases = (("a symbol, a search and a read", ["mean", "--grep", "sum", "--read", "src/stats.py:1-2"],
+                  r"where in the working tree, symbols at HEAD: 3 answers"),
+                 ("symbols alone", ["mean", "Stats"], r"where at HEAD: 2 answers"),
+                 ("searches alone", ["--grep", "sum"], r"where in the working tree: 1 answers"),
+                 ("a named commit", ["mean", "--grep", "sum", "--commit", "HEAD"], r"where [0-9a-f]{12}: 2 answers"))
+        for label, args, head in cases:
+            with self.subTest(label):
+                _, lines, _ = self.where(*args)
+                self.assertRegex(lines[0], rf"^{head}, \d+ lines, cap 150$")
 
     def test_one_symbol_alone_answers_as_before_and_nothing_named_is_refused(self):
         _, lines, _ = self.where("mean")

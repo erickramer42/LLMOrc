@@ -150,7 +150,16 @@ def run(repo: str, commit: Optional[str], symbols: List[str], greps: List[str], 
     sha = where.resolve(repo, commit) if commit else None
     sections = ([symbol(repo, sha or where.resolve(repo, "HEAD"), s) for s in symbols] + [search(repo, sha, g, paths) for g in greps]
                 + [read(repo, sha, r) for r in reads])
-    return fit(sections, cap, sha[:12] if sha else "in the working tree"), sections
+    return fit(sections, cap, source(sha, bool(symbols), bool(greps or reads))), sections
+
+
+def source(sha: Optional[str], symbols: bool, files: bool) -> str:
+    """Where the answers were read, for the head line: the commit, or HEAD for symbols and the working tree for the rest."""
+    if sha:
+        return sha[:12]
+    if not symbols:
+        return "in the working tree"
+    return "in the working tree, symbols at HEAD" if files else "at HEAD"
 
 
 def as_json(shown: Shown, sections: List[Section], cap: int) -> dict:

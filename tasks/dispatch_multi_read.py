@@ -10,8 +10,8 @@ from tasks.dispatch_config import Config
 FIELD = "multi_read"
 ENV = job_guard.MULTI_READ_ENV
 NOTE = ("To search or read in one call, run `python {root}/agent_tools where [<symbol> ...] --grep <regex> [--grep <regex> ...] "
-        "--read <path>:<first>-<last> [--read <path> ...]`: it prints each symbol's definitions, callers and tests, each search's "
-        "matching lines (`--in <path>` limits the searches) and each file range from your working tree, in at most {cap} lines "
+        "--read <path>:<first>-<last> [--read <path> ...]`: it prints each symbol's definitions, callers and tests, read at HEAD, "
+        "and each search's matching lines (`--in <path>` limits the searches) and each file range from your working tree, in at most {cap} lines "
         "(`--cap <n>` changes that), and names what it cut. Use it in place of a run of single searches and reads.")
 
 

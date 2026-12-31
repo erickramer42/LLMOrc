@@ -66,7 +66,14 @@ class Hook(CoordCase):
                                                shell("python /x/agent_tools where foo")], 4),
                  ("a shell command that does more", [READ] * 3 + [shell("grep foo a.py && rm a.py")], 0),
                  ("a test run", [READ] * 3 + [shell("python -m unittest")], 0),
-                 ("sed without -n edits", [READ] * 3 + [shell("sed s/a/b/ a.py")], 0))
+                 ("sed without -n edits", [READ] * 3 + [shell("sed s/a/b/ a.py")], 0),
+                 ("a read whose errors go to the null device or its output", [READ] * 3 + [shell("grep -rn foo src 2>/dev/null"),
+                                                                              shell("find . -name '*.py' 2>&1 | head")], 5))
+        writes = ("find . -delete", "find . -name '*.pyc' -exec rm {} ;", "find . -execdir rm {} +", "find . -ok rm {} ;",
+                  "find . -fprint out", "cat a.py > b.py", "cat a.py>b.py", "grep x a.py > out", "grep x a.py >> out",
+                  "ls &> out", "sed -n 1,5p -i a.py", "sed -n -i.bak 1,5p a.py", "sed -n --in-place 1,5p a.py",
+                  "sed -n --in-place=.bak 1,5p a.py", "sed -n -si 1,5p a.py")
+        cases += tuple((f"{c} writes or deletes", [READ] * 3 + [shell(c)], 0) for c in writes)
         for label, turns, count in cases:
             with self.subTest(label):
                 self.write(*turns)
