@@ -88,7 +88,7 @@ class Block(unittest.TestCase):
 
 class JobNote(unittest.TestCase):
     def test_a_job_that_pushes_is_told_the_blocking_command_and_a_report_job_is_not(self):
-        cfg = type("Cfg", (), {"project": "demo"})()
+        cfg = type("Cfg", (), {"project": "demo", "end_at_push": False})()
         text = dispatch_job.ci_note(cfg, {"branch": "dispatch/x"})
         for part in ("scripts/run_tasks.py ci-wait --project demo --branch dispatch/x", "--block", "has no inbox"):
             with self.subTest(part=part):

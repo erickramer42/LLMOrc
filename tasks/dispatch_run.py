@@ -115,7 +115,7 @@ def launch(cfg: Config, rec: dict, popen: Callable = subprocess.Popen) -> bool:
     (a runner that reads its record at start finds the path); a pin or spawn that fails ends the record
     blocked, and False; so does a fix round of a lineage at its round cap, whatever path built it. Called under the start
     lock, which every snapshot's make and prune runs under."""
-    if rec["kind"] == "fix" and not rec.get("cap_extra") and rec.get("continued") != "fresh" and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
+    if rec["kind"] == "fix" and not rec.get("cap_extra") and rec.get("continued") != "fresh" and not rec.get("ci_round") and dispatch_cap.reached(cfg, dispatch_state.read_all(cfg.state_dir), rec["item"]):
         rec.update(state="blocked", stop=dispatch_state.ROUND_CAP, note=f"{dispatch_cap.reason(cfg)}: {dispatch_cap.hand(cfg, rec)}",
                    ended=dispatch_state.stamp(), client_started=False)
         dispatch_state.write(cfg.state_dir, rec)
@@ -186,7 +186,9 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
             denials: Optional[int] = None) -> dict:
     """The record's change at the client's exit: a task ends at a draft pull request (a batch member at the batch branch, with
     no pull request of its own), or done with its worktree let go when an answered round changed nothing (denials, the
-    round's denied tools, unknown when None, which is never done), a fix at the pull request as the project leaves it."""
+    round's denied tools, unknown when None, which is never done), a fix at the pull request as the project leaves it.
+    Under dispatch.end_at_push the job ended at its push: the record keeps the pushed head in `ci_head` (a task's draft, a
+    red one), and a fix round whose checks still run there waits on CI (dispatch_end.ci_wait) with nothing settled."""
     if rec["kind"] == "task" and rec.get("batch"):
         return dispatch_batch_run.finish(cfg, rec, pushed, run, _pushed)
     tree = Path(rec.get("worktree") or ".")
@@ -207,14 +209,22 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
             return {**wrong_base, "head": pushed or wrong_base.get("head")}
         if found["state"] == "unverified" and pushed:
             found["head"] = pushed
+        if cfg.end_at_push and pushed and found["state"] == "draft" and found.get("head") == pushed:
+            found.update(ci_head=pushed, note=found.get("note") or f"{dispatch_end.WAITING_CI} {pushed[:7]}")
         return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found
     before, rec["head"] = rec["head"], pushed or rec["head"]
     merged = bool(pushed and pushed != before and rec.get("worktree")) and dispatch_merge.trunk_only(cfg, Path(rec["worktree"]), before, run)
+    waiting = None if rec.get("report") else dispatch_end.ci_wait(cfg, hub, rec, pushed)
+    if waiting:
+        return {**waiting, **({"merge_main": True} if merged else {})}
     open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
     tree = rec.get("worktree")
     look = bool(tree) and not rec.get("report") and dispatch_job.dirty(Path(tree), run)
-    return {"note": None, **({"merge_main": True} if merged else {}),
-            **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
+    out = {"note": None, **({"merge_main": True} if merged else {}),
+           **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
+    if cfg.end_at_push and pushed and (out.get("trouble") == "red" or out.get("note") == dispatch_end.RED_RUNNING):
+        out["ci_head"] = pushed
+    return out
 
 
 def _reported(cfg: Config, rec: dict, tree: Path, log: Path, run: Callable) -> dict:
@@ -914,8 +924,9 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     due = dispatch_late.due_taken(cfg, rec, problem, first)
     known = {(r["item"], r["round"]): r for r in [*records, *disk]}.values()
     fixes = [r for r in known if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
-             and not r.get("merge_main") and dispatch_state.spent(r)]
-    capped = dispatch_cap.reached(cfg, list(known), rec["item"])
+             and not r.get("merge_main") and not r.get("ci_round") and dispatch_state.spent(r)]
+    ci = ci_round(rec, problem)
+    capped = not ci and dispatch_cap.reached(cfg, list(known), rec["item"])
     scope = _scoped(cfg, hub, rec, fixes, extra, capped, asked and not (extra or {}).get("by"), prior, notify, due)
     settled = None if scope or extra else _unneeded(cfg, hub, rec, problem)
     if settled:
@@ -929,7 +940,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     hand = {} if extra or asked or scope else dispatch_hc.fields(cfg, hub, rec, list(known), fixes, problem)
     if isinstance(hand, str):
         return _hand_held(cfg, rec, hand)
-    if len(fixes) >= cfg.fix_rounds and not scope and not hand.get("extra_round"):
+    if len(fixes) >= cfg.fix_rounds and not scope and not hand.get("extra_round") and not ci:
         rec.update(state="blocked", stop="fix_rounds", note=f"{problem} after {cfg.fix_rounds} fix rounds")
         dispatch_state.write(cfg.state_dir, rec)
         notice(cfg, rec, notify)
@@ -952,7 +963,8 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     listed = dispatch_one_list.carried(cfg, rec) if problem.startswith(("red", "conflict")) and not (extra or asked or scope) else {}
     why = dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
-               **scope, **hand, **listed, **({"fix_asked": True} if asked and not scope else {}), **why)
+               **scope, **hand, **listed, **({"fix_asked": True} if asked and not scope else {}), **why,
+               **({"ci_round": True} if ci else {}))
     records.append(new)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"
@@ -962,6 +974,13 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
     how += f" as {who['item']}, whose files hold what is held" if who is not rec else ""
     return f"fix job {rnd} for #{rec['pr']} started{on}{how}: {problem}"
+
+
+def ci_round(rec: dict, problem: str) -> bool:
+    """Whether a red round stands for the CI wait the job no longer runs in its session (dispatch.end_at_push): the record it
+    starts from ended at its push with CI red at that head, and is not itself such a round. Like a wait that ended red in
+    the session, it is left out of fix_rounds and the round cap; its cost still counts."""
+    return problem == "red" and bool(rec.get("ci_head")) and rec["ci_head"] == rec.get("head") and not rec.get("ci_round")
 
 
 def _fold_member(cfg: Config, hub: Hub, rec: dict, known: List[dict], problem: str, scope: dict) -> dict:

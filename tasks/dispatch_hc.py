@@ -90,6 +90,6 @@ def fields(cfg: Config, hub: Hub, rec: dict, records: List[dict], fixes: List[di
 def due(cfg: Config, hub: Hub, rec: dict, records: List[dict]) -> bool:
     """Whether a posted hand check starts a round on a job blocked at the fix_rounds cap, the one round past it."""
     fixes = [r for r in records if dispatch_batch_areas.same(rec, r) and r["kind"] == "fix" and not r.get("retry") and not r.get("config")
-             and dispatch_state.spent(r)]
+             and not r.get("ci_round") and dispatch_state.spent(r)]
     got = fields(cfg, hub, rec, records, fixes, PERSON)
     return isinstance(got, dict) and bool(got)
