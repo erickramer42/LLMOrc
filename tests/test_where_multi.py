@@ -83,7 +83,7 @@ class Searches(Case):
         self.assertEqual(lines[1:], ["grep alpha line 30: 1 matches in 1 files", "  src/alpha.txt:30: alpha line 30 needle"])
 
     def test_a_pattern_with_no_match_is_said_and_exits_1_a_bad_one_exits_2(self):
-        status, lines, _ = self.where("--grep", "nothing_here", "--grep", "alpha line 1[^0-9]")
+        status, lines, _ = self.where("--grep", "nothing_here", "--grep", "alpha line 1([^0-9]|$)")
         self.assertEqual((status, lines[1]), (1, "grep nothing_here: 0 matches in 0 files"))
         self.assertIn("1 found nothing", lines[0])
         status, lines, err = self.where("--grep", "(unclosed")
