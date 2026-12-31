@@ -11,6 +11,17 @@ on:
       - 'tests/clean_env.py'
       - 'pyproject.toml'
       - '.github/workflows/windows.yml'
+      - 'scripts/clean_install_check.sh'
+      - 'README.md'
+      - 'examples/**'
+      - 'plugin/**'
+  pull_request:
+    paths:
+      - '.github/workflows/windows.yml'
+      - 'scripts/clean_install_check.sh'
+      - 'README.md'
+      - 'examples/**'
+      - 'plugin/**'
   schedule:
     - cron: '47 3 * * *'
   workflow_dispatch:
@@ -36,6 +47,10 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install deps
         run: pip install .
+      - name: The README's quick start in a fresh venv, then the dispatcher's plan on the example config (no model, starts nothing)
+        shell: bash
+        timeout-minutes: 5
+        run: sh scripts/clean_install_check.sh
       - name: The dispatcher's test files, each red test named in an error line
         shell: bash
         timeout-minutes: 50

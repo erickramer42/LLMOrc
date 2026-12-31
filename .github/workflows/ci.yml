@@ -195,6 +195,9 @@ jobs:
       - name: Check the install through its entry points, no model
         working-directory: ${{ runner.temp }}/toy
         run: python "$GITHUB_WORKSPACE/plugin" check .
+      - name: The README's quick start in a fresh venv, then the dispatcher's plan on the example config (no model, starts nothing)
+        timeout-minutes: 5
+        run: sh scripts/clean_install_check.sh
   image:
     needs: changes
     if: needs.changes.outputs.image == 'true'
