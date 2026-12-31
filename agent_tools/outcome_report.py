@@ -104,6 +104,9 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
     parts["scope"] = calc.scope_part(got["commits"])
     parts["escape"] = (calc.unread(str(prs)) if isinstance(prs, Unread) else
                        calc.escape_part(prs, got["commits"], culprit_reader(got["repo"], run), merged_total))
+    arms = None if isinstance(prs, Unread) or isinstance(jobs, Unread) else calc.arm_part(rows, parts["escape"])
+    if arms is not None:
+        parts["fix_arm"] = arms
     parts["refused"] = (calc.unread(str(jobs)) if isinstance(jobs, Unread) else
                         calc.refused_part(jobs, since, until, denials_of))
     parts["usage"] = calc.usage_part(got["usage"], got["own"])
@@ -206,6 +209,21 @@ def _escape_lines(part: dict) -> List[str]:
             f"{part['prs']} pull requests, {fmt(part['per_pr'])} per pull request{docs}; most: {top}{skipped}"]
 
 
+def _arm_lines(part: Optional[dict]) -> List[str]:
+    """The merged items by dispatch.fix_model_arm arm, when any has one: cost per item, fix rounds per item, escapes per pull
+    request and the signs that moved items off the arm."""
+    if part is None:
+        return []
+    out = ["Fix model arm (dispatch.fix_model_arm), per merged item by its round-0 arm"
+           + (f"; escapes cannot read: {part['escape_why']}" if part["escape_why"] else "") + ":"]
+    for name, arm in part["arms"].items():
+        moved = ", ".join(f"{k} {v}" for k, v in arm["moved"].items()) or "none"
+        out.append(f"  {name}: {arm['items']} items on {arm['prs']} pull requests, cost median {fmt(arm['cost'].get('median'), '$')}, "
+                   f"fix rounds mean {fmt(arm['rounds'].get('mean'))}, escapes {fmt(arm['escapes_per_pr'])} per pull request; "
+                   f"moved up by: {moved}")
+    return out
+
+
 def _refused_lines(part: dict) -> List[str]:
     if not part["ok"]:
         return [f"Refused commands: cannot read: {part['why']}"]
@@ -237,7 +255,7 @@ def describe(row: dict) -> List[str]:
     parts = row["parts"]
     out = [f"Outcome report {row['project']}, {row['since'][:16]} to {row['until'][:16]}"]
     for lines in (_time_lines(parts["time"]), _cost_lines(parts["cost"]), _fix_lines(parts["fix"]), _scope_lines(parts["scope"]),
-                  _escape_lines(parts["escape"]), _refused_lines(parts["refused"]), _usage_lines(parts["usage"]),
+                  _escape_lines(parts["escape"]), _arm_lines(parts.get("fix_arm")), _refused_lines(parts["refused"]), _usage_lines(parts["usage"]),
                   _asks_lines(parts.get("asks"))):
         out += lines
     return out
