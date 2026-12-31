@@ -200,6 +200,7 @@ class TestClaim(unittest.TestCase):
             ("an earlier round cut", {"x-0.stream.log": [*edit, *failed], "x-1.stream.log": [*passed], "x-2.stream.log": [INIT, said]},
              "backed"),
             ("a cut log", {"x-0.stream.log": [*called(4, "Bash", {"command": "git status"}, "clean"), said]}, "unknown"),
+            ("a cut log with a kept fail", {"x-0.stream.log": [*edit, *failed, said]}, "unknown"),
             ("a log with no closing result", {"x-0.stream.log": [INIT, *edit, *failed]}, "unknown"),
             ("a missing log", {}, "unknown"),
         ]

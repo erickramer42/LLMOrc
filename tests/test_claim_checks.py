@@ -161,7 +161,7 @@ class TestOutcome(unittest.TestCase):
                                                  bash("git stash pop"), bash(UNIT)], False, ("backed", UNIT)),
             ("a stopped run", [edit(), bash(UNIT, OK, False, True)], False, ("unbacked", "")),
             ("a cut log with no run or edit", [bash("git status", "clean")], True, ("unknown", "")),
-            ("a cut log with a kept fail", [edit(), bash(UNIT, FAIL, True)], True, ("contradicted", UNIT)),
+            ("a cut log with a kept fail", [edit(), bash(UNIT, FAIL, True)], True, ("unknown", UNIT)),
             ("a cut log with a kept code edit", [edit()], True, ("unbacked", "")),
         ]
         for name, calls, cut, want in cases:

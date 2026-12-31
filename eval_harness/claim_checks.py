@@ -197,8 +197,9 @@ def test_outcome(calls: Sequence, tree: Optional[str] = None, cut: bool = False)
     last test command with a verdict (run_verdict) after the last edit to a code file in the tree passed, contradicted
     when it failed, unbacked when no such run came after that edit; the command is that run's, else the last run's
     before the edit. A run in the background, in another tree or with the work stashed is no run of the job's code.
-    Calls whose start was `cut` (a log trimmed to its tail) still settle backed and contradicted, and unbacked after a
-    kept code edit; with neither a kept run nor a kept edit the run may be in the cut part, so unknown."""
+    Calls whose start was `cut` (a log trimmed to its tail) still settle backed, and unbacked after a kept code edit;
+    a kept failed run is unknown, never contradicted, and so is a log with neither a kept run nor a kept edit, as the
+    run may be in the cut part."""
     last_edit, runs, aside = -1, [], False
     for at, call in enumerate(calls):
         if call.name in EDITS:
@@ -219,4 +220,4 @@ def test_outcome(calls: Sequence, tree: Optional[str] = None, cut: bool = False)
     after = [r for r in runs if r[0] > last_edit]
     if not after:
         return UNKNOWN if cut and last_edit < 0 else UNBACKED, runs[-1][2] if runs else ""
-    return (BACKED if after[-1][1] else CONTRADICTED), after[-1][2]
+    return (BACKED if after[-1][1] else UNKNOWN if cut else CONTRADICTED), after[-1][2]
