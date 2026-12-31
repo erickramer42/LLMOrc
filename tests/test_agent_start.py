@@ -308,8 +308,9 @@ class DispatcherTreesTest(Repo):
     def test_a_branch_is_left_out_only_while_its_job_runs_or_its_pull_request_is_open_or_merged(self):
         base_tree = git(self.root, "rev-parse", "main^{tree}")
         table = [
-            ("running", None, True), ("blocked", None, True), ("question", None, True), ("failed", None, True),
-            ("ready", 7, True), ("armed", 7, True), ("merged", 7, True), ("done", 7, True),
+            ("running", None, True), ("blocked", None, True), ("question", None, True),
+            ("failed", None, False), ("lost", None, False), ("stopped", None, False), ("unfinished", None, False),
+            ("failed", 7, True), ("ready", 7, True), ("armed", 7, True), ("merged", 7, True), ("done", 7, True),
             ("closed", 7, False), ("dropped", 7, False), ("stale", 7, False),
             ("merged", None, False), ("done", None, False), ("dropped", None, False), ("reported", None, False)]
         for n, (state, pr, _left) in enumerate(table):
@@ -319,10 +320,14 @@ class DispatcherTreesTest(Repo):
         git(self.root, "branch", "dispatch/norecord", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "n"))
         git(self.root, "branch", "dispatch/zzz", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "z"))
         (dispatch_state.jobs_dir(self.demo_state) / "zzz-0.json").write_text("{", encoding="utf-8")
+        git(self.root, "branch", "dispatch/theirs", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "o"))
+        dispatch_state.write(self.demo_state.parent / "state-other",
+                             dispatch_state.new_record("theirs", "code", "t", "m", "low", False, None))
         self.notes("nothing here")
         checked = start.pause_check(self.root, fetch=False)
         named = {row.split(":")[0].removeprefix("branch ") for row in checked.lines if row.startswith("branch ")}
-        want = {f"dispatch/t{n}" for n, (_, _, left) in enumerate(table) if not left} | {"dispatch/norecord", "dispatch/zzz"}
+        want = ({f"dispatch/t{n}" for n, (_, _, left) in enumerate(table) if not left}
+                | {"dispatch/norecord", "dispatch/zzz", "dispatch/theirs"})
         self.assertEqual(named, want)
         self.assertEqual(checked.left_branches, 1 + sum(left for *_, left in table))
 
