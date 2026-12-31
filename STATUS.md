@@ -30,7 +30,7 @@ carry comments that name the bug.
 
 Open measurements only, one line each; the entry holds the rest, and a measurement leaves once its result is in it.
 
-- [M-92](docs/decisions/measurements-82-on.md#m-92-four-local-reviewer-models-on-corpus-v4-held-out) four local reviewer models on held-out corpus v4: registered, 469 GPU reads running (about 44 h); the Opus baseline stopped at its cap with 55 of 67 read ($5.75), unscored; next its second run, the 12 diffs left (up to $2.95 more).
+- [M-92](docs/decisions/measurements-82-on.md#m-92-four-local-reviewer-models-on-corpus-v4-held-out) four local reviewer models on held-out corpus v4: 469 GPU reads running (about 44 h); Opus baseline 55 of 67 read, unscored; next its second run, the 12 left.
 - [M-90](docs/decisions/measurements-55-60.md#m-90-lumos-development-reads-of-corpus-v2-through-the-board-three-per-fixture) Lumo's development reads of corpus v2: scripts built (#510), no repository or read; next the canary, then 27 reads.
 - [M-88](docs/decisions/measurements-01-12.md#m-88-a-planted-bug-pilot-one-plant-per-kind-per-project-read-by-every-stage) planted-bug pilot, 12 plants and 4 controls: tools built (#506), no plant or read; next the two repositories and the plants.
 - [M-85](docs/decisions/measurements-80-on.md#m-85-sonnet-against-opus-on-mid-size-llmorchestrator-dispatcher-items) Sonnet against Opus on mid-size dispatcher items: no sample; stop at 40 items or 21 days.
