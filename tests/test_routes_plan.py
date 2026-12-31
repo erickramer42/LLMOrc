@@ -84,7 +84,7 @@ class Plan(unittest.TestCase):
 
     def test_each_source_gives_the_lines_of_its_sends(self):
         cases = {
-            "dispatch client": ["agent:sonnet", "agent:opus", "agent:fable", "agent:opus-h", "agent:haiku"],
+            "dispatch client": ["agent:sonnet", "agent:opus", "agent:haiku", "agent:fable", "agent:opus-h"],
             "queue": ["agent:sonnet", "agent:fable-5"],
             "pool": ["worker:pool", "model-cli:s1", "model-cli:l1"],
             "pool side route": ["side-cli:r1"],

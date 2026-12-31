@@ -1,4 +1,4 @@
-"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults, then allows every model route (route_default), so a run of one test module has both."""
+"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults, then allows every model route (route_default) and removes the client adapter's address variables, so a run of one test module has all three."""
 
 import os
 import sys
@@ -28,3 +28,7 @@ def stop_log_state(path=STOP_LOG):
 STOP_LOG_AT_START = stop_log_state()
 
 import route_default  # noqa: E402, F401
+from tasks import client_adapter  # noqa: E402
+
+for _name in (*client_adapter.PrintMode.address_env, *client_adapter.PrintMode.provider_env):
+    os.environ.pop(_name, None)

@@ -198,7 +198,7 @@ def default_packet(cfg: Config, pr: int) -> str:
 def argv(cfg: Config, hand: HandRead, settings: Path) -> List[str]:
     """The pre-read's command line (dispatch_preread.READ_TOOLS, the client adapter's read_argv) with the read's model,
     effort and spend cap. RouteRefused when the project's routes block does not list the model on the client (tasks/routes.py)."""
-    routes.client_send(cfg, hand.model)
+    routes.client_send(cfg, hand.model, read=True)
     return client_adapter.of(cfg).read_argv(cfg.client, hand.model, dispatch_preread.READ_TOOLS, dispatch_preread.NO_TOOLS,
                                             hand.max_cost_usd, (cfg.settings_flag, settings), hand.effort)
 
@@ -246,7 +246,7 @@ def at_head(cfg: Config, rec: dict, pr: int, head: str, out: dict, run: Callable
     """The read itself at `head`, pushed or not: the confining settings, the detached tree at the head, the client. `out` is
     the record's start; M-89's replay (tasks/dispatch_hand_replay.py) calls it for a past head with its own task and packet.
     A model the project's routes block does not list fails here, at no cost, before a tree is made or the client runs."""
-    refused = routes.client_refused(cfg, (cfg.hand_read or HandRead()).model)
+    refused = routes.client_refused(cfg, (cfg.hand_read or HandRead()).model, read=True)
     if refused:
         return {**out, "state": FAILED, "note": f"failed: {refused}"}
     try:

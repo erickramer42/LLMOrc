@@ -261,7 +261,7 @@ def argv(cfg: Config, sr: SafetyRead, settings: Path) -> List[str]:
     denied, the read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
     folder, the worktree. RouteRefused when the project's routes block does not list the model on the client
     (tasks/routes.py)."""
-    routes.client_send(cfg, sr.model)
+    routes.client_send(cfg, sr.model, read=True)
     return client_adapter.of(cfg).read_argv(cfg.client, sr.model, READ_TOOLS, NO_TOOLS, sr.max_cost_usd,
                                             (cfg.settings_flag, settings))
 
@@ -411,7 +411,7 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
     prompt = BRIEF.format(pr=pull["number"], branch=pull.get("branch"), head=head, kind=kind, base=base, source=source,
                           most=MAX_FINDINGS, checklist=text or "(none: this is the first read)", task=(rec or {}).get("text") or "",
                           diff=diff)
-    refused = routes.client_refused(cfg, sr.model)
+    refused = routes.client_refused(cfg, sr.model, read=True)
     if refused:
         return {**out, "state": FAILED, "note": f"failed: {refused}"}
     cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run)), time.monotonic(), 0.0

@@ -116,7 +116,7 @@ class Allowed(unittest.TestCase):
             ("a line with a space", {"allow": ["agent:opus", "agent opus"]}, None, "routes takes"),
             ("a local line with no host", {"allow": ["agent:opus", "local:qwen"]}, None, "routes takes"),
             ("a line that is not text", {"allow": ["agent:opus", 5]}, None, "routes takes"),
-            ("a client line with a host", {"allow": ["agent:opus@gpu-box"]}, None, "routes takes"),
+            ("a client line with an empty host", {"allow": ["agent:opus@"]}, None, "routes takes"),
             ("no such file", None, None, "cannot be read"),
             ("not JSON", NO_BLOCK, "{not json", "cannot be read"),
             ("no projects map", NO_BLOCK, json.dumps({"projects": []}), "is not in"),

@@ -13,6 +13,9 @@ LOCAL = "local"
 WORKER = "worker"
 KEY = "routes"
 CLIENT_ENTRY = re.compile(r"[a-z0-9][a-z0-9_.-]*:[^\s:@]+")
+CLIENT_HOST_ENTRY = re.compile(r"[a-z0-9][a-z0-9_.-]*:[^\s:@]+@[A-Za-z0-9_.:\[\]-]+")
+HOST = re.compile(r"[a-z0-9_.:-]+")
+SWITCH_OFF = ("", "0", "false", "no", "off")
 LOCAL_ENTRY = re.compile(r"local:[^\s@]+@[A-Za-z0-9_.:\[\]-]+")
 PROGRAM_TAILS = (".exe", ".cmd", ".bat", ".ps1", ".py")
 INTERPRETERS = ("python", "python3", "py", "pythonw")
@@ -91,14 +94,27 @@ def command_route(argv: Sequence[str], env: Optional[Mapping[str, str]] = None) 
 
 
 def entry(route: str, model: str) -> str:
-    """The allow line of a route and model: local:<model>@<host> for local@<host>, else <route>:<model>."""
-    if route.startswith(LOCAL + "@"):
-        return f"{LOCAL}:{model}@{route[len(LOCAL) + 1:]}"
-    return f"{route}:{model}"
+    """The allow line of a route and model: local:<model>@<host> for local@<host>, <client>:<model>@<host> for a client sent
+    to another host (<client>@<host>), else <route>:<model>."""
+    name, at, host = route.partition("@")
+    return f"{name}:{model}@{host}" if at else f"{route}:{model}"
 
 
 def _valid(line: object) -> bool:
-    return isinstance(line, str) and bool(LOCAL_ENTRY.fullmatch(line) if line.startswith(LOCAL + ":") else CLIENT_ENTRY.fullmatch(line))
+    return isinstance(line, str) and bool(LOCAL_ENTRY.fullmatch(line) if line.startswith(LOCAL + ":")
+                                          else CLIENT_ENTRY.fullmatch(line) or CLIENT_HOST_ENTRY.fullmatch(line))
+
+
+def address_host(value: str) -> str:
+    """The host a client's base address names, lower-case (a bare host taken as one); "" when it names none that can be read."""
+    text = (value or "").strip()
+    if not text or re.search(r"\s", text):
+        return ""
+    try:
+        host = urlsplit(text if "://" in text else "//" + text).hostname or ""
+    except ValueError:
+        return ""
+    return host if HOST.fullmatch(host) else ""
 
 
 def parse_block(value: object, project: str) -> Tuple[str, ...]:
@@ -161,16 +177,87 @@ def allowed(project: Optional[str], route: str, model: str, path: Optional[Path]
     return want
 
 
-def client_send(cfg, model: str) -> str:
-    """allowed for a send by a dispatch config's headless client: the config's project, its client's route and its
-    projects file."""
-    return allowed(cfg.project, client_route(cfg.client), model, getattr(cfg, "projects_file", None))
+def _client_view(cfg, read: bool, environ: Optional[Mapping[str, str]], names: Sequence[str]) -> Tuple[dict, dict]:
+    """The variables of `names` a send by the config's client runs with, and where each was set. A read runs with the
+    inherited environment alone; a job natively with the inherited environment under its dispatch.client_env file, and
+    under run_in with that file and run_in's secrets alone (tasks/dispatch_iso.py), which is all that crosses into the clone."""
+    from tasks import dispatch_client_env
+
+    inherited = os.environ if environ is None else environ
+    upper = {n.upper(): n for n in names}
+    values: dict = {}
+    where: dict = {}
+
+    def put(source: Mapping[str, str], said: str) -> None:
+        for key, value in source.items():
+            name = upper.get(key.upper()) if os.name == "nt" else (key if key in names else None)
+            if name:
+                values[name], where[name] = value, said
+
+    if read or not getattr(cfg, "run_in", None):
+        put(inherited, "the inherited environment")
+    if read:
+        return values, where
+    if getattr(cfg, "client_env", None):
+        try:
+            put(dispatch_client_env.read(cfg.client_env), f"dispatch.client_env {cfg.client_env}")
+        except ValueError as exc:
+            raise RouteRefused(f"{exc}, so the host the job's client is sent to cannot be read") from None
+    for name, path in (cfg.run_in.secrets if getattr(cfg, "run_in", None) else ()):
+        if name.upper() in upper:
+            try:
+                put({name: Path(path).read_text(encoding="utf-8").strip()}, f"run_in's secret file {path}")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise RouteRefused(f"run_in's {name} file {path} cannot be read ({type(exc).__name__}), so the host the job's "
+                                   "client is sent to cannot be read") from None
+    return values, where
 
 
-def client_refused(cfg, model: str) -> str:
+def client_routes(cfg, read: bool = False, environ: Optional[Mapping[str, str]] = None) -> List[str]:
+    """The routes a send by the config's headless client goes on: its client's route when no variable the client adapter
+    names (address_env) sets an address, else <client>@<host> of each address set (_client_view says whose variables).
+    RouteRefused when the env file cannot be read, an address names no host that can be read, or a provider switch
+    (provider_env) is on with no address naming the provider's host: a redirect the check cannot read is refused."""
+    from tasks import client_adapter
+
+    adapter = client_adapter.of(cfg)
+    values, where = _client_view(cfg, read, environ, (*adapter.address_env, *adapter.provider_env))
+    client = client_route(cfg.client)
+    for switch, base in adapter.provider_env.items():
+        if str(values.get(switch, "")).strip().lower() not in SWITCH_OFF and not str(values.get(base, "")).strip():
+            raise RouteRefused(f"{switch}, set by {where[switch]}, sends the {client} client to a cloud provider's host the "
+                               f"routes check cannot read: set {base} to that host's URL, so its line can be listed")
+    hosts: List[str] = []
+    for name in adapter.address_env:
+        if not str(values.get(name, "")).strip():
+            continue
+        host = address_host(values[name])
+        if not host:
+            raise RouteRefused(f"{name}, set by {where[name]}, names no host the routes check can read, so the {client} "
+                               "client's host is unknown: set it to the gateway's URL (https://<host>/...)")
+        hosts.append(host)
+    return [f"{client}@{h}" for h in dict.fromkeys(hosts)] or [client]
+
+
+def client_lines(cfg, model: str, read: bool = False, environ: Optional[Mapping[str, str]] = None) -> List[str]:
+    """The allow lines a send of the model by the config's headless client needs (client_routes)."""
+    return [entry(r, model) for r in client_routes(cfg, read, environ)]
+
+
+def client_send(cfg, model: str, read: bool = False, environ: Optional[Mapping[str, str]] = None) -> str:
+    """allowed for a send by a dispatch config's headless client, a job's or (`read`) a read's: the config's project, each
+    route client_routes gives and its projects file; the allow lines, comma-separated."""
+    try:
+        found = client_routes(cfg, read, environ)
+    except RouteRefused as exc:
+        raise RouteRefused(f"project {cfg.project!r}: {model} on the {client_route(cfg.client)} client is refused: {exc}") from None
+    return ", ".join(allowed(cfg.project, r, model, getattr(cfg, "projects_file", None)) for r in found)
+
+
+def client_refused(cfg, model: str, read: bool = False, environ: Optional[Mapping[str, str]] = None) -> str:
     """Why client_send refuses the send, or "" when it allows it."""
     try:
-        client_send(cfg, model)
+        client_send(cfg, model, read, environ)
     except RouteRefused as exc:
         return str(exc)
     return ""

@@ -77,10 +77,16 @@ class AdapterError(ValueError):
 class PrintMode:
     """The one adapter today; another client or a company gateway is a class with these methods, named in ADAPTERS.
     The headless client in print mode: the prompt on stdin, a stream-json event log for a job and one JSON
-    object for a read, a settings file that carries the hooks, an allowed and a disallowed tool list, and a spend cap."""
+    object for a read, a settings file that carries the hooks, an allowed and a disallowed tool list, and a spend cap.
+    `address_env` are the variables that send its calls to another host (a gateway's address) and `provider_env` the
+    switches that send them to a cloud provider's host, each by the address variable naming that host; the routes check
+    reads both (tasks/routes.py, ADR-0227)."""
 
     name = "print-mode"
     capabilities: FrozenSet[str] = frozenset((BUDGET_CAP, TOOL_LIST, HOOKS, SETTINGS_FILE, RATE_EVENTS))
+    address_env: Tuple[str, ...] = ("ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL")
+    provider_env: Dict[str, str] = {"CLAUDE_CODE_USE_BEDROCK": "ANTHROPIC_BEDROCK_BASE_URL",
+                                    "CLAUDE_CODE_USE_VERTEX": "ANTHROPIC_VERTEX_BASE_URL"}
 
     def require(self, needs: Sequence[str], what: str) -> None:
         """AdapterError naming what the client lacks of `needs`, so `what` never runs without its settings or its hooks."""
