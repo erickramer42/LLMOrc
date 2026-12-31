@@ -1,0 +1,30 @@
+"""The dispatch block's arm keys, light_start, multi_read, job_lookup and fix_model_arm, as tasks/dispatch_config.py parses them."""
+
+from typing import NamedTuple
+
+
+class LightStart(NamedTuple):
+    """dispatch.light_start (absent: off; ADR-0216): one in `one_in` new jobs, by a hash of the item, starts without what the
+    client's settings can take out of the first turn and no job uses (tasks/dispatch_light.py); the arm is in the job record."""
+    one_in: int = 1
+
+
+class MultiRead(NamedTuple):
+    """dispatch.multi_read (absent: off; ADR-0219): one in `one_in` new jobs, by a hash of the item, has the one-call search and
+    read command named in its brief and a hint after four single search or read turns in a row (tasks/dispatch_multi_read.py);
+    the arm is in the job record."""
+    one_in: int = 1
+
+
+class JobLookup(NamedTuple):
+    """dispatch.job_lookup (absent: off; ADR-0220): one in `one_in` new jobs, by a hash of the item, has the files and symbols
+    its item names looked up at its base commit and listed in its brief (tasks/dispatch_job_lookup.py); the arm is in the job record."""
+    one_in: int = 1
+
+
+class FixModelArm(NamedTuple):
+    """dispatch.fix_model_arm (absent: off; ADR-0228): one in `one_in` new non-safety items, by a hash of the item, takes its
+    fix rounds on `model` until a mechanical sign moves its lineage to the model the rounds get without the key
+    (tasks/dispatch_fix_arm.py); the arm and the sign are in the job record."""
+    model: str
+    one_in: int = 2
