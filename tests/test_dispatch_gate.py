@@ -90,7 +90,7 @@ class WaitsAreNotWork(unittest.TestCase):
                     self.assertEqual(trip.kind, "tool")
 
     def test_the_tool_stop_names_the_wait_and_its_bound_only_when_the_bound_cut_it(self):
-        for booked, want in [(217, "its wait on the slot counted only up to max_tool_wait_min 120"), (50, "")]:
+        for booked, want in [(217, "its 217 min wait on the slot counted only up to max_tool_wait_min 120"), (50, "")]:
             with self.subTest(booked=booked):
                 m = self.call(max_tool_min=30)
                 m.observe(0.0, "slot")
@@ -98,6 +98,18 @@ class WaitsAreNotWork(unittest.TestCase):
                 text = m.tripped((booked + 31) * MIN).text
                 self.assertEqual(bool(want) and want in text, bool(want))
                 self.assertEqual("max_tool_wait_min" in text, bool(want))
+
+    def test_the_tool_stop_names_the_kinds_and_minutes_of_the_capped_calls_own_wait(self):
+        m = self.call(max_tool_min=30)
+        m.observe(0.0, "memory")
+        m.observe(20 * MIN, None)
+        m.feed(tool_done("c1"), 21 * MIN)
+        m.feed(assistant("m2", 1, "Bash", {"command": "ctest"}, call_id="c2"), 30 * MIN)
+        m.observe(30 * MIN, "slot")
+        m.observe(250 * MIN, None)
+        text = m.tripped(281 * MIN).text
+        self.assertIn("its 220 min wait on the slot counted only up to max_tool_wait_min 120", text)
+        self.assertNotIn("memory", text)
 
     def test_the_wall_budget_counts_the_work_not_the_wait(self):
         m = self.call(max_wall_min=60)
