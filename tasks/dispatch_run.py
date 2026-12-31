@@ -30,6 +30,7 @@ from tasks import (
     dispatch_job,
     dispatch_late,
     dispatch_leave,
+    dispatch_list_check,
     dispatch_merge,
     dispatch_one_list,
     dispatch_orphan,
@@ -730,7 +731,8 @@ def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path
     with the round's web use and its diff's flags first (dispatch_web), which the pre-read's brief carries."""
     changes = {**changes, **dispatch_web.fields(cfg, rec, tree, run)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
-    return {**changes, **(gone or dispatch_preread.fields(cfg, rec, changes, tree, run))}
+    return {**changes, **(gone or {**dispatch_preread.fields(cfg, rec, changes, tree, run),
+                                   **dispatch_list_check.fields(cfg, rec, changes, tree, run)})}
 
 
 def _raised(effort: str, rnd: int) -> str:
@@ -953,6 +955,8 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     why = dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
                **scope, **hand, **listed, **({"fix_asked": True} if asked and not scope else {}), **why)
+    if cfg.one_list and (listed or new.get("started_by") == dispatch_cause.LIST_BY):
+        new["list_head"] = rec["head"]
     records.append(new)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"

@@ -1,4 +1,4 @@
-"""One review list per head, and one fix round started from it, behind dispatch.one_list (ADR-0211)."""
+"""One review list per head and one fix round per pull request from its blockers, behind dispatch.one_list (ADR-0211, ADR-0215)."""
 
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -9,25 +9,36 @@ from tasks.dispatch_config import Config, DispatchError, HandRead, PreRead, Safe
 from tasks.dispatch_hub import HubError
 
 BY = dispatch_cause.LIST_BY
+CONCERNS_BY = "concerns only"
 FOLDER = "read_lists"
 GRACE_MIN = 5
 SETTLE_MIN = 5
 COORDINATOR = "coordinator"
-SEALED = "a headless hand read is kept at this head, sealed: record the coordinator's findings first (`dispatch hand-read-record`)"
+BLOCKER, CONCERN = dispatch_preread.BLOCKER, dispatch_preread.CONCERN
+SEALED = ("a headless hand read is kept at this head, sealed: its findings go into the round's note but are shown here only "
+          "once the coordinator's findings are recorded (`dispatch hand-read-record`)")
 Tell = Callable[[str, str], str]
 Fix = Callable[[str], str]
 
 
 class Listing(NamedTuple):
-    """A head's list: `entries` (one per file:line, each with every reader that named the place), `readers` (who named any),
-    `notes` (what is left out and why)."""
+    """A head's list: `entries` (one per file:line, each with every reader that named the place and its severity, blocker or
+    concern), `readers` (who named any), `notes` (what is left out and why)."""
     entries: List[dict]
     readers: List[str]
     notes: List[str]
 
 
+def blockers(listing: Listing) -> List[dict]:
+    return [e for e in listing.entries if e["severity"] == BLOCKER]
+
+
+def concerns(listing: Listing) -> List[dict]:
+    return [e for e in listing.entries if e["severity"] != BLOCKER]
+
+
 def sent_path(cfg: Config, pr: int, head: str) -> Path:
-    """The record that a round (or a told safety list) was started from the head's list: one file per head."""
+    """The record that a round (or a told list, or concerns alone) was taken from the head's list: one file per head."""
     return cfg.state_dir / FOLDER / f"pr-{pr}" / f"{head[:12]}.json"
 
 
@@ -39,7 +50,13 @@ def _words(text: object) -> str:
     return " ".join(str(text).split())
 
 
-def _items(reader: str, found: object, key: str) -> List[dict]:
+def _severity(raw: object, hand: bool) -> str:
+    """A finding's severity as blocker or concern: a hand read's or the coordinator's minor finding and a pre-read's concern
+    are concerns; anything else (serious, blocker, a cold read's finding, none given) is a blocker."""
+    return CONCERN if raw == (dispatch_hand_read.MINOR if hand else CONCERN) else BLOCKER
+
+
+def _items(reader: str, found: object, key: str, hand: bool = False) -> List[dict]:
     """A reader's well-formed findings as (reader, file, line, problem, fix, severity); one without a file, a line from 1 and a
     problem is left out."""
     out = []
@@ -50,43 +67,44 @@ def _items(reader: str, found: object, key: str) -> List[dict]:
                 and line >= 1 and _words(f.get(key) or "")):
             continue
         out.append({"reader": reader, "file": f["file"].strip().replace("\\", "/").lstrip("/"), "line": line,
-                    "problem": _words(f[key]), "fix": _words(f.get("fix") or ""), "severity": f.get("severity")})
+                    "problem": _words(f[key]), "fix": _words(f.get("fix") or ""), "severity": _severity(f.get("severity"), hand)})
     return out
 
 
 def merged(items: List[dict]) -> List[dict]:
     """The items as one entry per (file, line), the readers of a place all named, its problems and fixes joined when they differ
-    (a repeat of the same words once), the serious ones first, then in the order read."""
+    (a repeat of the same words once), a blocker when any reader called it one; the blockers first, then in the order read."""
     places: dict = {}
     for it in items:
         e = places.setdefault((it["file"], it["line"]), {"file": it["file"], "line": it["line"], "readers": [], "problems": [],
-                                                           "fixes": [], "severity": None})
+                                                           "fixes": [], "severity": CONCERN})
         if it["reader"] not in e["readers"]:
             e["readers"].append(it["reader"])
         for key, text in (("problems", it["problem"]), ("fixes", it["fix"])):
             if text and text.lower() not in [t.lower() for t in e[key]]:
                 e[key].append(text)
-        if it["severity"] == dispatch_hand_read.SERIOUS:
-            e["severity"] = dispatch_hand_read.SERIOUS
+        if it["severity"] == BLOCKER:
+            e["severity"] = BLOCKER
     rows = [{"file": e["file"], "line": e["line"], "readers": e["readers"], "problem": " / ".join(e["problems"]),
              "fix": " / ".join(e["fixes"]), "severity": e["severity"]} for e in places.values()]
-    return sorted(rows, key=lambda r: r["severity"] != dispatch_hand_read.SERIOUS)
+    return sorted(rows, key=lambda r: r["severity"] != BLOCKER)
 
 
-def gather(cfg: Config, rec: dict, pr: int, head: str) -> Listing:
-    """The list at the head, from the four records: the coordinator's findings, the headless hand read (only once the
-    coordinator's findings are recorded: its seal, ADR-0202), the pre-read on the job record, and a safety pull request's cold
-    read. A read of another head is not in it."""
+def gather(cfg: Config, rec: dict, pr: int, head: str, sealed: bool = True) -> Listing:
+    """The list at the head, from the four records: the coordinator's findings, the headless hand read, the pre-read on the job
+    record, and a safety pull request's cold read. A sealed headless read (no coordinator's findings yet, ADR-0202) is in the
+    list a round takes; with `sealed` false, for a person's view, it is left out and the notes say so. A read of another head
+    is not in it."""
     mine = dispatch_hand_read._load(dispatch_hand_read.read_path(cfg, pr, head))
     theirs = dispatch_hand_read._load(dispatch_hand_read.coordinator_path(cfg, pr, head))
     pre = rec.get("pre_read") or {}
     cold = dispatch_safety_read.marker(cfg, pr, head) or {}
     items, notes = [], []
     if theirs.get("head") == head:
-        items += _items(COORDINATOR, theirs.get("findings"), "claim")
+        items += _items(COORDINATOR, theirs.get("findings"), "claim", hand=True)
     if mine.get("head") == head and mine.get("state") == dispatch_hand_read.DONE:
-        if theirs:
-            items += _items(f"headless read ({mine.get('model')})", mine.get("findings"), "claim")
+        if theirs or sealed:
+            items += _items(f"headless read ({mine.get('model')})", mine.get("findings"), "claim", hand=True)
         else:
             notes.append(SEALED)
     if pre.get("head") == head and pre.get("state") == dispatch_preread.FINDINGS:
@@ -127,44 +145,95 @@ def pending(cfg: Config, rec: dict, pr: int, head: str, now: Optional[datetime] 
     return out
 
 
+def row(i: int, e: dict) -> str:
+    return (f"{i}. {e['file']}:{e['line']} ({', '.join(e['readers'])}): {e['problem']}" + (f" Fix: {e['fix']}" if e["fix"] else ""))
+
+
 def note(listing: Listing, pr: int, head: str, waiting: Optional[List[str]] = None) -> str:
-    """The fix note: a head line naming the readers, then a row per entry while the note stays within `dispatch fix --note`'s
-    limit, what did not fit counted. brief_pr is imported here, not at the top: through tasks.board it brings llmorch.anchor
-    into the MCP server's imports, which main_pull.RESTART_FILES does not list."""
+    """The fix note of the list's blockers: a head line naming the readers, then a row per blocker while the note stays within
+    `dispatch fix --note`'s limit, what did not fit counted. brief_pr is imported here, not at the top: through tasks.board it
+    brings llmorch.anchor into the MCP server's imports, which main_pull.RESTART_FILES does not list."""
     from agent_tools import brief_pr
-    out = [f"The reads of this pull request at {head[:7]} name {len(listing.entries)} finding(s), from {', '.join(listing.readers)}. "
-           "Check each against the code, fix the ones that hold, and say in the pull request body which you left and why."
+    found = blockers(listing)
+    readers = list(dict.fromkeys(r for e in found for r in e["readers"]))
+    out = [f"The reads of this pull request at {head[:7]} name {len(found)} blocker(s), from {', '.join(readers)}. "
+           "Check each against the code, fix the ones that hold, and say in the pull request body which you left and why. "
+           "This is the pull request's one round from its reads; a second read checks only your fix commits."
            + (f" Not read yet: {', '.join(waiting)}." if waiting else "")]
-    for i, e in enumerate(listing.entries, 1):
-        row = (f"{i}. {e['file']}:{e['line']} ({', '.join(e['readers'])})" + (f" [{e['severity']}]" if e["severity"] else "")
-               + f": {e['problem']}" + (f" Fix: {e['fix']}" if e["fix"] else ""))
+    for i, e in enumerate(found, 1):
+        line = row(i, e)
         room = brief_pr.NOTE_LIMIT - len("\n".join(out)) - 1
-        if len(row) > room:
-            left = len(listing.entries) - i + 1
-            more = f"and {left} more: `dispatch read-list {pr} --head {head[:7]}`"
+        if len(line) > room:
+            more = f"and {len(found) - i + 1} more: `dispatch read-list {pr} --head {head[:7]}`"
             if len(more) <= room:
                 out.append(more)
             elif i == 1:
-                out.append(row[:room])
+                out.append(line[:room])
             break
-        out.append(row)
+        out.append(line)
     return "\n".join(out)
 
 
-def _claim(cfg: Config, rec: dict, pr: int, head: str, by: str, listing: Listing) -> bool:
+def concern_line(listing: Listing, pr: int, head: str) -> str:
+    """The list's concerns as one follow-up line: no round, no hold."""
+    found = concerns(listing)
+    return (f"#{pr} at {head[:7]}: {len(found)} concern(s), filed as follow-ups (no fix round, no hold): "
+            + " | ".join(f"{e['file']}:{e['line']} {e['problem']}" for e in found))[:1500]
+
+
+def _claim(cfg: Config, rec: dict, pr: int, head: str, by: str, listing: Listing, round_: bool) -> bool:
     return dispatch_hand_read._claim(sent_path(cfg, pr, head), {"pr": pr, "head": head, "item": rec.get("item"), "by": by,
-                                                                 "at": dispatch_state.stamp(), "findings": len(listing.entries),
-                                                                 "readers": listing.readers})
+                                                                 "at": dispatch_state.stamp(), "round": round_,
+                                                                 "findings": len(listing.entries), "readers": listing.readers,
+                                                                 "blockers": blockers(listing), "concerns": concerns(listing)})
+
+
+def earlier_round(cfg: Config, pr: int, head: str) -> Optional[str]:
+    """The head whose list a round already took on this pull request (a list record of another head marked `round`, or one
+    from before the mark with findings), else None: one round per pull request comes from its reads."""
+    for path in sorted((cfg.state_dir / FOLDER / f"pr-{pr}").glob("*.json")):
+        got = dispatch_hand_read._load(path)
+        if got.get("head") != head and got.get("round", bool(got.get("findings"))) and got.get("by") != CONCERNS_BY:
+            return str(got.get("head") or path.stem)
+    return None
+
+
+def _file_concerns(cfg: Config, fresh: dict, listing: Listing, tell: Tell) -> str:
+    """The concerns told once to report_to as follow-ups; the words said, empty with none. A failed tell is said, not raised:
+    the concerns stay on the list record, where `read-list` shows them."""
+    if not concerns(listing):
+        return ""
+    try:
+        tell(f"dispatch:{fresh['item']}:{fresh['round']}:read-concerns:{fresh['head'][:7]}", concern_line(listing, fresh["pr"], fresh["head"]))
+    except (DispatchError, HubError, OSError, ValueError) as exc:
+        return f"; {len(concerns(listing))} concern(s) kept on the list, not told: {_words(exc)}"
+    return f"; {len(concerns(listing))} concern(s) filed as follow-ups"
+
+
+def _send(cfg: Config, fresh: dict, listing: Listing, fix: Fix, tell: Tell, earlier: Optional[str]) -> str:
+    """The blockers sent: as a fix round's note, or as one line to report_to for a safety pull request (its rounds a person's to
+    start) and for one whose one round from its reads was taken at an earlier head."""
+    pr, head = fresh["pr"], fresh["head"]
+    text = note(listing, pr, head)
+    if fresh.get("safety"):
+        return tell(f"dispatch:{fresh['item']}:{fresh['round']}:{BY}:{head[:7]}",
+                    f"{fresh['item']} #{pr} is a safety pull request, so no fix round starts: for its hand check. {text}")
+    if earlier:
+        return tell(f"dispatch:{fresh['item']}:{fresh['round']}:{BY}:{head[:7]}",
+                    f"{fresh['item']} #{pr} had its one fix round from its reads at {earlier[:7]}, so no second one starts: "
+                    f"for its hand check. {text}")
+    return fix(text)
 
 
 def post(cfg: Config, rec: dict, fix: Fix, tell: Tell, head_now: Optional[Callable[[], str]] = None,
          now: Optional[datetime] = None) -> Optional[str]:
-    """The head's list sent once, when every read due at the head has ended (`pending` is empty): the whole list as one fix note
-    through `fix` (dispatch fix --note, its round started by `read-list`), or for a safety pull request, whose rounds are a
-    person's to start, as one line to report_to through `tell`, with no round. The record is taken from disk; nothing is sent
-    for a pull request no longer open, a head with no finding, a list sent already, or a head that is no longer the pull
-    request's (`head_now`, its live head). The claim is an exclusive create, so two senders never both send, and a send that
-    failed gives it back. The line said, or None when there was nothing to send."""
+    """The head's list taken once, when every read due at the head has ended (`pending` is empty): its blockers as one fix note
+    through `fix` (dispatch fix --note, its round started by `read-list`), or as one line to report_to through `tell` for a
+    safety pull request and for one that had its round from an earlier head's list; its concerns told once as follow-ups,
+    starting nothing. A list of concerns alone starts no round. The record is taken from disk; nothing is sent for a pull
+    request no longer open, a head with no finding, a list taken already, or a head that is no longer the pull request's
+    (`head_now`, its live head). The claim is an exclusive create, so two senders never both send, and a send that failed
+    gives it back. The line said, or None when there was nothing to send."""
     if not cfg.one_list:
         return None
     fresh = dispatch_state.on_disk(cfg.state_dir, rec)
@@ -184,39 +253,40 @@ def post(cfg: Config, rec: dict, fix: Fix, tell: Tell, head_now: Optional[Callab
             return f"not posted: the head of #{pr} could not be read: {_words(exc)}"
         if live != head:
             return f"not posted: #{pr} moved on to {str(live)[:7]}, so the list at {head[:7]} is old"
-    if not _claim(cfg, fresh, pr, head, BY, listing):
+    found, earlier = blockers(listing), earlier_round(cfg, pr, head)
+    rounds = bool(found) and not fresh.get("safety") and not earlier
+    if not _claim(cfg, fresh, pr, head, BY if found else CONCERNS_BY, listing, rounds):
         return None
-    text = note(listing, pr, head)
-    worked = False
+    worked = not found
     try:
-        said = (tell(f"dispatch:{fresh['item']}:{fresh['round']}:{BY}:{head[:7]}",
-                     f"{fresh['item']} #{pr} is a safety pull request, so no fix round starts: for its hand check. {text}")
-                if fresh.get("safety") else fix(text))
+        said = _send(cfg, fresh, listing, fix, tell, earlier) if found else f"no blocker at {head[:7]}, so no fix round and no second read"
         worked = True
     except (DispatchError, HubError, OSError, ValueError) as exc:
         return f"not posted: {_words(exc)}"
     finally:
         if not worked:
             sent_path(cfg, pr, head).unlink(missing_ok=True)
-    dispatch_hand_read._write(sent_path(cfg, pr, head), {**sent(cfg, pr, head), "post": _words(said)[:300]})
+    said = _words(said) + _file_concerns(cfg, fresh, listing, tell)
+    dispatch_hand_read._write(sent_path(cfg, pr, head), {**sent(cfg, pr, head), "post": said[:300]})
     return said
 
 
 def carried(cfg: Config, rec: dict, now: Optional[datetime] = None) -> dict:
-    """The record field of a red or conflict round that carries the head's list as it stands, `read_list`: the note of the entries
-    there now, saying which reads are not in yet. {} with the key off or no finding at the head."""
+    """The record field of a red or conflict round that carries the head's blockers as they stand, `read_list`: the note of the
+    blockers there now, saying which reads are not in yet. {} with the key off, no blocker at the head, or a round taken from
+    an earlier head's list."""
     pr, head = rec.get("pr"), rec.get("head")
-    if not (cfg.one_list and pr and head):
+    if not (cfg.one_list and pr and head) or earlier_round(cfg, pr, head):
         return {}
     listing = gather(cfg, rec, pr, head)
-    return {"read_list": note(listing, pr, head, pending(cfg, rec, pr, head, now))} if listing.entries else {}
+    return {"read_list": note(listing, pr, head, pending(cfg, rec, pr, head, now))} if blockers(listing) else {}
 
 
 def keep_carried(cfg: Config, rec: dict, by: str) -> None:
     """Marks the head's list as handed to the round that carried it, so no second round starts from it; once per head."""
     pr, head = rec.get("pr"), rec.get("head")
     if cfg.one_list and pr and head:
-        _claim(cfg, rec, pr, head, by, gather(cfg, rec, pr, head))
+        _claim(cfg, rec, pr, head, by, gather(cfg, rec, pr, head), True)
 
 
 def sweep(cfg: Config, say: Callable[[str], None], post_one: Callable[[int], Optional[str]],
@@ -235,30 +305,42 @@ def sweep(cfg: Config, say: Callable[[str], None], post_one: Callable[[int], Opt
                 say(f"{rec['item']} #{rec['pr']}: {said}")
 
 
+def _head_of(cfg: Config, rec: dict, pr: int, head: Optional[str], say: Callable[[str], None]) -> Optional[str]:
+    """The full head a prefix names among the heads the pull request has a record at, else the job record's; None, said, when
+    the prefix fits none or more than one."""
+    if not head:
+        return str(rec["head"])
+    known = {str(rec["head"]), *(str((a or b)["head"]) for a, b in dispatch_hand_read.records(cfg) if (a or b).get("pr") == pr)}
+    found = [h for h in known if h.startswith(head.lower())]
+    if len(found) != 1:
+        say(f"#{pr}: {head} fits {len(found)} heads it has a record at: name more of it" if found else f"#{pr}: no record at {head[:12]}")
+        return None
+    return found[0]
+
+
 def command(cfg: Config, pr: int, head: Optional[str], say: Callable[[str], None], now: Optional[datetime] = None) -> int:
     """`dispatch read-list <pr> [--head <sha>]`: the one list at a head (the job record's, else the start of a head a hand read
-    has a record at), each entry with its readers, file:line and fix, what is left out or not read yet, and whether a round was
-    started from it; 0 when a list is shown, 1 when the pull request has no job record or no head."""
+    has a record at), its blockers and its concerns (the follow-ups) each with its readers, file:line and fix, what is left
+    out (a sealed headless read) or not read yet, and whether a round was started from it; 0 when a list is shown, 1 when the
+    pull request has no job record or no head."""
     if pr < 1:
         raise DispatchError("read-list takes a pull request number")
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), pr)
     if rec is None or not rec.get("head"):
         say(f"#{pr}: no job record with a head holds it, no list")
         return 1
-    if head:
-        known = {str(rec["head"]), *(str((a or b)["head"]) for a, b in dispatch_hand_read.records(cfg) if (a or b).get("pr") == pr)}
-        found = [h for h in known if h.startswith(head.lower())]
-        if len(found) != 1:
-            say(f"#{pr}: {head} fits {len(found)} heads it has a record at: name more of it" if found else f"#{pr}: no record at {head[:12]}")
-            return 1
-        head = found[0]
-    head = head or str(rec["head"])
-    listing = gather(cfg, rec, pr, head)
+    head = _head_of(cfg, rec, pr, head, say)
+    if head is None:
+        return 1
+    listing = gather(cfg, rec, pr, head, sealed=False)
     waits = pending(cfg, rec, pr, head, now)
-    say(f"#{pr} at {head[:7]}: {len(listing.entries)} finding(s)" + (f" from {', '.join(listing.readers)}" if listing.readers else ""))
-    for i, e in enumerate(listing.entries, 1):
-        say(f"  {i}. {e['file']}:{e['line']} ({', '.join(e['readers'])})" + (f" [{e['severity']}]" if e["severity"] else "")
-            + f": {e['problem']}" + (f" Fix: {e['fix']}" if e["fix"] else ""))
+    say(f"#{pr} at {head[:7]}: {len(blockers(listing))} blocker(s), {len(concerns(listing))} concern(s)"
+        + (f" from {', '.join(listing.readers)}" if listing.readers else ""))
+    for label, found in (("blockers", blockers(listing)), ("concerns (follow-ups, no round)", concerns(listing))):
+        if found:
+            say(f"  {label}:")
+            for i, e in enumerate(found, 1):
+                say(f"    {row(i, e)}")
     for line in listing.notes:
         say(f"  left out: {line}")
     if waits:
