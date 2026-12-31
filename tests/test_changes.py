@@ -93,6 +93,14 @@ class ReportTest(unittest.TestCase):
         back = [source("prs", "#1 ci ok"), source("dispatch", "x fix1 ready #1 9m")]
         self.assertEqual(self.call(back, prior)[1:], ["+ dispatch: x fix1 ready #1 9m", "- dispatch: x fix1 running #1 3m"])
 
+    def test_two_rows_with_one_key_are_counted_each(self):
+        two = [source("dispatch", "x fix1 running #1 3m", "x fix1 running #1 9m")]
+        prior = self.baseline(two)
+        one = [source("dispatch", "x fix1 running #1 10m")]
+        self.assertEqual(self.call(one, prior)[1:], ["- dispatch: x fix1 running #1 9m"])
+        self.assertEqual(self.call(two, self.baseline(one))[1:], ["+ dispatch: x fix1 running #1 9m"])
+        self.assertEqual(self.call(two, prior)[1:], ["no row changed in the sources that were read"])
+
     def test_the_header_gives_the_action_file_age(self):
         head = self.call([source("prs")], None, ages="25 min old, over 20 min: the service may be stopped")[0]
         self.assertIn("pr-actions file 25 min old, over 20 min", head)
@@ -131,8 +139,11 @@ class ActionsTest(unittest.TestCase):
 class DispatchTest(unittest.TestCase):
     def test_a_project_with_no_dispatcher_has_no_source_and_a_failed_status_is_named(self):
         proj = SimpleNamespace(name="havne")
-        with mock.patch.object(changes.dispatch_config, "load", side_effect=dispatch_config.DispatchError("none")):
+        with mock.patch.object(changes.dispatch_config, "load", side_effect=dispatch_config.NoDispatch("none")):
             self.assertIsNone(changes.dispatch_source(proj))
+        with mock.patch.object(changes.dispatch_config, "load", side_effect=dispatch_config.DispatchError("bad arm")):
+            found = changes.dispatch_source(proj)
+        self.assertEqual((found.rows, found.error), ([], "bad arm"))
         with mock.patch.object(changes.dispatch_config, "load", return_value=object()), \
                 mock.patch.object(changes.dispatch, "status", side_effect=OSError("state folder gone")):
             found = changes.dispatch_source(proj)

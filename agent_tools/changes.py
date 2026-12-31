@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -82,12 +83,15 @@ def actions_source(proj, records: Path, now: datetime) -> tuple[Source, str]:
 
 
 def dispatch_source(proj) -> Source | None:
-    """`dispatch status`'s lines, read from the job records now and with no GitHub sweep (it disposes nothing); None when
-    the project has no dispatcher."""
+    """`dispatch status`'s lines, read from the job records now and with no GitHub sweep (a running job whose runner is gone is
+    still recorded as lost, as `dispatch status` does); None only when the project has no dispatch block, any other config
+    failure is a source that was not read."""
     try:
         cfg = dispatch_config.load(proj.name)
-    except dispatch_config.DispatchError:
+    except dispatch_config.NoDispatch:
         return None
+    except dispatch_config.DispatchError as exc:
+        return Source(DISPATCH, error=why(exc))
     lines: list[str] = []
     try:
         dispatch.status(cfg, lines.append)
@@ -127,11 +131,22 @@ def diff(sources: list[Source], prior: dict | None) -> tuple[list[str], list[str
     for s in sources:
         if s.error:
             continue
-        before = {k: line for k, line in seen.get(s.name, [])}
-        now = {k for k, _ in s.rows}
-        added += [f"{s.name}: {line}" for k, line in s.rows if k not in before]
-        gone += [f"{s.name}: {line}" for k, line in before.items() if k not in now]
+        before = Counter(k for k, _ in seen.get(s.name, []))
+        now = Counter(k for k, _ in s.rows)
+        added += [f"{s.name}: {line}" for k, line in _surplus(s.rows, before)]
+        gone += [f"{s.name}: {line}" for k, line in _surplus([tuple(r) for r in seen.get(s.name, [])], now)]
     return added, gone
+
+
+def _surplus(rows: list, other: Counter) -> list:
+    """The rows past the count their key has in the other list, so two rows with one key are two rows, not one."""
+    spare, out = Counter(other), []
+    for key, line in rows:
+        if spare[key] > 0:
+            spare[key] -= 1
+        else:
+            out.append((key, line))
+    return out
 
 
 def report(project: str, at: datetime, sources: list[Source], ages: str, prior: dict | None, full: bool) -> list[str]:
