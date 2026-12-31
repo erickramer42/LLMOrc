@@ -74,6 +74,10 @@ def main(args) -> int:
     """Exit 0 when every project loads and every key is read, 1 on a finding, 2 when the check could not run; with --egress,
     the project's egress routes instead (agent_tools/egress_report.py): exit 1 when a project whose local_only is true has one on."""
     if getattr(args, "egress", False):
+        if getattr(args, "main", None):
+            print("cannot check the config: --egress loads with this checkout's code, so --main DIR would be ignored: "
+                  "drop one of them", file=sys.stderr)
+            return 2
         return egress_report.main(args)
     try:
         where = Path(args.main).resolve() if args.main else checkout()

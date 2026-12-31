@@ -9,6 +9,12 @@ from pathlib import Path
 from typing import Callable, List, Mapping, NamedTuple, Optional, Tuple
 from urllib.parse import urlsplit
 
+from tasks import dispatch_config
+from tasks.projects import load_project
+
+READ_MODELS = {"pre_read": dispatch_config.PreRead._field_defaults["model"],
+               "safety_read": dispatch_config.SafetyRead._field_defaults["model"],
+               "hand_read": dispatch_config.HandRead._field_defaults["model"]}
 ON, OFF, UNKNOWN = "on", "off", "unknown"
 WEB_TOOLS = ("WebSearch", "WebFetch")
 ROLES = ("code_reviewer", "auto_engineer")
@@ -60,7 +66,8 @@ def _program(command: str) -> str:
 
 
 def _command(env: Env, name: str) -> Tuple[Optional[str], bool]:
-    """(the program of the JSON command list the variable holds, whether it is set): None for a value that is no list of strings."""
+    """(the program of the JSON command list the variable holds, whether it is set): None for a value llmorch.config._env_command
+    rejects, which is any but a list of strings one of which holds {system_file}."""
     raw = env.get(name, "")
     if not raw.strip():
         return None, False
@@ -68,7 +75,8 @@ def _command(env: Env, name: str) -> Tuple[Optional[str], bool]:
         value = json.loads(raw)
     except ValueError:
         return None, True
-    ok = isinstance(value, list) and value and all(isinstance(a, str) for a in value) and value[0].strip()
+    ok = (isinstance(value, list) and all(isinstance(a, str) for a in value) and any("{system_file}" in a for a in value)
+          and value[0].strip())
     return (_program(value[0]) if ok else None), True
 
 
@@ -85,7 +93,7 @@ def models(entry: Entry, env: Env) -> Row:
     for key in ("pre_read", "safety_read", "hand_read"):
         block = dispatch.get(key)
         if isinstance(block, dict) and block.get("on", key == "pre_read") is True:
-            found.append((f"dispatch.{key}.on", f"{key} {block.get('model') or 'default'}"))
+            found.append((f"dispatch.{key}.on", f"{key} {block.get('model') or READ_MODELS[key]}"))
     if isinstance(dispatch.get("headless_check"), dict):
         found.append(("dispatch.headless_check", f"headless_check {dispatch['headless_check'].get('model') or 'opus'}"))
     if isinstance(dispatch.get("fix_models"), list) and dispatch["fix_models"]:
@@ -135,7 +143,7 @@ def _command_row(route: str, name: str, env: Env, hosts: str = "") -> Row:
     if not given:
         return Row(route, OFF, "no command", name)
     if program is None:
-        return Row(route, UNKNOWN, f"{name} is no JSON list of strings", name)
+        return Row(route, UNKNOWN, f"rejected by llmorch.config: {name} takes a JSON list of strings, one holding {{system_file}}", name)
     reach = sorted({h.rsplit("@", 1)[-1].strip() for h in hosts.split(",") if h.strip()})
     return Row(route, ON, f"{program}" + (f", reaching {', '.join(reach)}" if reach else ""), name)
 
@@ -249,6 +257,18 @@ def lines(name: str, entry: Entry, rows: List[Row]) -> List[str]:
     return out
 
 
+def load_error(name: str, entry: Entry, path: Path) -> str:
+    """The error this checkout's loaders give for the project (tasks.projects, then the dispatch block when it has one), or an
+    empty string: a project that does not load is a load error, not a row."""
+    try:
+        load_project(name, path)
+        if "dispatch" in entry:
+            dispatch_config.load(name, path)
+    except Exception as exc:
+        return str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
+    return ""
+
+
 def main(args, env: Optional[Env] = None, projects: Optional[Path] = None) -> int:
     """Exit 0 when no project with local_only true has a route on, 1 when one has, 2 when projects.json could not be read."""
     from tasks.projects import projects_path
@@ -269,6 +289,11 @@ def main(args, env: Optional[Env] = None, projects: Optional[Path] = None) -> in
     if missing:
         print(f"cannot read the egress routes: no project {', '.join(map(repr, missing))} in {path.name}", file=sys.stderr)
         return 2
+    for n in names:
+        problem = load_error(n, entries[n], path)
+        if problem:
+            print(f"cannot read the egress routes: {n} does not load: {problem}", file=sys.stderr)
+            return 2
     found = {n: report(entries[n], env) for n in names}
     failed = [n for n in names if breaches(entries[n], found[n])]
     if getattr(args, "json", False):

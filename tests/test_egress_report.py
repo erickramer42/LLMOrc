@@ -23,12 +23,17 @@ from tasks.projects import ProjectError, load_project  # noqa: E402
 SECRET = "tok3n-s3cret"
 ON, OFF, UNKNOWN = egress_report.ON, egress_report.OFF, egress_report.UNKNOWN
 ROOT = {"root": "."}
+JOB = {"github": "o/r", "dispatch": {"client": "agent", "settings_flag": "--settings", "worktree_root": "wt", "arm": "hold"}}
 
 ROWS = [
     ("client", "no dispatch.client", ROOT, {}, UNKNOWN, "chosen outside this file", "dispatch.client"),
     ("client", "a client by a path", {**ROOT, "dispatch": {"client": "C:/tools/agent.exe"}}, {}, ON, "agent.exe, which sends", "dispatch.client"),
     ("models", "no read, check or pool", ROOT, {}, OFF, "names a model", "dispatch.pre_read.on"),
     ("models", "a pre-read", {**ROOT, "dispatch": {"pre_read": {"on": True, "model": "opus"}}}, {}, ON, "pre_read opus", "dispatch.pre_read.on"),
+    ("models", "a pre-read with no model, the model the code uses", {**ROOT, "dispatch": {"pre_read": {"on": True}}}, {}, ON, "pre_read fable",
+     "dispatch.pre_read.on"),
+    ("models", "safety and hand reads with no model", {**ROOT, "dispatch": {"safety_read": {"on": True}, "hand_read": {"on": True}}}, {}, ON,
+     "safety_read opus, hand_read opus", "dispatch.safety_read.on"),
     ("models", "a pre-read turned off", {**ROOT, "dispatch": {"pre_read": {"on": False}}}, {}, OFF, "names a model", "dispatch.hand_read.on"),
     ("models", "fix models", {**ROOT, "dispatch": {"fix_models": ["a", "b"]}}, {}, ON, "fix_models a/b", "dispatch.fix_models"),
     ("models", "a pool command", {**ROOT, "pool": {"command": ["x"]}}, {}, ON, "pool", "pool.command"),
@@ -45,10 +50,12 @@ ROWS = [
     ("reader_urls", "a provider it does not know", ROOT, {"LLMORCH_AUTO_ENGINEER_PROVIDER": "other"}, UNKNOWN, "cannot read",
      "LLMORCH_AUTO_ENGINEER_PROVIDER"),
     ("hosted_command", "no command", ROOT, {}, OFF, "no command", "LLMORCH_HOSTED_CHECK_COMMAND"),
-    ("hosted_command", "a command, its folder left off", ROOT, {"LLMORCH_HOSTED_CHECK_COMMAND": '["C:\\\\bin\\\\agent","-p"]'}, ON, "agent",
-     "LLMORCH_HOSTED_CHECK_COMMAND"),
-    ("hosted_command", "a command that is no JSON list", ROOT, {"LLMORCH_HOSTED_CHECK_COMMAND": "agent -p"}, UNKNOWN, "no JSON list",
-     "LLMORCH_HOSTED_CHECK_COMMAND"),
+    ("hosted_command", "a command, its folder left off", ROOT, {"LLMORCH_HOSTED_CHECK_COMMAND": '["C:\\\\bin\\\\agent","--system","{system_file}"]'}, ON,
+     "agent", "LLMORCH_HOSTED_CHECK_COMMAND"),
+    ("hosted_command", "a command that is no JSON list", ROOT, {"LLMORCH_HOSTED_CHECK_COMMAND": "agent -p"}, UNKNOWN,
+     "rejected by llmorch.config", "LLMORCH_HOSTED_CHECK_COMMAND"),
+    ("hosted_command", "a list of strings with no {system_file}", ROOT, {"LLMORCH_HOSTED_CHECK_COMMAND": '["agent","-p"]'}, UNKNOWN,
+     "rejected by llmorch.config", "LLMORCH_HOSTED_CHECK_COMMAND"),
     ("shadow_command", "no checker", ROOT, {}, OFF, "no checker", "LLMORCH_SHADOW_CHECKERS"),
     ("shadow_command", "the local checker only", ROOT, {"LLMORCH_SHADOW_CHECKERS": "local"}, OFF, "local model only", "LLMORCH_SHADOW_CHECKERS"),
     ("shadow_command", "lumo", ROOT, {"LLMORCH_SHADOW_CHECKERS": "lumo,local"}, ON, "lumo", "LLMORCH_SHADOW_CHECKERS"),
@@ -57,9 +64,10 @@ ROWS = [
      "shadow_readers"),
     ("verify_command", "no command", ROOT, {}, OFF, "no command", "LLMORCH_VERIFY_COMMAND"),
     ("verify_command", "a command and the hosts it reaches, a user left off", ROOT,
-     {"LLMORCH_VERIFY_COMMAND": '["bash","v.sh"]', "LLMORCH_VERIFY_PASS_HOSTS": "me@box.lan, nas.lan"}, ON, "bash, reaching box.lan, nas.lan",
+     {"LLMORCH_VERIFY_COMMAND": '["bash","v.sh","{system_file}"]', "LLMORCH_VERIFY_PASS_HOSTS": "me@box.lan, nas.lan"}, ON,
+     "bash, reaching box.lan, nas.lan", "LLMORCH_VERIFY_COMMAND"),
+    ("verify_command", "an empty list", ROOT, {"LLMORCH_VERIFY_COMMAND": "[]"}, UNKNOWN, "rejected by llmorch.config",
      "LLMORCH_VERIFY_COMMAND"),
-    ("verify_command", "an empty list", ROOT, {"LLMORCH_VERIFY_COMMAND": "[]"}, UNKNOWN, "no JSON list", "LLMORCH_VERIFY_COMMAND"),
     ("tracing", "no exporter", ROOT, {}, OFF, "no exporter", "LLMORCH_OTEL"),
     ("tracing", "the console", ROOT, {"LLMORCH_OTEL": "console"}, OFF, "console", "LLMORCH_OTEL"),
     ("tracing", "otlp to the default loopback endpoint", ROOT, {"LLMORCH_OTEL": "otlp"}, OFF, "localhost", "OTEL_EXPORTER_OTLP_ENDPOINT"),
@@ -138,15 +146,15 @@ class EgressCommandTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_the_exit_is_1_only_when_local_only_is_true_and_a_route_is_on(self):
-        job = {"dispatch": {"client": "agent", "arm": "hold"}}
         cases = [
-            ("local_only true, a route on", {**ROOT, **job, "local_only": True}, {}, 1, ["demo: local_only is true and 2 routes are on: client, client_telemetry"]),
+            ("local_only true, a route on", {**ROOT, **JOB, "local_only": True}, {}, 1,
+             ["demo: local_only is true and 3 routes are on: client, code_host, client_telemetry"]),
             ("local_only true, one env route on", {**ROOT, "local_only": True}, {"GH_WEBHOOK_SECRET": SECRET}, 1,
              ["demo: local_only is true and 1 route is on: webhook", "[GH_WEBHOOK_SECRET]"]),
             ("local_only true, nothing on", {**ROOT, "local_only": True}, {}, 0, ["local_only true", "client"]),
             ("local_only true, the code host on", {**ROOT, "github": "o/r", "local_only": True}, {"GH_HOST": "ghe.lan"}, 1, ["code_host"]),
-            ("local_only false, a route on", {**ROOT, **job}, {}, 0, ["local_only false"]),
-            ("local_only unset, a route on", {**ROOT, **job}, {}, 0, ["local_only false"]),
+            ("local_only false, a route on", {**ROOT, **JOB}, {}, 0, ["local_only false"]),
+            ("local_only unset, a route on", {**ROOT, **JOB}, {}, 0, ["local_only false"]),
         ]
         for label, entry, env, code, fragments in cases:
             with self.subTest(label):
@@ -177,7 +185,7 @@ class EgressCommandTests(unittest.TestCase):
         self.assertNotIn("me@", out + err)
 
     def test_only_the_named_projects_are_reported_and_a_missing_one_cannot_run(self):
-        projects = {"quiet": {**ROOT, "local_only": True}, "loud": {**ROOT, "local_only": True, "dispatch": {"client": "agent"}}}
+        projects = {"quiet": {**ROOT, "local_only": True}, "loud": {**ROOT, **JOB, "local_only": True}}
         code, out, _ = self.run_check(projects, None, "quiet")
         self.assertEqual((code, "loud" in out), (0, False))
         self.assertEqual(self.run_check(projects, None, "loud")[0], 1)
@@ -191,6 +199,24 @@ class EgressCommandTests(unittest.TestCase):
                 code, out, err = self.run_check(None, None, raw=raw)
                 self.assertEqual((code, out), (2, ""))
                 self.assertIn("cannot read the egress routes", err)
+
+    def test_a_project_the_loader_rejects_is_a_load_error_not_a_row(self):
+        cases = [
+            ("a dispatch.arm that is neither auto nor hold", {**ROOT, **JOB, "dispatch": {**JOB["dispatch"], "arm": "maybe"}}, "dispatch.arm"),
+            ("a local_only that is no bool", {**ROOT, "local_only": "yes"}, "local_only"),
+            ("a dispatch block missing its keys", {**ROOT, "github": "o/r", "dispatch": {"client": "agent"}}, "settings_flag"),
+        ]
+        for label, entry, fragment in cases:
+            with self.subTest(label):
+                code, out, err = self.run_check({"demo": entry})
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("demo does not load", err)
+                self.assertIn(fragment, err)
+
+    def test_main_cannot_be_combined_with_egress(self):
+        code, out, err = self.run_check({"demo": ROOT}, None, "--main", str(REPO_ROOT))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("--main", err)
 
     def test_json_gives_one_object_per_project_with_every_route(self):
         self.projects.write_text(json.dumps({"projects": {"demo": {**ROOT, "local_only": True}}}), encoding="utf-8")
