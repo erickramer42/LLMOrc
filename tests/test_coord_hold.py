@@ -12,6 +12,7 @@ from plugin.hooks import common
 from plugin.hooks import coord_restart as hook
 from tasks import coord_hold, pipe_inbox, pr_notify
 from tasks.coord_restart_config import RestartConfig, parse
+from tasks.projects import load_project
 from tests.coord_support import CoordCase
 from tests.test_coord_restart import RunCase, said, saved, text
 
@@ -198,7 +199,7 @@ class HookHoldTests(CoordCase):
                                                     "transcript_path": str(self.transcript), **data}, self.env,
                         owns=lambda pid: pid == 7)
 
-    def test_the_ask_opens_the_hold_and_a_stop_with_no_confirmed_save_sends_the_lines_to_the_session(self):
+    def test_the_ask_opens_the_hold_a_stop_with_no_confirmed_save_sends_the_lines_and_the_confirm_holds_again(self):
         self.run_hook("SessionStart")
         with mock.patch.object(coord, "pause_for", return_value=lambda: []):
             self.assertIn("prepare to clear", self.run_hook("Stop"))
@@ -209,6 +210,22 @@ class HookHoldTests(CoordCase):
             self.assertEqual(self.run_hook("Stop", stop_hook_active=True), "")
         self.assertEqual([c.args for c in raw.call_args_list], [(self.box, ["l1"])])
         self.assertEqual(coord_hold.window("demo", "lane1"), {})
+        with mock.patch.object(coord_save, "confirm", return_value={"confirmed_utc": "T"}):
+            coord.saved(load_project("demo", self.projects), [], [], environ=self.env, tree=lambda *a: {},
+                        projects_file=self.projects)
+        self.assertEqual(coord_hold.window("demo", "lane1")["session_id"], "s1", "a confirm in a later turn holds again")
+        self.assertTrue(coord_hold.gate(self.box, ["l2"]))
+
+    def test_a_hold_that_cannot_open_is_logged_and_the_ask_still_goes_out(self):
+        self.run_hook("SessionStart")
+        for exc in (TimeoutError("held.lock stays taken"), OSError("disk full")):
+            with self.subTest(exc=exc), mock.patch.object(coord, "pause_for", return_value=lambda: []), \
+                    mock.patch.object(coord_hold, "open_window", side_effect=exc):
+                coord_save.save_path("demo", "lane1").unlink(missing_ok=True)
+                coord_save.log_path("demo", "lane1").unlink(missing_ok=True)
+                self.assertIn("prepare to clear", json.loads(self.run_hook("Stop"))["reason"])
+                self.assertEqual([(r["event"], r.get("why")) for r in log_events("demo", "lane1")],
+                                 [("ask", None), ("hold failed", str(exc))])
 
 
 if __name__ == "__main__":
