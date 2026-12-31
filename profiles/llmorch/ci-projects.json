@@ -9,7 +9,7 @@
     "counts": [
       {"label": "regression tests", "dir": "tests"},
       {"label": "MCP server tests", "dir": "tests_mcp"},
-      {"label": "measurements", "count": "headings", "paths": ["docs/decisions/measurements-*.md"], "pattern": "^## M-\\d+"}
+      {"label": "registered measurements", "count": "headings", "paths": ["docs/decisions/measurements-*.md"], "pattern": "^## M-\\d+"}
     ],
     "constants": true
   }
