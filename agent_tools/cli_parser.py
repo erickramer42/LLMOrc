@@ -585,6 +585,11 @@ def _add_project_commands(sub) -> None:
     cc.add_argument("project", nargs="*", help="only these projects (default: every one)")
     cc.add_argument("--projects-file", metavar="FILE", help="the projects.json to check (default: the checkout's)")
     cc.add_argument("--main", metavar="DIR", help="load with this checkout's code instead of the main checkout's")
+    cc.add_argument("--egress", action="store_true", help="instead, list every way each project's text can leave the machine "
+                                                          "(client and model routes, code host, non-loopback reader URLs, hosted, shadow and verify "
+                                                          "commands, tracing endpoint, state backup host, webhook, web tools, arm, client telemetry), "
+                                                          "each on, off or unknown with its setting, from the config and environment alone; "
+                                                          "exit 1 when a project with local_only true has one on")
     ft = sub.add_parser("features", help="The project's feature index read from a git ref with no model: each feature "
                                          "(command or page), its user-facing entry point, files, tests and docs; "
                                          "--write stores it, --check exits 1 when the stored index is stale against the ref")
