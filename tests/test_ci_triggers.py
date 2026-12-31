@@ -1,4 +1,4 @@
-"""The workflows' triggers: CI once per push to a pull request branch, macOS in its own workflow and in CI only on the way to main, one path rule, and the rerun workflow's narrow token."""
+"""The workflows' triggers: CI once per push to a pull request branch, macOS in its own workflow and in CI only on the way to main, Windows in its own workflow for the dispatcher, one path rule, and the rerun workflow's narrow token."""
 
 import clean_env  # noqa: F401  # isort: skip
 import os
@@ -55,6 +55,27 @@ class CiTriggers(unittest.TestCase):
         self.assertIn("  core-macos:\n    needs: changes\n    if: needs.changes.outputs.portability == 'true'\n", text)
         self.assertIn("group: macos-${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev' "
                       "|| github.run_id }}\n      cancel-in-progress: true", text)
+
+    def test_windows_runs_the_dispatcher_tests_nightly_and_on_dev_pushes_to_dispatcher_paths_only(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("windows", ci)
+        text = (WORKFLOWS / "windows.yml").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("name: Windows\n"))
+        block = re.search(r"^on:\r?\n((?:[ \t]+.*\n|\r?\n)+)", text, re.M)
+        self.assertEqual(re.findall(r"^  (\w+):", block.group(1), re.M), ["push", "schedule", "workflow_dispatch"])
+        self.assertRegex(block.group(1), r"push:\s+branches: \[dev\]\n\s+paths:\n")
+        for path in ("tasks/**", "tests/test_dispatch*.py", "tests/dispatch_*.py", ".github/workflows/windows.yml"):
+            self.assertIn(f"- '{path}'", block.group(1))
+        self.assertRegex(block.group(1), r"schedule:\s+- cron: '\d+ \d+ \* \* \*'")
+        self.assertIn("runs-on: windows-latest", text)
+        self.assertIn("ref: ${{ github.event_name == 'schedule' && 'dev' || github.sha }}", text)
+        self.assertIn('python -m unittest discover -s tests -p "test_dispatch*.py" -v', text)
+        self.assertIn('-v 2>&1 | tee "$RUNNER_TEMP/dispatch-tests.log"\n          rc=${PIPESTATUS[0]}', text)
+        job_limit, step_limit = (int(m) for m in re.findall(r"timeout-minutes: (\d+)", text))
+        self.assertLess(step_limit, job_limit)
+        self.assertIn("grep -E '^(FAIL|ERROR): '", text)
+        self.assertIn('echo "::error::$line"', text)
+        self.assertIn("exit $rc", text)
 
     def test_ci_and_macos_run_one_path_rule(self):
         for name in ("ci.yml", "macos.yml"):
