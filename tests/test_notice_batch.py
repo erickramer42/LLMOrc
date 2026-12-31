@@ -294,6 +294,12 @@ class Wired(unittest.TestCase):
         self.assertTrue(self.note("m2", MERGED).startswith("kept:"))
         self.assertEqual(self.writes, [(INBOX, ["a #571 merged: x"])])
 
+    def test_batch_now_at_level_all_sends_the_first_merged_line_and_holds_a_repeat_under_another_key(self):
+        self.config(batch_min=30, batch_now=["merged"])
+        self.assertTrue(self.note("webhook:571", MERGED).startswith("noted:"))
+        self.assertTrue(self.note("pr-watch:571", MERGED).startswith("held:"))
+        self.assertEqual((self.writes, self.held()), ([(INBOX, [MERGED])], [MERGED]))
+
     def test_the_action_list_sends_a_kind_in_batch_now_at_once(self):
         self.config(batch_min=30, batch_now=["clean-comment"])
         clean = self.item(552, "answer the COMMENT: fix what it names and push", "posted: COMMENT at 00000228aaaa; dispatch #552: nothing to do",

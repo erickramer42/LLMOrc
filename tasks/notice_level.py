@@ -73,7 +73,7 @@ def batch_min(entry: Optional[dict]) -> Optional[int]:
 
 def batch_now(entry: Optional[dict]) -> Tuple[str, ...]:
     """The kinds the entry's `batch_now` (beside `batch_min`, ADR-0191) sends at once: the kinds of HOLDS in its list. An
-    unknown kind, or a value that is not a list, is ignored, so absent means none."""
+    unknown kind, or a value that is not a list of strings, is ignored, so absent means none."""
     value = entry.get(NOW) if isinstance(entry, dict) else None
     return tuple(k for k in dict.fromkeys(value) if k in HOLDS) if isinstance(value, list) and all(isinstance(k, str) for k in value) else ()
 
@@ -93,7 +93,7 @@ def decide(text: str, sent: Sequence[str], where: str, item: Optional[dict], low
         return kind, KEPT, []
     if batch and kind in HOLDS and kind not in now and (not kind.startswith("drafted") or DRAFT_PLAIN.search(body)):
         return kind, HELD, marks
-    return kind, SENT, marks if low else []
+    return kind, SENT, marks if low or (batch and kind in now) else []
 
 
 def keep(log: Path, kind: str, key: str, text: str, what: str = "kept") -> None:
