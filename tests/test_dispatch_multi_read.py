@@ -146,8 +146,9 @@ class Job(unittest.TestCase):
         for other in ({dispatch_multi_read.FIELD: False}, {}):
             self.assertEqual(dispatch_run.job_notes(cfg, {**rec, **other}, tree), plain)
         self.assertTrue(dispatch_run.job_notes(cfg, {**rec, "report": True, dispatch_multi_read.FIELD: True}, tree).startswith("To search"))
-        self.assertEqual(dispatch_run.job_notes(cfg._replace(run_in="host"), {**rec, dispatch_multi_read.FIELD: True}, tree),
-                         dispatch_run.RELAY_NOTE)
+        sandbox = cfg._replace(run_in="host")
+        self.assertEqual(dispatch_run.job_notes(sandbox, {**rec, dispatch_multi_read.FIELD: True}, tree),
+                         dispatch_run.job_notes(sandbox, rec, tree))
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from tasks import (
     dispatch_cap,
     dispatch_cause,
     dispatch_ci_note,
+    dispatch_clone_precheck,
     dispatch_denials,
     dispatch_deny,
     dispatch_detach,
@@ -296,7 +297,7 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     pushes nothing). An armed dispatch.job_lookup task round ends in the files and symbols its item names, looked up at the
     tree's HEAD, and its record gains the pack's counts (ADR-0220)."""
     if cfg.run_in:
-        return "" if rec.get("report") else RELAY_NOTE
+        return "" if rec.get("report") else f"{RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, tree)}"
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
     found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())

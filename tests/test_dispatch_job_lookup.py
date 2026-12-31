@@ -114,7 +114,8 @@ class Brief(unittest.TestCase):
             with self.subTest(label):
                 self.assertEqual(dispatch_run.job_notes(self.cfg, rec, self.tree), dispatch_run.job_notes(self.cfg, {**rec, FIELD: False}, self.tree))
                 self.assertNotIn(dispatch_job_lookup.STATS, rec)
-        self.assertEqual(dispatch_run.job_notes(self.cfg._replace(run_in="host"), {**self.rec, FIELD: True}, self.tree), dispatch_run.RELAY_NOTE)
+        sandbox = self.cfg._replace(run_in="host")
+        self.assertEqual(dispatch_run.job_notes(sandbox, {**self.rec, FIELD: True}, self.tree), dispatch_run.job_notes(sandbox, dict(self.rec), self.tree))
 
     def test_any_lookup_error_starts_the_job_with_its_notes_and_no_pack_and_records_why(self):
         cases = (("a tree git cannot read", self.root / "nowhere", None, "WhereError"),

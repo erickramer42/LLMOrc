@@ -372,8 +372,9 @@ class Isolate:
         self._thread: Optional[threading.Thread] = None
 
     def popen(self, command: List[str], **kw):
-        from tasks import dispatch_relay
+        from tasks import dispatch_clone_precheck, dispatch_relay
         self.job = start(self.cfg, self.rec, self.tree, command, self.run)
+        dispatch_clone_precheck.write(self.cfg, self.tree, self.job, self.run)
         proc = self._popen(self.job.argv, **{**kw, "env": self.job.env})
         self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks)
         self._thread = threading.Thread(target=self._serve, args=(proc,), daemon=True)
