@@ -1,5 +1,6 @@
 """One inbox line for each finished workflow run of a project's repository, from the webhook event and one jobs read when red (ADR-0134); no model."""
 
+import re
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -13,6 +14,7 @@ SKIPPED = {"cancelled", "stale"}
 TRUNKS = {"main", "dev"}
 Run = Tuple
 TEST_WORKFLOW = "CI"
+NO_REF = re.compile(r"HTTP 404|named no commit")
 
 
 def _pulls(run: dict) -> Tuple[int, ...]:
@@ -52,7 +54,7 @@ def culprit(jobs: Optional[List[dict]]) -> str:
     if jobs is None:
         return "jobs unread"
     if not jobs:
-        return "no failed job listed"
+        return "no job ran"
     ran = [j for j in jobs if no_runner.ran_a_step(j)]
     ran = [j for j in ran if j.get("name") not in no_runner.GATES] or ran or jobs
     job = next((j for j in ran if j.get("conclusion") == "failure"), ran[0])
@@ -60,14 +62,28 @@ def culprit(jobs: Optional[List[dict]]) -> str:
     return f"{job.get('name')}" + (f", step {step}" if step else "")
 
 
-def line(github: Callable[[], GitHub], run: Run, again: bool = False) -> Tuple[str, bool]:
-    """The run's line and whether it says the run is not judged (no runner took its failed jobs)."""
+def superseded(github: Callable[[], GitHub], run: Run) -> bool:
+    """True when GitHub names a head for the run's branch that is not the run's commit, or names no ref for the branch
+    (deleted after its merge); a head that failed to read (a timeout, a 5xx, a rate limit) is not."""
+    try:
+        return github().branch_head(run[1]) != run[2]
+    except TaskError as exc:
+        return NO_REF.search(str(exc)) is not None
+    except OSError:
+        return False
+
+
+def line(github: Callable[[], GitHub], run: Run, again: bool = False, quiet_stale: bool = False) -> Tuple[str, bool]:
+    """The run's line and whether it says the run is not judged (no runner took its failed jobs). A red run whose jobs
+    read lists none says no job ran; with quiet_stale and its commit no longer its branch's head, the line is empty."""
     number, branch, sha, conclusion = run[:4]
     head = f"CI {number} {branch}@{sha[:12]}: "
     if conclusion in PASSED_CHECKS:
         return head + "green", False
     jobs = _jobs(github, number)
     ci_read.keep(sha, jobs)
+    if jobs == []:
+        return ("" if quiet_stale and superseded(github, run) else f"{head}no job ran ({conclusion})"), False
     stuck = no_runner.not_judged(jobs or [])
     if stuck:
         return f"{head}not judged, no runner took {', '.join(stuck)}: gh run rerun {number} --failed", True
@@ -174,7 +190,9 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
         return []
     if green and not settled_green(github, run):
         return []
-    said, unjudged = line(github, run, attempt_after_rerun(board, project, run))
+    said, unjudged = line(github, run, attempt_after_rerun(board, project, run), quiet_stale=True)
+    if not said:
+        return []
     if unjudged:
         where = key(run)
         if pr_notify.told(board, project, where):
