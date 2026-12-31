@@ -31,6 +31,38 @@ class Policy(NamedTuple):
     workflows_allow: Tuple[str, ...] = ()
 
 
+PROBLEM = ("dispatch.checked_writes takes refuse_paths, held_paths, binary_allow and workflows_allow as lists of strings (path globs, "
+           "and for workflows_allow roadmap item ids), max_files, max_lines and max_blob_kb as whole numbers above 0, and "
+           "secrets_allow as a list of {\"path\": <glob>, \"shape\": <token shape>}")
+LISTS = ("refuse_paths", "held_paths", "binary_allow", "workflows_allow")
+COUNTS = (("max_files", 300), ("max_lines", 20000), ("max_blob_kb", 1024))
+
+
+def parse(value) -> Policy:
+    """The `dispatch.checked_writes` block checked, the defaults when it is absent; a ValueError names the shape. The checks run
+    on every job under run_in, so the block sets only what they allow and add."""
+    if value is None:
+        return Policy()
+    if not isinstance(value, dict) or set(value) - {*LISTS, *(k for k, _ in COUNTS), "secrets_allow"}:
+        raise ValueError(PROBLEM)
+    out = {}
+    for key in LISTS:
+        items = value.get(key, [])
+        if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() and not i.startswith("/") for i in items):
+            raise ValueError(PROBLEM)
+        out[key] = tuple(items)
+    for key, default in COUNTS:
+        number = value.get(key, default)
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise ValueError(PROBLEM)
+        out[key] = number
+    allow = value.get("secrets_allow", [])
+    named = (lambda a: isinstance(a, dict) and set(a) == {"path", "shape"} and all(isinstance(v, str) and v.strip() for v in a.values()))
+    if not isinstance(allow, list) or not all(named(a) for a in allow):
+        raise ValueError(PROBLEM)
+    return Policy(**out, secrets_allow=tuple((a["path"], a["shape"]) for a in allow))
+
+
 class Change(NamedTuple):
     """One file of the branch's diff: git's status letter, its new mode (its old one for a delete), the lines added and
     deleted, whether git calls it binary and its new size in bytes (0 for a delete)."""

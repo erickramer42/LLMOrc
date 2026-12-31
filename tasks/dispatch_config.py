@@ -846,38 +846,6 @@ def _admission(value, name: str) -> Tuple[bool, Optional[str]]:
     return value.get("done_when", False), value.get("max_size")
 
 
-CHECKED_WRITES = ("refuse_paths", "held_paths", "max_files", "max_lines", "max_blob_kb", "binary_allow", "secrets_allow", "workflows_allow")
-
-
-def _checked_writes(value, name: str) -> dispatch_paths.Policy:
-    """The checked_writes block (ADR-0225), checked; the defaults when it is absent. The checks run on every job under run_in, so
-    the block only sets what they allow and add."""
-    problem = (f"project {name!r}: dispatch.checked_writes takes {', '.join(CHECKED_WRITES)}: refuse_paths, held_paths, binary_allow and "
-               "workflows_allow are lists of strings (path globs, and for workflows_allow roadmap item ids), max_files, max_lines "
-               "and max_blob_kb whole numbers above 0, and secrets_allow a list of {\"path\": <glob>, \"shape\": <token shape>}")
-    if value is None:
-        return dispatch_paths.Policy()
-    if not isinstance(value, dict) or set(value) - set(CHECKED_WRITES):
-        raise DispatchError(problem)
-    out = {}
-    for key in ("refuse_paths", "held_paths", "binary_allow", "workflows_allow"):
-        items = value.get(key, [])
-        if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() and not i.startswith("/") for i in items):
-            raise DispatchError(problem)
-        out[key] = tuple(items)
-    for key, default in (("max_files", 300), ("max_lines", 20000), ("max_blob_kb", 1024)):
-        number = value.get(key, default)
-        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
-            raise DispatchError(problem)
-        out[key] = number
-    allow = value.get("secrets_allow", [])
-    if not isinstance(allow, list) or not all(isinstance(a, dict) and set(a) == {"path", "shape"} and all(isinstance(v, str) and v.strip() for v in a.values())
-                                              for a in allow):
-        raise DispatchError(problem)
-    out["secrets_allow"] = tuple((a["path"], a["shape"]) for a in allow)
-    return dispatch_paths.Policy(**out)
-
-
 def _safety_read(value, name: str) -> Optional[SafetyRead]:
     """The safety_read block, checked; None when it is absent."""
     if value is None:
@@ -918,6 +886,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     done_when, max_size = _admission(entry.get("admission"), name)
     try:
         run_in = dispatch_iso.parse(entry.get("run_in"))
+        checked = dispatch_paths.parse(entry.get("checked_writes"))
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
     per_area, area_limits = _per_area(entry, name)
@@ -930,7 +899,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     hand_read = _hand_read(entry.get("hand_read"), name)
     return Config(
-        run_in=run_in, checked_writes=_checked_writes(entry.get("checked_writes"), name), safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
+        run_in=run_in, checked_writes=checked, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
         release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name), pace=_pace(entry.get("pace"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
