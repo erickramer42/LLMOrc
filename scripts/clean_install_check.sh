@@ -16,7 +16,7 @@ printf '{"version": 1, "items": []}\n' > "$REPO/docs/roadmap.json"
 command -v python3 >/dev/null || python3() { python "$@"; }
 python3 -m venv .venv
 if [ -f .venv/bin/activate ]; then . .venv/bin/activate; else . .venv/Scripts/activate; fi
-pip install .
+pip install ".[mcp]"
 
 cp examples/projects.example.json projects.json
 python plugin install "$REPO"
