@@ -157,12 +157,6 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - The Board Numbers Findings, Prefills the Note and Gives Facts Behind facts_workers (0205)
 - A Project's Text Goes Only to a Model Route Its Routes Block Lists (0226)
 
-## [Model Routes](model-routes.md)
-
-Where a project's text may be sent beyond the routes block of ADR-0226: the host a client is sent to.
-
-- A Client Sent to Another Host Needs That Host's Line (0227)
-
 ## [Task Board Split Reads](task-board-splits.md)
 
 How a large pull request read is split into parts for a worker that reads in part: the rule, the holds and what each part lists, and the nightly copy of the state outside git to the backup host (ADR-0194, placed here for want of room in dispatch.md).
