@@ -62,9 +62,10 @@ from tasks import (
     dispatch_usage,
     dispatch_wait,
     pr_check_pass,
+    run_queue,
     stop_writes,
 )
-from tasks.board import records_dir
+from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
@@ -172,10 +173,14 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
          run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb, hub: Optional[Hub] = None,
          notify: Optional[dispatch_run.Notify] = None,
          machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False,
-         admission: Optional[dispatch_admit.Admission] = None) -> int:
+         admission: Optional[dispatch_admit.Admission] = None,
+         queue_step: Callable[[str], List[str]] = lambda project: run_queue.step(Board(), project)) -> int:
     """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
     reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
-    retries, restarts and resumes, and starts nothing."""
+    retries, restarts and resumes, and starts nothing. A scheduled run that is not a dry run first takes one pass over the
+    project's queued local runs (queue_step), whether the fill is paused, held or has no free slot."""
+    if scheduled and not dry:
+        _run_queue(cfg, say, queue_step)
     admission = admission or dispatch_admit.Admission(cfg, hub)
     why = stop_writes.reason(project=cfg.project, repo=cfg.github)
     if why and not dry:
@@ -248,6 +253,17 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _run_queue(cfg: Config, say: Say, queue_step: Callable[[str], List[str]]) -> None:
+    """The run-queue pass, so a project with no pr-watch task still starts a queued local run that is due. It costs no usage, so
+    no fill hold stops it; an error is one line and never stops the fill. pr-watch's pass shares its lock, so a run starts once."""
+    try:
+        lines = queue_step(cfg.project)
+    except Exception as exc:  # noqa: BLE001 - nothing in the pass may stop the fill
+        lines = [f"run-queue {cfg.project}: {exc}"]
+    for line in lines:
+        say(line)
 
 
 def _ready(cfg: Config, entries: List[dispatch_queue.Entry], admission: dispatch_admit.Admission, notify: Optional[Callable]) -> List[dispatch_queue.Entry]:
