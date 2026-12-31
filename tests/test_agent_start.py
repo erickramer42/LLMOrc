@@ -331,6 +331,23 @@ class DispatcherTreesTest(Repo):
         self.assertEqual(named, want)
         self.assertEqual(checked.left_branches, 1 + sum(left for *_, left in table))
 
+    def test_a_branch_is_judged_by_its_newest_round_not_by_any_round(self):
+        base_tree = git(self.root, "rev-parse", "main^{tree}")
+        table = [
+            (("question", None), ("dropped", None), False), (("blocked", None), ("failed", None), False),
+            (("ready", 7), ("closed", 7), False), (("question", None), ("running", None), True),
+            (("failed", None), ("ready", 7), True), (("dropped", None), None, False), (("question", None), None, True)]
+        for n, (first, second, _left) in enumerate(table):
+            git(self.root, "branch", f"dispatch/r{n}", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", f"r{n}"))
+            for rnd, step in enumerate(filter(None, (first, second))):
+                dispatch_state.write(self.demo_state, {**dispatch_state.new_record(f"r{n}", "code", "t", "m", "low", False, None, rnd),
+                                                       "branch": f"dispatch/r{n}", "state": step[0], "pr": step[1]})
+        self.notes("nothing here")
+        checked = start.pause_check(self.root, fetch=False)
+        named = {row.split(":")[0].removeprefix("branch ") for row in checked.lines if row.startswith("branch ")}
+        self.assertEqual(named, {f"dispatch/r{n}" for n, (*_, left) in enumerate(table) if not left})
+        self.assertEqual(checked.left_branches, 1 + sum(left for *_, left in table))
+
     def test_coord_saved_passes_with_a_job_running_once_the_notes_name_the_rest(self):
         self.notes("cccccccccccc rq-open locked-alone plain")
         transcript = self.root.parent / "t.jsonl"
