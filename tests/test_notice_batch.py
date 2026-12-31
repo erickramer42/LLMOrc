@@ -47,6 +47,7 @@ KINDS = (
     ("drafted", DRAFT, None, HELD, HELD),
     ("drafted", "batch b1 #7 draft: a, b", None, HELD, HELD),
     ("drafted", "item-a #5 draft: waits on the owner", None, SENT, SENT),
+    ("drafted", "batch b1 #7 draft: a, b; waits on the owner", None, SENT, SENT),
     ("merged", MERGED, None, HELD, HELD),
     ("merged", "merged #108 fix(mcp): refuse a non-review id by someone", None, HELD, HELD),
     ("round-done", DONE, None, HELD, HELD),
@@ -206,6 +207,23 @@ class Wired(unittest.TestCase):
         self.now += timedelta(minutes=30)
         pr_notify.release(self.board, "demo")
         self.assertEqual(self.writes[-1], (LANE, [MERGED]))
+
+    def test_the_pass_line_of_a_note_carries_the_lines_sent_alone_or_why_they_were_not(self):
+        none = lambda b, p: None  # noqa: E731
+        for n, (name, down, call, want) in enumerate((
+                ("another inbox's line", (), lambda: self.note("q", QUESTION, to=LANE), [f"noted: {QUESTION}", f"noted: {MERGED}"]),
+                ("a call with no inbox", (), lambda: pr_notify.note(self.board, "demo", "x", "x", to=none), [f"noted: {MERGED}"]),
+                ("an inbox that is down", (INBOX,), lambda: self.note("q2", QUESTION, to=LANE),
+                 [f"noted: {QUESTION}", "notify: 1 held lines unsent, no inbox file at C:/inbox/coord.json"]))):
+            with self.subTest(name):
+                self.down.clear()
+                self.note(f"m{n}", MERGED)
+                self.down.update(down)
+                self.now += timedelta(minutes=31)
+                self.assertEqual(call().split("; "), want)
+                self.down.clear()
+                pr_notify.release(self.board, "demo")
+        self.assertEqual(self.held(), [])
 
     def test_a_send_that_fails_keeps_every_held_line_and_the_next_send_has_them(self):
         self.note("m", MERGED)

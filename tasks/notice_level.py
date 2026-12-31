@@ -9,7 +9,7 @@ ALL, LOW = "all", "low"
 SENT, KEPT, HELD = "sent", "kept", "held"
 BATCH = "batch_min"
 ROUND_DONE = re.compile(r"(?m)^done: ")
-DRAFT_PLAIN = re.compile(r"#\d+ draft$|^batch \S+ #\d+ draft: ")
+DRAFT_PLAIN = re.compile(r"#\d+ draft$|^batch \S+ #\d+ draft: [\w./-]+(?:, [\w./-]+)*$")
 HOLDS = ("drafted", "merged", "drafted-repeat", "merged-repeat", "clean-comment", "round-done")
 FOR_LANE = re.compile(r"^for \S+ \([^)]*\): ")
 

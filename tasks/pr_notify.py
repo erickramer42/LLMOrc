@@ -127,23 +127,25 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     pass's line starts with KEPT (ADR-0191). With the entry's batch_min a line
     that can wait is held (the pass's line starts with HELD) and goes out with
     the next line sent to the same inbox, or alone once the oldest held line
-    has waited batch_min minutes; the held lines are under a lock, so two
-    senders neither lose nor repeat one."""
+    has waited batch_min minutes, whichever inbox the call is for (also one with
+    none); the lines sent alone, or why they were not, follow the pass's own
+    line after "; ". The held lines are under a lock, so two senders neither
+    lose nor repeat one."""
     try:
         where = to(board, project)
     except ProjectError as exc:
         return f"notify: {exc}"
-    if where is None:
-        return ""
     if notice_level.batch_min(_entry(board, project)) is None:
-        return _note(board, project, key_text, text, also, where, False)
+        return "" if where is None else _note(board, project, key_text, text, also, where, False)
+    if where is None:
+        return "; ".join(release(board, project))
     try:
         with notice_hold.locked(lock_path(board, project)):
-            _release(board, project, skip=str(where))
+            lines = _release(board, project, skip=str(where))
             said = _note(board, project, key_text, text, also, where, True)
             if not said.startswith(("noted:", "notify:")):
-                _release(board, project)
-            return said
+                lines += _release(board, project)
+            return "; ".join(x for x in [said, *lines] if x)
     except TimeoutError as exc:
         return f"notify: the line for {key_text} is unsent, {exc}"
 
