@@ -100,14 +100,18 @@ command adds (an authenticated `gh`, a coding client's CLI, Ollama).
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
-pip install .
+pip install ".[mcp]"
 python -m unittest discover -s tests       # no model needed
+
+# the projects file (git-ignored), from the example; name your projects in it:
+cp examples/projects.example.json projects.json
 
 # add the skills, MCP entry and checks to another repository, from this checkout:
 python plugin install path/to/repo
 python plugin check path/to/repo           # proves the wiring, no model
 
-# see what the dispatcher would run next; starts nothing:
+# see what the dispatcher would run next; starts nothing. It reads the project's
+# roadmap file (docs/roadmap.json in the example's ../example-project):
 python -m tasks dispatch plan --project <name>
 
 # review a diff with Ollama running and the models from config.py pulled:

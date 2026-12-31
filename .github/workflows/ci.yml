@@ -178,6 +178,9 @@ jobs:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: The README's quick start in a fresh venv, then the dispatcher's plan on the example config (no model, starts nothing)
+        timeout-minutes: 5
+        run: sh scripts/clean_install_check.sh
       - name: Install deps
         run: pip install ".[mcp]"
       - name: A git repository from the toy fixture
