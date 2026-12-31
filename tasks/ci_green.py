@@ -145,6 +145,15 @@ def judge(board: Board, project: str, github: Callable, run: tuple, key: str, sa
                 entries = [e for e in _pending(board, project) if e.get("key") != key]
                 _write(board, project, entries + [{"key": key, "pr": got["pull"]["number"], "branch": branch, "sha": sha,
                                                   "said": said}])
+                again = facts(board, project, github, branch, sha, tuple(run[6]) if len(run) > 6 else ())
+                if again is None or not again.get("working"):
+                    _write(board, project, entries)
+                    if again is None:
+                        return said, ""
+                    sent, why, add = verdict(again, sha)
+                    got = again
+                    if sent == SENT:
+                        return f"{said}; {add}", ""
         except TimeoutError as exc:
             return None, f"notify: the line for {key} is unsent, {exc}"
     return None, _kept(board, project, key, why, f"{said} ({got.get('working') or why})")
