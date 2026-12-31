@@ -214,6 +214,8 @@ def pick(repo: Path, say: Say, tip: str = TIP, since: str = SINCE, want: int = W
     """The first `want` fixes in the order that fit and pass their controls, with each one before them left out and why."""
     chosen, left, order = [], [], ordered(repo, tip, since)
     for at in range(0, len(order), AT_ONCE):
+        if len(chosen) == want:
+            break
         some = order[at:at + AT_ONCE]
         for task, why in zip(some, together(lambda t: unfit(repo, t) or bad_controls(*controls(repo, t)), some)):
             if len(chosen) == want:

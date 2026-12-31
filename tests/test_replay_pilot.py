@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -92,6 +93,14 @@ class Choice(Repo):
         got = rp.pick(self.repo, self.said.append, tip, "2000-01-01")
         self.assertEqual(got["tasks"], [good])
         self.assertEqual(got["left_out"], [{"pr": 5, "why": "the empty attempt ends in 1 error(s) and 0 failure(s)"}])
+
+    def test_pick_runs_no_control_once_its_last_task_is_taken(self):
+        order, ran = [{"pr": n, "base": "b", "merge": "m"} for n in range(3 * rp.AT_ONCE)], []
+        with mock.patch.multiple(rp, ordered=lambda *_: order, unfit=lambda *_: "", own_tests=lambda *_: [],
+                                 controls=lambda _repo, task: ran.append(task["pr"]) or (FAIL, PASS)):
+            got = rp.pick(self.repo, self.said.append, want=2)
+        self.assertEqual([t["pr"] for t in got["tasks"]], [0, 1])
+        self.assertEqual(sorted(ran), list(range(rp.AT_ONCE)))
 
     def test_the_committed_tasks_are_the_registered_ones(self):
         data, entry = rp.load(), (REPO_ROOT / "docs" / "decisions" / "measurements-82-on.md").read_text(encoding="utf-8")
