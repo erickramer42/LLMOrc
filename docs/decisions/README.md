@@ -49,12 +49,6 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - A Job That Searched the Web Sends Nothing Out by Shell Afterwards, and Its Pull Request Says So (0196)
 - A Job's Stream Is Scrubbed of Secrets Before It Is Written to Its Log, and a Secret Left Fails the Write (0222)
 
-## [Dispatch: The Relay's Checks](dispatch-relay.md)
-
-What the relay of a `dispatch.run_in` job checks in the job's branch and text before it pushes or posts anything.
-
-- The Relay Checks What a Job's Branch Changes Before It Pushes (0225)
-
 ## [Pull Request Reviews](pr-reviews.md)
 
 How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, the local tribunal as a board worker reading shadow copies, and the bounds on a pr-watch pass.
@@ -119,6 +113,7 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 - Request IDs and Metrics (0010)
 - Tenancy for the MCP Server (0012)
 - Containers, Probes and Example Deployment (0014)
+- The Relay Checks What a Job's Branch Changes Before It Pushes (0225)
 
 ## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
 
