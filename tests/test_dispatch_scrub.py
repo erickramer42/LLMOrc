@@ -13,9 +13,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import state_scan  # noqa: E402
-from tasks import dispatch_job, dispatch_scrub  # noqa: E402
+from tasks import dispatch_job, dispatch_run, dispatch_scrub  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
-from tasks.dispatch_job import JobError  # noqa: E402
 from tests.dispatch_fakes import FakeClient, assistant, make_config  # noqa: E402
 
 GITHUB = "ghp_" + "A1b2C3d4E5" * 4
@@ -123,8 +122,10 @@ class StreamLog(unittest.TestCase):
     def test_a_secret_the_scrub_missed_fails_the_write_ends_the_client_and_writes_nothing_of_it(self):
         events = [assistant("m0", 5), *self.planted(GITHUB)]
         with mock.patch.object(dispatch_scrub.Scrubber, "_scrub", lambda self, line: line):
-            with self.assertRaises(JobError) as caught:
+            with self.assertRaises(dispatch_scrub.SecretLeft) as caught:
                 self.run_client(events)
+        change = dispatch_run._unrun(make_config(self.root), caught.exception, None, mock.Mock())
+        self.assertEqual((change["state"], change["note"].startswith("the job could not run: a secret was left")), ("blocked", True))
         text = self.log.read_text(encoding="utf-8")
         self.assertNotIn(GITHUB, text)
         self.assertEqual(text.count("\n"), 1)

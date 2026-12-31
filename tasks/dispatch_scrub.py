@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Dict, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 from agent_tools import state_scan
 
@@ -16,7 +16,7 @@ SHAPES = tuple(pattern for label, pattern in state_scan.TOKENS if "private key" 
 
 
 class SecretLeft(RuntimeError):
-    """A line still held a secret after it was scrubbed; it was not written (dispatch_job raises it as a JobError)."""
+    """A line still held a secret after it was scrubbed; it was not written; dispatch_run.UNRUN ends the round blocked."""
 
 
 def known_values(env: Dict[str, str], extra: Iterable[str] = ()) -> List[bytes]:
@@ -35,12 +35,9 @@ def known_values(env: Dict[str, str], extra: Iterable[str] = ()) -> List[bytes]:
 class Scrubber:
     """Scrubs one stream line at a time, as bytes."""
 
-    def __init__(self, known: Iterable[bytes] = ()):
-        self.known = tuple(known)
-
-    def add(self, values: Iterable[str]) -> None:
-        """More secret values, known only once the client has started (a run_in job's secrets)."""
-        self.known = tuple(sorted({*self.known, *known_values({}, values)}, key=lambda v: (-len(v), v)))
+    def __init__(self, known: Iterable[bytes] = (), later: Optional[Callable[[], List[str]]] = None):
+        """`later` gives more secret values (a run_in job's), read once at the first line, when the client has started."""
+        self.known, self.later = tuple(known), later
 
     def _scrub(self, line: bytes) -> bytes:
         for value in self.known:
@@ -56,16 +53,23 @@ class Scrubber:
         reason = state_scan.content_reason(line)
         return reason[len("holds "):] if reason else None
 
-    def clean(self, line: bytes) -> bytes:
-        """The line with its secrets replaced; SecretLeft when the scrubbed line still holds one."""
+    def clean(self, line: bytes, on_left: Callable[[], object] = lambda: None) -> bytes:
+        """The line with its secrets replaced; when the scrubbed line still holds one, `on_left` runs (it ends the client) and SecretLeft is raised."""
+        if self.later:
+            self.known = tuple(sorted({*self.known, *known_values({}, self.later())}, key=lambda v: (-len(v), v)))
+            self.later = None
         out = self._scrub(line)
         why = self.left(out)
         if why:
+            on_left()
             raise SecretLeft(f"a secret was left in the client's stream after it was scrubbed ({why}): the line was not written "
                              "and the client was ended; the stream log so far is clean")
         return out
 
 
-def for_job(env: Dict[str, str], extra: Iterable[str] = ()) -> Scrubber:
+PLAIN = Scrubber()
+
+
+def for_job(env: Dict[str, str], extra: Iterable[str] = (), later: Optional[Callable[[], List[str]]] = None) -> Scrubber:
     """The scrubber of a job whose client runs with `env`."""
-    return Scrubber(known_values(env, extra))
+    return Scrubber(known_values(env, extra), later)

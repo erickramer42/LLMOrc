@@ -46,7 +46,6 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - Batches of Different Areas That Are Ready Together Close as One Pull Request (0189)
 - A Project's Notify Level Can Send Its Coordinator Only Decisions, Failures and Finished Pushes (0191)
 - Before a Draft Is Made Ready, Its Head Merged With the Current Trunk Passes the Project's Merge Checks (0193)
-- The State Outside Git Is Copied to the Backup Host Every Night and Restores to a New Folder (0194)
 - A Job That Searched the Web Sends Nothing Out by Shell Afterwards, and Its Pull Request Says So (0196)
 - A Job's Stream Is Scrubbed of Secrets Before It Is Written to Its Log, and a Secret Left Fails the Write (0222)
 
@@ -158,7 +157,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 
 ## [Task Board Split Reads](task-board-splits.md)
 
-How a large pull request read is split into parts for a worker that reads in part: the rule, the holds and what each part lists.
+How a large pull request read is split into parts for a worker that reads in part: the rule, the holds and what each part lists, and the nightly copy of the state outside git to the backup host (ADR-0194, placed here for want of room in dispatch.md).
 
 - Split Reads for a Worker That Reads Large Diffs in Part (0025)
 - Split Parts Held for the Split Rule's Pattern (0033)
@@ -167,6 +166,7 @@ How a large pull request read is split into parts for a worker that reads in par
 - A Mostly-Moved Pull Request Is Read by Its Unmatched Lines (0102)
 - The Pool Can Order a Read's Prompt and Run a Commit's Reads in Turn So Later Reads Hit the Prompt Cache (0130)
 - A Split Read's Part Lists the Other Parts' Files, and a Claim That the Change Lacks What Another Part Has Is a Follow-Up (0137)
+- The State Outside Git Is Copied to the Backup Host Every Night and Restores to a New Folder (0194)
 
 ## [Task Board Workers](task-board-workers.md)
 

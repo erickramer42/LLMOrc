@@ -44,6 +44,7 @@ from tasks import (
     dispatch_round_scope,
     dispatch_runtime,
     dispatch_saver,
+    dispatch_scrub,
     dispatch_source,
     dispatch_state,
     dispatch_strand,
@@ -69,7 +70,7 @@ MERGEABLE = ("conflict", "red")
 KEEPS = ("draft", "ready", "held", "armed", "merge-ready")
 Notify = Callable[[str, str], str]
 NO_CLIENT = dispatch_job.Client(0, None, 0)
-UNRUN = (dispatch_job.Transient, OSError, dispatch_prepare.Stale, JobError, dispatch_env.EnvError, dispatch_iso.IsoError)
+UNRUN = (dispatch_job.Transient, OSError, dispatch_prepare.Stale, JobError, dispatch_env.EnvError, dispatch_iso.IsoError, dispatch_scrub.SecretLeft)
 
 
 def detach(cfg: Config, args: List[str], log: Path, popen: Callable = subprocess.Popen, root: Optional[Path] = None) -> int:

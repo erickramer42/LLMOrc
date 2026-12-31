@@ -854,13 +854,11 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
 def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
            waiting: Callable[[], Optional[str]] = lambda: None, pause=None,
-           switch: Callable[[], Optional[str]] = lambda: None,
-           scrubber: Optional[dispatch_scrub.Scrubber] = None) -> Optional[dispatch_budget.Trip]:
-    """Each stream line, scrubbed of secrets (dispatch_scrub; a line that still holds one ends the client's tree and raises JobError, the line unwritten), into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch). The log's beat is the runner's (Beat), not this loop's."""
+           switch: Callable[[], Optional[str]] = lambda: None, scrubber: dispatch_scrub.Scrubber = dispatch_scrub.PLAIN) -> Optional[dispatch_budget.Trip]:
+    """Each stream line, scrubbed of secrets (dispatch_scrub; a line that still holds one ends the client's tree and raises SecretLeft, the line unwritten), into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch). The log's beat is the runner's (Beat), not this loop's."""
     gone = 0
     checked = None
     read = None
-    scrubber = scrubber or dispatch_scrub.Scrubber()
     while True:
         try:
             line = lines.get(timeout=poll_s)
@@ -873,12 +871,7 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             return None
         if line:
             gone = 0
-            try:
-                clean = scrubber.clean(line)
-            except dispatch_scrub.SecretLeft as exc:
-                kill(proc)
-                raise JobError(str(exc)) from None
-            out.write(clean)
+            out.write(scrubber.clean(line, lambda: kill(proc)))
             out.flush()
             monitor.feed(client_adapter.of().event(line), clock())
             if pause:
@@ -970,27 +963,22 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
                contain: Callable = lambda proc: None, clock: Callable[[], float] = time.monotonic,
                kill: Callable = dispatch_budget.kill_tree, poll_s: float = 1.0, run: Callable = subprocess.run,
                waiting: Callable[[], Optional[str]] = lambda: None, pause=None, push: Optional[Callable[[], object]] = None,
-               switch: Callable[[], Optional[str]] = lambda: None, fresh=None,
-               secrets: Callable[[], List[str]] = lambda: []) -> Client:
+               switch: Callable[[], Optional[str]] = lambda: None, fresh=None, secrets: Callable[[], List[str]] = lambda: []) -> Client:
     """Starts the client in the worktree with the prompt on stdin, its stream into the log and the budget monitor, and waits
     for it; its exit code, the budget that stopped it (None when none), the tokens the stream showed and the minutes a pending
     call waited on the build slot or the memory floor (`waiting` names which, None when it does not; that time counts toward no budget).
     `pause` (tasks/dispatch_pause.py) tells the job once when it is near its wall or token budget; `push` replaces the wall push;
     `switch` is the stop-writes switch read each poll; `fresh` is the project's fresh_context while the item has handovers left
-    (`dispatch_pause.fresh_for`), None when it is off or spent. Each stream line is scrubbed before the log gets it
-    (dispatch_scrub, ADR-0222): the values of the client's secret-named variables, the review token, and what `secrets`
-    names once the client has started (a run_in job's), then every credential shape."""
+    (`dispatch_pause.fresh_for`), None when it is off or spent. Each stream line is scrubbed before the log gets it (dispatch_scrub, ADR-0222); `secrets` names a run_in job's secret values, known once its client has started."""
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]),
                                       cfg.cost_pause, fresh)
-    client_env = env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec))
-    scrubber = dispatch_scrub.for_job(client_env, [os.environ.get(TOKEN_VAR, "")])
+    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, "")], secrets)
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, **dispatch_budget.own_session())
-        scrubber.add(secrets())
         try:
             contain(proc)
         except Exception as exc:
