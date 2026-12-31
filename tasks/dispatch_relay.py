@@ -438,7 +438,8 @@ class Relay:
         since = merge if SHA.match(merge) else base
         try:
             found = dispatch_paths.changes(git, since, tip, policy.max_files)
-            causes = dispatch_paths.refusals(found, policy, self.rec["item"])
+            tree = dispatch_paths.tree_names(git, tip) if any(c.status == "A" for c in found) else []
+            causes = dispatch_paths.refusals(found, policy, self.rec["item"], tree)
             if not causes:
                 leaks = dispatch_secrets.scan(dispatch_secrets.added_lines(git, since, tip), self._known(), policy.secrets_allow)
                 causes = [f"{leak.said()} (an added line)" for leak in leaks]

@@ -50,6 +50,38 @@ class Refusals(unittest.TestCase):
                 self.assertTrue(all(line.startswith(tuple(c.path for c in bad)) for line in got), got)
                 self.assertEqual(dispatch_paths.refusals(good, Policy(), "x"), [])
 
+    def test_an_added_path_is_refused_for_letter_case_against_a_file_the_branch_leaves_alone(self):
+        tree = ["docs/README.md", "docs/Guide.md", "src/a.py"]
+        cases = [
+            ("a new path beside an untouched file", [text("docs/README.MD", status="A")], "docs/README.md", [text("docs/README.txt", status="A")]),
+            ("a new path beside a modified file", [text("docs/README.md"), text("docs/readme.md", status="A")], "docs/README.md",
+             [text("docs/README.md"), text("docs/Guide.md")]),
+            ("a new path of another folder case", [text("DOCS/Guide.md", status="A")], "docs/Guide.md", [text("docs/Guide.md", status="A")]),
+        ]
+        for name, bad, other, good in cases:
+            with self.subTest(name):
+                got = dispatch_paths.refusals(bad, Policy(), "x", tree)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(f"differs from {other} only in letter case", got[0])
+                self.assertEqual(dispatch_paths.refusals(good, Policy(), "x", tree), [])
+        self.assertEqual(dispatch_paths.refusals([text("docs/README.MD", status="A")], Policy(), "x"), [])
+
+    def test_the_tree_names_are_read_from_the_tip(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK):
+            def run(*args):
+                return subprocess.run(["git", "-C", tmp, *args], capture_output=True, text=True, encoding="utf-8", check=False)
+            run("init", "-q", "-b", "dev")
+            for key, value in (("user.name", "Owner"), ("user.email", "o@example.com")):
+                run("config", key, value)
+            (Path(tmp) / "sub dir").mkdir()
+            (Path(tmp) / "sub dir" / "ü.txt").write_text("x\n", encoding="utf-8")
+            (Path(tmp) / "a.txt").write_text("x\n", encoding="utf-8")
+            run("add", "-A")
+            run("commit", "-q", "-m", "seed")
+            self.assertEqual(sorted(dispatch_paths.tree_names(run, "HEAD")), ["a.txt", "sub dir/ü.txt"])
+            with self.assertRaises(dispatch_paths.PathsError):
+                dispatch_paths.tree_names(run, "0" * 40)
+
     def test_the_counts_refuse_one_past_the_cap_and_pass_the_cap(self):
         policy = Policy(max_files=3, max_lines=10)
         cases = [

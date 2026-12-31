@@ -136,8 +136,14 @@ def _unsafe(path: str) -> str:
     return ""
 
 
-def refusals(found: List[Change], policy: Policy, item: str = "") -> List[str]:
-    """Why the branch is refused, one line per cause, each naming the path and never its content; empty when it passes."""
+def tree_names(git: Git, tip: str) -> List[str]:
+    """Every path in `tip`'s tree, for the letter-case check of the paths the branch adds against the files it leaves alone."""
+    return [name for name in _out(git, "ls-tree", "-r", "--name-only", "-z", tip).split("\0") if name]
+
+
+def refusals(found: List[Change], policy: Policy, item: str = "", tree: Iterable[str] = ()) -> List[str]:
+    """Why the branch is refused, one line per cause, each naming the path and never its content; empty when it passes. `tree`
+    is every path at the branch's tip (tree_names): an added path that differs only in letter case from one there is refused."""
     out = []
     workflows_ok = item in policy.workflows_allow
     for c in found:
@@ -160,11 +166,18 @@ def refusals(found: List[Change], policy: Policy, item: str = "") -> List[str]:
             why = f"a file over {policy.max_blob_kb} KB"
         if why:
             out.append(f"{c.path}: {why}")
+    added = {c.path for c in found if c.status == "A"}
+    untouched = {}
+    for name in tree:
+        if name not in added:
+            untouched.setdefault(name.casefold(), name)
     seen = {}
     for c in found:
         if c.status == "D":
             continue
         other = seen.setdefault(c.path.casefold(), c.path)
+        if c.status == "A" and other == c.path and c.path.casefold() in untouched and untouched[c.path.casefold()] != c.path:
+            other = untouched[c.path.casefold()]
         if other != c.path:
             out.append(f"{c.path}: a path that differs from {other} only in letter case")
     if len(found) > policy.max_files:

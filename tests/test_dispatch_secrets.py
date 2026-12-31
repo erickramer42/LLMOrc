@@ -1,10 +1,14 @@
 """dispatch_secrets: each token shape against a passing neighbor, a known value, an allowed shape, the added-lines parser and the text scan."""
 
 import clean_env  # noqa: F401  # isort: skip
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -81,6 +85,43 @@ class Added(unittest.TestCase):
         got = dispatch_secrets.added_lines(diff(text), "base", "tip")
         self.assertEqual(got, [("a.py", 4, "one"), ("a.py", 5, "two"), ("a.py", 11, "new"),
                                ("new dir/b c.txt", 1, "++ looks like a header")])
+
+    def test_a_quoted_path_is_unquoted_and_a_plain_one_is_kept(self):
+        cases = [
+            ("octal bytes of a non-ASCII path", '"b/docs/\\303\\274ber.txt"', "docs/\u00fcber.txt"),
+            ("a quote and a backslash", '"b/a\\"q\\\\r.txt"', 'a"q\\r.txt'),
+            ("a tab and a newline", '"b/a\\tb\\nc.txt"', "a\tb\nc.txt"),
+            ("a plain path with a space", "b/new dir/x y.txt\t", "new dir/x y.txt"),
+            ("a plain non-ASCII path", "b/docs/\u00fcber.txt", "docs/\u00fcber.txt"),
+            ("a plain path that starts with a quote", 'b/"x".txt', '"x".txt'),
+        ]
+        for name, header, path in cases:
+            with self.subTest(name):
+                text = "\n".join(["diff --git a/x b/x", "--- /dev/null", f"+++ {header}", "@@ -0,0 +1 @@", "+line", ""])
+                self.assertEqual(dispatch_secrets.added_lines(diff(text), "base", "tip"), [(path, 1, "line")])
+
+    def test_the_diff_is_asked_not_to_quote_a_non_ascii_path(self):
+        seen = []
+        dispatch_secrets.added_lines(lambda *args: seen.append(args) or Result(returncode=0, stdout="", stderr=""), "base", "tip")
+        self.assertEqual(seen[0][:3], ("-c", "core.quotePath=false", "diff"))
+
+    def test_a_real_diff_names_a_non_ascii_path_as_the_tree_has_it(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK):
+            def run(*args):
+                return subprocess.run(["git", "-C", tmp, *args], capture_output=True, text=True, encoding="utf-8", check=False)
+            run("init", "-q", "-b", "dev")
+            for key, value in (("user.name", "Owner"), ("user.email", "o@example.com")):
+                run("config", key, value)
+            (Path(tmp) / "a.txt").write_text("x\n", encoding="utf-8")
+            run("add", "-A")
+            run("commit", "-q", "-m", "seed")
+            base = run("rev-parse", "HEAD").stdout.strip()
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs" / "\u00fcber.txt").write_text("one\ntwo\n", encoding="utf-8")
+            run("add", "-A")
+            run("commit", "-q", "-m", "change")
+            got = dispatch_secrets.added_lines(run, base, "HEAD")
+            self.assertEqual(got, [("docs/\u00fcber.txt", 1, "one"), ("docs/\u00fcber.txt", 2, "two")])
 
     def test_a_deleted_file_and_a_binary_file_add_no_lines(self):
         text = "\n".join(["diff --git a/a b/a", "deleted file mode 100644", "--- a/a", "+++ /dev/null", "@@ -1 +0,0 @@", "-x",

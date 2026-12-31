@@ -21,10 +21,40 @@ class Finding(NamedTuple):
         return f"{self.path}:{self.line}: {self.shape}"
 
 
+ESCAPES = {"a": 7, "b": 8, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, '"': 34, "\\": 92}
+
+
+def _unquote(body: str) -> str:
+    """A path git quotes C-style (a backslash, a quote, a control character, an octal byte) as the path in the tree."""
+    out, i = bytearray(), 0
+    while i < len(body):
+        if body[i] != "\\" or i + 1 >= len(body):
+            out += body[i].encode("utf-8")
+            i += 1
+        elif body[i + 1:i + 4].isdigit():
+            out.append(int(body[i + 1:i + 4], 8) & 255)
+            i += 4
+        else:
+            out.append(ESCAPES.get(body[i + 1], ord(body[i + 1]) & 255))
+            i += 2
+    return out.decode("utf-8", "replace")
+
+
+def _path(header: str) -> str:
+    """The path of a `+++ ` header line: git's quoted form is unquoted, a plain one loses the tab git adds after a space."""
+    raw = header[4:]
+    if raw.startswith('"') and raw.rstrip("\t").endswith('"') and len(raw.rstrip("\t")) > 1:
+        raw = _unquote(raw.rstrip("\t")[1:-1])
+    else:
+        raw = raw.rstrip("\t")
+    return raw.removeprefix("b/")
+
+
 def added_lines(git: Git, base: str, tip: str) -> List[Tuple[str, int, str]]:
     """(path, line number in `tip`, text) of every line the branch adds, from git's diff with no context and no external
-    diff, text conversion or rename pairing. A path git quotes is kept as it quotes it."""
-    got = git("diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", base, tip)
+    diff, text conversion or rename pairing, and with a non-ASCII path left as it is; a path git still quotes (a quote, a
+    tab, a newline or a backslash in it) is unquoted, so a finding names the path as the tree has it."""
+    got = git("-c", "core.quotePath=false", "diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", base, tip)
     if got.returncode != 0:
         raise dispatch_paths.PathsError(f"git diff could not read the branch's added lines: {' '.join((got.stderr or '').split())[:200]}")
     out, path, number, header = [], "", 0, False
@@ -32,7 +62,7 @@ def added_lines(git: Git, base: str, tip: str) -> List[Tuple[str, int, str]]:
         if line.startswith("diff --git "):
             header = True
         elif header and line.startswith("+++ "):
-            path = line[4:].rstrip("\t").strip('"').removeprefix("b/")
+            path = _path(line)
         elif (hunk := HUNK.match(line)):
             header, number = False, int(hunk.group(1))
         elif not header and line.startswith("+"):
