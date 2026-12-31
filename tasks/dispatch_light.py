@@ -10,16 +10,18 @@ SETTINGS = {"includeGitInstructions": False, "outputStyle": "default"}
 
 
 def drawn(item: str, one_in: int) -> bool:
-    """Whether the item is one of the `one_in`: the SHA-256 of `light-start:<item>` mod `one_in` is 0, so every round of an
-    item is in the same arm and anyone can check the draw."""
+    """Whether the item is one of the `one_in`: the SHA-256 of `light-start:<item>` mod `one_in` is 0, so anyone can check
+    the draw."""
     return int(hashlib.sha256(f"light-start:{item}".encode()).hexdigest(), 16) % one_in == 0
 
 
 def arm(cfg: Config, rec: dict) -> Optional[bool]:
-    """The job's arm, written into the record when the key is on and the record has none yet: True (light) or False (as
-    before). None, and nothing written, with the key off or under dispatch.run_in, whose clone's client gets no settings file."""
+    """The job's arm, drawn into a new job's record (round 0) when the key is on and the record has none yet: True (light)
+    or False (as before). A later round keeps the arm, or its absence, that dispatch_state.carry copied from the round
+    before, so a lineage is never split when the key or one_in changes. None, and nothing written, with the key off or
+    under dispatch.run_in, whose clone's client gets no settings file."""
     key = getattr(cfg, FIELD, None)
-    if FIELD not in rec and key is not None and not getattr(cfg, "run_in", None):
+    if FIELD not in rec and rec.get("round") == 0 and key is not None and not getattr(cfg, "run_in", None):
         rec[FIELD] = drawn(rec["item"], key.one_in)
     return rec.get(FIELD)
 

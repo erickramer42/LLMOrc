@@ -42,17 +42,35 @@ class Config(unittest.TestCase):
 
 
 class Draw(unittest.TestCase):
-    def test_the_draw_is_the_hash_of_the_item_so_every_round_of_an_item_shares_its_arm(self):
+    def test_a_new_job_draws_by_the_hash_of_its_item(self):
         self.assertTrue(all(dispatch_light.drawn(f"item-{i}", 1) for i in range(50)))
         light, full = items(3, True, 40), items(3, False, 40)
         self.assertEqual((len(light), len(full)), (40, 40))
         cfg = make_config(Path("."), light_start=LightStart(3))
         for name, want in ((light[0], True), (full[0], False)):
-            for rnd in (0, 1, 2):
-                with self.subTest(item=name, round=rnd):
-                    rec = dispatch_state.new_record(name, "task", "t", "sonnet", "low", False, None, rnd)
-                    self.assertIs(dispatch_light.arm(cfg, rec), want)
-                    self.assertIs(rec[dispatch_light.FIELD], want)
+            with self.subTest(item=name):
+                rec = dispatch_state.new_record(name, "task", "t", "sonnet", "low", False, None)
+                self.assertIs(dispatch_light.arm(cfg, rec), want)
+                self.assertIs(rec[dispatch_light.FIELD], want)
+
+    def test_a_later_round_keeps_its_lineages_arm_or_its_absence_whatever_the_key_says_now(self):
+        def cfg(one_in):
+            return make_config(Path("."), light_start=None if one_in is None else LightStart(one_in))
+
+        light, full = items(2, True)[0], items(2, False)[0]
+        cases = (("key turned on after round 0", light, cfg(None), cfg(1), None),
+                 ("one_in changed after a light round 0", light, cfg(2), cfg(10**9), True),
+                 ("one_in changed after a full round 0", full, cfg(2), cfg(1), False),
+                 ("key turned off after round 0", light, cfg(2), cfg(None), True))
+        for label, item, first_cfg, later_cfg, want in cases:
+            with self.subTest(label):
+                first = dispatch_state.new_record(item, "task", "t", "sonnet", "low", False, None)
+                dispatch_light.arm(first_cfg, first)
+                rec = first
+                for rnd in (1, 2):
+                    rec = dispatch_state.carry(dispatch_state.new_record(item, "fix", "t", "sonnet", "low", False, None, rnd), rec)
+                    self.assertIs(dispatch_light.arm(later_cfg, rec), want)
+                    self.assertEqual(rec.get(dispatch_light.FIELD), want)
 
     def test_no_arm_is_written_with_the_key_off_or_under_run_in_and_a_written_arm_stays(self):
         name = items(1, True)[0]

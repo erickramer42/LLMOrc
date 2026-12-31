@@ -945,7 +945,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     model, effort = dispatch_saver.pick(cfg, who["safety"], cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"], _raised(first["effort"], rnd))
     new = dispatch_state.new_record(who["item"], "fix", who["text"], model, effort,
                                     who["safety"], who["area"], who["round"] + 1, who.get("intent"))
-    dispatch_state.carry(new, rec)
+    dispatch_state.carry(new, rec, lineage=who)
     if who is not rec:
         new["fold"] = who["fold"]
     dispatch_docs.turn_to_code(rec, new)
