@@ -230,15 +230,32 @@ def log_path(project: str, coordinator: str) -> Path:
     return records_dir() / "coord" / f"{schedule_os.slug(project)}-{schedule_os.slug(coordinator)}-log.jsonl"
 
 
-def log(project: str, coordinator: str, event: str, when: Callable = now_utc, **fields) -> None:
-    """One JSON line per ask, save, refusal (with its condition), retry and restart, with its time, so a trial counts
-    them; a line that cannot be written is left out and never stops the restart."""
-    where = log_path(project, coordinator)
+TRIGGERS = ("hook", "run", "sweep")
+
+
+def context_size(record: dict) -> Optional[int]:
+    """The record's session's context tokens (the last message's size), None when its transcript cannot be read."""
     try:
+        return context_warn.advance(session_of(record))[2]["size"]
+    except (SaveError, OSError, KeyError, TypeError):
+        return None
+
+
+def log(project: str, coordinator: str, event: str, trigger: str, reason: str = "", confirmed_utc: Optional[str] = None,
+        tokens: Optional[int] = None, when: Callable = now_utc, **fields) -> None:
+    """One JSON line per event of a coordinator's restart: asked, saved, stale, refused, held, dropped and restarted (and
+    a refused request's retry, and a notifier hold that failed to open), as {utc, confirmed_utc (the save's confirm,
+    null before one), trigger (hook, run or sweep), event, reason, tokens (the session's context at the event)} and the
+    event's own fields, so a trial counts them. A line that cannot be written is left out: it never stops a restart or
+    a session."""
+    try:
+        line = {"utc": when(), "confirmed_utc": confirmed_utc, "trigger": trigger, "event": event, "reason": reason,
+                "tokens": tokens, **fields}
+        where = log_path(project, coordinator)
         where.parent.mkdir(parents=True, exist_ok=True)
         with open(where, "a", encoding="utf-8") as out:
-            out.write(json.dumps({"utc": when(), "event": event, **fields}) + "\n")
-    except OSError:
+            out.write(json.dumps(line, default=str) + "\n")
+    except Exception:  # trap: a log that cannot be written (a full disk, a locked file, a field json cannot hold) stops nothing
         pass
 
 
@@ -271,16 +288,23 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     fresh = dict(save) if save.get("session_id") == sid else {"session_id": sid, "asks": 0}
     if read["size"] < cfg.context_tokens:
         return None, ({**fresh, "crossing_asked": False} if fresh.get("crossing_asked") else None)
+
+    def note(event: str, reason: str, stamp=None, **more) -> None:
+        log(proj.name, rule.coordinator, event, "hook", reason, stamp, read["size"], when, **more)
+
     if fresh.get("confirmed_utc"):
         why = holds(fresh, record, digests, pause)
         if why is None:
             return None, None if fresh == save else fresh
+        stamp = fresh["confirmed_utc"]
         fresh = {k: v for k, v in fresh.items() if k != "confirmed_utc"}
         if why.startswith(AGAIN) and fresh.get("reasks", 0) < cfg.max_reasks:
             notes, board = digests()
             fresh.update(reasks=fresh.get("reasks", 0) + 1, again=True, crossing_asked=True, asked_utc=when(),
                          notes_at_ask=notes, board_at_ask=board)
+            note("asked", why, stamp, again=True, asks=fresh.get("asks", 0), reasks=fresh["reasks"])
             return again_reason(proj.name), fresh
+        note("stale", why, stamp, reasks=fresh.get("reasks", 0))
         return None, {**fresh, "crossing_asked": False}
     if turns < cfg.min_turns or fresh.get("crossing_asked"):
         return None, None if fresh == save else fresh
@@ -296,6 +320,8 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     fresh = {k: v for k, v in fresh.items() if k not in ("again", "reasks")}
     fresh.update(asks=fresh.get("asks", 0) + 1, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,
                  board_at_ask=board)
+    note("asked", f"context {read['size']:,} tokens, past {cfg.context_tokens:,}", again=False, asks=fresh["asks"],
+         reasks=0)
     return ask_reason(proj.name), fresh
 
 
