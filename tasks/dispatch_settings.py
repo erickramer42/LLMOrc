@@ -66,7 +66,7 @@ SETTABLE = {s.key: s for s in (
     _dispatch("light_start", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) starts without the client\'s git instructions and status and with the default output style, the arm in the job record; null removes it', "off"),
     _dispatch("multi_read", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) has the one-call `where --grep --read` command named in its brief and a hint after four single search or read turns in a row, the arm in the job record; null removes it', "off"),
     _dispatch("job_lookup", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) has the files and symbols its item names looked up at its base commit with the `where` index and listed in its brief, under a size cap, the arm in the job record; null removes it', "off"),
-    _dispatch("budgets", "an object of numbers above 0 for max_tokens, max_wall_min, max_cost_usd, stall_min, max_tool_min", "none"),
+    _dispatch("budgets", "an object of numbers above 0 for max_tokens, max_wall_min, max_cost_usd, stall_min, max_tool_min, max_tool_wait_min", "none"),
 )}
 
 LANES = (

@@ -18,6 +18,7 @@ PAUSE_SHARE = 0.9
 COST_PAUSE_SHARE = 0.8
 PAUSE_LEAD_MIN = 5.0
 PAUSE_MARK = "budget pause:"
+TOOL_WAIT_MIN = 240.0
 CONTEXT = ("input_tokens", "cache_creation_input_tokens", CACHE_READ)
 SUBAGENT_TOOLS = ("Task", "Agent")
 
@@ -68,6 +69,7 @@ class Monitor:
         self.by_message: Dict[str, Dict[str, int]] = {}
         self.pending: Dict[str, float] = {}
         self.pending_idle: Dict[str, float] = {}
+        self.pending_kinds: Dict[str, Dict[str, float]] = {}
         self.calls: Dict[str, str] = {}
         self.delegated: set = set()
         self.waits: Dict[str, float] = {}
@@ -92,12 +94,16 @@ class Monitor:
         """Seconds spent waiting on the build slot or the memory floor so far, the wait in progress included."""
         return sum(self.waits.values()) + (now - self.wait_since if self.wait_kind else 0.0)
 
-    def waited_min(self, now: float) -> Dict[str, float]:
-        """Minutes waited per kind, the wait in progress included."""
+    def _waited(self, now: float) -> Dict[str, float]:
+        """Seconds waited per kind, the wait in progress included."""
         out = dict(self.waits)
         if self.wait_kind:
             out[self.wait_kind] = out.get(self.wait_kind, 0.0) + now - self.wait_since
-        return {k: round(v / 60, 1) for k, v in out.items() if v > 0}
+        return out
+
+    def waited_min(self, now: float) -> Dict[str, float]:
+        """Minutes waited per kind, the wait in progress included."""
+        return {k: round(v / 60, 1) for k, v in self._waited(now).items() if v > 0}
 
     def _sum(self, keys) -> int:
         return sum(m.get(k, 0) for m in self.by_message.values() for k in keys)
@@ -133,6 +139,7 @@ class Monitor:
                 if block.get("type") == "tool_result":
                     self.pending.pop(str(block.get("tool_use_id")), None)
                     self.pending_idle.pop(str(block.get("tool_use_id")), None)
+                    self.pending_kinds.pop(str(block.get("tool_use_id")), None)
                     self.calls.pop(str(block.get("tool_use_id")), None)
             if not self.pending:
                 self.observe(now, None)
@@ -149,6 +156,7 @@ class Monitor:
                 continue
             self.pending[str(block.get("id"))] = now
             self.pending_idle[str(block.get("id"))] = self.idle(now)
+            self.pending_kinds[str(block.get("id"))] = self._waited(now)
             if block.get("name") in SUBAGENT_TOOLS:
                 self.delegated.add(str(block.get("id")))
             signature = f"{block.get('name')} {json.dumps(block.get('input'), sort_keys=True, default=str)}"
@@ -206,9 +214,22 @@ class Monitor:
         if self.repeats >= REPEAT:
             return Trip("repeat", f"repeat: the same tool call {self.repeats} times in a row")
         idle = self.idle(now)
-        calls = {k: now - t - (idle - self.pending_idle.get(k, idle)) for k, t in self.pending.items() if k not in self.delegated}
+        bound = b.get("max_tool_wait_min", TOOL_WAIT_MIN) * 60
+        calls, booked = {}, {}
+        for k, t in self.pending.items():
+            if k in self.delegated:
+                continue
+            booked[k] = idle - self.pending_idle.get(k, idle)
+            calls[k] = now - t - min(booked[k], bound)
         if calls and b.get("max_tool_min") and max(calls.values()) / 60 > b["max_tool_min"]:
-            return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}", self.calls.get(max(calls, key=calls.get), ""))
+            text = f"tool: one call pending over max_tool_min {b['max_tool_min']:g}"
+            worst = max(calls, key=calls.get)
+            if booked[worst] > bound:
+                then, nowk = self.pending_kinds.get(worst, {}), self._waited(now)
+                kinds = "/".join(sorted(k for k, v in nowk.items() if v - then.get(k, 0.0) > 0)) or "build line"
+                text += (f"; its {booked[worst] / 60:.0f} min wait on the {kinds} counted only up to "
+                         f"max_tool_wait_min {bound / 60:g}")
+            return Trip("tool", text, self.calls.get(worst, ""))
         if not self.pending and not self.background and b.get("stall_min") and (now - self.last) / 60 > b["stall_min"]:
             return Trip("stall", f"stall: no stream event for over stall_min {b['stall_min']:g}")
         return None

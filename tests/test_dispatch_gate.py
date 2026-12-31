@@ -70,6 +70,47 @@ class WaitsAreNotWork(unittest.TestCase):
         self.assertIsNone(m.tripped(70 * MIN))
         self.assertEqual(m.tripped(71 * MIN).kind, "tool")
 
+    def test_one_calls_wait_is_taken_off_only_up_to_the_wait_bound(self):
+        for budgets, booked, at, trips in [
+            ({}, 100, 129, False),
+            ({}, 100, 131, True),
+            ({}, 293, 270, False),
+            ({}, 293, 271, True),
+            ({"max_tool_wait_min": 300}, 293, 271, False),
+            ({"max_tool_wait_min": 10}, 100, 40, False),
+            ({"max_tool_wait_min": 10}, 100, 41, True),
+        ]:
+            with self.subTest(budgets=budgets, booked=booked, at=at):
+                m = self.call(max_tool_min=30, **budgets)
+                m.observe(0.0, "slot")
+                m.observe(booked * MIN, None)
+                trip = m.tripped(at * MIN)
+                self.assertEqual(trip is not None, trips)
+                if trip:
+                    self.assertEqual(trip.kind, "tool")
+
+    def test_the_tool_stop_names_the_wait_and_its_bound_only_when_the_bound_cut_it(self):
+        for booked, want in [(293, "its 293 min wait on the slot counted only up to max_tool_wait_min 240"), (50, "")]:
+            with self.subTest(booked=booked):
+                m = self.call(max_tool_min=30)
+                m.observe(0.0, "slot")
+                m.observe(booked * MIN, None)
+                text = m.tripped((booked + 31) * MIN).text
+                self.assertEqual(bool(want) and want in text, bool(want))
+                self.assertEqual("max_tool_wait_min" in text, bool(want))
+
+    def test_the_tool_stop_names_the_kinds_and_minutes_of_the_capped_calls_own_wait(self):
+        m = self.call(max_tool_min=30)
+        m.observe(0.0, "memory")
+        m.observe(20 * MIN, None)
+        m.feed(tool_done("c1"), 21 * MIN)
+        m.feed(assistant("m2", 1, "Bash", {"command": "ctest"}, call_id="c2"), 30 * MIN)
+        m.observe(30 * MIN, "slot")
+        m.observe(323 * MIN, None)
+        text = m.tripped(354 * MIN).text
+        self.assertIn("its 293 min wait on the slot counted only up to max_tool_wait_min 240", text)
+        self.assertNotIn("memory", text)
+
     def test_the_wall_budget_counts_the_work_not_the_wait(self):
         m = self.call(max_wall_min=60)
         m.observe(5 * MIN, "slot")

@@ -317,7 +317,7 @@ def _word(entry: dict, key: str, default: str, name: str, pattern: str = r"[a-z]
 
 
 def _budgets(value, name: str) -> Tuple[Tuple[str, float], ...]:
-    keys = ("max_tokens", "max_wall_min", "max_cost_usd", "stall_min", "max_tool_min")
+    keys = ("max_tokens", "max_wall_min", "max_cost_usd", "stall_min", "max_tool_min", "max_tool_wait_min")
     if value is None:
         return ()
     if (not isinstance(value, dict) or set(value) - set(keys)
