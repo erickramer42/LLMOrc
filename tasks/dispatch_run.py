@@ -337,8 +337,14 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     return out
 
 
-def notice(cfg: Config, rec: dict, notify: Notify) -> None:
+def notice(cfg: Config, rec: dict, notify: Notify, whole: bool = False) -> None:
+    """The line a record's state sends report_to. A handover the dispatcher continues by itself sends none (the round that
+    starts is the news, and that sends none either); `whole` sends its report anyway, for the one that did not start. A report
+    held back is stamped `held_report`, for the retry pass to send when the round does not come (`dispatch_retry.release_held`)."""
     key = f"dispatch:{rec['item']}:{rec['round']}:{rec['state']}"
+    if not whole and dispatch_pause.continues(rec):
+        rec.setdefault("held_report", dispatch_state.stamp())
+        return
     if rec["state"] in REPORTED:
         text = dispatch_end.report(rec, cfg)
     elif rec["state"] == "reported":
@@ -369,7 +375,7 @@ def tell_asked(cfg: Config, records: List[dict], notify: Notify) -> None:
             now = dispatch_state.on_disk(cfg.state_dir, rec)
             if now is not None and now.get("state") != rec["state"]:
                 continue
-            notice(cfg, rec, notify)
+            notice(cfg, rec, notify, whole=bool(rec.get("unsent")))
             dispatch_state.write(cfg.state_dir, rec)
 
 
@@ -503,8 +509,23 @@ def _close(cfg: Config, rec: dict, changes: dict, started: float, notify: Notify
     dispatch_state.write(cfg.state_dir, rec)
     if hub is not None:
         late_round(cfg, hub, rec, notify, popen)
+    green_after(cfg, rec, notify)
     fill()
     return rec
+
+
+def green_after(cfg: Config, rec: dict, notify: Notify, board=None, github: Optional[Callable] = None) -> List[str]:
+    """The green CI lines the low notify level kept while this job worked on its pull request's head, sent now that it ended
+    when the head needs a hand check (ci_green.after_end); nothing for a job with no pull request."""
+    if not rec.get("pr"):
+        return []
+    from tasks import ci_green, pr_github
+    from tasks.board import Board
+    try:
+        return ci_green.after_end(board or Board(), cfg.project, github or (lambda: pr_github.GitHub(cfg.github, user=True)),
+                                  rec["pr"], notify)
+    except (OSError, ValueError) as exc:
+        return [f"green line after the job: {exc}"]
 
 
 def late_round(cfg: Config, hub: Hub, rec: dict, notify: Notify, popen: Callable) -> str:

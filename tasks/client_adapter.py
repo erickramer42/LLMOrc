@@ -35,12 +35,14 @@ WORDS_SAID = 200
 
 class Window(NamedTuple):
     """One usage window the client reported: its name, how much of it is used (0 to 1; None when not said), when it resets
-    (None when not said), the client's status word, and whether the client is already spending overage."""
+    (None when not said), the client's status word, whether the client is already spending overage, and when the event was
+    written (None when it does not say)."""
     kind: str
     used: Optional[float]
     resets_at: Optional[datetime]
     status: str
     overage: bool
+    at: Optional[datetime] = None
 
 
 class Outage(NamedTuple):
@@ -216,16 +218,17 @@ class PrintMode:
         other figure of the event (`usageScopes`, `fastWeeklyPace`) are no window. A top-level `rejected` status still counts for
         the window `rateLimitType` names, and the top level's share, reset and overage flag are that window's when its own entry
         leaves them out. An event with no `unifiedWindows` is read from the top level alone, as the one window `rateLimitType`
-        names."""
+        names. Each window's `at` is the event's `written_at`."""
         info = event.get("rate_limit_info") if isinstance(event, dict) and event.get("type") == "rate_limit_event" else None
         if not isinstance(info, dict):
             return []
         named = str(info.get("rateLimitType") or "window")
+        at = self._when(str(event.get("written_at") or "").replace("Z", "+00:00") or None)
         top = {"used": self._share(info.get("utilization")), "resets_at": self._when(info.get("resetsAt")),
                "status": str(info.get("status") or ""), "overage": info.get("isUsingOverage") is True}
         unified = info.get("unifiedWindows")
         if not isinstance(unified, dict):
-            return [Window(named, top["used"], top["resets_at"], top["status"], top["overage"])]
+            return [Window(named, top["used"], top["resets_at"], top["status"], top["overage"], at)]
         found: Dict[str, Window] = {}
         for kind in WINDOW_KINDS:
             entry = unified.get(kind)
@@ -237,14 +240,19 @@ class PrintMode:
                 status = REJECTED
             used = self._share(entry.get("utilization"))
             found[kind] = Window(kind, mine["used"] if used is None else used, self._when(entry.get("resetsAt")) or mine["resets_at"],
-                                 status, mine["overage"])
+                                 status, mine["overage"], at)
         if top["status"] == REJECTED and named not in found:
-            found[named] = Window(named, top["used"], top["resets_at"], REJECTED, top["overage"])
+            found[named] = Window(named, top["used"], top["resets_at"], REJECTED, top["overage"], at)
         return list(found.values())
 
     def windows(self, log: Path) -> List[Window]:
         """The stream log's rate limit events' windows in order."""
         return [w for e in self.events(log) for w in self.rate_limit(e)]
+
+    @staticmethod
+    def transcripts() -> Path:
+        """The folder of the client's session transcripts, one JSON line per event, the sessions' and the jobs' alike."""
+        return Path.home() / ".claude" / "projects"
 
     @staticmethod
     def kind_of(text: str) -> Optional[str]:
