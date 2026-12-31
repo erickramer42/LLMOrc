@@ -40,12 +40,14 @@ class CleanEnvironmentTests(unittest.TestCase):
                 self.assertEqual(done.stdout.splitlines(), [
                     "[]", "False () http://localhost:11434/api/chat"], FIX + done.stderr)
 
-    def test_a_pattern_run_of_one_module_ignores_a_leaked_hosted_check(self):
+    def test_a_pattern_run_of_one_module_ignores_a_leaked_hosted_check_and_allows_every_route(self):
         probe = ("import unittest; "
                  "unittest.defaultTestLoader.discover('tests', pattern='test_pr_review.py'); "
-                 "from llmorch import config; print(config.HOSTED_CHECK, config.SHADOW_CHECKERS)")
+                 "from llmorch import config; from tasks import routes; "
+                 "print(config.HOSTED_CHECK, config.SHADOW_CHECKERS, routes.allowed.__module__)")
         done = self.run_python("-c", probe)
-        self.assertEqual(done.stdout.strip(), "False ()", FIX + done.stderr)
+        self.assertEqual(done.stdout.strip(), "False () route_default",
+                         FIX + ", and clean_env imports route_default so a run of one module allows every route " + done.stderr)
 
     def test_every_test_module_imports_clean_env_first(self):
         bad = []
