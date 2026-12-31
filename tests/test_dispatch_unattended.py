@@ -1,6 +1,7 @@
 """The fixes for the steps people took on the first dispatched Havne items: a red run still going, a person's review, a warm worktree, a void retry and a continued round."""
 
 import clean_env  # noqa: F401  # isort: skip
+import ctypes
 import json
 import os
 import subprocess
@@ -341,7 +342,8 @@ class RefusedPid(Base):
                          (False, False, False))
         if os.name == "nt":
             # trap: the hosted runner's elevated administrator token may open pid 4, which an ordinary user is refused
-            self.assertEqual(dispatch_state.refused(4), not lane_status.alive(4))
+            elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
+            self.assertEqual((dispatch_state.refused(4), lane_status.alive(4)), (not elevated, elevated))
 
     def fresh_soon(self, log: Path, wait_s: float = 5.0) -> bool:
         """Whether the log reads fresh to a refused pid's check within `wait_s`, the beat being a thread of its own."""
