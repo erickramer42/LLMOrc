@@ -223,7 +223,9 @@ class OverlapHold(Base):
         self.other("armed", pr=6)
         hub = FakeHub(raw_pull())
         out = dispatch_run._finish(self.cfg, hub, job(kind="fix", state="running"), HEAD)
-        self.assertEqual((out["state"], out["note"]), ("held", "overlap: #6 could not be read, held until it can"))
+        self.assertEqual(out["state"], "held")
+        self.assertTrue(out["note"].startswith("overlap: #6 could not be read, held until it can; to let #7 go first instead, "
+                                               "hold #6 for merge order: dispatch mark 6 --as held"), out["note"])
         self.assertNotIn("arm 7", hub.calls)
 
     def test_a_merged_closed_or_dropped_job_and_a_closed_pull_request_hold_nothing(self):
