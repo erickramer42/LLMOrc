@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import health, health_digest, health_report, review, start_notes
+from agent_tools import build_lock, health, health_digest, health_report, owner, review, start_notes
 from agent_tools.health import FAIL, OK, WARN, Problem
 from tasks import pipe_inbox, profile_pin
 from tasks.board import records_dir
@@ -328,8 +328,94 @@ def as_json(report: Report) -> dict:
             "problems": [p.__dict__ for p in report.problems]}
 
 
+@dataclass
+class Owned:
+    """What the dispatcher and the run queue of every project have a record of, each path in build_lock.normal's spelling:
+    the job records' worktrees, those worktrees' scratch folders, the state folders' runtime folders, the snapshots job
+    records name and the run-queue records' paths (their cwd and each word of their cmd)."""
+    jobs: set = field(default_factory=set)
+    scratch: set = field(default_factory=set)
+    runtimes: set = field(default_factory=set)
+    snapshots: set = field(default_factory=set)
+    queued: set = field(default_factory=set)
+
+
+def _under(path: str, folder: str) -> bool:
+    return path.startswith(folder.rstrip("/") + "/")
+
+
+def left_out(tree: owner.Tree, own: Owned) -> str:
+    """The kind of dispatcher tree the worktree is, so the pause check leaves it out, or "" when nothing records it: a job
+    record's worktree, a worktree in such a worktree's scratch folder (a parent check), a runtime snapshot (in a state
+    folder's runtime/ with its marker, or named by a job record), or a detached, locked worktree a run-queue record names."""
+    path = build_lock.normal(tree.path)
+    if path in own.jobs:
+        return "job"
+    if any(_under(path, folder) for folder in own.scratch):
+        return "scratch"
+    if path in own.snapshots or (build_lock.normal(str(Path(tree.path).parent)) in own.runtimes
+                                 and (Path(tree.path) / profile_pin.MARKER).is_file()):
+        return "runtime"
+    if tree.branch is None and tree.locked is not None and any(w == path or _under(w, path) for w in own.queued):
+        return "run-queue"
+    return ""
+
+
+def _queue_words(rec: dict) -> set:
+    words = [str(rec.get("cwd") or ""), *str(rec.get("cmd") or "").split()]
+    return {build_lock.normal(w.strip("\"'")) for w in words if w.strip("\"'")}
+
+
+def dispatcher_records() -> Owned:
+    """Owned read from every project of the projects file with a dispatch block and from every project's run-queue
+    records; a project or a record that cannot be read adds nothing, so its trees stay named."""
+    from tasks import dispatch_config, dispatch_runtime, dispatch_state, scratch_run
+
+    own, path = Owned(), Path(projects_path())
+    try:
+        names = list(json.loads(profile_pin.read_path(path).read_text(encoding="utf-8"))["projects"])
+    except (OSError, ValueError, KeyError, TypeError):
+        names = []
+    for name in names:
+        try:
+            cfg = dispatch_config.load(name, path)
+            recs = dispatch_state.read_all(cfg.state_dir)
+        except (dispatch_config.DispatchError, OSError):
+            continue
+        own.runtimes.add(build_lock.normal(str(cfg.state_dir / dispatch_runtime.FOLDER)))
+        for rec in recs:
+            for tree in (rec.get("worktree"), rec.get("prev_worktree")):
+                if isinstance(tree, str) and tree:
+                    own.jobs.add(build_lock.normal(tree))
+                    own.scratch.add(build_lock.normal(str(scratch_run.folder(Path(tree)))))
+            if isinstance(rec.get("runtime"), str) and rec["runtime"]:
+                own.snapshots.add(build_lock.normal(rec["runtime"]))
+    queue_dir = records_dir() / "run_queue"
+    for record in sorted(queue_dir.glob("*/*.json")) if queue_dir.is_dir() else []:
+        try:
+            rec = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and "cmd" in rec:
+            own.queued |= _queue_words(rec)
+    return own
+
+
+@dataclass
+class Pause:
+    lines: list
+    left_out: int = 0
+
+
 def pause(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> list:
-    """One line per open worktree or unlanded branch the notes section does not name; raises StartError without a notes config."""
+    """One line per open worktree or unlanded branch the notes section does not name, a worktree the dispatcher or the run
+    queue has a record of left out (pause_check); raises StartError without a notes config."""
+    return pause_check(cwd, name, fetch).lines
+
+
+def pause_check(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> Pause:
+    """The pause lines and how many unnamed worktrees were left out as the dispatcher's or the run queue's own (left_out):
+    they come and go with each job, so no notes could name them."""
     root_guess = _out(cwd, "rev-parse", "--show-toplevel")
     if not root_guess:
         raise StartError(f"{cwd} is not in a git repository: cd into the repository or its worktree")
@@ -348,4 +434,9 @@ def pause(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> list:
         raise StartError(f"{cfg['notes']} cannot be read: {exc.strerror or exc}") from None
     if body is None:
         raise StartError(f"{cfg['notes']} has no section starting {cfg['section']!r}: add it, or fix start.section")
-    return [f"{s.kind} {s.claim}: {s.why} | fix: {s.fix}" for s in start_notes.unnamed(body, root, trunk)]
+    missing = start_notes.unnamed(body, root, trunk)
+    trees = {build_lock.normal(t.path): t for t in owner.parse_trees(_out(root, "worktree", "list", "--porcelain"))}
+    own = dispatcher_records() if any(s.kind == "worktree" for s in missing) else Owned()
+    kept = [s for s in missing if s.kind != "worktree" or not (
+        (tree := trees.get(build_lock.normal(s.claim))) is not None and left_out(tree, own))]
+    return Pause([f"{s.kind} {s.claim}: {s.why} | fix: {s.fix}" for s in kept], len(missing) - len(kept))

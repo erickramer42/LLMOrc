@@ -27,7 +27,9 @@ def digests_for(proj, rule):
 
 
 def pause_for(proj):
-    """`start --pause`'s lines for the project's checkout: empty when it passes, its error as one line when it cannot run."""
+    """`start --pause`'s lines for the project's checkout, the worktrees the dispatcher or the run queue has a record of
+    left out (start.pause_check), so a job running does not hold the save: empty when it passes, its error as one line
+    when it cannot run."""
     def read():
         try:
             return start.pause(Path(proj.root), proj.name)
