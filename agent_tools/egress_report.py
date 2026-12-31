@@ -206,8 +206,9 @@ def arm(entry: Entry, env: Env) -> Row:
     value = dispatch.get("arm", "auto")
     if value == "auto":
         return Row("arm", ON, "a clear job pull request is armed to merge on the code host", "dispatch.arm")
-    return Row("arm", OFF if value == "hold" else UNKNOWN, f"arm is {value}" if value == "hold" else "dispatch.arm is neither auto nor hold",
-               "dispatch.arm")
+    if value == "hold":
+        return Row("arm", OFF, "arm is hold", "dispatch.arm")
+    return Row("arm", UNKNOWN, "dispatch.arm is neither auto nor hold", "dispatch.arm")
 
 
 def telemetry(entry: Entry, env: Env) -> Row:
