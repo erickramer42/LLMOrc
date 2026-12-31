@@ -201,18 +201,24 @@ class Late(Case):
     def test_a_job_ending_between_the_judge_read_and_the_pending_write_loses_no_line(self):
         """after_end ran on an empty file when the job ended after the judge read it: the judge reads again once its entry is
         written, drops the entry when no job works and sends the line, once; a table of what the second read finds."""
-        for name, pull, then, sent, left in (
-                ("the job ended, rounds over", {}, job("draft"), [OVER], 0),
-                ("the job ended, head moved", {"head": OTHER}, job("draft"), [], 0),
-                ("the job still runs", {}, job("running"), [], 1)):
+        for name, pull, then, sent, left, kept in (
+                ("the job ended, rounds over", {}, job("draft"), [OVER], 0, None),
+                ("the job ended, head moved", {"head": OTHER}, job("draft"), [], 0, "green-not-newest"),
+                ("the job still runs", {}, job("running"), [], 1, "green-job")):
             with self.subTest(name):
                 self.sent.clear()
-                ci_green.pending_path(self.board, "demo").unlink(missing_ok=True)
-                pr_notify.noted_path(self.board, "demo").unlink(missing_ok=True)
+                for p in (ci_green.pending_path(self.board, "demo"), pr_notify.noted_path(self.board, "demo"),
+                          pr_notify.kept_log(self.board, "demo")):
+                    p.unlink(missing_ok=True)
                 got, reads = self.end_between_reads(pull, then)
                 self.assertEqual(reads, 2)
                 self.assertEqual(self.sent, sent)
-                self.assertEqual(got, [f"noted: {OVER}"] if sent else got)
+                if kept is None:
+                    self.assertEqual((got, self.kept_log()), ([f"noted: {OVER}"], ""))
+                else:
+                    self.assertEqual(len(got), 1)
+                    self.assertTrue(got[0].startswith(pr_notify.KEPT) and kept in got[0], got)
+                    self.assertIn(f"kept ({kept})", self.kept_log())
                 self.assertEqual(len(ci_green._pending(self.board, "demo")), left)
                 self.assertEqual(self.after(FakeGitHub(pull), [then]), [])
                 self.assertEqual(self.sent, sent)
