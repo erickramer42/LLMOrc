@@ -1,6 +1,26 @@
 # Measurement Index
 
-One section per measurements file: its scope line and one bullet `- <title> (M-NN)` per entry, read by `scripts/adr_check.py` with this folder's README.
+One section per measurements file: its scope line and one bullet `- <title> (M-NN)` per entry, read by `scripts/adr_check.py` with this folder's README. The Review Pipeline Checks area's section comes first, in the README's form, since the README is at its line cap.
+
+## [Review Pipeline Checks](review-pipeline-checks.md)
+
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, a hosted check of each stored blocker with its shadows on cheap routes and the release of a blocker it supports from the hand check, and the commands run at a head: a blocker's repro and the executable verifier of a change.
+
+- Checking Other Reviewers' Findings (0005)
+- Prompt-Injection Cases Against the Deterministic Layer (0011)
+- A Blocker Quotes Its Cause (0019)
+- Deterministic Gates on Stored Blockers (0090)
+- A Hosted Check of Each Stored Blocker, Off by Default (0091)
+- Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
+- A Blocker the Hosted Check Supports Posts Without a Hand Check, Off by Default (0167)
+- A Blocker May Carry a Repro the Board Runs at the Head, in Shadow (0105)
+- A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match (0110)
+- An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
+- A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
+- Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
+- A Full Read Carries the Last Read's Standing Blockers (0181)
+- One Fix Round per Pull Request, for Its Blockers Only; Concerns Are Filed as Follow-Ups (0215)
+- A Usage Pace Reads the Weekly Window Against a Plan Line and Slows the Fill by Steps, Behind a Key That Is Off When Absent (0217)
 
 ## [Measurements 1 to 12, and 88](measurements-01-12.md)
 
