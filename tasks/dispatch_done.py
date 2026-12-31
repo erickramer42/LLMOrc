@@ -1,11 +1,12 @@
-"""The ends of a job that are settled states, not a pull request: done with no change, and a kept tree whose files the trunk changed since (ADR-0143)."""
+"""The ends of a job that are settled states, not a pull request: done with no change, a kept tree whose files the trunk changed since (ADR-0143), and the check of its claim that its tests passed."""
 
 import re
 import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_job
+from eval_harness import claim_checks
+from tasks import client_adapter, dispatch_job
 from tasks.dispatch_config import Config
 
 NO_PULL = "no pull request for the branch"
@@ -40,6 +41,42 @@ def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree
     if ahead.returncode != 0 or (ahead.stdout or "").strip() != "0":
         return None
     return f"no change: {message[0].strip()[:NOTE_CHARS]}"
+
+
+def _body(tree: Optional[Path], calls: List[client_adapter.ToolCall]) -> str:
+    """The job's pull request text: its body file in the tree, else the last one the stream wrote."""
+    try:
+        return (tree / dispatch_job.BODY_FILE).read_text(encoding="utf-8") if tree else ""
+    except OSError:
+        pass
+    wrote = [c for c in calls if c.name == "Write" and str(c.input.get("file_path") or "").replace("\\", "/").endswith(
+        "/" + dispatch_job.BODY_FILE)]
+    return str(wrote[-1].input.get("content") or "") if wrote else ""
+
+
+def claim_of(log: Path, tree: Optional[Path]) -> Optional[dict]:
+    """The check of a job's claim that its tests passed, said in its final message or its pull request text, against
+    its stream log's test runs (claim_checks.test_outcome, in the tree): {"outcome", "command", "claim"}; None when
+    neither says it. A log that is missing, holds no init (its start was cut) or no closing result is unknown."""
+    client = client_adapter.of()
+    events = client.events(log)
+    calls = client.tool_calls(events)
+    ends = [e for e in events if client.is_result(e)]
+    said = client.text(ends[-1]) if ends and client.ended_clean(ends[-1]) else ""
+    claims = claim_checks.test_claims(said) + claim_checks.test_claims(_body(tree, calls))
+    if not claims:
+        return None
+    if not ends or not any(client.is_start(e) for e in events):
+        outcome, command = claim_checks.UNKNOWN, ""
+    else:
+        outcome, command = claim_checks.test_outcome(calls, str(tree) if tree else None)
+    return {"outcome": outcome, "command": command[:NOTE_CHARS], "claim": claims[0][:NOTE_CHARS]}
+
+
+def test_claim(cfg: Config, log: Path, tree: Optional[Path]) -> dict:
+    """The record's `test_claim` (claim_of) under dispatch.test_claims, else nothing: a warning for the hand check
+    that no gate, hold or fix round reads."""
+    return {"test_claim": claim_of(log, tree)} if cfg.test_claims else {}
 
 
 def no_pull_hint(cfg: Config, rec: dict, pushed: Optional[str], tree: Path, run: Callable = subprocess.run) -> str:

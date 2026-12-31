@@ -50,6 +50,18 @@ class Outage(NamedTuple):
     kind: str
     text: str
     resets_at: Optional[datetime]
+
+
+class ToolCall(NamedTuple):
+    """One tool call of a stream: the tool, its input, its result's text (None when the stream holds no result for it),
+    whether the result is an error and whether the client interrupted it."""
+    name: str
+    input: dict
+    text: Optional[str]
+    error: bool
+    interrupted: bool
+
+
 USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
 CACHE_READ = "cache_read_input_tokens"
 PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACHE_READ,
@@ -156,6 +168,32 @@ class PrintMode:
 
     def results(self, log: Path) -> List[dict]:
         return [e for e in self.events(log) if self.is_result(e)]
+
+    @staticmethod
+    def is_start(event: object) -> bool:
+        """Whether the event is the client's init, the one a stream read from its start holds."""
+        return isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init"
+
+    def tool_calls(self, events: List[dict]) -> List[ToolCall]:
+        """Each tool call of the events in the order the client made it, with its result's text, error flag and
+        interrupt; a call whose result is not in the events has text None."""
+        calls: Dict[str, int] = {}
+        out: List[ToolCall] = []
+        for event in events:
+            extra = event.get("tool_use_result")
+            for block in self.blocks(event):
+                if block.get("type") == "tool_use":
+                    calls[str(block.get("id"))] = len(out)
+                    args = block.get("input")
+                    out.append(ToolCall(str(block.get("name")), args if isinstance(args, dict) else {}, None, False, False))
+                elif block.get("type") == "tool_result" and str(block.get("tool_use_id")) in calls:
+                    at = calls[str(block.get("tool_use_id"))]
+                    content = block.get("content")
+                    text = content if isinstance(content, str) else "\n".join(
+                        str(c.get("text") or "") for c in content or [] if isinstance(c, dict))
+                    out[at] = out[at]._replace(text=text, error=bool(block.get("is_error")),
+                                               interrupted=isinstance(extra, dict) and bool(extra.get("interrupted")))
+        return out
 
     @staticmethod
     def cost(result: dict) -> float:

@@ -1,7 +1,7 @@
-"""The Fortieth Measurement's F2 and F3 checks of a finding's claim against the files its read was given; pure, no board, git or model."""
+"""The Fortieth Measurement's F2 and F3 checks of a finding's claim against the files its read was given, and a job's claim that its tests passed against its test runs; pure, no board, git or model."""
 
 import re
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch import index_symbols
 from llmorch.diff_reader import IDENT, code_like, read_diff
@@ -70,3 +70,99 @@ def unread_names(claim: str, given: Dict[str, str], elsewhere: Dict[str, str]) -
     return {n for n in claim_names(claim)
             if not any(defines(p, t, n) for p, t in given.items())
             and any(defines(p, t, n) for p, t in elsewhere.items() if p not in given)}
+
+
+BACKED, CONTRADICTED, UNBACKED, UNKNOWN = "backed", "contradicted", "unbacked", "unknown"
+SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+TEST_NOUN = re.compile(r"\b(?:tests?|subtests?|suites?|unittest|pytest|test_[\w*.]+)\b", re.I)
+PASS_WORD = re.compile(r"\b(?:[Pp]ass(?:es|ed|ing)?|PASS(?:ED)?|[Gg]reen|OK)\b")
+HEDGED = re.compile(r"\b(?:should|would|will|may|might|could|to)\s+(?:\w+\s+)?pass", re.I)
+NOT_RUN = re.compile(r"\b(?:not|never|nothing|no|didn't|did not|without)\b[^.;:]{0,40}\b(?:run|ran|pass\w*)\b", re.I)
+TEST_RUN = re.compile(r"\s-m\s+(?:unittest|pytest)\b|(?:^|[\s/\\\"'])(?:pytest|ctest)(?:\.exe)?(?=[\s\"';&|]|$)|\btest_run\.py\b")
+SUMMARY = re.compile(r"^(?:OK|FAILED)\b|\b\d+ (?:\w+ )?(?:passed|failed|errors?)\b.* in [\d.]+s\b|^\d+ modules, \d+ failed\b"
+                     r"|, (?:OK|FAILED)\b|\b\d+% tests passed\b")
+FAILING = re.compile(r"^FAILED\b|\b[1-9]\d* (?:\w+ )?(?:failed|errors?)\b|, FAILED\b")
+NO_RUN = re.compile(r"denied|not allowed|permission|timed out|blocked", re.I)
+EDITS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+BACKGROUND = re.compile(r"(?<![&|])&\s*$|\bnohup\b|\bStart-Process\b")
+ELSEWHERE = re.compile(r"[/\\]\.scratch[/\\]|\bmktemp\b|\bworktree\s+add\b|\bgit\b[^;&|\n]*\barchive\b")
+PLACE = re.compile(r"(?:\b(?:cd|pushd)\s+|--cwd[\s=]+|\s-[st]\s+)[\"']?([^\s\"';&|)]+)|([^\s\"';&|=]+)[/\\]scripts[/\\]test_run\.py\b")
+SET_VAR = re.compile(r"\b([A-Za-z_]\w*)=[\"']?([^\s\"';&|]+)")
+STASH = re.compile(r"\bgit\b[^;&|\n]*?\bstash\b(?:\s+(push|save|apply|pop)\b)?")
+
+
+def test_claims(text: str) -> List[str]:
+    """The sentences of a job's text that say tests ran and passed: a test word and a pass word, neither hedged
+    (`should pass`) nor said of a run that did not happen (`not run`)."""
+    return [s.strip() for s in SENTENCE.split(text or "")
+            if TEST_NOUN.search(s) and PASS_WORD.search(s) and not HEDGED.search(s) and not NOT_RUN.search(s)]
+
+
+def run_verdict(text: Optional[str], error: bool, interrupted: bool = False) -> Optional[bool]:
+    """Whether a test command's result says its tests passed, read from its last summary line (unittest's OK or
+    FAILED, a pytest or test_run.py count, ctest's percent): passed unless that line counts a failure or an error;
+    with no summary line an error exit fails it; None when it has no result, was stopped, refused or timed out, or
+    has neither, so it ran no test this can read (a `--help`). A count a test prints mid-run is not a summary."""
+    if text is None or interrupted:
+        return None
+    for line in reversed(text.splitlines()):
+        if SUMMARY.search(line.strip()):
+            return not FAILING.search(line.strip())
+    return None if not error or NO_RUN.search(text) else False
+
+
+def _norm(path: str) -> str:
+    return path.replace("\\", "/").rstrip("/").lower()
+
+
+def _inside(path: str, tree: Optional[str]) -> bool:
+    """Whether a path is in the job's tree: relative, or under it; every path is when the tree is not known."""
+    if not tree or not re.match(r"^(?:[A-Za-z]:)?[/\\]", path):
+        return True
+    return (_norm(path) + "/").startswith(_norm(tree) + "/")
+
+
+def _elsewhere(command: str, tree: Optional[str]) -> bool:
+    """Whether a command runs in another tree than the job's: a scratch folder, a new worktree, a temporary folder or
+    an archive, or a cd, --cwd, discover -s or -t or a test_run.py outside the tree, its shell variables read."""
+    for name, value in SET_VAR.findall(command):
+        command = re.sub(r"\$\{?" + name + r"\b\}?", value.replace("\\", "\\\\"), command)
+    return bool(ELSEWHERE.search(command)) or any(not _inside(a or b, tree) for a, b in PLACE.findall(command))
+
+
+def _aside(command: str, before: bool) -> Tuple[bool, bool]:
+    """(whether the command's own run is with the work set aside, whether it is set aside after it): a `git stash`
+    or `git stash push|save` sets the work aside and `git stash apply|pop` brings it back."""
+    during, after = before, before
+    for found in STASH.finditer(command):
+        after = found.group(1) not in ("apply", "pop")
+        during = during or after
+    return during, after
+
+
+def test_outcome(calls: Sequence, tree: Optional[str] = None) -> Tuple[str, str]:
+    """(outcome, command) of a job's test runs from its tool calls in order (client_adapter.ToolCall): backed when the
+    last test command with a verdict (run_verdict) after the last edit to a code file in the tree passed, contradicted
+    when it failed, unbacked when no such run came after that edit; the command is that run's, else the last run's
+    before the edit. A run in the background, in another tree or with the work stashed is no run of the job's code."""
+    last_edit, runs, aside = -1, [], False
+    for at, call in enumerate(calls):
+        if call.name in EDITS:
+            path = str(call.input.get(EDITS[call.name]) or "")
+            if call.text is not None and not call.error and index_symbols.language_of(_norm(path)) and _inside(path, tree):
+                last_edit = at
+            continue
+        if call.name != "Bash":
+            continue
+        command = str(call.input.get("command") or "")
+        during, aside = _aside(command, aside)
+        if not TEST_RUN.search(command) or during or call.input.get("run_in_background") or BACKGROUND.search(command) \
+                or _elsewhere(command, tree):
+            continue
+        verdict = run_verdict(call.text, call.error, call.interrupted)
+        if verdict is not None:
+            runs.append((at, verdict, " ".join(command.split())))
+    after = [r for r in runs if r[0] > last_edit]
+    if not after:
+        return UNBACKED, runs[-1][2] if runs else ""
+    return (BACKED if after[-1][1] else CONTRADICTED), after[-1][2]

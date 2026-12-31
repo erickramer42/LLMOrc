@@ -694,6 +694,7 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
     client = client or NO_CLIENT
     changes = {"tokens": max(tokens, client.tokens), "cache_read_tokens": max(cache, client.cache_read), "cost": cost}
     changes.update(dispatch_denials.denial_record(log), context_warn=_context_warn(proj, log))
+    changes.update(dispatch_done.test_claim(cfg, log, tree))
     changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
     if not done and client.cost_est is not None:
         changes.update(cost=round(client.cost_est, 4), cost_est=True)
