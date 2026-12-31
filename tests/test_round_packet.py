@@ -162,7 +162,8 @@ class PacketTest(Case):
 
     def test_the_fix_note_and_the_hold_come_from_the_dispatcher(self):
         rec = {"item": "zero-rows", "round": 2, "state": "draft", "pr": PR, "note": "fixed the held blocker",
-               "body": "Moved the bound check before the read.", "started_utc": "2026-12-12T09:00:00Z"}
+               "body": "Moved the bound check before the read.", "started_utc": "2026-12-12T09:00:00Z",
+               "test_claim": {"outcome": "contradicted", "command": "python -m unittest tests.test_rows", "claim": "Tests pass."}}
         with mock.patch.object(dispatch_config, "load", return_value=SimpleNamespace(state_dir=self.dir)), \
                 mock.patch.object(round_packet.dispatch_state, "read_all", return_value=[rec]), \
                 mock.patch.object(round_packet.dispatch_hold, "arm_held", return_value="arm=hold (owner, release)"):
@@ -170,6 +171,8 @@ class PacketTest(Case):
         self.assertEqual(status, 0)
         self.assertIn("fix note: zero-rows round 2 draft: fixed the held blocker", out)
         self.assertIn("job said: Moved the bound check before the read.", out)
+        self.assertIn("tests claim contradicted, the last test run after the last code edit failed: "
+                      "`python -m unittest tests.test_rows`", out)
         self.assertIn("hold: arm=hold (owner, release)", out)
 
     def test_an_unreadable_job_record_reads_as_not_read_never_as_none(self):

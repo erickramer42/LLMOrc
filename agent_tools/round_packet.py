@@ -171,8 +171,24 @@ def note_lines(project: str, number: int) -> list[str]:
     body = " ".join(str(rec.get("body") or "").split())
     if body:
         out.append(f"  job said: {shorten(body, NOTE_CHARS)}")
+    out += claim_line(rec)
     from tasks import dispatch_web
     return out + [f"  {shorten(w, WEB_CHARS)}" for w in dispatch_web.for_pr(records, int(number))]
+
+
+CLAIM_SAID = {"backed": "a test run after the last code edit passed", "contradicted": "the last test run after the last code edit failed",
+              "unbacked": "no test run after the last code edit", "unknown": "the stream log is missing or cut"}
+
+
+def claim_line(rec: dict) -> list[str]:
+    """The job's claim that its tests passed as its stream log bears it out (dispatch.test_claims): one warning line
+    with the outcome and the command; none when the job claimed nothing or the check is off."""
+    found = rec.get("test_claim")
+    if not isinstance(found, dict):
+        return []
+    said = CLAIM_SAID.get(str(found.get("outcome")), str(found.get("outcome")))
+    command = f": `{found['command']}`" if found.get("command") else ""
+    return [shorten(f"  tests claim {found.get('outcome')}, {said}{command}", NOTE_CHARS)]
 
 
 def state_lines(proj, pull: dict, last: str, unread: bool = False) -> list[str]:
