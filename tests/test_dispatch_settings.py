@@ -104,6 +104,7 @@ class Settable(Base):
             ("pre_read", "false", lambda s: (s.reread().pre_read.on, s.reread().pre_read.model), (False, "fable")),
             ("safety_read", "true", lambda s: s.reread().safety_read.on, True),
             ("saver", '{"weekly_share": 0.8, "model": "haiku"}', lambda s: tuple(s.reread().saver), (0.8, "haiku", "")),
+            ("pace", "true", lambda s: s.reread().pace.on, True),
             ("budgets", '{"max_cost_usd": 3}', lambda s: s.reread().budget("max_cost_usd"), 3.0),
             ("headless_check", '{"model": "opus", "one_in": 4}', lambda s: tuple(s.reread().headless_check), ("opus", 4, 20)),
             ("order_bound", '["gen/**"]', lambda s: projects.load_project("demo", s.projects).order_bound, ("gen/**",)),

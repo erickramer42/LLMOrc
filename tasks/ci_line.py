@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import ci_read, dispatch_event, flake_rerun, infra_rerun, lane_route, no_runner, pr_ci, pr_notify
+from tasks import ci_green, ci_read, dispatch_event, flake_rerun, infra_rerun, lane_route, no_runner, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
@@ -161,7 +161,8 @@ def settled_green(github: Callable[[], GitHub], run: Run) -> bool:
 
 
 def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> List[str]:
-    """Tells the project's inbox the run's line once per run id and attempt; the pass's line, or none."""
+    """Tells the project's inbox the run's line once per run id and attempt; the pass's line, or none. At the low notify
+    level a green line is sent only when its pull request needs a hand check now, saying so, else kept (ci_green)."""
     green = run[3] in PASSED_CHECKS
     mine = run[5] == test_workflow(board, project)
     if green and not mine:
@@ -178,6 +179,11 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
         where = key(run)
         if pr_notify.told(board, project, where):
             return []
+    if green and ci_green.low(board, project):
+        text, kept = ci_green.judge(board, project, github, run, where, said)
+        if text is None:
+            return [kept] if kept else []
+        said = text
     got = dispatch_event.report_line(board, project, run[1], where, said)
     if got is None:
         got = to_lane(board, project, run, said, where)

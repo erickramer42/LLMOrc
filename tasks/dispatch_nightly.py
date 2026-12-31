@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from agent_tools import capacity
+from agent_tools import capacity, notes_sweep
 from tasks import dispatch_hold, dispatch_m68, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError
@@ -19,6 +19,18 @@ SENT_FILE = "nightly-stale-sent.json"
 SETTLED = ("merged", "closed", "dropped")
 Say = Callable[[str], None]
 Notify = Callable[[str, str], str]
+
+
+def sweep_notes(project: str, stamp: datetime, say: Say) -> None:
+    """The nightly's last step: the project's finished notes lines archived (agent_tools notes-sweep --apply), each line said; a
+    project with no coordination block says nothing and a failure is one line."""
+    try:
+        found = notes_sweep.for_project(project, apply=True, now=stamp)
+    except Exception as exc:  # trap: the sweep must never stop the nightly report
+        say(f"notes sweep: not run: {exc}")
+        return
+    for line in found.lines if found else []:
+        say(f"notes sweep: {line}")
 
 
 def touched(rec: dict, since: datetime) -> bool:

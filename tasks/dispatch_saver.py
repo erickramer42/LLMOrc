@@ -6,13 +6,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
-from tasks import dispatch_hold, dispatch_state, dispatch_usage
+from tasks import dispatch_hold, dispatch_pace, dispatch_state, dispatch_usage
 from tasks.dispatch_config import Config, DispatchError
 
 FILE = "saver.json"
 WEEKLY = "seven_day"
 VERBS = ("on", "off", "status")
-WINDOW, UNTIL, AUTO, OFF = "window", "until", "auto", "off"
+WINDOW, UNTIL, AUTO, OFF, PACE = "window", "until", "auto", "off", "pace"
 MAX_DAYS = 8
 Say = Callable[[str], None]
 
@@ -69,6 +69,12 @@ def _auto(cfg: Config, now: datetime) -> Optional[State]:
                        f"{cfg.saver.weekly_share:g}", found[1])
 
 
+def _paced(cfg: Config, now: datetime) -> Optional[State]:
+    """The saver the usage pace's saver step turns on by itself (dispatch_pace), until the window's reset at the latest."""
+    found = dispatch_pace.saver_why(cfg, now)
+    return State(PACE, found[0], found[1]) if found else None
+
+
 def _off_by_hand(cfg: Config, now: datetime) -> Optional[datetime]:
     data, _ = overlay(cfg)
     until = dispatch_usage._at((data or {}).get("until"))
@@ -86,7 +92,7 @@ def state(cfg: Config, now: Optional[datetime] = None) -> Optional[State]:
         if data["source"] == OFF:
             return None
         return State(data["source"], str(data.get("why") or "by hand"), until, data.get("by"), data.get("since"))
-    return _auto(cfg, now)
+    return _auto(cfg, now) or _paced(cfg, now)
 
 
 def hold(cfg: Config, now: Optional[datetime] = None) -> Optional[dispatch_usage.Hold]:
@@ -113,7 +119,7 @@ def pick(cfg: Config, safety: bool, model: str, effort: str, now: Optional[datet
 
 
 def _how(held: State) -> str:
-    if held.source == AUTO:
+    if held.source in (AUTO, PACE):
         return f"on by itself: {held.why}"
     return "set by hand" + (" with --until" if held.source == UNTIL else "")
 
@@ -193,7 +199,7 @@ def command(cfg: Config, verb: Optional[str], until: Optional[str], why: str, sa
                 data = {"source": source, "until": at.isoformat(timespec="seconds"), "since": dispatch_state.stamp(), "by": by,
                         "why": " ".join(why.split()) or ("the weekly window's share" if source == WINDOW else "until " + at.strftime("%a %H:%M"))}
             else:
-                auto = _auto(cfg, now)
+                auto = _auto(cfg, now) or _paced(cfg, now)
                 data = ({"source": OFF, "until": auto.until.isoformat(timespec="seconds"), "since": dispatch_state.stamp(), "by": by,
                          "why": "turned off by hand"} if auto else {})
             dispatch_hold.write_file(path(cfg), data)

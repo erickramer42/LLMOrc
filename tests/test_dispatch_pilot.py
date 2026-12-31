@@ -638,6 +638,7 @@ class Routing(unittest.TestCase):
         with mock.patch.object(dispatch_event, "load", return_value=self.cfg), \
                 mock.patch("tasks.dispatch_notify.notifier") as notifier, \
                 mock.patch.object(ci_line.pr_notify, "told", return_value=False), \
+                mock.patch.object(ci_line.ci_green, "low", return_value=False), \
                 mock.patch.object(ci_line, "rerun", return_value=False), \
                 mock.patch.object(ci_line, "test_workflow", return_value="CI"), \
                 mock.patch.object(ci_line, "settled_green", return_value=True), \

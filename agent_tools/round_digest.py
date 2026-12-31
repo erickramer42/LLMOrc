@@ -9,7 +9,7 @@ from pathlib import Path
 
 from agent_tools import board_rows, capacity, ci, lane_config, owner, prompt_wait, prs, prune, review, round_orphans
 from agent_tools.logtext import shorten
-from tasks import dispatch_config, dispatch_state, pr_actions, pr_service, profile_pin
+from tasks import dispatch_config, dispatch_pace, dispatch_state, pr_actions, pr_service, profile_pin
 from tasks.board import Board, TaskError
 from tasks.projects import projects_path
 
@@ -24,7 +24,7 @@ SESSION_LINES = 6
 ITEMS_SHOWN = 3
 DRIFT_LOOKUPS = 8
 MAIN = "main"
-QUIET = ("questions", "prompts", "capacity")
+QUIET = ("questions", "prompts", "capacity", "pace")
 QUESTION_CHARS = 90
 BOARD_PARTS = ("now", "sessions")
 CUT_ORDER = ("now", "sessions", "queue", "prs", "main", "orphans", "drift")
@@ -349,6 +349,19 @@ def question_lines(ctx: Context) -> list[str]:
             for r in sorted(asked, key=lambda r: r.get("asked") or "")]
 
 
+def pace_lines(ctx: Context) -> list[str]:
+    """The usage pace of the project's weekly window (tasks/dispatch_pace.py); none when the project has no dispatcher, or
+    when dispatch.pace is off and no current reading is kept to measure."""
+    try:
+        cfg = dispatch_config.load(ctx.proj.name)
+    except dispatch_config.DispatchError:
+        return []
+    pace = dispatch_pace.now_pace(cfg, ctx.now)
+    if not pace.known and not cfg.pace.on:
+        return []
+    return [shorten(dispatch_pace.brief(cfg, ctx.now, pace), LINE_CHARS)]
+
+
 def capacity_lines(ctx: Context) -> list[str]:
     """The one capacity line, or nothing when the caller gave no readers."""
     return capacity.lines(ctx.capacity) if ctx.capacity is not None else []
@@ -391,8 +404,8 @@ def build(proj, records: Path, run=None, now: datetime | None = None, board: boo
         ctx.pulls_error = _why(exc)
     if ctx.board_lines and ctx.pulls:
         _lanes(ctx)
-    parts = (("questions", question_lines), ("prompts", prompt_lines), ("capacity", capacity_lines), ("now", now_lines),
-             ("sessions", session_lines), ("queue", queue_lines), ("prs", pull_lines), ("main", main_lines),
+    parts = (("questions", question_lines), ("prompts", prompt_lines), ("capacity", capacity_lines), ("pace", pace_lines),
+             ("now", now_lines), ("sessions", session_lines), ("queue", queue_lines), ("prs", pull_lines), ("main", main_lines),
              ("orphans", orphan_lines), ("drift", drift_lines))
     sections = [_part(name, reader, ctx) for name, reader in parts
                 if (board or name not in BOARD_PARTS) and (readers is not None or name != "capacity")]

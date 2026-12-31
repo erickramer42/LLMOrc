@@ -62,6 +62,7 @@ SETTABLE = {s.key: s for s in (
     _dispatch("safety_read", "true or false: the delta read of a safety pull request at each push", "off", False),
     _dispatch("headless_check", 'an object {"model": "opus", "one_in": n, "first": n}: that model\'s clean read counts as a non-safety pull request\'s hand check (needs dispatch.arm hold and hand_read); null removes it', "off"),
     _dispatch("saver", 'an object {"weekly_share": 0 to 1, "model": name, "effort": name}: the share of the weekly usage window that turns the token saver on by itself and what a non-safety pre-read and fix round run on while it is on (`dispatch saver on|off` is the switch)', "off"),
+    _dispatch("pace", "true or false: the usage pace steps against the plan line of dispatch.pace.points (the line shows either way)", "off", False),
     _dispatch("light_start", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) starts without the client\'s git instructions and status and with the default output style, the arm in the job record; null removes it', "off"),
     _dispatch("budgets", "an object of numbers above 0 for max_tokens, max_wall_min, max_cost_usd, stall_min, max_tool_min", "none"),
 )}

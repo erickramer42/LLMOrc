@@ -97,6 +97,18 @@ class Saver(NamedTuple):
     effort: str = ""
 
 
+class Pace(NamedTuple):
+    """dispatch.pace (absent: the pace line shows while a current reading is kept and no step runs; tasks/dispatch_pace.py): `on` runs the steps against the
+    plan line, `points` the plan's (time, share) points, straight between them (an even week when none falls in the window);
+    `metering_until` and `metering_factor` a metering change inside the window: until that time each action counts `factor`
+    against the windows; `target_usd` the project's weekly spend target that `dispatch pace` sets its spend against."""
+    on: bool = False
+    points: Tuple[Tuple[datetime, float], ...] = ()
+    metering_until: Optional[datetime] = None
+    metering_factor: float = 1.0
+    target_usd: float = 0.0
+
+
 APPROVED_READERS = ("opus",)
 
 
@@ -201,6 +213,7 @@ class Config(NamedTuple):
     headless_check: Optional[HeadlessCheck] = None
     release: str = ""
     saver: Optional[Saver] = None
+    pace: Pace = Pace()
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -651,6 +664,37 @@ def _saver(value, name: str) -> Optional[Saver]:
     return got._replace(weekly_share=float(got.weekly_share))
 
 
+def _when(value: object) -> Optional[datetime]:
+    try:
+        at = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.astimezone()
+
+
+def _pace(value, name: str) -> Pace:
+    """The pace block, checked; the default (off, an even line, no metering change, no target) when it is absent."""
+    if value is None:
+        return Pace()
+    problem = (f"project {name!r}: dispatch.pace takes {{\"on\": true or false (default false), \"points\": [[<ISO time, local "
+               "when it has no offset>, <share 0 to 1>], ...], \"metering\": {\"until\": <ISO time>, \"factor\": <over 0 to 1: what "
+               "each action counts until then>}, \"target_usd\": <the weekly spend target, 0 or more>}")
+    if not isinstance(value, dict) or set(value) - {"on", "points", "metering", "target_usd"}:
+        raise DispatchError(problem)
+    points, meter, target = value.get("points") or [], value.get("metering"), value.get("target_usd", 0)
+    if (not isinstance(value.get("on", False), bool) or not isinstance(points, list)
+            or not all(isinstance(p, list) and len(p) == 2 and _when(p[0]) and _share(p[1]) for p in points)
+            or isinstance(target, bool) or not isinstance(target, (int, float)) or target < 0):
+        raise DispatchError(problem)
+    until, factor = None, 1.0
+    if meter is not None:
+        if not isinstance(meter, dict) or set(meter) != {"until", "factor"} or not _when(meter["until"]) \
+                or isinstance(meter["factor"], bool) or not isinstance(meter["factor"], (int, float)) or not 0 < meter["factor"] <= 1:
+            raise DispatchError(problem)
+        until, factor = _when(meter["until"]), float(meter["factor"])
+    return Pace(value.get("on", False), tuple(sorted((_when(t), float(s)) for t, s in points)), until, factor, float(target))
+
+
 def _hand_read(value, name: str) -> Optional[HandRead]:
     """The hand_read block, checked; None when it is absent (no read, and the commands refuse)."""
     problem = (f"project {name!r}: dispatch.hand_read takes {{\"on\": true or false (default false), \"model\": <the client's model "
@@ -779,7 +823,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
             "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "end_at_push", "premise_check", "cost_pause",
-            "fresh_context", "release", "saver")
+            "fresh_context", "release", "saver", "pace")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -814,7 +858,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     return Config(
         run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
-        release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name),
+        release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name), pace=_pace(entry.get("pace"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
         usage_holds=_usage_windows(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),

@@ -41,6 +41,7 @@ DELTA_WHOLE = "every changed file (the read was a delta)"
 CHECKS_POLL_S = 30.0
 WORKTREE = "board-pr{n}-{head}"
 FRESH_READS = 2
+POOL_HELD = "pool hold: "
 DRAFT_REASON = "this pull request is a draft, and it is approved after it is ready for review."
 MERGE_FIELDS = ("allow_merge_commit", "allow_rebase_merge", "squash_merge_commit_title",
                 "squash_merge_commit_message")
@@ -353,7 +354,7 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
 
 def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
            pair: Optional[bool] = None, fresh: bool = False, full: bool = False,
-           since: Optional[dict] = None, off_pool: Optional[str] = None) -> dict:
+           since: Optional[dict] = None, off_pool: Optional[str] = None, asked: bool = False) -> dict:
     """Posts a large_diff_read of the pull request's change at its head, or a
     COMMENT when the change is over the kind's cap. A pair (pr_pair.sides)
     keeps side A's copy as the record's task and side B's as pair_task: two
@@ -370,7 +371,8 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     pair is held
     for the pool (pr_pool_read.hold), its patterns kept as held_for. With
     off_pool, the worker outside the pool whose read the head's review
-    posted (pr_pool_read.off_pool), that reviewed read is replaced too."""
+    posted (pr_pool_read.off_pool), that reviewed read is replaced too. With asked, a person's read label
+    asked for it: the record says so, and pr-watch never withdraws it for a pool hold."""
     proj = github_project(board, project)
     gh = gh or GitHub(proj.github)
     pull = _open_pull(gh, number)
@@ -392,6 +394,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     plan = pr_rules.plan(proj, records, head, lambda r: pr_pair.state(board, r), lines, forced)
     record = {"repo": proj.github, "pr": number, "head": head, "base": base,
               "labels": pull["labels"], "created_utc": _now(), "task_id": None, "review": None,
+              **({"asked": True} if asked else {}),
               **({"design_intent": pull["intent"]} if pull.get("intent") else {}),
               **({**since, "round": plan["round"]} if since and not forced else plan)}
     record.update(pr_rules.frozen(board, proj, records, head,
@@ -606,6 +609,11 @@ def unanswered(board: Board, proj: Project, record: dict) -> Optional[str]:
     return why if event == COMMENT else None
 
 
+def fresh_used(earlier: List[dict]) -> int:
+    """The fresh reads a head has used: an earlier read withdrawn by pr-watch for a pool hold (POOL_HELD) is not one."""
+    return sum(1 for e in earlier if not str(e.get("why") or "").startswith(POOL_HELD))
+
+
 def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
     """The record's earlier reads with its own added, when its read failed or
     was withdrawn before any review, or is done but unanswered or its carry
@@ -624,7 +632,7 @@ def _earlier_reads(board: Board, proj: Project, record: dict) -> List[dict]:
         raise NotReplaced(f"{at}: read {record['task_id']} is {view['state']}; only a failed, "
                         "withdrawn or unanswered read is replaced")
     earlier = list(record.get("earlier_reads") or [])
-    if len(earlier) >= FRESH_READS:
+    if fresh_used(earlier) >= FRESH_READS:
         raise NotReplaced(f"{at} already had {FRESH_READS} fresh reads")
     why = cannot or view.get("failure") or (view.get("withdrawn") or {}).get("reason") or ""
     entry = {"task_id": record["task_id"], "state": view["state"], "why": why,
