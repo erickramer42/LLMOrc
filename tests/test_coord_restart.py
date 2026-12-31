@@ -39,9 +39,9 @@ def call(cid, name="Bash", **given):
     return {"type": "tool_use", "id": cid, "name": name, "input": given}
 
 
-def result(uuid, cid, out="ok"):
+def result(uuid, cid, out="ok", error=False):
     return {"type": "user", "uuid": uuid, "timestamp": STAMP, "message": {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": cid, "content": out}]}}
+        {"type": "tool_result", "tool_use_id": cid, "content": out, **({"is_error": True} if error else {})}]}}
 
 
 def text(words):
@@ -116,6 +116,19 @@ class NeverWhileTests(RestartCase):
                                       "bx7 has no completion notice"),
             "background, its notice": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
                                              person("n1", "<task-notification>bx7 done</task-notification>")), {}, None),
+            "background, notice queued mid-turn": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"), {
+                "type": "attachment", "uuid": "q1", "timestamp": STAMP, "attachment": {
+                    "type": "queued_command", "prompt": "<task-notification>bx7 done</task-notification>"}}), {}, None),
+            "background, queue-operation row only": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"), {
+                "type": "queue-operation", "operation": "enqueue", "timestamp": STAMP,
+                "content": "<task-notification>bx7 done</task-notification>"}), {}, "bx7 has no completion notice"),
+            "background, stopped": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
+                                          said("s", call("k1", "TaskStop", task_id="bx7")),
+                                          result("s1", "k1", "Successfully stopped task: bx7 (make)")), {}, None),
+            "background, stop failed": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
+                                              said("s", call("k1", "TaskStop", task_id="bx7")),
+                                              result("s1", "k1", "Failed to stop task bx7", error=True)), {},
+                                        "bx7 has no completion notice"),
             "background agent, no notice": (saved(said("g", agent), result("g1", "b2", launched)), {},
                                             "a1b2c3 has no completion notice"),
             "background agent, its notice": (saved(said("g", agent), result("g1", "b2", launched),
