@@ -212,22 +212,25 @@ def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
     return f"held: a person's review at the head asks for changes: {person_review.first_words(found, CLAIM_CHARS)}"
 
 
-def overlap_why(cfg: Config, pull: Pull, others: List[Pull]) -> Optional[str]:
+def overlap_why(cfg: Config, pull: Pull, others: List[Pull], skipped: Optional[List[str]] = None) -> Optional[str]:
     """Why a lower-numbered open job pull request holds the arm, or None. One GitHub could not read holds until it can,
     since neither its files nor its base are known; the rest go through pr_ready.earlier_why, the rule pr-watch's ready
     reads: a shared file holds when an order_bound glob names it, the two conflict on the base's current head or that
     merge (the project included) cannot be read, and a clean overlap or one into another base holds nothing. Only the
-    lower number holds, so of two overlapping pull requests the lower one arms and the two never hold each other."""
+    lower number holds, so of two overlapping pull requests the lower one arms and the two never hold each other. A
+    lower one marked held for merge order (`dispatch mark --as held`, read from the job records) holds nothing and is
+    named in `skipped`; a mark that cannot be read keeps the hold."""
+    # trap: pr_ready's imports reach dispatch_run, which imports this module, so a top-level import is a cycle
+    from tasks import pr_ready
     unread = next((o["number"] for o in sorted(others, key=lambda o: o["number"])
                    if o["number"] < pull["number"] and o.get("unread")), None)
     if unread:
-        return f"#{unread} could not be read, held until it can"
-    # trap: pr_ready's imports reach dispatch_run, which imports this module, so a top-level import is a cycle
-    from tasks import pr_ready
+        return f"#{unread} could not be read, held until it can" + pr_ready._reverse(unread, pull["number"])
     seen = [{"number": o["number"], "base_ref": o.get("base"), "head": o.get("head"), "files": o["files"]} for o in others]
     return pr_ready.earlier_why({"number": pull["number"], "base_ref": pull.get("base"), "head": pull["head"]},
                                 pull["files"], seen, lambda o: o["files"],
-                                lambda: load_project(cfg.project, cfg.projects_file))
+                                lambda: load_project(cfg.project, cfg.projects_file), None,
+                                lambda: dispatch_state.held_for_order(dispatch_state.read_all(cfg.state_dir)), skipped)
 
 
 def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
@@ -524,9 +527,11 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             out["hand_armed"] = True
         return out
     passed = pr_check_pass.standing(records_dir(), cfg.project, pull["number"], "overlap", pull["head"])
-    why = None if passed else overlap_why(cfg, pull, others)
+    skipped: List[str] = []
+    why = None if passed else overlap_why(cfg, pull, others, skipped)
+    skips = "".join(f"; overlap: {line}" for line in skipped)
     if why:
-        return {"state": "held", "note": f"overlap: {why}"}
+        return {"state": "held", "note": f"overlap: {why}{skips}"}
     held, by_read = dispatch_hold.arm_held(cfg), None
     if held:
         # trap: dispatch_hand_read imports dispatch_safety_read, which imports this module
@@ -538,17 +543,18 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             if by_read is not None and by_read.kind == dispatch_hand_read.HOLD:
                 out["note"] += f"; headless hand check: {by_read.why}"
                 out["headless"] = {"verdict": "sampled" if by_read.sampled else "held", "why": by_read.why, "head": pull["head"]}
+            out["note"] += skips
             return out
     held = pr_sweep_hold.why(records_dir(), cfg.github, cfg.project, pull)
     if held:
-        return {"state": "held", "note": held}
+        return {"state": "held", "note": held + skips}
     try:
         hub.arm(pull["number"], cfg.merge_method, pull["head"])
         if not hub.view(pull["number"])["armed"]:
-            return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
+            return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed" + skips}
     except (HubError, WritesStopped) as exc:
-        return {"state": "blocked", "note": f"no auto-merge: {exc}"}
-    out = {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "")}
+        return {"state": "blocked", "note": f"no auto-merge: {exc}{skips}"}
+    out = {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "") + skips}
     if by_read is not None:
         out["note"] += f"; hand check: {by_read.why}" + (f"; {len(by_read.follow_ups)} follow-up(s) recorded" if by_read.follow_ups else "")
         out["headless"] = {"verdict": "passed", "why": by_read.why, "head": pull["head"], "follow_ups": list(by_read.follow_ups)}

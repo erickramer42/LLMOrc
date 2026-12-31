@@ -199,6 +199,25 @@ def cap_skipped(records: List[dict]) -> set:
     return {r["pr"] for r in records if r.get("pr") and r.get("cap_skip") in CAP_SKIPS}
 
 
+def held_for_order(records: List[dict]) -> set:
+    """The pull requests a record of theirs marks `held` for merge order (`dispatch mark --as held`), which the overlap rule
+    (pr_ready.earlier_why) does not wait for; a `folded` mark is not read here. ValueError when the marks cannot be told: a
+    job record file that cannot be read (its pull request is unknown) or a mark that is neither folded nor held, so the caller
+    keeps the hold."""
+    found = set()
+    for rec in records:
+        if rec.get("state") == "unreadable":
+            raise ValueError(f"{rec.get('unreadable') or 'a job record file'} cannot be read, so the pull request it marks is unknown")
+        mark = rec.get("cap_skip")
+        if mark is None:
+            continue
+        if mark not in CAP_SKIPS or (mark == "held" and not isinstance(rec.get("pr"), int)):
+            raise ValueError(f"the record of {rec.get('item')} has a mark that cannot be read: {mark!r} on pull request {rec.get('pr')!r}")
+        if mark == "held":
+            found.add(rec["pr"])
+    return found
+
+
 def branch_for(item_id: str, records: List[dict]) -> str:
     """The branch a new job of the item works on: dispatch/<id>, or the first dispatch/<id>-<n> (n from 2) no record has used, so
     a requeued item never starts on the branch its superseded job left."""
