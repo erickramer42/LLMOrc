@@ -31,7 +31,7 @@ STEPS = (
     ("skipped: no pool read: held", REVIEWER, "release the hold, or record the sweep's hand check (pr-hand-check)"),
     ("skipped: no pool read: checks failed", AUTHOR, "fix the failed checks and push"),
     ("skipped: no pool read: checks running", CHECKS, "wait for its checks"),
-    ("skipped: no pool read", AUTHOR, "wait for the fix round's push (or the job's), or settle the confirmed blocker"),
+    ("skipped: no pool read", AUTHOR, "wait for the fix round's push, or settle the confirmed blocker"),
     ("fetch:", REVIEWER, "fetch its head into the clone"),
     ("blocked: refused text", AUTHOR, "remove the refused text the review names"),
     ("checks failed", AUTHOR, "fix the failed checks and push"),

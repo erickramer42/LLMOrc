@@ -11,14 +11,11 @@ Supersedes: ADR-0013
 A pull request that pushes several heads in an hour must not get a full read of each, and a delta read of a labeled
 pull request must not approve it. The Thirty-Seventh Measurement (ADR-0002) registers the ship rule.
 
-- **Settled heads.** A pull request's first read posts at once. A later head's read posts once every check at the head
-  has finished, whatever its outcome, or `SETTLE_MINUTES` (15) have passed since pr-watch first saw it; until then the
-  step reads `settling: <head> waits for its checks (<states>) or <n> more quiet minutes`. A re-approval needs no read
-  and does not wait. Amended 2026-12-30: no pool read posts, a first read included, while the head's checks are red
-  or running, a person's or a sweep's hold stands (`pr_sweep_hold`), a dispatcher job or fix round runs on the pull
-  request, or a confirmed blocker is open (`pr_pool_hold`); the step reads `skipped: no pool read: <why>` and the read
-  goes once, when all of it is clear. A head with no check at all is read. A head a newer head replaces before it has a read is skipped and logged in `pr_skipped.jsonl`. The
-  next read's delta runs from the last reviewed head, so the skipped head's change is in it.
+- **Settled heads.** No pool read posts, a first read included, while the head's checks are red or running, a hold
+  stands (a person's or a sweep's, `pr_sweep_hold`), a dispatcher job or fix round runs on the pull request, or a
+  confirmed blocker is open (`pr_pool_hold`); the step reads `skipped: no pool read: <why>` and the read goes once all
+  is clear (a head with no check is read). A later head also reads `settling: <head> waits for its checks (<states>)
+  or <n> more quiet minutes` for `SETTLE_MINUTES` (15) from when pr-watch first saw it. A re-approval needs no read and does not wait. A head a newer head replaces before it has a read is skipped and logged in `pr_skipped.jsonl`; the next read's delta runs from the last reviewed head, so its change is in it.
 - **Shadow reads.** A skipped head whose commit id, read as a hexadecimal number, is a multiple of `SHADOW_EVERY` (3)
   gets a `large_diff_read` of the pull request's change at that head, posted as `pr-shadow-<n>` for the pool's workers
   alone, on the light model, never reviewed or posted to GitHub. Its ledger entry has no `pr`, so it counts toward the

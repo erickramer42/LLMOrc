@@ -128,7 +128,7 @@ class PoolHoldTests(PullTestCase):
         self.fake.status["statuses"] = []
         self.assertRegex(self.watch()[0], r"^#5 submitted: read ")
 
-    def test_the_skip_shows_in_the_round_digest_as_the_next_move(self):
+    def test_the_skip_shows_in_the_round_digest_as_the_authors_move(self):
         cases = [
             ("a fix round", "fix round 3 runs; the read waits for its push", pr_actions.AUTHOR, "fix round's push"),
             ("red checks", "checks failed at abc (ci=failure); the read waits", pr_actions.AUTHOR, "fix the failed checks"),
