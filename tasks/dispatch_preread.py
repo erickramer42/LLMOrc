@@ -183,6 +183,9 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
                         "note": f"unavailable: the client's {gone.kind} error ({gone.text}); the read has not run, so the pull "
                                 "request is held and never counts as clean"}
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
+        wrong = adapter.not_ran(obj, pre.model)
+        if wrong:
+            raise ValueError(wrong)
         found, dropped = checked(parse(adapter.text(obj)), tree)
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
         return {**out, "state": FAILED, "cost": round(cost, 4), "secs": round(time.monotonic() - started, 1),

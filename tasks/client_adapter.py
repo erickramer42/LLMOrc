@@ -179,6 +179,27 @@ class PrintMode:
         return not result.get("is_error") and result.get("subtype") == "success"
 
     @staticmethod
+    def models(result: dict) -> List[str]:
+        """The models the result says ran (its modelUsage names); none when it lists none."""
+        used = result.get("modelUsage")
+        return sorted(str(name) for name in used) if isinstance(used, dict) else []
+
+    @classmethod
+    def ran(cls, result: dict, model: str) -> bool:
+        """Whether the result lists the requested model: a name that is the request or starts with it (a full model name),
+        or that holds it between hyphens (an alias such as opus in m-opus-5-6), a `[...]` context suffix left off the
+        request. A result that lists no model, or only others, did not run it; with no request there is nothing to check."""
+        want = str(model or "").split("[")[0].strip().lower()
+        return not want or any(name.lower().startswith(want) or f"-{want}-" in f"-{name.lower()}-" for name in cls.models(result))
+
+    @classmethod
+    def not_ran(cls, result: dict, model: str) -> str:
+        """Why the result is refused when it does not list the requested model, else an empty text."""
+        if cls.ran(result, model):
+            return ""
+        return f"the client did not answer with {model}: " + (", ".join(cls.models(result)) or "its result lists no model")
+
+    @staticmethod
     def capped(result: dict) -> bool:
         """Whether the result says the client stopped at its own spend cap."""
         return result.get("subtype") == CAPPED

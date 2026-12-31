@@ -259,6 +259,9 @@ def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: P
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
+        wrong = adapter.not_ran(obj, hand.model)
+        if wrong:
+            raise ValueError(wrong)
         found, dropped = checked(dispatch_preread.parse(adapter.text(obj)))
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
         note = f"failed: {_words(exc)}"
