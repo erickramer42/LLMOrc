@@ -191,9 +191,9 @@ POS = re.compile(r"^-?\d+,-?\d+$")
 def launch(proj) -> dict:
     """The project's optional launch section for `lane open`: windows, linux and macos, each the terminal command (a list of
     words; {project}, {lane} and {cwd} are filled, {pos} becomes --pos x,y or nothing, {command} becomes the session's
-    command) that opens a tab, client, the session's program and its first words ({model} and {effort} filled; the
+    command) that opens a tab, client, the session's program and its first words ({lane}, {model} and {effort} filled; the
     defaults are in agent_tools/lane_launch.json), resume, the words that resume a coordinator's old session after a
-    failed restart ({session} filled; default the client's words with --resume {session}, ADR-0206), and pos, a
+    failed restart ({session} filled too; default the client's words with --resume {session}, ADR-0206), and pos, a
     window's x,y."""
     section = _paths(proj, "launch", "pos", lists=(*LAUNCH_OS, "client", "resume"))
     if "pos" in section and not POS.match(section["pos"]):
