@@ -159,13 +159,13 @@ def spent(out: Path) -> float:
                for r in records(out) for a in r.get("attempts") or [])
 
 
-def _counting(client: Optional[hr.Client], called: List[Optional[dict]], mark: Callable[[], None] = lambda: None) -> hr.Client:
+def _counting(cfg: Config, client: Optional[hr.Client], called: List[Optional[dict]], mark: Callable[[], None] = lambda: None) -> hr.Client:
     """The client, `mark` run before its first call, each call marked in `called` and its answer kept there."""
     def call(*args):
         if not called:
             mark()
         called.append(None)
-        called[-1] = got = (client or dispatch_preread.run_client)(*args)
+        called[-1] = got = dispatch_preread.reader(cfg, client)(*args)
         return got
     return call
 
@@ -238,7 +238,7 @@ def read_one(cfg: Config, out: Path, stage: str, h: dict, rec: dict, room: Calla
             raise Stop(f"{name}: another run is starting it; the read is left to it") from None
         called: List[Optional[dict]] = []
         try:
-            got = attempt(reading, stage, h, rec, start, run, _counting(client, called, mark))
+            got = attempt(reading, stage, h, rec, start, run, _counting(reading, client, called, mark))
         except (DispatchError, OSError) as exc:
             got = {**start, "state": FAILED, "note": f"failed: {hr._words(exc)}"}
         got = _outage(reading, stage, got, called)

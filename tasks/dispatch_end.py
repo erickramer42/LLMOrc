@@ -345,7 +345,7 @@ def empty_answer(cfg: Config, hub: Hub, rec: dict, denials: Optional[int], pushe
     or GitHub cannot say, since a round with work in it must still block on its missing body or pull request."""
     if rec["kind"] != "task" or not rec.get("answer") or rec.get("batch") or rec.get("report") or denials != 0:
         return None
-    message = dispatch_job.final(log)
+    message = dispatch_job.final(cfg, log)
     if not message or dispatch_job.dirty(tree, run):
         return None
     if _ahead(cfg, tree, "HEAD", run) != 0 or (pushed and _ahead(cfg, tree, pushed, run) != 0):

@@ -132,7 +132,7 @@ def own_push(command: str, tree: Path, branch: str) -> bool:
     return bool(branch) and rest[:1] == ["push"] and len(named) == 2 and named[0] == "origin" and named[1] in refs
 
 
-def _at_end(rec: dict, tree: Path) -> bool:
+def _at_end(cfg: Config, rec: dict, tree: Path) -> bool:
     """Whether the lost round's stream log shows the round was at its end: its stream closed in a clean result
     (dispatch_job.clean_end) whose final message does not end on a `RESUME:` line (dispatch_pause.left: a round told its
     budget is ending commits, pushes and ends cleanly on one with work left; the lost record cannot show whether it was
@@ -143,9 +143,9 @@ def _at_end(rec: dict, tree: Path) -> bool:
     if not rec.get("log"):
         return False
     log = Path(rec["log"])
-    if dispatch_job.clean_end(log):
-        return dispatch_pause.left(log) is None
-    client, last, done = client_adapter.of(), None, set()
+    if dispatch_job.clean_end(cfg, log):
+        return dispatch_pause.left(cfg, log) is None
+    client, last, done = client_adapter.of(cfg), None, set()
     for event in client.events(log):
         if event.get("parent_tool_use_id"):
             continue
@@ -228,7 +228,7 @@ def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run
     if dispatch_unpushed.dirty(tree, run):
         return None
     tip = tree_head(tree, run)
-    if not tip or not made(rec, tip) or not _at_end(rec, tree):
+    if not tip or not made(rec, tip) or not _at_end(cfg, rec, tree):
         return None
     dispatch_unpushed.clear(tree, run)
     try:

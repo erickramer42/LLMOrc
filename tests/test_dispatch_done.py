@@ -211,12 +211,12 @@ class TestClaim(unittest.TestCase):
                 paths = [self.log(n, e) for n, e in logs.items()]
                 (self.tree / dispatch_done.dispatch_job.BODY_FILE).write_text("Tests: the 3 tests pass.\n", encoding="utf-8")
                 log = paths[-1] if paths else self.root / "x-0.stream.log"
-                self.assertEqual(dispatch_done.claim_of(log, self.tree)["outcome"], want)
+                self.assertEqual(dispatch_done.claim_of(dispatch_fakes.make_config(self.root), log, self.tree)["outcome"], want)
 
     def test_no_claim_is_no_check_and_the_key_is_off_by_default(self):
         log = self.log("x-0.stream.log", [INIT, *called(1, "Bash", {"command": UNIT}, "FAILED (errors=1)", True),
                                           finished("Moved the bound check before the read.")])
-        self.assertIsNone(dispatch_done.claim_of(log, self.tree))
+        self.assertIsNone(dispatch_done.claim_of(dispatch_fakes.make_config(self.root), log, self.tree))
         self.assertEqual(dispatch_done.test_claim(dispatch_fakes.make_config(self.root), log, self.tree), {})
         log = self.log("x-0.stream.log", [finished("The tests pass.")])
         on = dispatch_done.test_claim(dispatch_fakes.make_config(self.root, test_claims=True), log, self.tree)

@@ -9,6 +9,7 @@ from agent_tools import state_scan
 PLACEHOLDER = b"[scrubbed]"
 MIN_LEN = 8
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?KEY|(?:^|_)(?:PAT|KEY)$", re.IGNORECASE)
+MODEL_NAME = re.compile(r"(?:^|_)MODEL(?:_|$)", re.IGNORECASE)
 # trap: a stream line holds a key's line breaks as the two characters \n, so the body runs to the end of the JSON string
 KEY_BLOCK = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[^\"]*")
 LOOSE_GITHUB = re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
@@ -30,6 +31,13 @@ def known_values(env: Dict[str, str], extra: Iterable[str] = ()) -> List[bytes]:
             out.add(json.dumps(value, ensure_ascii=True)[1:-1].encode("utf-8"))
             out.add(json.dumps(value, ensure_ascii=False)[1:-1].encode("utf-8"))
     return sorted(out, key=lambda v: (-len(v), v))
+
+
+def client_secrets(env: Dict[str, str]) -> List[str]:
+    """The values of a job's dispatch.client_env variables that are secrets: every one, an address or an oddly named key
+    included, but a variable whose name says it holds a model (a MODEL word: ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL)
+    and SECRET_NAME does not also match. The stream names the model the job ran, and dispatch_job.wrong_model reads it there."""
+    return [value for name, value in env.items() if SECRET_NAME.search(name) or not MODEL_NAME.search(name)]
 
 
 class Scrubber:

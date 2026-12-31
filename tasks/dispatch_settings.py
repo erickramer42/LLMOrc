@@ -88,6 +88,8 @@ LANES = (
 WIDENS = "widens or redirects what a job may do"
 NEVER = {
     "client": f"it names the program a job runs ({WIDENS})",
+    "adapter": f"it names the client adapter a job runs through ({WIDENS})",
+    "client_env": f"it names the env file whose variables a job's client runs with ({WIDENS})",
     "tools": f"it names the tools a job loads ({WIDENS})",
     "allowed_tools": f"it names what a job's permissions allow ({WIDENS})",
     "deny_file": f"it holds what a job is denied ({WIDENS})",

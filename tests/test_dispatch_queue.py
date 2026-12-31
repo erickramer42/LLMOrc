@@ -355,9 +355,10 @@ class CommandLine(unittest.TestCase):
             log = Path(tmp) / "s.log"
             log.write_text("not json\n" + json.dumps({"type": "result", "total_cost_usd": 1.5, "usage": {
                 "input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100}}) + "\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (15, 100, 1.5, True))
+            cfg = make_config(Path(tmp))
+            self.assertEqual(dispatch_job.usage(cfg, log), (15, 100, 1.5, True))
             log.write_text("{}\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (0, 0, 0.0, False))
+            self.assertEqual(dispatch_job.usage(cfg, log), (0, 0, 0.0, False))
 
 
 class State(unittest.TestCase):
@@ -371,7 +372,7 @@ class State(unittest.TestCase):
             for r in (first, second):
                 dispatch_state.write(state, r)
             records = dispatch_state.read_all(state)
-            lost = dispatch_state.reap_lost(state, records, alive=lambda pid: pid == 22)
+            lost = dispatch_state.reap_lost(make_config(state, state_dir=state), records, alive=lambda pid: pid == 22)
             self.assertEqual([r["item"] for r in lost], ["a"])
             self.assertEqual({r["item"]: r["state"] for r in dispatch_state.read_all(state)},
                              {"a": "lost", "b": "running"})
@@ -384,7 +385,7 @@ class State(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 rec = dict(dispatch_state.new_record("a", "task", "t", "sonnet", "low", False, None), started=started)
                 dispatch_state.write(Path(tmp), rec)
-                lost = dispatch_state.reap_lost(Path(tmp), dispatch_state.read_all(Path(tmp)), alive=lambda pid: True)
+                lost = dispatch_state.reap_lost(make_config(Path(tmp), state_dir=Path(tmp)), dispatch_state.read_all(Path(tmp)), alive=lambda pid: True)
                 self.assertEqual([r["state"] for r in dispatch_state.read_all(Path(tmp))], [state])
                 self.assertEqual(len(lost), state == "lost")
 

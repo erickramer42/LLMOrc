@@ -6,12 +6,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, Iterable, NamedTuple, Optional
 
 from agent_tools import schedule_os, test_lock
 from plugin import settings_hooks
 from tasks import (
+    dispatch_client_env,
     dispatch_deny,
+    dispatch_iso,
     dispatch_job_lookup,
     dispatch_light,
     dispatch_multi_read,
@@ -23,7 +25,7 @@ from tasks import (
 )
 from tasks.board import records_dir
 from tasks.dispatch_config import Config
-from tasks.pr_github import TOKEN_VAR, USER_DROPS
+from tasks.pr_github import JOB_VAR, TOKEN_VAR, USER_DROPS
 
 if os.name == "nt":
     import winreg
@@ -119,6 +121,21 @@ def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], s
         if not out.get(key):
             out[key] = value
     return out
+
+
+def client_vars(cfg: Config, adapter_env: Iterable[str] = ()) -> dict:
+    """The variables of the project's dispatch.client_env file, read now; empty when it names none, EnvError when the file
+    cannot be read or sets a name the dispatcher sets for the job itself (KEEP_ENV, the review token, the job-guard, deny-file and
+    wait variables, the state and role variables, and the adapter's own `adapter_env`). The values go to the client's environment
+    alone (tasks/dispatch_client_env.py)."""
+    if not cfg.client_env:
+        return {}
+    reserved = (*dispatch_iso.KEEP_ENV, *GH_TOKEN_VARS, JOB_VAR, test_lock.WAIT_DIR, test_lock.RELEASE_ENV, job_guard.BASES_ENV,
+                *(k for k, _ in cfg.state_env), *filter(None, [cfg.role_env]), *adapter_env)
+    try:
+        return dispatch_client_env.read(cfg.client_env, reserved)
+    except ValueError as exc:
+        raise EnvError(str(exc)) from None
 
 
 def apply(cfg: Config) -> None:
