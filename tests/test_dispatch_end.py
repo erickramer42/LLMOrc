@@ -85,6 +85,24 @@ class Settle(unittest.TestCase):
                 self.assertEqual((out["state"], out["note"]), (state, note))
                 self.assertEqual("arm 7" in hub.calls, state == "armed")
 
+    def test_a_pull_request_with_a_guard_path_is_labeled_and_not_armed_while_its_neighbor_is_armed(self):
+        run_in = SimpleNamespace()
+        cases = [
+            ("the runner's held list", {"held": ["deploy/run.sh"]}, ("src/a.py",), False, "ready", False),
+            ("a guard file in the pull request's list under run_in", {}, (".githooks/pre-commit",), True, "ready", False),
+            ("a guard file in the list with no run_in and no held list", {}, (".githooks/pre-commit",), False, "armed", True),
+            ("no guard path", {"held": []}, ("src/a.py",), True, "armed", True),
+        ]
+        for name, extra, files, under_run_in, state, armed in cases:
+            with self.subTest(name):
+                self.cfg = make_config(Path(self.tmp.name), run_in=run_in if under_run_in else None)
+                hub = FakeHub(raw_pull(files=files))
+                out = self.run_settle(hub, job(**extra))
+                self.assertEqual((out["state"], "arm 7" in hub.calls), (state, armed))
+                self.assertEqual("guard-change" in [x["name"] for x in hub.pulls[7]["labels"]], not armed)
+                if not armed:
+                    self.assertIn(dispatch_end.GUARD_HELD, out["note"])
+
     def test_the_project_merge_method_reaches_the_arm_call(self):
         self.cfg = make_config(Path(self.tmp.name), merge_method="squash")
         hub = FakeHub(raw_pull())
