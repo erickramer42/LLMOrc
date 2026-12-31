@@ -23,7 +23,7 @@ from tasks import dispatch_config  # noqa: E402
 UTC = timezone.utc
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
 SINCE = NOW - timedelta(days=14)
-PROJ = SimpleNamespace(name="havne", root=Path("work/appdir"), github="acme/havne",
+PROJ = SimpleNamespace(name="havne", root=Path("work/appdir"), github="acme/havne", github_host="github.com",
                        coordination=SimpleNamespace(ask_first_to="lead1"))
 BLOCK = {"transcripts": ["unused"], "opener": r"^You are (lane\d+)\b", "coordinator": "proj1"}
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import affected, health, importers, owner, posix_ps, review, roadmap, schedule_os
-from tasks import profile_pin, stop_writes
+from tasks import github_host, profile_pin, stop_writes
 from tasks.board import records_dir
 from tasks.projects import projects_path
 
@@ -152,7 +152,7 @@ class Lander:
 
     def pull_merged(self) -> bool:
         code, out = self.run(["gh", "pr", "list", "--repo", self.proj.github, "--head", self.branch, "--state", "merged",
-                              "--json", "number"], self.root, None)
+                              "--json", "number"], self.root, github_host.gh_env(self.proj.github_host))
         try:
             return code == 0 and bool(json.loads(out))
         except ValueError:

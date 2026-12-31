@@ -71,7 +71,7 @@ class Case(unittest.TestCase):
         self.profile.mkdir()
         self.write_lanes()
         self.pulls = []
-        self.proj = SimpleNamespace(name="havne", root=self.root, github="o/p", profile=self.profile)
+        self.proj = SimpleNamespace(name="havne", root=self.root, github="o/p", github_host="github.com", profile=self.profile)
 
     def write_board(self, lines):
         (self.root / "state" / "coordination.md").write_text(board_text(lines), encoding="utf-8")

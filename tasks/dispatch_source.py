@@ -166,12 +166,12 @@ def settle(cfg: Config, rec: dict, state: str, hub: Optional[Hub] = None, run: C
         if held["state"] == "done" and state in ("merged", *RELEASED):
             said = f"its roadmap item {key} is already done at {held['sha'][:10]}"
         elif peer is not None and peer["state"] == "merged":
-            sha = (hub or Hub(cfg.github, acts=cfg.state_dir)).merge_sha(peer["pr"])
+            sha = (hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).merge_sha(peer["pr"])
             dispatch_job.fetch(cfg, run=run)
             roadmap.done(_config(cfg), key, sha)
             said = f"its roadmap item {key} is done at {sha[:10]}, merged as #{peer['pr']} by its job {peer['item']}"
         elif state == "merged":
-            sha = (hub or Hub(cfg.github, acts=cfg.state_dir)).merge_sha(rec["pr"])
+            sha = (hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).merge_sha(rec["pr"])
             dispatch_job.fetch(cfg, run=run)
             roadmap.done(_config(cfg), key, sha)
             said = f"its roadmap item {key} is done at {sha[:10]}"

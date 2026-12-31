@@ -345,8 +345,7 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
     if not missing:
         return []
     try:
-        proj.git("fetch", "--quiet", "--no-tags", f"https://github.com/{proj.github}.git",
-                 *missing)
+        proj.git("fetch", "--quiet", "--no-tags", proj.clone_url(), *missing)
     except ProjectError as exc:
         return [f"fetch error: {exc}"]
     return []
@@ -374,7 +373,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     posted (pr_pool_read.off_pool), that reviewed read is replaced too. With asked, a person's read label
     asked for it: the record says so, and pr-watch never withdraws it for a pool hold."""
     proj = github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     pull = _open_pull(gh, number)
     path = record_path(board, proj.github, number, pull["head"])
     old = None
@@ -765,7 +764,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     person released at the head passes the text check as in a pass, the head's record read as a pass reads it, so
     the same command posts it once released and reuses the fixed-words review the hold posted."""
     proj = github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     if post_text.in_pass():
         return _review(board, project, number, gh, **kw)
     head = _open_pull(gh, number)["head"]
@@ -897,8 +896,8 @@ def _approval_note(gh: GitHub, proj: Project, number: int, head: str, event: str
 
 def _extra_lines(board: Board, proj: Project, number: int, rows: dict, show: Callable[[str], Optional[str]],
                  hand, view: dict, why: str) -> List[str]:
-    rows["seen"] = pr_rules.last_followups(proj.github,
-                                           [r for _, r in pr_records(board, proj.github, number)])
+    rows["seen"] = pr_rules.last_followups(proj.github, [r for _, r in pr_records(board, proj.github, number)],
+                                           proj.github_host)
     return (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
             + pr_rules.unread_lines(view, why))
 

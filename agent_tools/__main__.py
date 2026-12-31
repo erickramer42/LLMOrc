@@ -101,7 +101,7 @@ from agent_tools.cli_precheck import precheck_command, trunk_branch  # noqa: E40
 from agent_tools.cli_prose import pr_create_command, prose_check_command, unslop_command  # noqa: E402
 from agent_tools.logtext import read_log, shorten  # noqa: E402
 from agent_tools.weekly_cleanup import main as weekly_cleanup_command  # noqa: E402
-from tasks import dispatch_config, pr_watch  # noqa: E402
+from tasks import dispatch_config, github_host, pr_watch  # noqa: E402
 from tasks.board import Board, records_dir  # noqa: E402
 
 _MAX_FAILURES = 15
@@ -386,7 +386,8 @@ def where_command(args) -> int:
 
 def why_command(args) -> int:
     try:
-        answer = why.find(args.repo, args.target, args.at)
+        here = review.project_of_checkout(args.repo)
+        answer = why.find(args.repo, args.target, args.at, host=here.github_host if here else github_host.DEFAULT_HOST)
     except (why.WhyError, review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"cannot answer why: {exc}", file=sys.stderr)
         return 2
@@ -421,11 +422,20 @@ def _ci_repos(args, tgt) -> list[str]:
         return ["."]
 
 
+def _ci_host(args) -> str:
+    """The github_host of the project --project names, else of the one the working folder belongs to; the default host for none."""
+    try:
+        return review.project(args.project).github_host
+    except review.ReviewError:
+        return github_host.DEFAULT_HOST
+
+
 def ci_command(args) -> int:
     ghs = []
     try:
-        tgt = ci.target(args.pr)
-        ghs = [ci.Gh(repo) for repo in _ci_repos(args, tgt)]
+        host = _ci_host(args)
+        tgt = ci.target(args.pr, host)
+        ghs = [ci.Gh(repo, host=host) for repo in _ci_repos(args, tgt)]
         rep = ci.read(ghs, tgt, args.superseded)
     except (ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError, TypeError,
             ValueError) as exc:
@@ -462,9 +472,10 @@ def ci_cost_command(args) -> int:
         print(f"--limit is 1 to {ci_cost.MAX_LIMIT}", file=sys.stderr)
         return 2
     try:
-        ghs = [ci.Gh(repo) for repo in _ci_repos(args, ci.target(args.pr) if args.pr else ci.Target(0))]
+        host = _ci_host(args)
+        ghs = [ci.Gh(repo, host=host) for repo in _ci_repos(args, ci.target(args.pr, host) if args.pr else ci.Target(0))]
         if args.pr:
-            gh, pull, notes = ci_cost.target_pull(ghs, args.pr)
+            gh, pull, notes = ci_cost.target_pull(ghs, args.pr, host)
             cost = ci_cost.read(gh, pull, _hold_of(gh, pull))
             cost.notes = notes
             out, data = ci_cost.describe(cost), ci_cost.as_json(cost)
@@ -491,8 +502,8 @@ def fuzz_command(args) -> int:
     try:
         proj = review.project(args.project)
         config = fuzz.load_config(proj)
-        tgt = ci.target(args.pr)
-        ghs = [ci.Gh(repo) for repo in _ci_repos(args, tgt)]
+        tgt = ci.target(args.pr, proj.github_host)
+        ghs = [ci.Gh(repo, host=proj.github_host) for repo in _ci_repos(args, tgt)]
         rep, notes = fuzz.collect(ghs, tgt, config, args.harness, args.out)
         extra = fuzz_rerun.rerun(rep, args.checkout or str(proj.root), args.timeout) if args.rerun else []
     except fuzz.NoRedFuzz as exc:
@@ -537,7 +548,7 @@ def review_command(args) -> int:
     try:
         proj = review.project(args.project)
         head, state = (args.head, "head given") if args.head else review.pull_head(
-            proj.github, args.pr)
+            proj.github, args.pr, None, proj.github_host)
         repo = review.repo_at(proj, head)
         rep = review.report(proj.github, args.pr, state, repo)
     except (review.ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
@@ -558,7 +569,7 @@ def prs_command(args) -> int:
     gh = None
     try:
         github, proj = prs.resolve(args.repo, args.project)
-        gh = prs.Gh(github)
+        gh = prs.Gh(github, None, proj.github_host if proj else github_host.DEFAULT_HOST)
         rep = prs.report(gh, proj)
     except (prs.PrsError, review.ReviewError, prs.TaskError, OSError, ValueError, KeyError,
             TypeError) as exc:
@@ -577,7 +588,7 @@ def release_command(args) -> int:
     try:
         proj = review.project(args.project)
         cfg = release.load_config(proj.name, args.config)
-        gh = release.Gh(proj.github)
+        gh = release.Gh(proj.github, None, proj.github_host)
         plan = release_plan.build(gh, cfg, proj.name, args.version, records_dir())
     except (release.ReleaseError, review.ReviewError, OSError, ValueError, KeyError,
             TypeError) as exc:
@@ -626,7 +637,7 @@ def fix_pr_command(args) -> int:
     try:
         proj = review.project(args.project)
         cfg = fix_pr.load_config(proj.name, args.config)
-        gh = ci.Gh(proj.github)
+        gh = ci.Gh(proj.github, host=proj.github_host)
         facts = fix_pr.gather(gh, cfg, proj, args.pr, records_dir())
         steps, note = fix_pr_plan.plan(facts, cfg, datetime.now().strftime("%Y-%m-%d"))
         fix_pr_plan.log(records_dir() / "fix_pr", proj.name, facts, steps, datetime.now())
@@ -779,7 +790,8 @@ def flake_history_command(args) -> int:
         print("--kind job needs a job's name: agent_tools ci <pr> names the failed ones", file=sys.stderr)
         return 2
     try:
-        gh = ci.Gh(review.project(args.project).github)
+        proj = review.project(args.project)
+        gh = ci.Gh(proj.github, host=proj.github_host)
         if args.target is None:
             return _failed_cases(args, *flake_history.failed_cases(gh, args.branch, args.runs))
         hist = flake_history.find(gh, args.target, args.branch, args.runs, args.kind)
@@ -802,12 +814,12 @@ def restack_command(args) -> int:
     gh = None
     try:
         proj = review.project(args.project)
-        gh = ci.Gh(proj.github)
+        gh = ci.Gh(proj.github, host=proj.github_host)
         plan = restack.build(str(proj.root), gh, proj.github, args.branch, args.onto, args.name, "origin")
         if args.apply and plan.tip:
             plan.pushed = restack.push(str(proj.root), plan, "origin", proj.github)
             try:
-                plan.opened = restack.open_pull(proj.github, plan) if plan.old else ""
+                plan.opened = restack.open_pull(proj.github, plan, None, proj.github_host) if plan.old else ""
             except restack.RestackError as exc:
                 plan.opened_error = str(exc)
     except (restack.RestackError, ci.CiError, review.ReviewError, OSError, KeyError, TypeError,
@@ -842,7 +854,7 @@ def adr_next_command(args) -> int:
     gh = None
     try:
         proj = review.project(args.project)
-        gh = ci.Gh(proj.github)
+        gh = ci.Gh(proj.github, host=proj.github_host)
         answer = open_claims.adr_next(gh, args.repo or str(proj.root), args.branch or trunk_branch(proj),
                                       tuple(d.rstrip("/") + "/" for d in args.dir) if args.dir else open_claims.ADR_DIR)
     except (open_claims.ClaimsError, ci.CiError, review.ReviewError, json.JSONDecodeError, KeyError,

@@ -245,7 +245,7 @@ class PacketTest(Case):
         self.assertEqual(status, 0)
         self.assertLessEqual(len(out.encode("utf-8")), round_packet.PACKET_BYTES + 1)
         self.assertIn("  ... 28 more", out)
-        proj = SimpleNamespace(name="havne", github="o/p", root=self.dir / "proj")
+        proj = SimpleNamespace(name="havne", github="o/p", github_host="github.com", root=self.dir / "proj")
         with mock.patch("subprocess.run", Fake(commits=many)), mock.patch("agent_tools.bounded.run", Fake(commits=many)):
             lines, _ = round_packet.build(proj, self.records, PR, budget=600)
         self.assertLessEqual(round_packet.size(lines), 600)

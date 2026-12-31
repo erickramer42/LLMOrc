@@ -172,7 +172,7 @@ class LatestRun(Base):
         def run(run_id, conclusion, created):
             return {"id": run_id, "workflow_id": 9, "name": "PR text", "status": "completed", "conclusion": conclusion,
                     "created_at": created}
-        proj, answer = SimpleNamespace(github="o/r"), SimpleNamespace(pr=7)
+        proj, answer = SimpleNamespace(github="o/r", github_host="github.com"), SimpleNamespace(pr=7)
         for runs, want in (([run(1, "failure", EARLY), run(2, "success", LATE)], ["ci: green"]),
                            ([run(1, "success", EARLY), run(2, "failure", LATE)], ["ci red now:", "- PR text red, jobs not read"])):
             with self.subTest(want[0]), mock.patch.object(ci, "report", return_value=SimpleNamespace(flows=ci.flows(runs))), \
@@ -238,7 +238,7 @@ class PersonReview(Base):
         def run(args, **kw):
             data = COMMENTS if "/comments" in args[-1] else REVIEWS
             return SimpleNamespace(returncode=0, stdout=json.dumps(data).encode(), stderr=b"")
-        proj = SimpleNamespace(github="o/demo", owner="owner1")
+        proj = SimpleNamespace(github="o/demo", github_host="github.com", owner="owner1")
         answer = SimpleNamespace(pr=7, head=HEAD)
         lines = brief_pr.person_lines(proj, answer, run)
         self.assertEqual(lines[:3], ["a person's review at the head:", "  Two fixes before ready.",
@@ -246,7 +246,7 @@ class PersonReview(Base):
         self.assertTrue(lines[3].startswith("- app/Chip.qml:7: word word"))
         self.assertEqual((len(lines), lines[-1].endswith("...")), (3 + brief_pr.COMMENT_LINES, True))
         self.assertEqual(brief_pr.said_lines(proj, answer, run)[:1], ["a person's review at the head:"])
-        self.assertEqual(brief_pr.person_lines(SimpleNamespace(github="o/demo", owner=None), answer, run), [])
+        self.assertEqual(brief_pr.person_lines(SimpleNamespace(github="o/demo", github_host="github.com", owner=None), answer, run), [])
         review.posted.return_value = [{"review": {"id": 11}}, {"review": {"id": 12}}]
         self.assertEqual(brief_pr.person_lines(proj, answer, run), [])
 

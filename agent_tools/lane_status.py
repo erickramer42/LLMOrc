@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_tools import board_rows, bounded, build_slots, lane_config, owner
+from tasks import github_host
 
 MARKER = "agent_tools-precheck.json"
 LANE_FILE = "agent_tools-lane"
@@ -247,11 +248,11 @@ def choose(trees: list[owner.Tree], text: str, branch_of=None) -> tuple[owner.Tr
     return (found[0], how, len(found) - 1) if found else (None, "", 0)
 
 
-def gh_branch(github: str, run=None):
+def gh_branch(github: str, run=None, host: str = github_host.DEFAULT_HOST):
     """A pull request's head branch through gh pr view, None when gh cannot say."""
     def branch_of(number: int) -> str | None:
         try:
-            return owner.pull(github, number, run)["headRefName"]
+            return owner.pull(github, number, run, host)["headRefName"]
         except (owner.OwnerError, ValueError, KeyError, TypeError):
             return None
     return branch_of

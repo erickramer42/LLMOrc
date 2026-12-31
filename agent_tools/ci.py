@@ -10,6 +10,7 @@ from urllib.parse import quote
 from agent_tools import build_log, ci_found, ctest_log, pytest_log, unittest_log
 from agent_tools.logtext import clean_lines, shorten
 from agent_tools.unittest_log import _RUNNER_ROOT
+from tasks import github_host
 from tasks.pr_github import PASSED_CHECKS, newest_workflow_runs
 
 MAX_JOBS = 10
@@ -24,8 +25,6 @@ FORMS = ("a pull request as N, #N or its URL, a workflow run as its id or URL, o
          "(7 to 40 hex digits) or its URL")
 
 _NUMBER = re.compile(r"#?(\d+)")
-_URL = re.compile(r"https?://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?P<kind>pull|actions/runs|commit)/"
-                  r"(?P<n>[0-9a-fA-F]+)(?:[/?#].*)?")
 _SHA = re.compile(r"(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}")
 
 _EXIT = re.compile(r"^Process completed with exit code \d+\.?\s*$")
@@ -68,15 +67,15 @@ class Target:
     sha: str = ""
 
 
-def target(text: str) -> Target:
-    """The pull request, workflow run or commit a ci argument names."""
+def target(text: str, host: str = github_host.DEFAULT_HOST) -> Target:
+    """The pull request, workflow run or commit a ci argument names; a URL names a page on the project's github_host."""
     text = text.strip()
     plain = _NUMBER.fullmatch(text)
     if plain:
         return Target(int(plain.group(1)))
     if _SHA.fullmatch(text.lower()):
         return Target(0, sha=text.lower())
-    url = _URL.fullmatch(text)
+    url = github_host.page_pattern(host).fullmatch(text)
     if url and url["kind"] == "commit" and _SHA.fullmatch(url["n"].lower()):
         return Target(0, url["repo"], sha=url["n"].lower())
     if url and url["kind"] != "commit" and url["n"].isdigit():
@@ -155,11 +154,12 @@ class Report:
 class Gh:
     """GET requests to one repository through gh and the account it is logged in as."""
 
-    def __init__(self, repo: str, run=None):
+    def __init__(self, repo: str, run=None, host: str = github_host.DEFAULT_HOST):
+        """host is the project's github_host, the one gh runs against (github_host.gh_env)."""
         if os.path.isdir(repo):
-            self._cwd, self._env, self.name = repo, None, os.path.abspath(repo)
+            self._cwd, self._env, self.name = repo, github_host.gh_env(host), os.path.abspath(repo)
         elif re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-            self._cwd, self._env, self.name = None, dict(os.environ, GH_REPO=repo), repo
+            self._cwd, self._env, self.name = None, github_host.gh_env(host, dict(os.environ, GH_REPO=repo)), repo
         else:
             raise CiError(f"--repo is neither a checkout nor OWNER/NAME: {repo}; pass a checkout's "
                           "path or OWNER/NAME")

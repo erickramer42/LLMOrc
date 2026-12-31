@@ -536,7 +536,7 @@ class Command(unittest.TestCase):
                 "parity": {**SECTION, "mode": mode, **more}}
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "lanes.json").write_text(json.dumps({"precheck": body}), encoding="utf-8")
-            proj = SimpleNamespace(root=Path(tmp), github="o/r", name="p", profile=Path(tmp))
+            proj = SimpleNamespace(root=Path(tmp), github="o/r", github_host="github.com", name="p", profile=Path(tmp))
             out = io.StringIO()
             with contextlib.ExitStack() as stack:
                 stack.enter_context(mock.patch.object(cli.review, "project", return_value=proj))

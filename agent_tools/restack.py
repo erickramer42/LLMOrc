@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from agent_tools import ci, conflicts, prose_tells
 from agent_tools.logtext import shorten
-from tasks import stop_writes
+from tasks import github_host, stop_writes
 
 MAX_COMMITS = 100
 MAX_TARGET = 500
@@ -291,12 +291,13 @@ def push(repo: str, plan: Plan, remote: str, github: str | None = None) -> str:
     return plan.tip
 
 
-def open_pull(github: str, plan: Plan, run=None) -> str:
+def open_pull(github: str, plan: Plan, run=None, host: str = github_host.DEFAULT_HOST) -> str:
     text_check(plan)
     title, body = pr_text(plan)
     stop_writes.check("restack open-pull", repo=github)
     out = (run or subprocess.run)(["gh", "pr", "create", "--repo", github, "--head", plan.name, "--base", plan.onto,
-               "--title", title, "--body-file", "-"], input=body.encode("utf-8"), capture_output=True, check=False)
+               "--title", title, "--body-file", "-"], input=body.encode("utf-8"), capture_output=True, check=False,
+               **github_host.gh_kwargs(host))
     if out.returncode != 0:
         raise RestackError((out.stderr or b"").decode("utf-8", "replace").strip()[:300] or f"gh exited {out.returncode}")
     return (out.stdout or b"").decode("utf-8", "replace").strip().splitlines()[-1] if out.stdout.strip() else ""

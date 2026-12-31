@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from agent_tools import VERSION, review
-from tasks import profile_pin
+from tasks import github_host, profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
 CACHE_READ_WEIGHT = 0.1
@@ -93,6 +93,16 @@ def load_config(args) -> tuple[dict, str, str | None]:
                               '{"transcripts": ["<session folder>"], "opener": "^You are (lane\\\\d+)", '
                               '"coordinator": "lead"}')
     return block, proj.name, args.repo or entry.get("github")
+
+
+def _host_of(args) -> str:
+    """The github_host of the project the run reads (--project, else the working folder's); the default host for --config alone."""
+    if args.config:
+        return github_host.DEFAULT_HOST
+    try:
+        return (load_project(args.project) if args.project else review.project(None)).github_host
+    except (review.ReviewError, ProjectError, OSError):
+        return github_host.DEFAULT_HOST
 
 
 def check_config(cfg) -> re.Pattern:
@@ -231,22 +241,24 @@ def pushes(task: Task) -> tuple[int, list[str]]:
     return count, branches
 
 
-def gh_runs(repo: str, branch: str) -> list[dict]:
+def gh_runs(repo: str, branch: str, host: str = github_host.DEFAULT_HOST) -> list[dict]:
     """The branch's CI runs as {conclusion, createdAt}, newest first, through gh."""
     try:
         done = subprocess.run(["gh", "run", "list", "--repo", repo, "--branch", branch, "--limit", str(RUN_LIMIT),
-                               "--json", "conclusion,createdAt"], capture_output=True, text=True, timeout=60)
+                               "--json", "conclusion,createdAt"], capture_output=True, text=True, timeout=60,
+                              **github_host.gh_kwargs(host))
         return json.loads(done.stdout) if done.returncode == 0 else []
     except (OSError, ValueError, subprocess.SubprocessError):
         return []
 
 
-def quality(task: Task, repo: str | None, runs=gh_runs) -> dict:
+def quality(task: Task, repo: str | None, runs=gh_runs, host: str = github_host.DEFAULT_HOST) -> dict:
     count, branches = pushes(task)
     red = None
     if repo and branches:
         start = _parse(task.start)
-        red = sum(1 for b in branches for r in runs(repo, b)
+        extra = () if host == github_host.DEFAULT_HOST else (host,)
+        red = sum(1 for b in branches for r in runs(repo, b, *extra)
                   if r.get("conclusion") == "failure" and _parse(r.get("createdAt", "")) >= start)
     return {"pushes": count, "branches": branches, "red_runs": red}
 
@@ -277,11 +289,11 @@ def sums(task: Task) -> dict:
             "model": "+".join(models), "effort": "+".join(efforts), "wall_s": wall}
 
 
-def row_of(task: Task, repo: str | None, with_quality: bool) -> dict:
+def row_of(task: Task, repo: str | None, with_quality: bool, host: str = github_host.DEFAULT_HOST) -> dict:
     out = {"lane": task.lane, "session": task.session, "start": task.start, "end": task.end,
            "counted": task.counted, **sums(task)}
     if with_quality:
-        out.update(quality(task, repo))
+        out.update(quality(task, repo, host=host))
     return out
 
 
@@ -415,7 +427,8 @@ def main(args) -> int:
     except (TaskTokensError, OSError) as exc:
         print(f"cannot read the tasks: {exc}", file=sys.stderr)
         return 2
-    rows = [row_of(task, repo, args.quality) for _, task in chosen]
+    host = _host_of(args)
+    rows = [row_of(task, repo, args.quality, host) for _, task in chosen]
     bases = base_by_role(sessions, chosen, args, cfg["coordinator"], now)
     summary = summarize(rows, bases, args.quality)
     summary["past"] = past_threshold(rows, warn_turns(args, cfg))

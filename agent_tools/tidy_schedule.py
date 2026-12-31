@@ -305,7 +305,7 @@ def plan(proj, run=None, now: float | None = None, pulls: list[dict] | None = No
     """prune's plan for worktrees and branches, with origin branches, each removal kept again when a guard holds it; nothing is written."""
     run = run or subprocess.run
     now = time.time() if now is None else now
-    found = prune.read_pulls(proj.github, run) if pulls is None else pulls
+    found = prune.read_pulls(proj.github, run, proj.github_host) if pulls is None else pulls
     days = int(lane_config.tidy(proj).get("days", tidy.DAYS))
     answer = prune.plan(proj, run, now, pulls=found, lane_days=days, remote=True)
     ctx = context(proj, run, now, found, client_dir, holds or gather(proj, run))
@@ -349,7 +349,7 @@ def apply(proj, answer: prune.Plan, run=None, now: float | None = None, client_d
     stop_writes.check("scheduled tidy apply", answer.project)
     run = run or subprocess.run
     now = time.time() if now is None else now
-    found = prune.read_pulls(proj.github, run) if pulls is None else pulls
+    found = prune.read_pulls(proj.github, run, proj.github_host) if pulls is None else pulls
     ctx = context(proj, run, now, found, client_dir, holds or gather(proj, run))
     again = [_checked(i, ctx) if i.act else i for i in answer.items]
     skipped = [f"skipped {i.kind} {i.name}: {j.reason}" for i, j in zip(answer.items, again) if i.act and not j.act]
@@ -413,7 +413,7 @@ def run_pass(proj, do_apply: bool, verbose: bool = False, run=None, now: float |
     """The dry run's lines, and with do_apply the results; a guard input that cannot be read removes nothing."""
     run = run or subprocess.run
     try:
-        found = prune.read_pulls(proj.github, run) if pulls is None else pulls
+        found = prune.read_pulls(proj.github, run, proj.github_host) if pulls is None else pulls
         answer = plan(proj, run, now, found, client_dir, holds)
     except (prune.PruneError, lane_config.LaneConfigError) as exc:
         raise ScheduleError(str(exc)) from None

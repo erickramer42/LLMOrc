@@ -219,7 +219,7 @@ class ReportTest(unittest.TestCase):
 
     def call(self, fake: FakeGh, *flags: str):
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(ci.subprocess, "run", fake), \
+        with mock.patch.object(ci.subprocess, "run", fake), mock.patch.object(cli, "_ci_host", return_value="github.com"), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = cli.run(["ci", "86", "--repo", "owner/name", *flags])
         return status, out.getvalue(), err.getvalue()
@@ -327,7 +327,7 @@ class CallShapeTest(unittest.TestCase):
         log.start()
         self.addCleanup(log.stop)
         found = mock.patch.object(cli.review, "project",
-                                  lambda name: SimpleNamespace(github="owner/name"))
+                                  lambda name: SimpleNamespace(github="owner/name", github_host="github.com"))
         found.start()
         self.addCleanup(found.stop)
 

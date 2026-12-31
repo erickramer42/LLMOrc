@@ -239,7 +239,7 @@ class CaseHistoryTest(unittest.TestCase):
         self.assertIn("not a clean window", text)
         out = io.StringIO()
         with mock.patch.dict(os.environ, {usage_log.ENV: "off"}), \
-                mock.patch.object(cli.review, "project", lambda name: SimpleNamespace(name="h", github="o/n")), \
+                mock.patch.object(cli.review, "project", lambda name: SimpleNamespace(name="h", github="o/n", github_host="github.com")), \
                 mock.patch.object(ci.subprocess, "run", gh_run), contextlib.redirect_stdout(out):
             status = cli.run(["flake-history", "--json"])
         self.assertEqual((status, json.loads(out.getvalue())["unread_runs"]), (1, 2))
@@ -249,7 +249,7 @@ class CommandTest(unittest.TestCase):
     def setUp(self):
         for patch in (mock.patch.dict(os.environ, {usage_log.ENV: "off"}),
                       mock.patch.object(cli.review, "project", lambda name: SimpleNamespace(
-                          name="havne", github="owner/name"))):
+                          name="havne", github="owner/name", github_host="github.com"))):
             patch.start()
             self.addCleanup(patch.stop)
 

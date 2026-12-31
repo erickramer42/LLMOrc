@@ -165,7 +165,7 @@ def _merge_commit(proj: Project, sha: str) -> None:
     except ProjectError:
         pass
     try:
-        proj.git("fetch", "--quiet", "--no-tags", f"https://github.com/{proj.github}.git", sha)
+        proj.git("fetch", "--quiet", "--no-tags", proj.clone_url(), sha)
         proj.resolve(sha)
     except ProjectError as exc:
         raise Retry(f"merge commit {sha[:12]} is not in the clone: {exc}") from None

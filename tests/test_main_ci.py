@@ -264,7 +264,7 @@ class NoticeTests(MainCiTestCase):
                "LLMORCH_PROJECTS_FILE": str(self.projects), "LLMORC_GH_TOKEN": "tok"}
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
-                mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)), \
+                mock.patch.object(cli, "GitHub", lambda repo, tok, host="github.com": GitHub(repo, tok, run=self.gh, host=host)), \
                 mock.patch.object(pr_notify, "send", side_effect=self.send):
             code = cli.main(["ci-watch", "--project", "demo"])
         self.assertEqual(code, 0, out.getvalue())

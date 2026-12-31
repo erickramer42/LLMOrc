@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
+from tasks import github_host, profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks import lane_docs as lane_docs_rule
-from tasks import profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -183,6 +183,7 @@ class Project:
     denylist: Optional[Path] = None
     never: Tuple[str, ...] = ()
     github: Optional[str] = None
+    github_host: str = github_host.DEFAULT_HOST
     worktrees: Optional[Path] = None
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
@@ -229,6 +230,18 @@ class Project:
     generated: Tuple[str, ...] = ()
     order_bound: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
+
+    def clone_url(self) -> str:
+        """The address git fetches the project's GitHub repository from (github_host)."""
+        return github_host.clone_url(self.github or "", self.github_host)
+
+    def page_url(self, path: str = "") -> str:
+        """The address of a page of the project's GitHub repository, such as pull/7."""
+        return github_host.page_url(self.github or "", path, self.github_host)
+
+    def gh_env(self, env: Optional[dict] = None, secret: Optional[str] = None) -> Optional[dict]:
+        """The environment of a gh call for this project (github_host.gh_env)."""
+        return github_host.gh_env(self.github_host, env, secret)
 
     def lease(self, worker: str) -> int:
         """The minutes a claim by the worker lasts with no answer: the first
@@ -529,6 +542,13 @@ def _glob(pattern: str) -> re.Pattern:
     return re.compile("".join(out))
 
 
+def _github_host(value: object, name: str) -> str:
+    try:
+        return github_host.parse(value, f"project {name!r}: {github_host.SETTING}")
+    except github_host.HostError as exc:
+        raise ProjectError(str(exc)) from None
+
+
 def load_project(name: str, path: Optional[Path] = None) -> Project:
     path = Path(path or projects_path())
     if not path.is_file():
@@ -543,7 +563,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
     return Project(name=name, root=root.resolve(), rules=Path(rules) if rules else None,
                    always=tuple(entry.get("always", [])),
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
-                   github=entry.get("github"), worktrees=Path(trees) if trees else None,
+                   github=entry.get("github"), github_host=_github_host(entry.get(github_host.SETTING), name),
+                   worktrees=Path(trees) if trees else None,
                    workers=tuple(entry.get("workers", [])),
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
                    pair=_pair_rule(entry.get("pair"), name),

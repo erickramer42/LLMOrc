@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_tools import board_check, board_edit, bounded, followups, md_roadmap, roadmap, roadmap_stale
+from tasks import github_host
 
 BULLET = re.compile(r"^(\s*(?:[-*+]\s+)?)")
 HEADING = re.compile(r"#+\s")
@@ -85,11 +86,12 @@ def over(text: str, r: board_check.Rules) -> list[str]:
     return board_check.size_problems(text, r)
 
 
-def merge_commit(repo: str, number: int, run) -> str:
+def merge_commit(repo: str, number: int, run, host: str = github_host.DEFAULT_HOST) -> str:
     """The merge commit of a merged pull request; a refusal when gh cannot tell or it is not merged."""
     args = ["gh", "pr", "view", str(int(number)), "--repo", repo, "--json", "state,mergeCommit"]
     try:
-        done = (run or bounded.run)(args, capture_output=True, check=False, timeout=bounded.GH_SECS)
+        done = (run or bounded.run)(args, capture_output=True, check=False, timeout=bounded.GH_SECS,
+                                    **github_host.gh_kwargs(host))
     except subprocess.TimeoutExpired:
         raise BoardPrError(f"gh pr view {number} gave no answer: nothing changed") from None
     if done.returncode != 0:

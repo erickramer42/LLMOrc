@@ -527,7 +527,7 @@ def green_after(cfg: Config, rec: dict, notify: Notify, board=None, github: Opti
     from tasks import ci_green, pr_github
     from tasks.board import Board
     try:
-        return ci_green.after_end(board or Board(), cfg.project, github or (lambda: pr_github.GitHub(cfg.github, user=True)),
+        return ci_green.after_end(board or Board(), cfg.project, github or (lambda: pr_github.GitHub(cfg.github, user=True, host=cfg.github_host)),
                                   rec["pr"], notify)
     except (OSError, ValueError) as exc:
         return [f"green line after the job: {exc}"]

@@ -36,7 +36,7 @@ def clear(project: str, number: int, item: int, reason: str, quote: str, file: O
         marks = SimpleNamespace(safety_label=rule.safety_label if rule else None, safety_globs=rule.safety_globs if rule else ())
         if dispatch_end.is_safety(marks, pull if pull is not None else _pull(proj.github, number)):
             raise ClearError(f"#{number} is a safety pull request (its label or a changed file matches): the owner decides it (pr-decide), a hand check never clears it")
-        at, state = (head, "head given") if head else review.pull_head(proj.github, number)
+        at, state = (head, "head given") if head else review.pull_head(proj.github, number, None, proj.github_host)
         repo = review.repo_at(proj, at)
         rep = review.report(proj.github, number, state, repo)
         if not 1 <= item <= len(rep.items):

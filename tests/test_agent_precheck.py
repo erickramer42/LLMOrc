@@ -593,10 +593,10 @@ class CommandLine(unittest.TestCase):
             os.chdir(old)
 
     def run_default(self, root):
-        def check(repo, spec, compile_db="", test_paths=(), generated=None, checks=None, ui_sources=None, ui_flows=None, screens=None, caps=None, trunk=""):
+        def check(repo, spec, compile_db="", test_paths=(), generated=None, checks=None, ui_sources=None, ui_flows=None, screens=None, caps=None, trunk="", host="github.com"):
             over = (Path(repo) / SURROGATE).is_file()
             return [precheck.Result("docs-size", "fail" if over else "pass", [SURROGATE] if over else [])]
-        proj = SimpleNamespace(root=root, github="o/r", name="havne", profile=None)
+        proj = SimpleNamespace(root=root, github="o/r", github_host="github.com", name="havne", profile=None)
         with mock.patch.object(cli.review, "project", return_value=proj), \
                 mock.patch.object(cli_precheck.precheck, "check", side_effect=check), \
                 mock.patch.object(cli.open_claims, "precheck_results", return_value=[]):

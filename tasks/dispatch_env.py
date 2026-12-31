@@ -20,6 +20,7 @@ from tasks import (
     dispatch_push_guard,
     dispatch_rerun,
     dispatch_state_table,
+    github_host,
     job_guard,
     profile_pin,
 )
@@ -108,13 +109,19 @@ def stored_review_token() -> str:
     return ""
 
 
+def host_token(cfg: Config) -> str:
+    """The review account's token for the project's github_host, "" when its variable holds none."""
+    return github_host.token(cfg.github_host)
+
+
 def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], str] = stored_review_token) -> dict:
     """The environment of a runner, its prepare command and its client: the process's own without the review account's
     token, under its own name or as GH_TOKEN or GITHUB_TOKEN holding the value of the variable or of the stored one, with
     Windows' mixed-case names restored on Windows and the project's state variable set when it is unset or empty."""
     src = os.environ if base is None else base
-    review = {v for v in (src.get(TOKEN_VAR, "").strip(), stored().strip()) if v}
-    out = {k: v for k, v in src.items() if k != TOKEN_VAR and not (k in GH_TOKEN_VARS and v.strip() in review)}
+    review = {v for v in (*(val.strip() for k, val in src.items() if github_host.is_review_token(k)), stored().strip()) if v}
+    out = {k: v for k, v in src.items()
+           if not github_host.is_review_token(k) and not (k in GH_TOKEN_VARS and v.strip() in review)}
     if WINDOWS:
         out = windows_names(out)
     for key, value in cfg.state_env:

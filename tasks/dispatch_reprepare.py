@@ -43,7 +43,7 @@ def retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say, popen:
             say(f"{rec['item']}: its prepare restart waits: {waits}")
             continue
         try:
-            say(_again(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), rec, records, passed, popen, run))
+            say(_again(cfg, hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), rec, records, passed, popen, run))
         except (JobError, OSError, dispatch_end.NotUnarmed) as exc:
             say(f"{rec['item']}: no prepare restart: {exc}")
 
@@ -90,7 +90,7 @@ def memory_retry(cfg: Config, hub: Optional[Hub], records: List[dict], say: Say,
             say(f"{rec['item']}: its prepare restart waits for memory: {waits}")
             continue
         try:
-            say(_again(cfg, hub or Hub(cfg.github, acts=cfg.state_dir), rec, records, "", popen, run, memory=True, notify=notify))
+            say(_again(cfg, hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), rec, records, "", popen, run, memory=True, notify=notify))
         except (JobError, OSError, dispatch_end.NotUnarmed) as exc:
             say(f"{rec['item']}: no prepare restart: {exc}")
 

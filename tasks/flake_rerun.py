@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from agent_tools import ci, flake_history
-from tasks import pr_notify
+from tasks import github_host, pr_notify
 from tasks.board import Board, TaskError
 from tasks.projects import ProjectError, _glob, load_project, projects_path
 
@@ -37,7 +37,7 @@ class Flake:
                  today: Optional[Callable[[], datetime.date]] = None):
         self.gh, self.inbox, self.send = gh, inbox, send
         self.patterns = [_glob(g) for g in globs]
-        reader = ci.Gh(gh.repo)
+        reader = ci.Gh(gh.repo, host=getattr(gh, "host", github_host.DEFAULT_HOST))
         self.jobs_of = jobs_of or (lambda run: ci.run_jobs(reader, run)[0])
         self.history_of = history_of or (lambda case: self._history(reader, case))
         self.today = today or datetime.date.today
