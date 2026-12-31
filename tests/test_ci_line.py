@@ -334,6 +334,22 @@ class DispatchTests(LineCase):
             self.deliver(payload(rid=12))
         self.assertEqual(self.sent, [f"CI 12 feat/x@{A[:12]}: red (failure): jobs unread"])
 
+    def test_a_run_with_no_job_is_silent_when_superseded_and_says_no_job_ran_at_the_head(self):
+        """Two runs of a head long superseded closed as failure at a merge with no job (#531): no line; at the head, a line."""
+        red = f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Run ./fuzz.sh"
+        cases = [("no job, head moved on", [], B, False, []),
+                 ("no job, at the head", [], A, False, [f"CI 11 feat/x@{A[:12]}: no job ran (failure)"]),
+                 ("no job, head unreadable", [], A, True, [f"CI 11 feat/x@{A[:12]}: no job ran (failure)"]),
+                 ("a failed job, head moved on", [job(1, "tests")], B, False, [red]),
+                 ("a failed job, at the head", [job(1, "tests")], A, False, [red])]
+        for name, jobs, head, refused, want in cases:
+            with self.subTest(name):
+                self.setUp()
+                self.__dict__.pop("_receiver", None)
+                self.gh.jobs, self.gh.heads["feat/x"], self.gh.head_refused = {11: jobs}, head, refused
+                self.deliver(payload())
+                self.assertEqual(self.sent, want)
+
     def test_the_first_failed_job_and_step_are_named(self):
         ci_read._reads.clear()
         self.addCleanup(ci_read._reads.clear)

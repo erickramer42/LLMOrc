@@ -38,6 +38,9 @@ class FakeGitHub:
     def red_jobs(self, run_id):
         return []
 
+    def branch_head(self, branch):
+        return SHA
+
     def commit_pulls(self, sha):
         return [{"number": 5, "state": "open", "head": {"ref": "dispatch/a"}}]
 
@@ -165,7 +168,7 @@ class Table(Case):
         with mock.patch.object(ci_green, "facts", side_effect=AssertionError("read at red")), \
                 mock.patch.object(ci_line, "rerun", return_value=False):
             got = self.announce(FakeGitHub(), conclusion="failure")
-        self.assertEqual(got, [f"noted: CI 11 dispatch/a@{SHA[:12]}: red (failure): no failed job listed"])
+        self.assertEqual(got, [f"noted: CI 11 dispatch/a@{SHA[:12]}: no job ran (failure)"])
         self.level(None)
         with mock.patch.object(ci_green, "facts", side_effect=AssertionError("read at all")):
             self.assertEqual(self.announce(FakeGitHub(), "dev"), [f"noted: CI 11 dev@{SHA[:12]}: green"])
