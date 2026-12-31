@@ -30,13 +30,14 @@ carry comments that name the bug.
 
 Open measurements only, one line each; the entry holds the rest, and a measurement leaves once its result is in it.
 
+- [M-92](docs/decisions/measurements-82-on.md#m-92-four-local-reviewer-models-on-corpus-v4-held-out) four local reviewer models on held-out corpus v4: registered, no read; next 469 reads (about 44 h) on a free GPU, and an Opus baseline of 67 reads (up to $6).
 - [M-90](docs/decisions/measurements-55-60.md#m-90-lumos-development-reads-of-corpus-v2-through-the-board-three-per-fixture) Lumo's development reads of corpus v2: scripts built (#510), no repository or read; next the canary, then 27 reads.
 - [M-88](docs/decisions/measurements-01-12.md#m-88-a-planted-bug-pilot-one-plant-per-kind-per-project-read-by-every-stage) planted-bug pilot, 12 plants and 4 controls: tools built (#506), no plant or read; next the two repositories and the plants.
 - [M-85](docs/decisions/measurements-80-on.md#m-85-sonnet-against-opus-on-mid-size-llmorchestrator-dispatcher-items) Sonnet against Opus on mid-size dispatcher items: no sample; stop at 40 items or 21 days.
 - [M-84](docs/decisions/measurements-82-on.md#m-84-the-model-pre-read-on-havnes-dispatch-pull-requests) model pre-read on Havne's dispatch pull requests: on since 12-28 01:18; stop at 20 non-safety ones, 14 days or 40 USD.
-- [M-82](docs/decisions/measurements-82-on.md#m-82-the-plain-claim-clause-off-on-the-combined-local-reader-and-a-no-model-replay-of-hedge-demotion) plain-claim clause off: hedge replay done 12-28; next 200 reads (about 4.2 h) on a free GPU after M-80.
+- [M-82](docs/decisions/measurements-82-on.md#m-82-the-plain-claim-clause-off-on-the-combined-local-reader-and-a-no-model-replay-of-hedge-demotion) plain-claim clause off: hedge replay done 12-28; next 200 reads (about 4.2 h), held until M-92 reports.
 - [M-80](docs/decisions/measurements-80-on.md#m-80-two-quote-arms-on-the-combined-local-reader-against-a-fresh-control-on-corpus-v2) two quote arms against a fresh control: its 130-slot run is on since 12-29; next the labels, then the score.
-- [M-79](docs/decisions/measurements-70-71.md#m-79-a-screen-of-sixteen-local-reviewer-models-on-corpus-v2) screen of 16 local reviewer models: smoke done but for one idle repeat of one model; next 5 reads per fixture for the models it kept, on a free GPU.
+- [M-79](docs/decisions/measurements-70-71.md#m-79-a-screen-of-sixteen-local-reviewer-models-on-corpus-v2) screen of 16 local reviewer models: smoke done but for one idle repeat of one model; next 5 reads per fixture for the models it kept, held until M-92 reports.
 - [M-74](docs/decisions/measurements-72-on.md#m-74-the-refuted-only-hosted-check-on-80-fresh-havne-blockers) refuted-only hosted check (`hc6`) on 80 fresh Havne blockers: on since 12-26; stop at 80 blockers, 14 days or 35 USD.
 - [M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix) Havne dispatch jobs unattended after the prepare fix: all 20 items started; scored once each has an outcome or a person's step.
 - [M-71](docs/decisions/measurements-70-71.md#m-71-releasing-a-hosted-supported-blocker-from-the-hand-check-on-m-54s-labels) releasing a hosted-supported blocker from the hand check: parked, unscored; scored on M-54's labels only if M-74's check ships.
