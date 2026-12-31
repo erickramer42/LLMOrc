@@ -66,6 +66,7 @@ class ReadyTests(RoadmapCase):
                 status, _, err = self.run_cmd("ready", "one", "area=ui", "--coordinator")
                 self.assertEqual(status, 1)
                 self.assertIn("names no model", err)
+                self.assertIn("clean merges of one pair with a recorded cost", err)
                 self.assertNotIn("ready", self.by_id()["one"])
 
     def test_a_costlier_hand_tag_gets_the_suggestion_beside_it_and_stands(self):

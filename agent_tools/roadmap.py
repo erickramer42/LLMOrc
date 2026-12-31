@@ -515,7 +515,7 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
             if not found:
                 raise RoadmapError(f"the tag names no model, and {'area ' + area if area else 'no area'} has no suggestion to apply "
                                    f"(it needs an area, area=<word> or a roadmap tag naming one, and {dispatch_suggest.APPLY_MIN} merged jobs of the same "
-                                   f"text size with no fault and at most one fix round, or for a non-safety item {dispatch_suggest.APPLY_MIN} clean merges of one pair): "
+                                   f"text size with no fault and at most one fix round, or for a non-safety item {dispatch_suggest.APPLY_MIN} clean merges of one pair with a recorded cost): "
                                    f"write {TAG_FORM}")
             words = f"{found[0]} {found[1]} {words}".strip()
             if area and not _tag_area(words):
