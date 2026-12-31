@@ -21,6 +21,7 @@ DEFAULT_LIMIT = 10
 TAGS = ["bug", "reported"]
 SIZE = "S-M"
 LIMITS = {"title": 100, "command": 300, "expected": 400, "actual": 600, "record": 260, "sha": 40}
+DEST = {"command": "bug_command"}  # trap: args.command is the subcommand's own name, so --command needs its own dest
 REQUIRED = ("title", "command", "expected", "actual")
 CONTROL = frozenset({"Cc", "Cf", "Zl", "Zp"})
 SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -224,7 +225,7 @@ def run(args, when: datetime, warn: List[str], board=None) -> tuple:
     """(exit code, payload, lines)."""
     reporter = review.project(args.project, github=False).name
     who = settings(reporter)
-    fields = check_fields({name: getattr(args, name, None) for name in LIMITS})
+    fields = check_fields({name: getattr(args, DEST.get(name, name), None) for name in LIMITS})
     try:
         cfg = roadmap.config(load_project(who.target))
     except ProjectError:
@@ -246,10 +247,10 @@ def run(args, when: datetime, warn: List[str], board=None) -> tuple:
                                                                        "whether and when it runs"]
 
 
-def main(args, clock: Callable[[], datetime] = now_utc, board=None) -> int:
+def main(args, clock: Optional[Callable[[], datetime]] = None, board=None) -> int:
     warned: List[str] = []
     try:
-        code, payload, lines = run(args, clock(), warned, board)
+        code, payload, lines = run(args, (clock or now_utc)(), warned, board)
     except review.ReviewError as exc:
         print(f"cannot read the project: {exc}", file=sys.stderr)
         return 2
