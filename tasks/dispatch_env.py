@@ -107,6 +107,11 @@ def stored_review_token() -> str:
     return ""
 
 
+def host_token(cfg: Config) -> str:
+    """The review account's token for the project's github_host, "" when its variable holds none."""
+    return github_host.token(cfg.github_host)
+
+
 def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], str] = stored_review_token) -> dict:
     """The environment of a runner, its prepare command and its client: the process's own without the review account's
     token, under its own name or as GH_TOKEN or GITHUB_TOKEN holding the value of the variable or of the stored one, with
