@@ -80,7 +80,7 @@ class PrintMode:
     object for a read, a settings file that carries the hooks, an allowed and a disallowed tool list, and a spend cap.
     `address_env` are the variables that send its calls to another host (a gateway's address) and `provider_env` the
     switches that send them to a cloud provider's host, each by the address variable naming that host; the routes check
-    reads both (tasks/routes.py, ADR-0227)."""
+    reads both (tasks/routes.py, ADR-0226)."""
 
     name = "print-mode"
     capabilities: FrozenSet[str] = frozenset((BUDGET_CAP, TOOL_LIST, HOOKS, SETTINGS_FILE, RATE_EVENTS))
