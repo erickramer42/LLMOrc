@@ -116,6 +116,15 @@ class NeverWhileTests(RestartCase):
                                       "bx7 has no completion notice"),
             "background, its notice": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
                                              person("n1", "<task-notification>bx7 done</task-notification>")), {}, None),
+            "background, notice queued mid-turn": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"), {
+                "type": "attachment", "uuid": "q1", "timestamp": STAMP, "attachment": {
+                    "type": "queued_command", "prompt": "<task-notification>bx7 done</task-notification>"}}), {}, None),
+            "background, queue-operation row only": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"), {
+                "type": "queue-operation", "operation": "enqueue", "timestamp": STAMP,
+                "content": "<task-notification>bx7 done</task-notification>"}), {}, "bx7 has no completion notice"),
+            "background, stopped": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
+                                          said("s", call("k1", "TaskStop", task_id="bx7")),
+                                          result("s1", "k1", "Successfully stopped task: bx7 (make)")), {}, None),
             "background agent, no notice": (saved(said("g", agent), result("g1", "b2", launched)), {},
                                             "a1b2c3 has no completion notice"),
             "background agent, its notice": (saved(said("g", agent), result("g1", "b2", launched),
