@@ -63,9 +63,10 @@ from tasks import (
     dispatch_usage,
     dispatch_wait,
     pr_check_pass,
+    run_queue,
     stop_writes,
 )
-from tasks.board import records_dir
+from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
@@ -173,7 +174,18 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
          run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb, hub: Optional[Hub] = None,
          notify: Optional[dispatch_run.Notify] = None,
          machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False,
-         admission: Optional[dispatch_admit.Admission] = None) -> int:
+         admission: Optional[dispatch_admit.Admission] = None,
+         queue_step: Callable[[str], List[str]] = lambda project: run_queue.step(Board(), project)) -> int:
+    """A scheduled fill that is not a dry run first takes one pass over the project's queued local runs (queue_step), whether
+    the fill is paused, held by usage or has no free slot, then starts the items (_fill_items)."""
+    if scheduled and not dry:
+        _run_queue(cfg, say, queue_step)
+    return _fill_items(cfg, say, dry, popen, run, free, hub, notify, machine, scheduled, admission)
+
+
+def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable, free: Callable, hub: Optional[Hub],
+                notify: Optional[dispatch_run.Notify], machine: Callable[[Config], Optional[str]], scheduled: bool,
+                admission: Optional[dispatch_admit.Admission]) -> int:
     """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
     reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
     retries, restarts and resumes, and starts nothing."""
@@ -249,6 +261,17 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
+
+
+def _run_queue(cfg: Config, say: Say, queue_step: Callable[[str], List[str]]) -> None:
+    """The run-queue pass, so a project with no pr-watch task still starts a queued local run that is due. It costs no usage, so
+    no fill hold stops it; an error is one line and never stops the fill. pr-watch's pass shares its lock, so a run starts once."""
+    try:
+        lines = queue_step(cfg.project)
+    except Exception as exc:  # noqa: BLE001 - nothing in the pass may stop the fill
+        lines = [f"run-queue {cfg.project}: {exc}"]
+    for line in lines:
+        say(line)
 
 
 def _ready(cfg: Config, entries: List[dispatch_queue.Entry], admission: dispatch_admit.Admission, notify: Optional[Callable]) -> List[dispatch_queue.Entry]:
@@ -457,6 +480,11 @@ def _waits(rec: dict, waiting: Callable) -> str:
     return "; " + "; ".join(parts) if parts else ""
 
 
+def _on_ci(rec: dict) -> bool:
+    """Whether the job ended at its push (dispatch.end_at_push) and its pushed head still waits on CI: no slot, not lost."""
+    return bool(rec.get("ci_head")) and rec["ci_head"] == rec.get("head") and rec["state"] in ("draft", "ready")
+
+
 def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, every: bool = False,
            hub: Optional[Hub] = None, run: Callable = subprocess.run, waiting: Optional[Callable] = None,
            as_json: bool = False) -> None:
@@ -476,8 +504,9 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
              and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
     due = {id(r) for r in dispatch_retry.fix_due(records)}
+    on_ci = {id(r) for r in records if _on_ci(r) and r is dispatch_state.latest(records, r["item"])}
     shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans
-             or id(r) in due or (r["state"] == "waiting" and r is dispatch_state.latest(records, r["item"]))]
+             or id(r) in due or id(r) in on_ci or (r["state"] == "waiting" and r is dispatch_state.latest(records, r["item"]))]
     if as_json:
         say(json.dumps([{**r, "age_min": int((now - datetime.fromisoformat(r["started"])).total_seconds() // 60),
                          "restart": dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""} for r in shown],
@@ -490,6 +519,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
             + (f"; {r['context_warn']}" if r.get("context_warn") else "")
             + _waits(r, waiting)
+            + (f"; {dispatch_end.WAITING_CI} {r['ci_head'][:7]}" if _on_ci(r) else "")
             + dispatch_late.pending(r)
             + (f"; {r['note']}" if r["state"] in ("unreadable", "waiting") else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")

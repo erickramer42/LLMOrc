@@ -375,6 +375,11 @@ def _add_round_command(sub) -> None:
                                                          "draft, armed and hold state; capped at 2400 bytes")
     rd.add_argument("--checked", action="store_true", help="with --pr: record the head as hand-checked, so the next "
                                                            "packet lists only the commits after it")
+    ch = sub.add_parser("changes", help="Only the rows of round, pr-actions and dispatch status that differ from this "
+                                        "caller's last call; round and dispatch are read now, the action file's age is printed")
+    ch.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ch.add_argument("--full", action="store_true", help="print every row, not only the changed ones, and keep them as the "
+                                                        "baseline of the next call")
 
 
 def _add_report_commands(sub) -> None:
@@ -750,8 +755,9 @@ def _add_lane_open_command(sub) -> None:
 def _add_coord_command(sub) -> None:
     co = sub.add_parser("coord", help="`open` opens the coordinator as `lane open` opens a lane, its record named to the "
                                       "session; `saved` confirms the save the Stop hook asks for past "
-                                      "coordination.restart.context_tokens (ADR-0206)")
-    co.add_argument("action", choices=("open", "saved"))
+                                      "coordination.restart.context_tokens; `restart` sweeps for a confirmed save "
+                                      "to carry out, --run carries out the hook's request (ADR-0206)")
+    co.add_argument("action", choices=("open", "saved", "restart"))
     co.add_argument("--project", help="the projects.json project (default: the one with github)")
     co.add_argument("--model", help="open: the session's model, as the client takes it")
     co.add_argument("--effort", help="open: the session's effort level")
@@ -763,6 +769,14 @@ def _add_coord_command(sub) -> None:
                                                          "context (repeat for each)")
     co.add_argument("--running", action="append", help="saved: one piece of running work and how to find it "
                                                         "(repeat for each)")
+    co.add_argument("--run", action="store_true", help="restart: carry out the request the Stop hook wrote (the "
+                                                       "detached run); without it, the 10-minute sweep")
+    co.add_argument("--clear-hold", action="store_true", help="restart: clear the hold a failed restart set")
+    co.add_argument("--install", action="store_true", help="restart: print the 10-minute sweep's job; with --apply, "
+                                                           "register it on this machine")
+    co.add_argument("--apply", action="store_true", help="restart --install: register the job")
+    co.add_argument("--os", choices=("windows", "linux", "macos"), help="restart --install: the target OS (default: "
+                                                                        "this one)")
 
 
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:

@@ -124,7 +124,7 @@ def _on_host(repo: str, section: dict, regex: str, root: Path, plan, env: dict, 
     body = _expand(section["build"], {"ctest": shlex.quote(regex), "report": remote_slot.REPORT, "main": where["main"],
                                       "tree": where["tree"], "tmp": where["tmp"],
                                       "jobs": str(rule.jobs or section.get("jobs") or "$(nproc)")})
-    lock = build_lock.BuildLock.of(test_lock.Queue(root, rule.name, test_lock.who(repo, plan.stale_hours)), 0.0, env, rule)
+    lock = build_lock.BuildLock.of(test_lock.Queue(root, rule.name, test_lock.who(repo, plan.stale_hours), environ=env), 0.0, env, rule)
     try:
         code = remote_slot.build(rule, env, [turn.expand(w, where) for w in section["sync"]], section["src_env"], body,
                                  repo, log, report, lock)

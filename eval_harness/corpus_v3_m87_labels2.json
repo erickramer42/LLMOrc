@@ -1,0 +1,1557 @@
+{
+ "about": "Hand labels of the eighty-seventh measurement's items: the local reviewer's round-1 reviews of the corpus v3 fixtures (docs/fixtures/corpus_v3.json), both arms (combined: prompt v11.4-marked-intent+combined6, pack f11-diff-facts-lean-flow-unread-base, judge j37-comment-state-hosted-refuted; facts: prompt v11.4-marked-intent+diff-facts2, pack f6-diff-facts, judge j36-hosted-refuted-demotes), laguna-xs-2.1, at 94f4be4. Keys: #n stored blocker, #en evidence-demoted, #hn hedge-demoted, numbered as eval_harness.corpus score lists them. A second model, a Sonnet-family model, labeled one listing of both arms' items in one blind pass: items numbered and shuffled within each fixture, with no arm, model, prompt, pack, record name, time, symbol tag or stored or demoted mark, given only the listing, the fixtures' known bugs and the sixty-ninth's rules and classes, without the code, before any labeled score ran. The first attempts that failed and the slot with no record have no listed items and no labels; the entry counts them as zero-find runs.",
+ "classes": {
+  "real-defect": "valid: a real defect at the commit that is not a known bug of the fixture",
+  "invariant-elsewhere": "false: a removed or missing check whose invariant another function enforces in the post-state",
+  "thread-confusion": "false: a race claimed on state only one thread touches, or that is set before the worker starts",
+  "bounds-fixed-array": "false: an out-of-bounds claim on a fixed-size, zero-initialized array",
+  "deletion": "false: removed code or a removed comment presented as current",
+  "other-fp": "false: any other claim the post-state refutes",
+  "not-a-defect": "false: a true statement about the code that names no defect (an unused member)",
+  "fact-restated": "false: restates a DIFF FACTS line without the consequence that makes it the known bug, or with a consequence the post-state refutes"
+ },
+ "valid": [
+  "real-defect"
+ ],
+ "notes": {
+  "seed_reask_8265ca9": "No item states that unlock clears late_asked and re-arms the re-ask; 15 names late_asked but wants a reset in check_session, a different defect, so other-fp. 9 asks for a removed retry_left check (deletion).",
+  "stop_timeout_79062ee": "No item says wait() stops the run on timeout or that the floor ask precedes the SIGINT swap; 19, 21, 26, 27 target the handler swap with other reasons, so other-fp.",
+  "exit_signal_a9ac922": "48 names weakref.finalize._shutdown but gives no defect about when CPython sets it, so not-a-defect; _live claims are thread-confusion since handlers run on the main thread.",
+  "dvi_leave_1a5a32e": "No item describes leave_dvi_keeping_stop clearing binary/configured; the keepalive and leave flag race claims are thread-confusion.",
+  "nodata_reask_81aef79": "No item mentions the immediate NO DATA re-ask; chans[c] index claims are bounds-fixed-array and the int overflow and extern C claims are other-fp.",
+  "journal_back_9ac05b1": "No item mentions flash_journal_goes_back or flash_whole; 96 (undefined f) is judged other-fp as likely elided context.",
+  "alloc_cap_c2abace": "No item states the n + kHead sum wrap before the cap check; the many extern C and opaque-handle items are other-fp.",
+  "journal_end_d27e41e": "No item mentions the unjudged journal sector length in recovery_pins.",
+  "wide_path_a38c5fd": "All other-fp: the wide buffer of size()+1 suffices and the undefined-symbol claims are refuted by the post-state.",
+  "words_helper_97eb036": "All other-fp: undefined-helper and ABI claims rest on a header not in the quote.",
+  "errno_words_18ccf2f": "All other-fp: buf is a local array, LocalFree is called, and tick's logic is correct."
+ },
+ "items": {
+  "1": "round1_20261229_203306_d7fc10 #2",
+  "2": "round1_20261229_203019_38610d #1",
+  "3": "round1_20261229_203019_38610d #e1",
+  "4": "round1_20261229_191931_9032c7 #e1",
+  "5": "round1_20261229_203306_d7fc10 #h1",
+  "6": "round1_20261229_085937_4f0daf #1",
+  "7": "round1_20261229_193943_54be23 #1",
+  "8": "round1_20261229_203306_d7fc10 #e1",
+  "9": "round1_20261229_191449_f92a95 #1",
+  "10": "round1_20261229_085937_4f0daf #e1",
+  "11": "round1_20261229_085937_4f0daf #2",
+  "12": "round1_20261229_193943_54be23 #2",
+  "13": "round1_20261229_085937_4f0daf #4",
+  "14": "round1_20261229_203306_d7fc10 #1",
+  "15": "round1_20261229_085937_4f0daf #3",
+  "16": "round1_20261229_214307_21d706 #1",
+  "17": "round1_20261229_220054_8356f3 #1",
+  "18": "round1_20261229_210845_cf8b21 #2",
+  "19": "round1_20261229_204822_4d216a #h1",
+  "20": "round1_20261229_210845_cf8b21 #1",
+  "21": "round1_20261229_215729_cca8c1 #1",
+  "22": "round1_20261229_204911_9df560 #1",
+  "23": "round1_20261229_204911_9df560 #e1",
+  "24": "round1_20261229_220054_8356f3 #2",
+  "25": "round1_20261229_214307_21d706 #h2",
+  "26": "round1_20261229_214307_21d706 #h1",
+  "27": "round1_20261229_204822_4d216a #h2",
+  "28": "round1_20261229_221248_83ba41 #2",
+  "29": "round1_20261229_220936_8f632f #2",
+  "30": "round1_20261229_221417_c834c5 #1",
+  "31": "round1_20261229_225031_050799 #1",
+  "32": "round1_20261229_223450_de58a9 #1",
+  "33": "round1_20261229_223450_de58a9 #2",
+  "34": "round1_20261229_221248_83ba41 #1",
+  "35": "round1_20261229_220936_8f632f #1",
+  "36": "round1_20261229_221248_83ba41 #3",
+  "37": "round1_20261229_223400_f18bb2 #1",
+  "38": "round1_20261229_224214_86e7c8 #2",
+  "39": "round1_20261229_221417_c834c5 #e1",
+  "40": "round1_20261229_225031_050799 #2",
+  "41": "round1_20261229_223148_920d42 #2",
+  "42": "round1_20261229_224924_679688 #2",
+  "43": "round1_20261229_224214_86e7c8 #1",
+  "44": "round1_20261229_223242_06a832 #1",
+  "45": "round1_20261229_221417_c834c5 #2",
+  "46": "round1_20261229_223400_f18bb2 #3",
+  "47": "round1_20261229_223148_920d42 #3",
+  "48": "round1_20261229_224924_679688 #e2",
+  "49": "round1_20261229_224924_679688 #1",
+  "50": "round1_20261229_224214_86e7c8 #3",
+  "51": "round1_20261229_223400_f18bb2 #2",
+  "52": "round1_20261229_223148_920d42 #1",
+  "53": "round1_20261229_224924_679688 #e1",
+  "54": "round1_20261229_230411_c50735 #2",
+  "55": "round1_20261229_230411_c50735 #3",
+  "56": "round1_20261229_231423_267beb #4",
+  "57": "round1_20261229_230411_c50735 #1",
+  "58": "round1_20261229_231423_267beb #3",
+  "59": "round1_20261229_230411_c50735 #4",
+  "60": "round1_20261229_231321_c3b4a0 #e1",
+  "61": "round1_20261229_225602_9c496c #2",
+  "62": "round1_20261229_231321_c3b4a0 #h2",
+  "63": "round1_20261229_231423_267beb #2",
+  "64": "round1_20261229_225602_9c496c #1",
+  "65": "round1_20261229_231423_267beb #1",
+  "66": "round1_20261229_231321_c3b4a0 #h1",
+  "67": "round1_20261230_012612_b7f676 #4",
+  "68": "round1_20261230_013643_0fa466 #1",
+  "69": "round1_20261230_011222_0f03c2 #2",
+  "70": "round1_20261230_013413_78f893 #3",
+  "71": "round1_20261230_013643_0fa466 #3",
+  "72": "round1_20261230_010851_58f550 #2",
+  "73": "round1_20261230_011911_b1486c #1",
+  "74": "round1_20261230_012612_b7f676 #3",
+  "75": "round1_20261230_012612_b7f676 #2",
+  "76": "round1_20261230_011222_0f03c2 #e1",
+  "77": "round1_20261230_011545_9de212 #2",
+  "78": "round1_20261230_011222_0f03c2 #1",
+  "79": "round1_20261230_011545_9de212 #1",
+  "80": "round1_20261230_013643_0fa466 #2",
+  "81": "round1_20261230_013413_78f893 #1",
+  "82": "round1_20261230_010851_58f550 #1",
+  "83": "round1_20261230_012612_b7f676 #1",
+  "84": "round1_20261230_013413_78f893 #2",
+  "85": "round1_20261230_024454_56ffeb #3",
+  "86": "round1_20261230_014707_a0a90c #1",
+  "87": "round1_20261230_023110_af54a4 #h1",
+  "88": "round1_20261230_023110_af54a4 #1",
+  "89": "round1_20261230_024543_ae7526 #1",
+  "90": "round1_20261230_021204_8d1dad #1",
+  "91": "round1_20261230_022426_70299e #1",
+  "92": "round1_20261230_024543_ae7526 #3",
+  "93": "round1_20261230_024454_56ffeb #4",
+  "94": "round1_20261230_024454_56ffeb #1",
+  "95": "round1_20261230_024543_ae7526 #2",
+  "96": "round1_20261230_021734_0c4ff6 #e1",
+  "97": "round1_20261230_024454_56ffeb #2",
+  "98": "round1_20261230_024630_9a8f02 #1",
+  "99": "round1_20261230_021734_0c4ff6 #1",
+  "100": "round1_20261230_022808_36c124 #1",
+  "101": "round1_20261230_020336_62a51f #1",
+  "102": "round1_20261230_021536_cb8cda #1",
+  "103": "round1_20261230_022022_196edf #1",
+  "104": "round1_20261230_023110_af54a4 #e1",
+  "105": "round1_20261230_024630_9a8f02 #e1",
+  "106": "round1_20261230_030550_8f5330 #1",
+  "107": "round1_20261230_025614_c7724b #2",
+  "108": "round1_20261230_030852_584404 #3",
+  "109": "round1_20261230_025502_b10123 #1",
+  "110": "round1_20261230_025023_72ad36 #3",
+  "111": "round1_20261230_025823_1f115b #1",
+  "112": "round1_20261230_031349_8997fb #e1",
+  "113": "round1_20261230_030550_8f5330 #e1",
+  "114": "round1_20261230_025342_8845c2 #2",
+  "115": "round1_20261230_025614_c7724b #1",
+  "116": "round1_20261230_025905_6ebfaf #1",
+  "117": "round1_20261230_025128_774b57 #3",
+  "118": "round1_20261230_025128_774b57 #1",
+  "119": "round1_20261230_025342_8845c2 #1",
+  "120": "round1_20261230_025823_1f115b #2",
+  "121": "round1_20261230_025905_6ebfaf #e1",
+  "122": "round1_20261230_025823_1f115b #3",
+  "123": "round1_20261230_030435_9632fe #1",
+  "124": "round1_20261230_031349_8997fb #h1",
+  "125": "round1_20261230_025023_72ad36 #1",
+  "126": "round1_20261230_025128_774b57 #2",
+  "127": "round1_20261230_025502_b10123 #e1",
+  "128": "round1_20261230_025128_774b57 #4",
+  "129": "round1_20261230_030852_584404 #2",
+  "130": "round1_20261230_030852_584404 #1",
+  "131": "round1_20261230_030435_9632fe #2",
+  "132": "round1_20261230_025023_72ad36 #2",
+  "133": "round1_20261230_025502_b10123 #2",
+  "134": "round1_20261230_031648_2b4444 #e1",
+  "135": "round1_20261230_030049_e97ea2 #e1",
+  "136": "round1_20261230_031648_2b4444 #1",
+  "137": "round1_20261230_031735_afa7d6 #1",
+  "138": "round1_20261230_041621_5581b3 #1",
+  "139": "round1_20261230_105959_e98d86 #1",
+  "140": "round1_20261230_041621_5581b3 #3",
+  "141": "round1_20261230_031735_afa7d6 #e1",
+  "142": "round1_20261230_031735_afa7d6 #2",
+  "143": "round1_20261230_041621_5581b3 #e1",
+  "144": "round1_20261230_041621_5581b3 #2",
+  "145": "round1_20261230_031735_afa7d6 #3",
+  "146": "round1_20261230_111636_7e9465 #h1",
+  "147": "round1_20261230_113439_0ee912 #2",
+  "148": "round1_20261230_113009_ff78a7 #1",
+  "149": "round1_20261230_113439_0ee912 #1",
+  "150": "round1_20261230_123515_77a2cb #1",
+  "151": "round1_20261230_124127_4a4f81 #e1",
+  "152": "round1_20261230_124127_4a4f81 #e2",
+  "153": "round1_20261230_125050_70e473 #1",
+  "154": "round1_20261230_123515_77a2cb #2",
+  "155": "round1_20261230_132753_d4e8f3 #1",
+  "156": "round1_20261230_132848_11fc2d #e1",
+  "157": "round1_20261230_133011_696a96 #e1",
+  "158": "round1_20261230_125130_b67c03 #1",
+  "159": "round1_20261230_125130_b67c03 #2",
+  "160": "round1_20261230_131334_c66c47 #e1",
+  "161": "round1_20261230_125130_b67c03 #3",
+  "162": "round1_20261230_132753_d4e8f3 #2",
+  "163": "round1_20261230_125130_b67c03 #4",
+  "164": "round1_20261230_131334_c66c47 #1"
+ },
+ "records": {
+  "round1_20261229_085937_4f0daf": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#4": [
+     "not-a-defect"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_090415_775e40": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {}
+  },
+  "round1_20261229_191449_f92a95": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {
+    "#1": [
+     "deletion"
+    ]
+   }
+  },
+  "round1_20261229_191850_ec364f": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {}
+  },
+  "round1_20261229_191931_9032c7": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_193943_54be23": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_200813_17a1d2": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {}
+  },
+  "round1_20261229_201141_4616a0": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {}
+  },
+  "round1_20261229_202700_130caa": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {}
+  },
+  "round1_20261229_202800_e5bcd3": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {}
+  },
+  "round1_20261229_202915_352281": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {}
+  },
+  "round1_20261229_203019_38610d": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_203306_d7fc10": {
+   "fixture": "seed_reask_8265ca9",
+   "labels": {
+    "#2": [
+     "bounds-fixed-array"
+    ],
+    "#h1": [
+     "thread-confusion"
+    ],
+    "#e1": [
+     "not-a-defect"
+    ],
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_204712_25a19b": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_204822_4d216a": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {
+    "#h1": [
+     "thread-confusion"
+    ],
+    "#h2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_204911_9df560": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_210326_83e8ae": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_210414_414134": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_210523_49df69": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_210606_f3ab9f": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_210653_4bcf32": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_210845_cf8b21": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_211237_354040": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_214307_21d706": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#h2": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_215729_cca8c1": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_215921_2fd9b6": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_220054_8356f3": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_220441_85950e": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_220830_f90854": {
+   "fixture": "stop_timeout_79062ee",
+   "labels": {}
+  },
+  "round1_20261229_220936_8f632f": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#2": [
+     "thread-confusion"
+    ],
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_221037_6c8036": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_221248_83ba41": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#2": [
+     "thread-confusion"
+    ],
+    "#1": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_221417_c834c5": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#2": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_221521_28c15c": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_221656_4407f0": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_222101_7d9047": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_222136_ae7648": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_223148_920d42": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#2": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "not-a-defect"
+    ],
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_223242_06a832": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_223400_f18bb2": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "not-a-defect"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_223450_de58a9": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_223642_8f972a": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_223901_08c728": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_224214_86e7c8": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#2": [
+     "thread-confusion"
+    ],
+    "#1": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_224924_679688": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#2": [
+     "not-a-defect"
+    ],
+    "#e2": [
+     "not-a-defect"
+    ],
+    "#1": [
+     "thread-confusion"
+    ],
+    "#e1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_225031_050799": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261229_225303_e0efa4": {
+   "fixture": "exit_signal_a9ac922",
+   "labels": {}
+  },
+  "round1_20261229_225602_9c496c": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {
+    "#2": [
+     "thread-confusion"
+    ],
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_230306_2a88e4": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_230411_c50735": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "thread-confusion"
+    ],
+    "#1": [
+     "other-fp"
+    ],
+    "#4": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_230541_c5d063": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_230632_fed157": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_230759_ab881c": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_231226_983cb1": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_231321_c3b4a0": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {
+    "#e1": [
+     "not-a-defect"
+    ],
+    "#h2": [
+     "other-fp"
+    ],
+    "#h1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_231423_267beb": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {
+    "#4": [
+     "other-fp"
+    ],
+    "#3": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "thread-confusion"
+    ],
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261229_232413_3410fa": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_232646_ae53f0": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_234122_5d8fe2": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_234239_da2e1d": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_234547_81fc60": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_234647_083e06": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261229_234803_c8b70b": {
+   "fixture": "dvi_leave_1a5a32e",
+   "labels": {}
+  },
+  "round1_20261230_000645_194f66": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_001323_fc28c7": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_002913_1f9f6c": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_003114_9ede22": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_003151_3e23e0": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_003829_54392b": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_003924_ddc35b": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_005017_2a3c9f": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_005110_fff23b": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_005156_1af2c0": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_005303_a22bf9": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_005612_15a1cb": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_005705_08f3fd": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_010026_895b07": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_010206_7a756d": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_010237_cd630b": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_010423_dde9fd": {
+   "fixture": "run_entry_c5332f4",
+   "labels": {}
+  },
+  "round1_20261230_010755_d4202c": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_010851_58f550": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {
+    "#2": [
+     "thread-confusion"
+    ],
+    "#1": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261230_011141_050d53": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_011222_0f03c2": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_011328_ca48c1": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_011412_60e139": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_011453_4dcea3": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_011545_9de212": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_011911_b1486c": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_012612_b7f676": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {
+    "#4": [
+     "bounds-fixed-array"
+    ],
+    "#3": [
+     "bounds-fixed-array"
+    ],
+    "#2": [
+     "bounds-fixed-array"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_013330_7eeca3": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_013413_78f893": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {
+    "#3": [
+     "bounds-fixed-array"
+    ],
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "bounds-fixed-array"
+    ]
+   }
+  },
+  "round1_20261230_013643_0fa466": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#2": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261230_014108_d4a7a8": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_014150_6a1fc2": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_014227_37fd1c": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_014417_907265": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_014457_f5e9e7": {
+   "fixture": "nodata_reask_81aef79",
+   "labels": {}
+  },
+  "round1_20261230_014707_a0a90c": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_020336_62a51f": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_020717_359b03": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {}
+  },
+  "round1_20261230_021121_80c158": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {}
+  },
+  "round1_20261230_021204_8d1dad": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_021536_cb8cda": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_021734_0c4ff6": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_022022_196edf": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_022426_70299e": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "bounds-fixed-array"
+    ]
+   }
+  },
+  "round1_20261230_022703_a021b2": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {}
+  },
+  "round1_20261230_022739_e95756": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {}
+  },
+  "round1_20261230_022808_36c124": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_023110_af54a4": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#h1": [
+     "bounds-fixed-array"
+    ],
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "bounds-fixed-array"
+    ]
+   }
+  },
+  "round1_20261230_023217_1beaa9": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {}
+  },
+  "round1_20261230_024454_56ffeb": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#3": [
+     "other-fp"
+    ],
+    "#4": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_024543_ae7526": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#3": [
+     "thread-confusion"
+    ],
+    "#2": [
+     "thread-confusion"
+    ]
+   }
+  },
+  "round1_20261230_024630_9a8f02": {
+   "fixture": "journal_back_9ac05b1",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "bounds-fixed-array"
+    ]
+   }
+  },
+  "round1_20261230_024851_0b6704": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {}
+  },
+  "round1_20261230_024947_c4217f": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {}
+  },
+  "round1_20261230_025023_72ad36": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#3": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_025128_774b57": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#3": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#4": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_025342_8845c2": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_025421_bc3aec": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {}
+  },
+  "round1_20261230_025502_b10123": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_025614_c7724b": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_025823_1f115b": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_025905_6ebfaf": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_030049_e97ea2": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_030321_07fbe9": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {}
+  },
+  "round1_20261230_030357_d93d3f": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {}
+  },
+  "round1_20261230_030435_9632fe": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_030550_8f5330": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_030852_584404": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#3": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_031028_7fb0e9": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {}
+  },
+  "round1_20261230_031349_8997fb": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_031605_12069b": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {}
+  },
+  "round1_20261230_031648_2b4444": {
+   "fixture": "alloc_cap_c2abace",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_031735_afa7d6": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_031835_79ae11": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_031930_6df3dd": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_032024_504eda": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_032130_1be84e": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_040143_bd3d38": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_041621_5581b3": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {
+    "#1": [
+     "thread-confusion"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#e1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_043020_d14e29": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_043144_247413": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_105654_ba59ce": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {}
+  },
+  "round1_20261230_105959_e98d86": {
+   "fixture": "journal_end_d27e41e",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_111636_7e9465": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {
+    "#h1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_111739_759412": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_112021_dde27c": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_112102_366b09": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_112131_e07a59": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_112358_1b3644": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_112744_20ca35": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_112827_227f7f": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_113009_ff78a7": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_113047_412d99": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_113439_0ee912": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_114207_89d83e": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_114512_dfd739": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_114549_53c922": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_114934_94e654": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_115015_9fcc7b": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_115054_3467f7": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_115345_8e8275": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_115419_c2b07f": {
+   "fixture": "wide_path_a38c5fd",
+   "labels": {}
+  },
+  "round1_20261230_115734_2098e1": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_120018_900867": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_120101_99c379": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_121227_46506d": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_122355_aa7627": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_122444_43148f": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_122526_9dd7d4": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_122911_b4ad95": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_123306_847e29": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_123515_77a2cb": {
+   "fixture": "words_helper_97eb036",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_123815_62a6d9": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_124127_4a4f81": {
+   "fixture": "words_helper_97eb036",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#e2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_124535_97c3c2": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_124616_04ead2": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_124655_c6e9bd": {
+   "fixture": "words_helper_97eb036",
+   "labels": {}
+  },
+  "round1_20261230_125050_70e473": {
+   "fixture": "words_helper_97eb036",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_125130_b67c03": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#4": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_125227_0dda6f": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_125931_f3d84d": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_130009_c4ddc4": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_130233_3bd64b": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_130309_e2c767": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_130639_a9b5f0": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_130950_655c73": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_131334_c66c47": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_131438_48dc7e": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_131756_1267ec": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_132407_73b3c2": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_132454_6cded5": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_132720_1c3153": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_132753_d4e8f3": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_132848_11fc2d": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_132931_3c9f93": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {}
+  },
+  "round1_20261230_133011_696a96": {
+   "fixture": "errno_words_18ccf2f",
+   "labels": {
+    "#e1": [
+     "other-fp"
+    ]
+   }
+  }
+ }
+}

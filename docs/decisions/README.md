@@ -181,6 +181,7 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields (0197)
 - A Headless Job Loads Only the Tools, Skills and Servers It Uses (0198)
 - A Headless Hand-Check Read Is Kept Sealed Until the Coordinator's Own Findings Are Recorded (0202)
+- One in N New Jobs Starts Without the Client's Git Instructions and the User's Output Style (0216)
 
 ## [Agent Tools](agent-tools.md)
 

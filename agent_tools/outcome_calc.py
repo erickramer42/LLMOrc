@@ -175,11 +175,12 @@ def cause_of(rec: dict) -> str:
 
 
 def fix_part(rows: List[dict]) -> dict:
-    """Fix rounds per merged item and what started each round."""
+    """Fix rounds per merged item and what started each round; a round that stands for the CI wait of a job that ended at
+    its push (`ci_round`) is not counted, as a wait that ended red in the job's session is not (its cost is in cost_part)."""
     per_item, causes = [], Counter()
     for row in rows:
         for recs in row["items"].values():
-            fixes = [r for r in recs if r.get("kind") == FIX and started_client(r)]
+            fixes = [r for r in recs if r.get("kind") == FIX and started_client(r) and not r.get("ci_round")]
             per_item.append(len(fixes))
             causes.update(cause_of(r) for r in fixes)
     zero = sum(1 for n in per_item if n == 0)

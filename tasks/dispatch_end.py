@@ -43,6 +43,7 @@ TEXT_HELD = "held for a person, no fix job: "
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 REREAD = ("moved:", "no auto-merge")
 LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
+WAITING_CI = "waiting on CI at"
 
 class BadRecord(HubError):
     """The dispatcher's action record has an unreadable line that may be the pull request's."""
@@ -643,8 +644,31 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool =
         rec = dict(rec)
     took = adopt(cfg, hub, rec, pull, rewrite, look)
     out = _text_held(cfg, hub, rec, pull, look) or _trouble(cfg, hub, pull) or (
-        {} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
+        {} if look or ci_pending(rec, pull) else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
+    if rec.get("ci_head") and not look and pull.checks == "green":
+        out = {**out, "ci_head": None}
     return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
+
+
+def ci_pending(rec: dict, pull: Pull) -> bool:
+    """Whether the job ended at its push (dispatch.end_at_push) and CI still runs at that head: nothing settles, arms or
+    labels until the webhook or the scheduled pass reads the checks ended."""
+    return bool(rec.get("ci_head")) and rec["ci_head"] == pull["head"] and pull.checks == "pending"
+
+
+def ci_wait(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> Optional[dict]:
+    """A round's end at its push under dispatch.end_at_push while CI runs at the pushed head: ready (draft for a draft pull
+    request), noted as waiting on CI at the head, with `ci_head` the pushed sha, and nothing settled or armed; the record's
+    job slot is free. None with the setting off, nothing pushed, or the checks ended or unread (the end reads them as now)."""
+    if not cfg.end_at_push or not pushed or not rec.get("pr"):
+        return None
+    try:
+        pull = hub.view(rec["pr"])
+    except HubError:
+        return None
+    if pull["state"] != "OPEN" or pull["head"] != pushed or pull.checks != "pending":
+        return None
+    return {"state": "draft" if pull["draft"] else "ready", "note": f"{WAITING_CI} {pushed[:7]}", "ci_head": pushed}
 
 
 def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Optional[Dict[str, object]]:
@@ -743,6 +767,8 @@ def report(rec: dict, cfg: Config) -> str:
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
     rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait", "red_jobs")})
+    if "ci_head" in changes and not changes["ci_head"]:
+        rec.pop("ci_head", None)
     if changes.get("state") in ("merged", "closed"):
         rec["undisposed"] = True
     if rec["state"] in FAULTS:
