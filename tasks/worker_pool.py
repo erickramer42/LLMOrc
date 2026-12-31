@@ -323,11 +323,11 @@ def command_of(spec: pool_budget.PoolSpec, model: str) -> List[str]:
     return [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
 
 
-def route_refused(project: str, spec: pool_budget.PoolSpec, model: str, worker: str) -> str:
-    """Why the project's routes block refuses a read by this worker on this model (the worker's family and the pool
-    command's route, tasks/routes.py), or "" when it lists both."""
-    return (routes.refused(project, routes.WORKER, routes.worker_family(worker))
-            or routes.refused(project, routes.command_route(command_of(spec, model))[0], model))
+def route_refused(project: str, spec: pool_budget.PoolSpec, model: str, worker: str, path: Optional[Path] = None) -> str:
+    """Why the project's routes block (in the projects file at path, the live one by default) refuses a read by this
+    worker on this model (the worker's family and the pool command's route, tasks/routes.py), or "" when it lists both."""
+    return (routes.refused(project, routes.WORKER, routes.worker_family(worker), path)
+            or routes.refused(project, routes.command_route(command_of(spec, model))[0], model, path))
 
 
 def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subprocess.run,
@@ -486,7 +486,7 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
     out = {"task_id": row["task_id"], "pr": number, "poster": row["poster"], "worker": worker,
            "side": row.get("side"), "commit": row["commit"]}
     started = time.monotonic()
-    refused = route_refused(project, spec, model, worker)
+    refused = route_refused(project, spec, model, worker, getattr(board, "projects_file", None))
     if refused:
         return {**out, "outcome": "skipped", "why": refused}
     try:

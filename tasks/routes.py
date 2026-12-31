@@ -2,10 +2,11 @@
 import contextvars
 import ipaddress
 import json
+import os
 import re
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence, Tuple
+from typing import Iterator, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 LOCAL = "local"
@@ -14,6 +15,8 @@ KEY = "routes"
 CLIENT_ENTRY = re.compile(r"[a-z0-9][a-z0-9_.-]*:[^\s:@]+")
 LOCAL_ENTRY = re.compile(r"local:[^\s@]+@[A-Za-z0-9_.:\[\]-]+")
 PROGRAM_TAILS = (".exe", ".cmd", ".bat", ".ps1", ".py")
+INTERPRETERS = ("python", "python3", "py", "pythonw")
+ENV_BASE = {"openai_chat_cli": "OPENAI_BASE_URL"}
 _PROJECT: contextvars.ContextVar = contextvars.ContextVar("llmorch_route_project", default=None)
 
 
@@ -55,8 +58,23 @@ def worker_family(worker: str) -> str:
     return found.group(0).lower() if found else ""
 
 
-def command_route(argv: Sequence[str]) -> Tuple[str, str]:
-    """(route, model) of a model command: local@<host> of its --base-url when it gives one, else its program's route; the
+def program_route(argv: Sequence[str]) -> str:
+    """The route of a command's program: past a Python interpreter and its flags, the script or the -m module it runs."""
+    args = list(argv)
+    if args and client_route(args[0]) in INTERPRETERS:
+        rest = args[1:]
+        while rest and rest[0].startswith("-") and rest[0] != "-m":
+            rest = rest[1:]
+        if rest[:1] == ["-m"] and len(rest) > 1:
+            return rest[1].rsplit(".", 1)[-1].lower()
+        if rest:
+            return client_route(rest[0])
+    return client_route(args[0] if args else "")
+
+
+def command_route(argv: Sequence[str], env: Optional[Mapping[str, str]] = None) -> Tuple[str, str]:
+    """(route, model) of a model command: local@<host> of its --base-url when it gives one, or of the URL a program in
+    ENV_BASE reads from the environment (env, os.environ by default) when it gives none, else its program's route; the
     model its --model gives, "" when none does."""
     args = list(argv)
     model, base = "", ""
@@ -67,7 +85,9 @@ def command_route(argv: Sequence[str]) -> Tuple[str, str]:
                 model = value
             elif value is not None:
                 base = value
-    return (local_route(base) if base else client_route(args[0] if args else "")), model
+    program = program_route(args)
+    base = base or ((os.environ if env is None else env).get(ENV_BASE[program], "") if program in ENV_BASE else "")
+    return (local_route(base) if base else program), model
 
 
 def entry(route: str, model: str) -> str:
@@ -118,15 +138,20 @@ def allowed(project: Optional[str], route: str, model: str, path: Optional[Path]
     """The allow line of the send when the project's routes block lists it, or when the route is loopback; RouteRefused
     otherwise, with the line to add. A send that names no model, or no project, is refused unless it is loopback."""
     want = entry(route, model)
-    if not (model or "").strip():
-        raise RouteRefused(f"project {project!r}: the send on route {route} names no model, so it is refused: name the "
-                           "model (a --model in its command), then add \"<route>:<model>\" to the project's routes.allow")
     if route.startswith(LOCAL + "@") and is_loopback(route[len(LOCAL) + 1:]):
         return want
+    if not (model or "").strip():
+        raise RouteRefused(f"project {project!r}: the send on route {route} names no model, so it is refused: name the "
+                           f"model (a --model in its command), then add \"{entry(route, '<model>')}\" to the project's "
+                           "routes.allow")
     if not project:
         raise RouteRefused(f"no project is named for the send of {model} on route {route}, so only loopback is allowed: run it "
                            f"for a project whose routes.allow lists \"{want}\"")
-    listed = block(project, path)
+    try:
+        listed = block(project, path)
+    except RouteRefused as exc:
+        raise RouteRefused(f"{exc}; {model} on route {route} is refused: its projects.json entry needs \"routes\": "
+                           f"{{\"allow\": [\"{want}\"]}}") from None
     if listed is None:
         raise RouteRefused(f"project {project!r} has no routes block, so {model} on route {route} is refused (only loopback "
                            f"is allowed): add \"routes\": {{\"allow\": [\"{want}\"]}} to its projects.json entry")
