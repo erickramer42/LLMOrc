@@ -227,9 +227,28 @@ class ConfigTests(NotesSweepCase):
         out = self.sweep(facts(pulls={1: "MERGED"}))
         self.assertEqual((self.read("open.md").splitlines(), self.read("more/work.md"), self.read()), (["- " + "b" * 30], "- d\n", "- board (until #1)\n"))
         self.assertTrue((self.state / "old" / "2026-12-29-open.md").is_file())
-        self.assertTrue((self.state / "archive" / "2026-12-29-work.md").is_file())
+        self.assertTrue((self.state / "archive" / "2026-12-29-more--work.md").is_file())
         self.assertEqual([x.split(": ")[0] for x in out.lines if not x.startswith("moved")], ["long open.md:2", "big more/work.md"])
         self.assertIn("4 bytes after the moves, over 3", out.lines[-1])
+
+    def test_two_notes_files_with_one_stem_archive_to_two_files_even_in_one_folder(self):
+        for archive in ("archive", "old"):
+            with self.subTest(archive=archive):
+                self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "notes": [
+                    {"path": "a.md", "archive": archive}, {"path": "b/a.md", "archive": archive}],
+                    "board": {"allowed": ["coordination.md"]}})
+                self.put("- top (until #1)\n", "a.md")
+                self.put("- nested (until #1)\n", "b/a.md")
+                out = self.sweep(facts(pulls={1: "MERGED"}))
+                self.assertEqual(out.moved, 2)
+                self.assertEqual((self.read(f"{archive}/2026-12-29-a.md").split("\n\n", 1)[1],
+                                  self.read(f"{archive}/2026-12-29-b--a.md").split("\n\n", 1)[1]), ("- top (until #1)\n", "- nested (until #1)\n"))
+
+    def test_archive_names_stay_apart_when_a_part_holds_hyphens_and_ordinary_names_are_unchanged(self):
+        names = {path: notes_sweep.archive_name(path, NOW) for path in
+                 ("a--b.md", "a/b.md", "a-/b.md", "a/-b.md", "a-b.md", "a%2D-b.md", "a--/b.md", "a/--b.md", "x/a-b.md")}
+        self.assertEqual(len(set(names.values())), len(names), names)
+        self.assertEqual((names["a/b.md"], names["a-b.md"], names["x/a-b.md"]), ("2026-12-29-a--b.md", "2026-12-29-a-b.md", "2026-12-29-x--a-b.md"))
 
     def test_a_project_with_only_a_board_sweeps_the_board_with_its_own_limits_and_one_with_no_coordination_runs_nothing(self):
         self.put("- one (until #1)\n")
@@ -338,6 +357,13 @@ class RuleTextTests(NotesSweepCase):
         self.assertNotIn("`coordination.md`", text)
         self.assertIn("`old/`", text)
         self.assertIn("90 characters", text)
+
+    def test_the_skill_names_each_notes_files_own_archive_folder(self):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "notes": [
+            {"path": "open.md", "archive": "old"}, {"path": "b/work.md", "archive": "done"}, {"path": "c.md"}]})
+        text = coord_text.values(self.rule(), "coordination.md")["notes_rule"]
+        for pair in ("`open.md` to `old/`", "`b/work.md` to `done/`", "`c.md` to `archive/`"):
+            self.assertIn(pair, text)
 
 
 if __name__ == "__main__":
