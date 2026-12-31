@@ -24,7 +24,7 @@ from agent_tools import (
     trunk,
 )
 from agent_tools.cli_lanes import _json, _lane_project
-from tasks import dispatch_config
+from tasks import dispatch_config, github_host
 
 
 def precheck_command(args) -> int:
@@ -44,10 +44,10 @@ def precheck_command(args) -> int:
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         if args.parity_report:
-            print("\n".join(parity.describe_rows(parity.rows(section.get("parity") or {}, proj.github or "", _gh))))
+            print("\n".join(parity.describe_rows(parity.rows(section.get("parity") or {}, proj.github or "", _gh_for(proj)))))
             return 0
         if getattr(args, "fix_round_report", False):
-            print("\n".join(precheck_quick.report(section, proj.github or "", _gh, parity.ci_result)))
+            print("\n".join(precheck_quick.report(section, proj.github or "", _gh_for(proj), parity.ci_result)))
             return 0
         if args.pre_push:
             client = push_notice.client_pid()
@@ -65,10 +65,12 @@ def precheck_command(args) -> int:
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
                                       screens=section.get("screens"), caps=precheck_caps.options(section),
-                                      trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")))
+                                      trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")),
+                                      host=proj.github_host if proj else github_host.DEFAULT_HOST)
             results += extra(repo, spec, results) if extra else []
             results += precheck_adr.results(repo, spec, trunk=trunk_branch(proj, ""))
-            results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
+            results += open_claims.precheck_results(
+                repo, spec, proj.github if proj else repo, host=proj.github_host if proj else github_host.DEFAULT_HOST)
             results += _blast_radius(repo, spec, proj)
             precheck_pass.settle(before, precheck_pass.ranged(repo, spec, checker=scope),
                                  1 if precheck.failed(results) else 0, precheck.describe(results))
@@ -103,7 +105,7 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
     mode, quick = "", None
     if parity_section:
         mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
-            parity_section, proj.github or "", gh or _gh))
+            parity_section, proj.github or "", gh or _gh_for(proj)))
         generated = parity_config.generated_for(generated or {}, mode)
 
         def extra(r, spec, prior):
@@ -115,7 +117,7 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
                                 else ("", (), ""))
 
         def labels(branch):
-            return precheck_quick.pr_labels(gh or _gh, proj.github or "", branch)
+            return precheck_quick.pr_labels(gh or _gh_for(proj), proj.github or "", branch)
         extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push, trunk=trunk,
                                      safety=safety, label=label, labels=labels)
         found, _ = precheck_quick.decide(section, repo, trunk=trunk, safety=safety, label=label, labels=labels)
@@ -211,8 +213,13 @@ def _print_unless_closed(text: str, status: int) -> int:
     return status
 
 
-def _gh(argv):
-    return precheck.run_process(argv, ".")
+def _gh(argv, host: str = github_host.DEFAULT_HOST):
+    return precheck.run_process(argv, ".", github_host.gh_overlay(host) or None)
+
+
+def _gh_for(proj):
+    """The gh runner for the project's github_host."""
+    return lambda argv: _gh(argv, proj.github_host)
 
 
 def _precheck_project(args):

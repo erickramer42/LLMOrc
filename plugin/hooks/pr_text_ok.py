@@ -13,7 +13,7 @@ REDIRECT = re.compile(r"2>&1")
 GH_WORD = re.compile(r"(?i)(?:.*[\\/])?gh(?:\.exe)?")
 GH_READS = (["pr", "view"], ["pr", "checks"], ["pr", "status"], ["pr", "list"], ["pr", "diff"])
 RUNTIME_RUNNER = re.compile(r"(?:[A-Za-z]:)?/[\w./ -]*/mcp_records/dispatch/[\w-]+/runtime/[0-9a-f]{12}/scripts/run_tasks\.py")
-ORIGIN = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", re.I)
+ORIGIN = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/@:\s]+@)?[\w-]+(?:\.[\w-]+)+[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", re.I)
 MAX_BODY = 200_000
 GH_SECONDS = 1.2
 

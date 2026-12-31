@@ -98,6 +98,14 @@ class Parse(Base):
         with self.assertRaisesRegex(ValueError, "cannot be read"):
             dispatch_client_env.read(self.root / "gone.env")
 
+    def test_a_review_token_name_for_any_host_is_refused_natively_and_under_run_in_without_the_value(self):
+        for name in ("LLMORC_GH_TOKEN_GHE_EXAMPLE_COM", "llmorc_gh_token_x", "LLMORC_GH_TOKEN"):
+            self.env_file.write_text(f"{name}={KEY}\n", encoding="utf-8")
+            for reserved in ((), ("PATH", "WSLENV")):
+                with self.subTest(name=name, reserved=reserved), self.assertRaisesRegex(ValueError, f"line 1 of .* sets {name}") as caught:
+                    dispatch_client_env.read(self.env_file, reserved)
+                self.assertNotIn(KEY, str(caught.exception))
+
 
 class Native(Base):
     def test_a_native_job_runs_with_the_variables_and_its_log_and_argv_do_not_hold_them(self):
@@ -120,7 +128,7 @@ class Native(Base):
 
     def test_a_file_naming_a_variable_the_dispatcher_sets_is_refused_and_the_dispatchers_value_stands(self):
         cfg = make_config(self.root, client_env=self.env_file, state_env=(("DEMO_STATE", "/s"),))
-        for name in ("PATH", "path", "LLMORC_GH_TOKEN", "GH_TOKEN", dispatch_job.DENY_ENV, "AGENT_TOOLS_WAIT_DIR", "DEMO_ROLE",
+        for name in ("PATH", "path", "LLMORC_GH_TOKEN", "LLMORC_GH_TOKEN_GHE_EXAMPLE_COM", "GH_TOKEN", dispatch_job.DENY_ENV, "AGENT_TOOLS_WAIT_DIR", "DEMO_ROLE",
                      "DEMO_STATE", "LLMORCH_JOB_BASES", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"):
             with self.subTest(name=name):
                 self.env_file.write_text(f"{name}={KEY}\n", encoding="utf-8")
@@ -205,7 +213,8 @@ class RunIn(Base):
         tree = self.root / "trees" / "dispatch-pool.0"
         cfg = self.cfg()
         run = lambda argv, *a, **kw: completed("a" * 40 + "\n")  # noqa: E731
-        for text, said in (("WSLENV=x\n", "sets WSLENV"), ("PATH=x\n", "sets PATH"), (f"{KEY}\n", "is not NAME=value")):
+        for text, said in (("WSLENV=x\n", "sets WSLENV"), ("PATH=x\n", "sets PATH"), (f"{KEY}\n", "is not NAME=value"),
+                           (f"LLMORC_GH_TOKEN_GHE_EXAMPLE_COM={KEY}\n", "sets LLMORC_GH_TOKEN_GHE_EXAMPLE_COM")):
             with self.subTest(said=said):
                 self.env_file.write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(IsoError, said) as caught:

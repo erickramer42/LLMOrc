@@ -4,6 +4,8 @@ import re
 from pathlib import Path, PureWindowsPath
 from typing import Dict, Iterable, Optional
 
+from tasks import github_host
+
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 LINE = re.compile(r"(?:export\s+)?([^=\s]+)\s*=\s*(.*)\Z")
 PROBLEM = ("dispatch.client_env takes the absolute path of an env file outside the project's repository: one NAME=value line per "
@@ -46,6 +48,8 @@ def read(path: Path, reserved: Iterable[str] = ()) -> Dict[str, str]:
         found = LINE.match(line.strip())
         if not (found and NAME.match(found.group(1))):
             raise ValueError(f"dispatch.client_env: line {number} of {path} is not NAME=value")
+        if github_host.is_review_token(found.group(1)):
+            raise ValueError(f"dispatch.client_env: line {number} of {path} sets {found.group(1)}, a review account's token, which no job gets")
         if found.group(1).upper() in keep:
             raise ValueError(f"dispatch.client_env: line {number} of {path} sets {found.group(1)}, which the runner keeps for itself")
         out[found.group(1)] = _value(found.group(2))

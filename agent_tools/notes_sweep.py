@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import bounded, followups, lane_status
-from tasks import projects
+from tasks import github_host, projects
 from tasks.projects import CoordinationRule, ProjectError
 from tasks.projects_coordination import NotesFile
 
@@ -268,7 +268,7 @@ def sweep(rule: CoordinationRule, facts: Facts, now: Optional[datetime] = None, 
     return out
 
 
-def live_facts(name: str, github: Optional[str]) -> Facts:
+def live_facts(name: str, github: Optional[str], host: str = github_host.DEFAULT_HOST) -> Facts:
     """The facts read from GitHub (gh), the project's roadmap file and the process table."""
     states: Dict[str, Optional[str]] = {}
 
@@ -277,7 +277,7 @@ def live_facts(name: str, github: Optional[str]) -> Facts:
             return None
         try:
             done = bounded.run(["gh", "pr", "view", str(number), "--repo", github, "--json", "state"], capture_output=True,
-                               check=False, timeout=GH_SECS)
+                               check=False, timeout=GH_SECS, **github_host.gh_kwargs(host))
             return str(json.loads(done.stdout).get("state") or "") or None if done.returncode == 0 else None
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return None
@@ -299,7 +299,7 @@ def for_project(name: str, projects_file: Optional[Path] = None, apply: bool = F
     proj = projects.load_project(name, projects_file) if projects_file else projects.load_project(name)
     if proj.coordination is None:
         return None
-    return sweep(proj.coordination, facts or live_facts(name, proj.github), now, apply)
+    return sweep(proj.coordination, facts or live_facts(name, proj.github, proj.github_host), now, apply)
 
 
 def main(args) -> int:

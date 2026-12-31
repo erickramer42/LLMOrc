@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_tools import power_status, prune_install, schedule_os, sweeps  # noqa: E402
-from tasks import sweeps_rule  # noqa: E402
+from tasks import github_host, sweeps_rule  # noqa: E402
 
 BLOCK = {
     "client": "agent-cli",
@@ -163,7 +163,7 @@ class RunnerTests(unittest.TestCase):
         logs.start()
         self.addCleanup(logs.stop)
         self.rule = sweeps_rule.parse(block(skip_if={"on_battery": True}), "demo")
-        self.proj = SimpleNamespace(name="demo", root=self.dir, sweeps=self.rule)
+        self.proj = SimpleNamespace(name="demo", root=self.dir, sweeps=self.rule, github_host=github_host.DEFAULT_HOST)
         self.calls = []
 
     def fake(self, argv, **kwargs):

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from urllib.parse import quote
 
 from agent_tools import ci
+from tasks import github_host
 from tasks.pr_github import PASSED_CHECKS, newest_workflow_runs, pull_request_runs
 
 WORST = 5
@@ -251,8 +252,8 @@ def merged_since(gh: ci.Gh, since: str, limit: int) -> tuple[list[dict], bool]:
         page += 1
 
 
-def target_pull(ghs: list[ci.Gh], text: str) -> tuple[ci.Gh, dict, list[str]]:
-    tgt = ci.target(text)
+def target_pull(ghs: list[ci.Gh], text: str, host: str = github_host.DEFAULT_HOST) -> tuple[ci.Gh, dict, list[str]]:
+    tgt = ci.target(text, host)
     if tgt.sha:
         raise ci.CiError("ci-cost reads a pull request, not a commit; pass its number, URL or a run's id")
     gh, pull, notes, _ = ci.locate(ghs, tgt)

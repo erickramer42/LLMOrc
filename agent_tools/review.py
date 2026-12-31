@@ -11,7 +11,7 @@ from agent_tools import review_cleared, review_decided
 from agent_tools.findings import Repo, quote_lines
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks import profile_pin
+from tasks import github_host, profile_pin
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -115,6 +115,16 @@ def project_of_checkout(where: str):
         raise ReviewError(str(exc)) from None
 
 
+def checkout_host(where: str) -> str:
+    """The github_host of the project whose repository holds `where`; the default host when none does or projects.json cannot
+    be read (gh then reads the host from the checkout's own remote, as it always has)."""
+    try:
+        found = project_of_checkout(where)
+    except ReviewError:
+        return github_host.DEFAULT_HOST
+    return found.github_host if found else github_host.DEFAULT_HOST
+
+
 def project(name: str | None, github: bool = True):
     """The named project, or the one projects.json names with a github repository; github=False takes a named
     project that has none (a repository with no remote)."""
@@ -141,11 +151,11 @@ def project(name: str | None, github: bool = True):
     return proj
 
 
-def pull_head(github: str, number: int, run=None) -> tuple[str, str]:
+def pull_head(github: str, number: int, run=None, host: str = github_host.DEFAULT_HOST) -> tuple[str, str]:
     """The pull request's head commit and state, read through gh."""
     args = ["gh", "pr", "view", str(number), "--repo", github, "--json", "headRefOid,state"]
     try:
-        out = (run or subprocess.run)(args, capture_output=True, check=False)
+        out = (run or subprocess.run)(args, capture_output=True, check=False, **github_host.gh_kwargs(host))
     except OSError as exc:
         raise ReviewError(f"gh could not run: {exc}") from None
     if out.returncode != 0:

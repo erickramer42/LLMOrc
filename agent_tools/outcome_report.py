@@ -10,6 +10,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from agent_tools import asks_count, outcome_install, outcome_read, outcome_wait, review, schedule_os, usage_log
 from agent_tools import outcome_calc as calc
 from agent_tools.outcome_read import Unread
+from tasks import github_host
 from tasks.board import records_dir
 
 EPSILON = 1e-9
@@ -32,14 +33,14 @@ def gather(proj, since: datetime, until: datetime, args, run=outcome_read.defaul
         trunk, repo, cfg = args.base or "main", args.repo or str(proj.root), Unread(f"no dispatcher state: {exc}")
     ref = _source(lambda: outcome_read.trunk_ref(repo, trunk, run))
     return {"jobs": cfg if isinstance(cfg, Unread) else _source(lambda: outcome_read.job_records(proj.name)),
-           "prs": _source(lambda: outcome_read.merged_prs(proj.github, trunk, since, until, run)),
+           "prs": _source(lambda: outcome_read.merged_prs(proj.github, trunk, since, until, run, proj.github_host)),
            "commits": ref if isinstance(ref, Unread) else _source(lambda: outcome_read.trunk_commits(repo, ref, since, until, run)),
            "sessions": _source(lambda: outcome_read.session_usage(
                Path(args.transcripts) if args.transcripts else outcome_read.sessions_folder(proj.root), since, until)),
            "usage": _source(lambda: outcome_read.usage_calls(usage_log.log_path(), since, until)),
            "watch": _source(lambda: outcome_wait.parse_watch(outcome_read.watch_lines(proj.name))),
            "asks": _source(lambda: asks_count.read(proj, since, until)) if getattr(proj.coordination, "ask_first_to", None) else None,
-           "cfg": None if isinstance(cfg, Unread) else cfg, "github": proj.github, "repo": repo, "own": Path(proj.root).resolve().name}
+           "cfg": None if isinstance(cfg, Unread) else cfg, "github": proj.github, "github_host": proj.github_host, "repo": repo, "own": Path(proj.root).resolve().name}
 
 
 def culprit_reader(repo: str, run=outcome_read.default_run) -> Callable[[dict], List[Tuple[str, bool]]]:
@@ -93,7 +94,7 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
         rows = calc.merged_rows(jobs, prs)
 
         def pushes(number: int) -> List[float]:
-            return outcome_read.pr_pushes(got.get("github") or "", number, run)
+            return outcome_read.pr_pushes(got.get("github") or "", number, run, got.get("github_host") or github_host.DEFAULT_HOST)
 
         def split(row, start, wait_h, ci_h):
             return outcome_wait.split_wait(row, start, wait_h, ci_h, got.get("watch"), pushes)

@@ -263,7 +263,7 @@ class DryRunTest(unittest.TestCase):
                      "actions/runs?branch=topic&per_page=100": {"workflow_runs": []}})
         refs = git(self.clone, "for-each-ref")
         out = io.StringIO()
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(ci, "Gh", lambda repo, real=ci.Gh: real(repo, run=gh)), \
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(ci, "Gh", lambda repo, host="github.com", real=ci.Gh: real(repo, run=gh, host=host)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             status = cli.main(["fix-pr", "7", "--project", "app",
                                "--config", str(self.dir / "fix_pr.json")])

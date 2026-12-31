@@ -966,7 +966,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]), cfg.cost_pause, fresh)
-    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
+    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, ""), dispatch_env.host_token(cfg), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:

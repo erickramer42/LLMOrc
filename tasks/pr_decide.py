@@ -33,7 +33,7 @@ def decide(project: str, number: int, item: int, why: str, head: Optional[str] =
         raise DecideError("say why: --why \"<the decision>\"")
     try:
         proj = review.project(project)
-        at, state = (head, "head given") if head else review.pull_head(proj.github, number)
+        at, state = (head, "head given") if head else review.pull_head(proj.github, number, None, proj.github_host)
         rep = review.report(proj.github, number, state, review.repo_at(proj, at))
         if not 1 <= item <= len(rep.items):
             raise DecideError(f"#{number} has {len(rep.items)} open review items: item {item} is not one")

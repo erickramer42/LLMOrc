@@ -602,7 +602,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
     """Retries each faulted item once while the start gate (dispatch_run.start_gate) is open: a slot free, memory readable and
     at min_free_gb, the machine gate (the GPU) open; a push-only retry and a block run with no gate. A second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
-    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     release_held(cfg, records, notify, say)
     taken = _push_retries(cfg, records, notify, say, run)
     resumed = taken | dispatch_resume.resume_all(cfg, hub, [r for r in records if r["item"] not in taken], notify, say, popen,

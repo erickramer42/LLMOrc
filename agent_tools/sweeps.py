@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from agent_tools import power_status, review, schedule_os
-from tasks import stop_writes
+from tasks import github_host, stop_writes
 from tasks.sweeps_rule import Sweep, Sweeps
 
 POLL_SECONDS = 300
@@ -101,7 +101,7 @@ def unopened(proj, rule: Sweeps, run=subprocess.run) -> list[str]:
         if branch == "HEAD" or not pattern.match(branch):
             continue
         got = run(["gh", "pr", "list", "--state", "all", "--head", branch, "--json", "number", "-q", ".[].number"],
-                  capture_output=True, text=True, cwd=str(proj.root))
+                  capture_output=True, text=True, cwd=str(proj.root), **github_host.gh_kwargs(proj.github_host))
         if got.returncode == 0 and not got.stdout.strip():
             out.append(branch)
     return out

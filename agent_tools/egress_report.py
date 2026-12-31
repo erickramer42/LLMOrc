@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, List, Mapping, NamedTuple, Optional, Tuple
 from urllib.parse import urlsplit
 
-from tasks import dispatch_config
+from tasks import dispatch_config, github_host
 from tasks.projects import load_project
 
 READ_MODELS = {"pre_read": dispatch_config.PreRead._field_defaults["model"],
@@ -108,7 +108,7 @@ def models(entry: Entry, env: Env) -> Row:
 
 def code_host(entry: Entry, env: Env) -> Row:
     if isinstance(entry.get("github"), str) and entry["github"].strip():
-        return Row("code_host", ON, host_of(env.get("GH_HOST", "")) or "github.com", "github, GH_HOST")
+        return Row("code_host", ON, host_of(env.get("GH_HOST", "")) or github_host.DEFAULT_HOST, "github, GH_HOST")
     return Row("code_host", UNKNOWN, "no github key: the host is the one origin names", "github")
 
 

@@ -8,7 +8,17 @@ from pathlib import Path
 from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks import dispatch_config, dispatch_state, post_text, pr_escalate, pr_pair, pr_watch, profile_pin, text_stand_in
+from tasks import (
+    dispatch_config,
+    dispatch_state,
+    github_host,
+    post_text,
+    pr_escalate,
+    pr_pair,
+    pr_watch,
+    profile_pin,
+    text_stand_in,
+)
 from tasks.board import FAILED, Board, TaskError, records_dir
 from tasks.pr_actions import AUTHOR, CHECKS, OWNER, REVIEWER
 from tasks.pr_github import Checks, GitHub
@@ -29,14 +39,15 @@ class PrsError(Exception):
 class Gh(GitHub):
     """GET only, through gh as the account it is logged in as (ADR-0027)."""
 
-    def __init__(self, repo: str, run=None):
+    def __init__(self, repo: str, run=None, host: str = github_host.DEFAULT_HOST):
         self.repo, self._token, self._run, self.read_bytes = repo, "", run or subprocess.run, 0
+        self.host = host
 
     def _call(self, args, data=None, user=False):
         if data is not None or list(args[:2]) != ["-X", "GET"]:
             raise TaskError(f"prs only reads: refused gh api {' '.join(args[:3])}")
         try:
-            out = self._run(["gh", "api", *args], capture_output=True, check=False)
+            out = self._run(["gh", "api", *args], capture_output=True, check=False, **github_host.gh_kwargs(self.host))
         except OSError as exc:
             raise TaskError(f"gh could not run: {exc}") from None
         self.read_bytes += len(out.stdout or b"")
@@ -49,7 +60,7 @@ class Gh(GitHub):
                 str(MAX_PULLS), "--json",
                 "number,headRefOid,headRefName,isDraft,mergeStateStatus,autoMergeRequest"]
         try:
-            out = self._run(args, capture_output=True, check=False)
+            out = self._run(args, capture_output=True, check=False, **github_host.gh_kwargs(self.host))
         except OSError as exc:
             raise PrsError(f"gh could not run: {exc}") from None
         if out.returncode != 0:

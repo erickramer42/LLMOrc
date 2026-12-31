@@ -2,9 +2,10 @@
 
 import argparse
 import sys
+from pathlib import Path
 from typing import List, Optional, Tuple
 
-from agent_tools import affected, lane_config, pr_create, precheck, prose_check, prose_tells, runlog, unslop
+from agent_tools import affected, lane_config, pr_create, precheck, prose_check, prose_tells, review, runlog, unslop
 from agent_tools.cli_lanes import _json, project_ui_sources
 
 
@@ -19,7 +20,7 @@ def _pull(args) -> Optional[Tuple[str, str]]:
             raise ProseCheckError(f"{args.event} has no pull_request title and body: run it on a pull_request event")
         return found
     if args.pr:
-        found = prose_check.pull_text(precheck.run_process, args.repo, args.pr)
+        found = prose_check.pull_text(precheck.run_process, args.repo, args.pr, host=review.checkout_host(args.repo))
         if not found:
             raise ProseCheckError(f"gh cannot read pull request #{args.pr}: check gh auth status and the number")
         return found
@@ -27,7 +28,7 @@ def _pull(args) -> Optional[Tuple[str, str]]:
         return None
     try:
         body = sys.stdin.read() if args.body_file == "-" else (
-            open(args.body_file, encoding="utf-8").read() if args.body_file else "")
+            Path(args.body_file).read_text(encoding="utf-8") if args.body_file else "")
     except OSError as exc:
         raise ProseCheckError(f"cannot read {args.body_file}: {exc.strerror}") from None
     return args.title or "", body
@@ -76,13 +77,13 @@ def prose_check_command(args) -> int:
 def pr_create_command(args) -> int:
     """Exit 0 when gh opened (or with --edit, edited) the pull request, 1 when a rule refused it or gh failed, 2 when the body cannot be read."""
     try:
-        body = sys.stdin.read() if args.body_file == "-" else open(args.body_file, encoding="utf-8").read()
+        body = sys.stdin.read() if args.body_file == "-" else Path(args.body_file).read_text(encoding="utf-8")
     except OSError as exc:
         print(f"cannot read {args.body_file}: {exc.strerror}", file=sys.stderr)
         return 2
     try:
         return pr_create.create(args.repo, args.title, body, [a for a in args.gh_args if a != "--"],
-                                edit=getattr(args, "edit", None))
+                                edit=getattr(args, "edit", None), host=review.checkout_host(args.repo))
     except prose_tells.ProseError as exc:
         print(f"cannot check prose: {exc}", file=sys.stderr)
         return 2

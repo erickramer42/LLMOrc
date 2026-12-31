@@ -185,7 +185,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(dispatch_rerun.script(["python"], [ci.Job("lint", 1, "failure", None, "other", "x")], "linux"), "")
 
     def test_a_fix_round_of_a_project_with_rerun_gets_the_gate_and_its_brief_says_so(self):
-        cfg = SimpleNamespace(rerun=("python", "-m", "unittest"), github="o/r")
+        cfg = SimpleNamespace(rerun=("python", "-m", "unittest"), github="o/r", github_host="github.com")
         rep = SimpleNamespace(flows=[SimpleNamespace(red_now=True, jobs=[red_job()])])
         (self.folder / dispatch_push_guard.GATE).unlink(missing_ok=True)
         with mock.patch.object(dispatch_rerun.ci, "report", return_value=rep):

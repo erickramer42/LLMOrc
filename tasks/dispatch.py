@@ -551,7 +551,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
     the job did not push is adopted, a rewrite too. A job a person stopped takes the fix round there and stays stopped
     otherwise. An event takes an ended job's pull request only when someone carried it on after the job's run ended short.
     A pull request no record holds is adopted only when asked and a review item holds at its head (dispatch_orphan)."""
-    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     notify = notify or notifier(cfg)
     records = dispatch_state.read_all(cfg.state_dir)
     if not dry:
@@ -741,7 +741,7 @@ def _unverified_task(hub: Hub, records: List[dict], number: int) -> Optional[dic
 def hold_command(cfg: Config, kind: str, verb: Optional[str], why: str, say: Say) -> None:
     """`hold-<kind> on|off|status` for one project, with the live settle and disarm calls."""
     dispatch_hold.command(cfg, kind, verb, why, say, lambda number: handle_pull(cfg, number, say),
-                          lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir), say))
+                          lambda: dispatch_end.disarm_held(cfg, Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), say))
 
 
 def note_of(text: Optional[str], path: Optional[str]) -> str:
@@ -779,7 +779,7 @@ def fix_command(cfg: Config, args: argparse.Namespace, say: Say) -> int:
 def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
     """`dispatch nightly`: with --send, each merge or end left unsettled on the roadmap settled again first; then the report."""
     stamp = datetime.now().astimezone()
-    hub = Hub(cfg.github, acts=cfg.state_dir)
+    hub = Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     if args.send:
         for row in dispatch_source.retry(cfg, dispatch_state.read_all(cfg.state_dir), hub):
             say(f"settled again: {row}")
@@ -801,11 +801,11 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         dispatch_env.apply(cfg)
         if args.action == "plan":
             records = dispatch_state.read_all(cfg.state_dir)
-            show_plan(cfg, records, say, dispatch_job.free_gb(), admit=dispatch_admit.Admission(cfg, Hub(cfg.github, acts=cfg.state_dir)).hold)
+            show_plan(cfg, records, say, dispatch_job.free_gb(), admit=dispatch_admit.Admission(cfg, Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).hold)
         elif args.action == "fill":
-            fill(cfg, say, args.dry_run, hub=Hub(cfg.github, acts=cfg.state_dir), notify=notifier(cfg), scheduled=args.scheduled)
+            fill(cfg, say, args.dry_run, hub=Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), notify=notifier(cfg), scheduled=args.scheduled)
         elif args.action == "status":
-            status(cfg, say, every=args.all, hub=Hub(cfg.github, acts=cfg.state_dir), as_json=args.json)
+            status(cfg, say, every=args.all, hub=Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), as_json=args.json)
         elif args.action == "fix":
             return fix_command(cfg, args, say)
         elif args.action in ("safety-read", "read-list", *dispatch_hand_read.ACTIONS):
@@ -822,7 +822,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "mark":
             dispatch_mark.mark(cfg, args.target or "", args.mark_as, args.why or "", args.clear, say)
         elif args.action == "m68":
-            dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github, acts=cfg.state_dir))
+            dispatch_m68.report(cfg, say, args.since, args.log, Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host))
         elif args.action == "nightly":
             nightly_command(cfg, args, say)
         elif args.action in ("hold-arm", "hold-fill"):
@@ -836,13 +836,13 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action == "hold-text":
             dispatch_hold_text.command(cfg, args.target or "", args.body_file, args.title, say)
         elif args.action == "drop":
-            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir), args.dry_run, args.close)
+            dispatch_drop.drop(cfg, args.target or "", args.why or "", say, Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), args.dry_run, args.close)
         elif args.action == "requeue":
             dispatch_requeue.requeue(cfg, args.target or "", args.why or "", say, args.dry_run)
         elif args.action == "stop":
             dispatch_stop.stop(cfg, args.target or "", args.why or "", say)
         elif args.action == "prune":
-            hub = Hub(cfg.github, acts=cfg.state_dir)
+            hub = Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
             records = dispatch_state.read_all(cfg.state_dir)
             if args.apply:
                 dispatch_prune.apply(cfg, records, hub, say)
@@ -876,7 +876,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
     if sys.platform == "win32":
         from tasks.job_object import KillOnClose
         contain = KillOnClose().assign
-    hub = Hub(cfg.github, acts=cfg.state_dir)
+    hub = Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     notify = notifier(cfg)
 
     def next_item() -> None:
@@ -911,7 +911,7 @@ def list_post(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, not
     rec = dispatch_state.for_pr(dispatch_state.read_all(cfg.state_dir), number)
     if rec is None or rec["state"] == "running" or not rec.get("head"):
         return None
-    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     return dispatch_one_list.post(cfg, rec, tell_fix or (lambda note: pre_fix(cfg, number, note, hub, notify, popen, by=dispatch_cause.LIST_BY)),
                                   notify or notifier(cfg), lambda: hub.view(number)["head"])
 

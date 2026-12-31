@@ -11,7 +11,7 @@ from typing import Callable, Optional
 
 from agent_tools import build_lock, health, health_digest, health_report, owner, review, start_notes
 from agent_tools.health import FAIL, OK, WARN, Problem
-from tasks import pipe_inbox, profile_pin
+from tasks import github_host, pipe_inbox, profile_pin
 from tasks.board import records_dir
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -285,7 +285,8 @@ def _notes(report: Report, roots: tuple, cfg: dict, proj, trunk: str, gh: Callab
         return
     states = None
     try:
-        states = start_notes.pulls(cfg.get("github") or (proj.github if proj else None), root, gh)
+        states = start_notes.pulls(cfg.get("github") or (proj.github if proj else None), root, gh,
+                                  proj.github_host if proj else github_host.DEFAULT_HOST)
     except (OSError, ValueError) as exc:
         report.problems.append(Problem(WARN, "pulls", f"pull request claims not checked: {exc}", "gh auth status", "log in to gh, or ignore"))
     prefixes = tuple(cfg.get("branch_prefixes", start_notes.PREFIXES))

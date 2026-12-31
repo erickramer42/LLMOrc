@@ -252,7 +252,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     an unsettled review of any event (pr_hosted.unsettled) included, needs a full read
     from pr-submit."""
     proj = github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     pull = _open_pull(gh, number)
     if pull["draft"]:
         raise NotEligible(f"#{number} is a draft, which gets no approval")

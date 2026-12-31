@@ -341,9 +341,9 @@ def server(receiver: Receiver, port: int) -> ThreadingHTTPServer:
 def serve(board: Board, project: str, port: int, secret_var: str = SECRET_VAR) -> int:
     """Listens until interrupted: accepts in the server's threads, works deliveries in this one."""
     secret = os.environ.get(secret_var, "").strip()
-    token = pr_service.token()
     proj = pr_review.github_project(board, project)
-    receiver = Receiver(board, project, lambda: GitHub(proj.github, token), secret, token)
+    token = pr_service.token(proj.github_host)
+    receiver = Receiver(board, project, lambda: GitHub(proj.github, token, host=proj.github_host), secret, token)
     http = server(receiver, port)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     print(json.dumps({"listening": f"http://{HOST}:{http.server_address[1]}/", "repo": proj.github,

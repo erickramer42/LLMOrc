@@ -11,7 +11,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tasks import stop_writes  # noqa: E402
+from tasks import github_host, stop_writes  # noqa: E402
 
 RULE = ROOT / "scripts" / "ci_changes.sh"
 DEPTH = 30
@@ -26,7 +26,8 @@ class Unknown(Exception):
 
 
 def _gh(args: List[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT_S)
+    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT_S,
+                          **github_host.server_gh_kwargs())
 
 
 def _git(cwd: str, *args: str) -> str:

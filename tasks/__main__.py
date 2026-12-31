@@ -17,6 +17,7 @@ from tasks import (
     escape_loop,
     gh_webhook,
     gh_webhook_service,
+    github_host,
     job_guard,
     job_install,
     keeper,
@@ -533,16 +534,25 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
     return out
 
 
+def _github_host_of(board: Board, project: "str | None") -> str:
+    """The project's github_host; the default host when the project cannot be read, which the call that needs it then reports."""
+    try:
+        return pr_review.github_project(board, project).github_host
+    except (TaskError, ProjectError, OSError):
+        return github_host.DEFAULT_HOST
+
+
 def _ci_watch(board: Board, project: str) -> int:
     began = datetime.now().astimezone()
     why = gh_webhook_service.covered(board, project, began, gh_webhook_service.last_pass(board, project))
     if why:
         print(json.dumps({"lines": [], "skipped": [why]}, indent=2))
         return 0
-    secret = pr_service.token()
+    host = _github_host_of(board, project)
+    secret = pr_service.token(host)
 
     def github() -> GitHub:
-        return GitHub(pr_review.github_project(board, project).github, secret)
+        return GitHub(pr_review.github_project(board, project).github, secret, host=host)
     told = gh_webhook_service.tell_outage(board, project, began)
     lines, skipped = [told] if told else [], []
     for poll in (pr_ci.poll, main_ci.poll):
@@ -569,14 +579,16 @@ def _ci_block(board: Board, args) -> int:
     if not pr_ci.SHA.match(args.sha) or not args.branch.strip():
         print(json.dumps({"error": "--branch and the full 40-character lowercase --sha are needed"}))
         return 1
-    secret = pr_service.token()
+    host = _github_host_of(board, args.project)
+    secret = pr_service.token(host)
     try:
         repo = pr_review.github_project(board, args.project).github
     except (TaskError, ProjectError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     job = pr_service.in_job()
-    code, line = ci_block.block(lambda: GitHub(repo, user=True) if job else GitHub(repo, secret), args.branch, args.sha,
+    code, line = ci_block.block(lambda: GitHub(repo, user=True, host=host) if job else GitHub(repo, secret, host=host),
+                                args.branch, args.sha,
                                 args.run_id, args.dispatch, args.timeout_min)
     print(pr_service.redact(line, secret))
     return code

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from agent_tools import bounded, brief_pr
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
-from tasks import dispatch_config, dispatch_hold, dispatch_state
+from tasks import dispatch_config, dispatch_hold, dispatch_state, github_host
 
 PACKET_BYTES = 2400
 CUT_NOTE_BYTES = 90
@@ -41,11 +41,12 @@ def mark_path(records: Path, repo: str, number: int) -> Path:
     return Path(records) / "pr_reviews" / f"{_slug(repo)}_pr{int(number)}.checked.json"
 
 
-def view(repo: str, number: int, run=None) -> dict:
+def view(repo: str, number: int, run=None, host: str = github_host.DEFAULT_HOST) -> dict:
     """The pull request's title, state, draft flag, auto-merge request, branches, head and labels from gh."""
     args = ["gh", "pr", "view", str(int(number)), "--repo", repo, "--json", VIEW_FIELDS]
     try:
-        done = (run or bounded.run)(args, capture_output=True, check=False, timeout=bounded.GH_SECS)
+        done = (run or bounded.run)(args, capture_output=True, check=False, timeout=bounded.GH_SECS,
+                                    **github_host.gh_kwargs(host))
     except subprocess.TimeoutExpired:
         raise PacketError(f"gh pr view {number} gave no answer in {bounded.GH_SECS} s") from None
     if done.returncode != 0:
@@ -222,7 +223,7 @@ def build(proj, records: Path, number: int, run=None, budget: int = PACKET_BYTES
     """The packet's lines cut to `budget` bytes, and the pull request as gh gave it (None when unread); every part
     that cannot be read says so and the rest still read."""
     try:
-        pull = view(proj.github, number, run)
+        pull = view(proj.github, number, run, proj.github_host)
     except FAILS + (PacketError,) as exc:
         return [f"#{number}: not read ({_why(exc)})"], None
     unread = False

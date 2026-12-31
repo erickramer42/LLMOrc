@@ -14,6 +14,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from llmorch.data_fence import fence
 from llmorch.diff_reader import diff_paths
 from tasks import (
+    github_host,
     pipe_inbox,
     pool_budget,
     pool_parse,
@@ -337,7 +338,7 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
     token in its environment. The command prints one JSON object: result,
     is_error and modelUsage, which must name the model. Raises PoolError,
     with the call's spend (failed_call) once the command has started."""
-    env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS}
+    env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS and not github_host.is_review_token(k)}
     argv = pool_argv(spec, model)
     try:
         routes.allowed(routes.current(), routes.command_route(argv)[0], model)

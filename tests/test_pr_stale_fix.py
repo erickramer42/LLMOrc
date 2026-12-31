@@ -121,7 +121,7 @@ class Cases(PullTestCase):
                 self.pulls(800 + n, head=head)
                 comment = f"reviewed: COMMENT at {head[:12]}; concerns listed"
                 before = len(self.started)
-                with mock.patch.object(pr_stale_fix.pr_review, "github_project", return_value=SimpleNamespace(github="o/r")), \
+                with mock.patch.object(pr_stale_fix.pr_review, "github_project", return_value=SimpleNamespace(github="o/r", github_host="github.com")), \
                         mock.patch.object(pr_stale_fix, "GitHub"), \
                         mock.patch.object(pr_stale_fix.pr_open_items, "open_items", side_effect=error, return_value=items) as read:
                     lines = self.step(item(800 + n, comment, "author", head=head, draft=draft, since=300))
@@ -139,7 +139,7 @@ class Cases(PullTestCase):
 
     def test_a_comment_with_concerns_alone_on_a_conflicting_branch_gets_the_conflict_round(self):
         self.pulls(801, mergeable="CONFLICTING")
-        with mock.patch.object(pr_stale_fix.pr_review, "github_project", return_value=SimpleNamespace(github="o/r")), \
+        with mock.patch.object(pr_stale_fix.pr_review, "github_project", return_value=SimpleNamespace(github="o/r", github_host="github.com")), \
                 mock.patch.object(pr_stale_fix, "GitHub"), mock.patch.object(pr_stale_fix.pr_open_items, "open_items", return_value=[]):
             self.step(item(801, "reviewed: COMMENT at " + HEAD[:12], "author"))
         self.assertEqual([r["owner_note"] for r in self.started], [pr_stale_fix.CONFLICT_NOTE])
