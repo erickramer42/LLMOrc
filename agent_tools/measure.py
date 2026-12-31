@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, measure_cites
+from agent_tools.doc_claims import count_claim
 
 FOLDER = "docs/decisions"
 MAX_LINES = 300
@@ -22,7 +23,8 @@ STATUS = re.compile(r"^Status: (.+?)\s*$", re.M)
 RESULT = re.compile(r"^Result\b", re.M)
 DECISION = re.compile(r"^Decision:(.*)$", re.M)
 BULLET = re.compile(r"^- .+ \((M-\d{2,})\)\s*$")
-README_COUNT = re.compile(r"^(- )(\d+)( measurements\b.*)$")
+COUNT_LABEL = "registered measurements"
+README_COUNT = count_claim(COUNT_LABEL)
 GIT_LINE = re.compile(r'^diff --git .+ (?:"b/((?:[^"\\]|\\.)*)"|b/(.+))$')
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 RANGE_NAME = re.compile(r"^measurements-(\d+)-(\d+|on)\.md$")
@@ -232,13 +234,13 @@ def _index_lines(diff: Diff, ident: str, new_files: list[str]) -> tuple[bool, li
 
 
 def _readme_count_only(diff: Diff) -> bool:
-    """Whether README.md's diff swaps one number in the measurements line (`- N measurements, ...`) and nothing else:
-    the count CI's doc-check reads, which has to move with each new M-NN heading."""
+    """Whether README.md's diff swaps one number in the line that says `N registered measurements` and nothing else: the
+    count CI's doc-check reads (the same pattern), which has to move with each new M-NN heading."""
     if diff.status != "modified" or len(diff.removed) != 1 or len(diff.added) != 1:
         return False
-    old, new = README_COUNT.match(diff.removed[0]), README_COUNT.match(diff.added[0][1])
-    return bool(old and new and old.group(2) != new.group(2)
-                and (old.group(1), old.group(3)) == (new.group(1), new.group(3)))
+    old, new = README_COUNT.search(diff.removed[0]), README_COUNT.search(diff.added[0][1])
+    return bool(old and new and old.group(1) != new.group(1)
+                and (old.string[:old.start(1)], old.string[old.end(1):]) == (new.string[:new.start(1)], new.string[new.end(1):]))
 
 
 def _registration(root: Path, sha: str, ident: str) -> list[str]:
