@@ -149,6 +149,9 @@ MOVES: Tuple[Move, ...] = (
     Move(("running",), "done", RUNNER, "dispatch_run._finish", "an answered round that changed nothing"),
     Move(("running",), "blocked", RUNNER, "dispatch_run._finish", "the branch head moved off the job's last push"),
     Move(("running",), "draft", RUNNER, "dispatch_run._finish", "a fix round whose pull request the handler leaves as it was"),
+    *(Move(("running",), dst, RUNNER, "dispatch_end.ci_wait", f"under dispatch.end_at_push a fix round that ended at its push "
+           f"while CI runs at that head ({how}): waiting on CI, nothing settled or armed") for dst, how in
+      (("ready", "a ready pull request"), ("draft", "a draft one"))),
     Move(("running",), "blocked", RUNNER, "dispatch_run._reported", "a report job with no final message, or that pushed"),
     Move(("running",), "reported", RUNNER, "dispatch_run._reported", "a report job's final message kept in the state folder"),
     Move(("running",), "question", RUNNER, "dispatch_run._question", "the final line asks `QUESTION:` and no pull request is open"),

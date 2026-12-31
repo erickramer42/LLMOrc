@@ -256,7 +256,7 @@ class BuildLock:
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
                             room=lambda: rule.room(tests.clock(), rule.leveled and gpu().idle),
-                            start_of=tests.start_of, seed=tests.seed, for_release=tests.for_release)
+                            start_of=tests.start_of, seed=tests.seed, for_release=tests.for_release, environ=tests.environ)
         pool = cls.of(tests, 0.0, environ, pool_rule, **readers) if rule.counts_in and pool_rule else None
         return cls(q, min_free_gb, environ, rule=rule, pool=pool, **readers)
 
@@ -387,7 +387,7 @@ class BuildLock:
                   for _, _, folder in build_slots.lock_folders(self.q.root)):
             before_wait()
             self.q.say_once(say, "ahead", "letting the build ahead of this one be admitted before the floor is read")
-            test_lock.pause(self.q.sleep, "memory")
+            test_lock.pause(self.q.sleep, "memory", self.q.environ)
 
     def _wait_for_memory(self, say, command: str, before_wait: Callable[[], None]) -> None:
         """Holds the slot, so the line behind waits too, until free memory less `per_build_gb` for each build admitted
@@ -417,7 +417,7 @@ class BuildLock:
                 waited = True
                 _write_mark(mark, f"{need}\n")
                 self.q.say_once(say, f"memory {holder} {ramping}", f"waiting for memory ({need})")
-                test_lock.pause(self.q.sleep, "memory")
+                test_lock.pause(self.q.sleep, "memory", self.q.environ)
         finally:
             mark.unlink(missing_ok=True)
 
@@ -466,7 +466,7 @@ def first_free(slots: list, priority: bool, command: str, say=print) -> BuildLoc
                 break
             text = "; ".join(f"{s.what()}: {s.q.waiting_text(True)}" for s in slots)
             lead.say_once(say, f"slots {text}", f"waiting for the first free build slot ({text})")
-            test_lock.pause(lead.sleep, "slot")
+            test_lock.pause(lead.sleep, "slot", lead.environ)
     finally:
         for slot in slots:
             if slot.q.ticket is not None:

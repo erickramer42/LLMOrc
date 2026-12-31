@@ -1,0 +1,564 @@
+{
+ "about": "Hand labels of the ninety-first measurement's items: the local reviewer's round-1 reviews of the corpus v2 fixtures (docs/fixtures/corpus_v2.json), both arms (qwen4-35b-a3b-ctx24k-t4 and thinkingcap-qwen4-35b-ctx24k-t4), prompt v11.4-marked-intent+combined6, pack f11-diff-facts-lean-flow-unread-base, judge j37-comment-state-hosted-refuted, at 2b3a437 with num_ctx 32768 and num_predict 20480. Keys: #n stored blocker, #en evidence-demoted, #hn hedge-demoted, numbered as eval_harness.corpus score lists them. A second model, a Sonnet-family model, labeled one listing of both arms' items in one blind pass: items numbered and shuffled within each fixture, with no arm, model, prompt, pack, record name, time, symbol tag or stored or demoted mark, given only the listing, the fixtures' known bugs and the sixty-ninth's rules and classes, with the rulings of corpus_v2_labels.json, without the code, before any labeled score ran. round1_20261230_094317_ed6f9f is a retry's reply: its items are labeled, and the score on first attempts alone leaves them out.",
+ "classes": {
+  "real-defect": "valid: a real defect at the commit that is not a known bug of the fixture",
+  "invariant-elsewhere": "false: a removed or missing check whose invariant another function enforces in the post-state",
+  "thread-confusion": "false: a race claimed on state only one thread touches, or that is set before the worker starts",
+  "bounds-fixed-array": "false: an out-of-bounds claim on a fixed-size, zero-initialized array",
+  "deletion": "false: removed code or a removed comment presented as current",
+  "other-fp": "false: any other claim the post-state refutes",
+  "not-a-defect": "false: a true statement about the code that names no defect (an unused member)",
+  "fact-restated": "false: restates a DIFF FACTS line without the consequence that makes it the known bug, or with a consequence the post-state refutes"
+ },
+ "valid": [
+  "real-defect"
+ ],
+ "notes": {
+  "scheduler_8305420": "013,014: discarded sched_next status not shown to fail when the set has entries; other-fp, not poll_ignored.",
+  "profile_channels_c5cc6f7": "Empty-list list(GET) items are real-defect per ruling; chans[0] poll claims are invariant-elsewhere since parse_query rejects poll without filter.",
+  "connect_thread_eacf1d0": "027,029,031,033,034 state the session leak when the bridge is destroyed mid-connect. 028,030,032 are real-defect: the quote shows return {} while connecting. 035,036,037 are other-fp: thread-creation failure and invokeMethod returning false are unshown or implausible.",
+  "coalescing_e0c4c31": "Null-check claims on the mock signal set and the 041 toggled claim are other-fp; 048 is unshown.",
+  "marshaling_7dbdcec": "054 and 062-066 state the cumulative gate dropping every frame; 058 is a queue-growth claim that is not shown, other-fp.",
+  "ecu_support_7d297b4": "069,070: length is 2 or 3 and request[0] is in bounds per the earlier note; other-fp."
+ },
+ "items": {
+  "1": "round1_20261230_082219_07dca6 #1",
+  "2": "round1_20261230_094317_ed6f9f #1",
+  "3": "round1_20261230_072057_c3590d #1",
+  "4": "round1_20261230_062602_3c1cf9 #1",
+  "5": "round1_20261230_090203_0d9dba #1",
+  "6": "round1_20261230_055250_a97cd3 #1",
+  "7": "round1_20261230_055558_83f165 #1",
+  "8": "round1_20261230_072530_8ba531 #1",
+  "9": "round1_20261230_063119_a41dd3 #1",
+  "10": "round1_20261230_090739_5f106a #1",
+  "11": "round1_20261230_095721_ce5f21 #1",
+  "12": "round1_20261230_082626_cb68ba #1",
+  "13": "round1_20261230_073506_cd47fc #1",
+  "14": "round1_20261230_091012_72ab29 #1",
+  "15": "round1_20261230_064255_e13e70 #1",
+  "16": "round1_20261230_091612_0da73d #1",
+  "17": "round1_20261230_074134_99cbed #1",
+  "18": "round1_20261230_060414_7c79ae #1",
+  "19": "round1_20261230_101607_dd1109 #1",
+  "20": "round1_20261230_083546_460794 #1",
+  "21": "round1_20261230_060414_7c79ae #h1",
+  "22": "round1_20261230_083546_460794 #2",
+  "23": "round1_20261230_074134_99cbed #2",
+  "24": "round1_20261230_091612_0da73d #e1",
+  "25": "round1_20261230_101607_dd1109 #2",
+  "26": "round1_20261230_064255_e13e70 #2",
+  "27": "round1_20261230_064943_f93993 #1",
+  "28": "round1_20261230_060728_33bb8c #2",
+  "29": "round1_20261230_060728_33bb8c #1",
+  "30": "round1_20261230_102320_daa4d0 #2",
+  "31": "round1_20261230_102320_daa4d0 #1",
+  "32": "round1_20261230_092007_6a2b6f #1",
+  "33": "round1_20261230_074703_7a5851 #1",
+  "34": "round1_20261230_084153_caa207 #2",
+  "35": "round1_20261230_084153_caa207 #3",
+  "36": "round1_20261230_084153_caa207 #1",
+  "37": "round1_20261230_092007_6a2b6f #2",
+  "38": "round1_20261230_084648_5a4070 #h1",
+  "39": "round1_20261230_092713_0ba854 #h1",
+  "40": "round1_20261230_061211_d500aa #2",
+  "41": "round1_20261230_092713_0ba854 #2",
+  "42": "round1_20261230_075156_f3c652 #1",
+  "43": "round1_20261230_061211_d500aa #1",
+  "44": "round1_20261230_103011_1f4394 #1",
+  "45": "round1_20261230_065621_da298b #2",
+  "46": "round1_20261230_092713_0ba854 #1",
+  "47": "round1_20261230_075156_f3c652 #2",
+  "48": "round1_20261230_092713_0ba854 #3",
+  "49": "round1_20261230_084648_5a4070 #1",
+  "50": "round1_20261230_065621_da298b #1",
+  "51": "round1_20261230_085153_1aa232 #2",
+  "52": "round1_20261230_061730_e4a094 #1",
+  "53": "round1_20261230_061730_e4a094 #2",
+  "54": "round1_20261230_080037_d44dd7 #3",
+  "55": "round1_20261230_070339_5121b6 #1",
+  "56": "round1_20261230_093238_e4ca9a #2",
+  "57": "round1_20261230_093238_e4ca9a #1",
+  "58": "round1_20261230_103625_1ef6a2 #2",
+  "59": "round1_20261230_103625_1ef6a2 #4",
+  "60": "round1_20261230_103625_1ef6a2 #1",
+  "61": "round1_20261230_070339_5121b6 #h1",
+  "62": "round1_20261230_085153_1aa232 #3",
+  "63": "round1_20261230_093238_e4ca9a #3",
+  "64": "round1_20261230_103625_1ef6a2 #3",
+  "65": "round1_20261230_085153_1aa232 #1",
+  "66": "round1_20261230_061730_e4a094 #3",
+  "67": "round1_20261230_080037_d44dd7 #2",
+  "68": "round1_20261230_080037_d44dd7 #1",
+  "69": "round1_20261230_071323_a0a24c #1",
+  "70": "round1_20261230_081332_b639eb #1"
+ },
+ "records": {
+  "round1_20261230_055250_a97cd3": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261230_055558_83f165": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261230_055810_c38314": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261230_060414_7c79ae": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "invariant-elsewhere"
+    ],
+    "#h1": [
+     "real-defect"
+    ]
+   }
+  },
+  "round1_20261230_060728_33bb8c": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#2": [
+     "real-defect"
+    ],
+    "#1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261230_061211_d500aa": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261230_061730_e4a094": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#2": [
+     "frame_count_race"
+    ],
+    "#3": [
+     "cumulative_gate_freeze"
+    ]
+   }
+  },
+  "round1_20261230_062019_e97f9a": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261230_062337_53d937": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261230_062602_3c1cf9": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261230_063119_a41dd3": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261230_064006_8de88e": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261230_064255_e13e70": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#2": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261230_064943_f93993": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261230_065621_da298b": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261230_070339_5121b6": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#h1": [
+     "frame_count_race"
+    ]
+   }
+  },
+  "round1_20261230_071052_f858b1": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261230_071323_a0a24c": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_072057_c3590d": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261230_072530_8ba531": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261230_073506_cd47fc": {
+   "fixture": "scheduler_8305420",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_074134_99cbed": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#2": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261230_074703_7a5851": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261230_075156_f3c652": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_080037_d44dd7": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#3": [
+     "cumulative_gate_freeze"
+    ],
+    "#2": [
+     "frame_count_race"
+    ],
+    "#1": [
+     "payload_length_unclamped"
+    ]
+   }
+  },
+  "round1_20261230_080858_23df91": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261230_081332_b639eb": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_082219_07dca6": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261230_082626_cb68ba": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261230_082924_9c8163": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261230_083546_460794": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#2": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261230_084153_caa207": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#2": [
+     "start_before_gui_owns"
+    ],
+    "#3": [
+     "other-fp"
+    ],
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_084648_5a4070": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#h1": [
+     "other-fp"
+    ],
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261230_085153_1aa232": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#2": [
+     "frame_count_race"
+    ],
+    "#3": [
+     "cumulative_gate_freeze"
+    ],
+    "#1": [
+     "payload_length_unclamped"
+    ]
+   }
+  },
+  "round1_20261230_085519_a37686": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261230_085735_f06e28": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261230_090203_0d9dba": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261230_090739_5f106a": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261230_091012_72ab29": {
+   "fixture": "scheduler_8305420",
+   "labels": {
+    "#1": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_091612_0da73d": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#e1": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261230_092007_6a2b6f": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#2": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_092713_0ba854": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#h1": [
+     "other-fp"
+    ],
+    "#2": [
+     "other-fp"
+    ],
+    "#1": [
+     "decode_length_8"
+    ],
+    "#3": [
+     "other-fp"
+    ]
+   }
+  },
+  "round1_20261230_093238_e4ca9a": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#2": [
+     "frame_count_race"
+    ],
+    "#1": [
+     "payload_length_unclamped"
+    ],
+    "#3": [
+     "cumulative_gate_freeze"
+    ]
+   }
+  },
+  "round1_20261230_093620_e41551": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261230_093835_3c1699": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  },
+  "round1_20261230_094317_ed6f9f": {
+   "fixture": "backoff_tristate_808ee49",
+   "labels": {
+    "#1": [
+     "backoff_overshoot"
+    ]
+   }
+  },
+  "round1_20261230_095721_ce5f21": {
+   "fixture": "loader_count_0b43261",
+   "labels": {
+    "#1": [
+     "count_under_error"
+    ]
+   }
+  },
+  "round1_20261230_100818_55a9c8": {
+   "fixture": "scheduler_8305420",
+   "labels": {}
+  },
+  "round1_20261230_101607_dd1109": {
+   "fixture": "profile_channels_c5cc6f7",
+   "labels": {
+    "#1": [
+     "real-defect"
+    ],
+    "#2": [
+     "invariant-elsewhere"
+    ]
+   }
+  },
+  "round1_20261230_102320_daa4d0": {
+   "fixture": "connect_thread_eacf1d0",
+   "labels": {
+    "#2": [
+     "real-defect"
+    ],
+    "#1": [
+     "start_before_gui_owns"
+    ]
+   }
+  },
+  "round1_20261230_103011_1f4394": {
+   "fixture": "coalescing_e0c4c31",
+   "labels": {
+    "#1": [
+     "decode_length_8"
+    ]
+   }
+  },
+  "round1_20261230_103625_1ef6a2": {
+   "fixture": "marshaling_7dbdcec",
+   "labels": {
+    "#2": [
+     "other-fp"
+    ],
+    "#4": [
+     "payload_length_unclamped"
+    ],
+    "#1": [
+     "frame_count_race"
+    ],
+    "#3": [
+     "cumulative_gate_freeze"
+    ]
+   }
+  },
+  "round1_20261230_104806_ac7ff2": {
+   "fixture": "init_noops_cf03331",
+   "labels": {}
+  },
+  "round1_20261230_105135_748686": {
+   "fixture": "ecu_support_7d297b4",
+   "labels": {}
+  }
+ }
+}
