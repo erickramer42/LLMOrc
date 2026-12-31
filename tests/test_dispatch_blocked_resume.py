@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from agent_tools import test_lock  # noqa: E402
 from tasks import dispatch_batch_run, dispatch_budget, dispatch_env, dispatch_job, dispatch_retry, dispatch_state  # noqa: E402
-from tests.dispatch_fakes import make_config  # noqa: E402
+from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
 
 HEAD = "42f80c1ff194dbe96db47c27671d05c1d5c4924c"
 PUSH_NOTE = "blocked again after one retry: the batch branch dispatch/batch-app-2 did not fast-forward to 42f80c1: git push did not finish (TimeoutExpired)"
@@ -54,6 +54,26 @@ class ResumeBlocked(Base):
         self.assertNotIn("landed_head", new)
         self.assertIn("resumed", said)
         self.assertEqual(self.popen.call_count, 1)
+
+    def test_an_unverified_job_resumes_once_its_pull_request_reads_and_not_before(self):
+        for name, down, branch_pulls, want in (("it reads", False, None, "resumed"),
+                                               ("it cannot be read", True, None, "still cannot be read"),
+                                               ("by its branch, none open", False, [], "no pull request for dispatch/x is open")):
+            with self.subTest(name):
+                self.popen.reset_mock()
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                rec = self.blocked(pr=None if branch_pulls is not None else 7, note="GitHub could not be read")
+                rec["state"] = "unverified"
+                dispatch_state.write(self.cfg.state_dir, rec)
+                hub = FakeHub(raw_pull(7))
+                hub.down = down
+                hub.for_branch = lambda branch, found=branch_pulls: found
+                try:
+                    said = dispatch_retry.resume(self.cfg, "x", [rec], self.popen, run=lambda cmd, **k: done(), hub=hub)
+                except dispatch_job.JobError as exc:
+                    said = str(exc)
+                self.assertIn(want, said)
+                self.assertEqual(self.popen.call_count, int(want == "resumed"))
 
     def test_a_batch_member_whose_batch_branch_holds_its_head_goes_on_from_there(self):
         rec = self.blocked(batch="app-2", base="dispatch/batch-app-2", head=HEAD, body="fix(app): A11", note=PUSH_NOTE,
