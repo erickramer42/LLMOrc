@@ -1,6 +1,6 @@
-# Measurements 65 to 69, and 87
+# Measurements 65 to 69, 87 and 93
 
-The measurements M-65 to M-69 and M-87: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69, M-87 and M-93: each prediction as registered, the result and the decision.
 
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
@@ -268,7 +268,7 @@ Decision: mean recall is under 0.25, so tuning of the local reader stops and the
 ## M-93: The Coordinator Restart for Two Weeks on LLMOrchestrator
 
 Status: Registered 2026-12-30, before the setting is on. The event log it needs is kept ([#577](mcp-web-and-deploy.md#adr-0206-a-coordinator-session-past-its-context-size-saves-its-state-then-restarts-only-when-idle)); the trial starts once the setting is on.
-Registered: pending
+Registered: 728f5db44b59153650fc8005d7615dd1a4564958
 
 Question: does the restart of [ADR-0206](mcp-web-and-deploy.md#adr-0206-a-coordinator-session-past-its-context-size-saves-its-state-then-restarts-only-when-idle) save tokens on a real coordinator without losing an open question or a running item, and without stopping a session that is at work?
 
