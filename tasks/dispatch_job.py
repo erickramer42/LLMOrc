@@ -747,6 +747,14 @@ def final(log: Path) -> List[str]:
     return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
+def wrong_model(log: Path, model: str) -> str:
+    """Why the stream's last result is refused when it ends clean without listing the requested model (the client's own
+    modelUsage); empty when it lists it, or when the stream has no clean result to check."""
+    client = client_adapter.of()
+    ends = client.results(log)
+    return client.not_ran(ends[-1], model) if ends and client.ended_clean(ends[-1]) else ""
+
+
 def asked(log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
     """The `QUESTION:` line that closes the client's final message (see _closing, with the job's `branch`), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
     last = _closing(final(log), branch)

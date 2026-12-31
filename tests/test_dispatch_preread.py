@@ -39,7 +39,8 @@ def git_run(head: str = HEAD, diff: str = "diff --git a/src/a.py b/src/a.py\n+x 
 
 def answer(findings, cost=0.37, **kw) -> dict:
     return {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": cost,
-            "result": json.dumps({"findings": findings}), **kw}
+            "result": json.dumps({"findings": findings}), "modelUsage": {f"m-{name}-5": {} for name in ("fable", "opus", "sonnet")},
+            **kw}
 
 
 class FakeClient:

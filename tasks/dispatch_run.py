@@ -711,6 +711,8 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
         changes.update(own)
     elif client.code != 0 and not done:
         changes.update(state="failed", fault="failed", note=f"the client exited {client.code} with no result")
+    elif dispatch_job.wrong_model(log, rec["model"]):
+        changes.update(state="failed", fault="failed", note=dispatch_job.wrong_model(log, rec["model"]))
     elif pause is not None and pause.told and dispatch_pause.left(log, pause.told):
         changes.update(dispatch_pause.ended(hub, rec, pause.told, dispatch_pause.left(log, pause.told), _pushed(tree, rec["branch"], run),
                                             cfg, run))
