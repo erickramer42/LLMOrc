@@ -973,14 +973,10 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     log.parent.mkdir(parents=True, exist_ok=True)
     command = argv(cfg, rec, files)
     command[0] = shutil.which(command[0]) or command[0]
-    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]),
-                                      cfg.cost_pause, fresh)
-    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)),
-                                    [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token()], secrets)
-    left: Optional[dispatch_scrub.SecretLeft] = None
+    monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]), cfg.cost_pause, fresh)
+    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token()], secrets)
     with log.open("wb") as out:
-        proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                     stderr=subprocess.STDOUT, **dispatch_budget.own_session())
+        proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
             contain(proc)
         except Exception as exc:
@@ -991,15 +987,14 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         try:
-            trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)),
-                          dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
+            trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)), dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
         except dispatch_scrub.SecretLeft as exc:
-            left, trip = exc, None
+            trip = exc
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)
     except subprocess.TimeoutExpired:
         _end(proc, kill)
-    if left:
-        raise left
+    if isinstance(trip, dispatch_scrub.SecretLeft):
+        raise trip
     return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
