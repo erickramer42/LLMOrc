@@ -170,7 +170,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
          admit: Optional[Callable[[Item], Optional[str]]] = None, known: frozenset = frozenset(),
          landed: frozenset = frozenset(), per_area: Union[int, Mapping[str, int]] = 1,
          caps: Optional[dispatch_batch.Caps] = None,
-         fill_holds: Optional[Mapping[str, dict]] = None, usage: Optional[Tuple[str, bool]] = None) -> Tuple[List[Entry], List[str]]:
+         fill_holds: Optional[Mapping[str, dict]] = None, usage: Optional[Tuple[str, bool]] = None,
+         paced: Optional[Tuple[int, str]] = None) -> Tuple[List[Entry], List[str]]:
     """Each item not yet run with what blocks it now (None when it can start) and the batch it starts in, and the ids that
     have a job record. A pull request counts against max_open from its job's start, and a batch counts as one from its first
     job's start, except a pull request marked folded or held for merge order (`dispatch mark`); an item that joins a batch
@@ -182,7 +183,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
     batch starts as a job of its own, in a batch of its own when batching is on. An item tagged trunk (it fixes a red
     trunk) is planned ahead of the rest. A report item (no build, no test, no pull request) takes no job slot and counts
     against no max_open, running or starting; free memory and the machine gate (quiet hours) still hold it. A batch at the fold cap `caps` takes no item. `fill_holds` is the fill holds by key
-    (dispatch_fill_holds.read): a batch whose pull request text is held for a person is named in its area's wait. `usage` is the client's hold (dispatch_usage.hold): its words and whether an item tagged urgent starts anyway; it holds every other item, a report item too."""
+    (dispatch_fill_holds.read): a batch whose pull request text is held for a person is named in its area's wait. `usage` is the client's hold (dispatch_usage.hold): its words and whether an item tagged urgent starts anyway; it holds every other item, a report item too. `paced` is the usage
+    pace's halve step (dispatch_pace.slots): the job slots an item not tagged urgent may fill and the words that hold it."""
     items = sorted(items, key=lambda i: not i.trunk)
     have = {r["item"] for r in records}
     merged = {r["item"] for r in records if r["state"] == "merged"} | landed
@@ -225,6 +227,8 @@ def plan(items: List[Item], records: List[dict], max_jobs: int, max_open: int, f
             blocker = machine
         elif not item.report and slots + started >= max_jobs:
             blocker = f"all {max_jobs} job slots are in use"
+        elif paced and not item.report and not item.urgent and slots + started >= paced[0]:
+            blocker = paced[1]
         elif not join and not item.report and opens + opened >= max_open:
             blocker = f"{opens + opened} job pull requests are open or on the way (max_open {max_open})"
         elif held:

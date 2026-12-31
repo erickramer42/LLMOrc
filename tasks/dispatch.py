@@ -38,6 +38,7 @@ from tasks import (
     dispatch_one_list,
     dispatch_orphan,
     dispatch_own,
+    dispatch_pace,
     dispatch_prepare,
     dispatch_preread,
     dispatch_prune,
@@ -70,7 +71,7 @@ from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", "pace", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -150,7 +151,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.areas(),
-                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg), _usage_hold(cfg))
+                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg), _usage_hold(cfg), dispatch_pace.slots(cfg))
     for e in entries:
         tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
@@ -272,6 +273,7 @@ def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Ca
     notify, records = notify or notifier(cfg), dispatch_state.read_all(cfg.state_dir)
     dispatch_run.tell_unreadable(cfg, records, notify)
     dispatch_usage.tend(cfg, records, notify, say)
+    dispatch_pace.tend(cfg, notify)
     settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
     dispatch_wait.reread(cfg, say, run, settle)
     dispatch_wait.safety_again(cfg, say, lambda args, log: dispatch_run.detach(cfg, args, log), settle, hub)
@@ -345,7 +347,7 @@ def slot_free(cfg: Config) -> bool:
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
                                      dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.areas(),
-                                     dispatch_fold.caps(cfg), None, _usage_hold(cfg))
+                                     dispatch_fold.caps(cfg), None, _usage_hold(cfg), dispatch_pace.slots(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
             or bool(dispatch_wait.waiting(records) or dispatch_wait.held_reads(records) or dispatch_usage.read(cfg)["breaker"])
             or any(e.blocker is None for e in entries) or dispatch_batch_rebuild.due(records)
@@ -380,7 +382,7 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
                                          machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg),
-                                         dispatch_fill_holds.read(cfg), _usage_hold(cfg))
+                                         dispatch_fill_holds.read(cfg), _usage_hold(cfg), dispatch_pace.slots(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:
@@ -505,7 +507,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(slots)
     for line in dispatch_hold.lines(cfg) + dispatch_saver.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
         say(line)
-    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
+    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg) + [dispatch_pace.line(cfg)]:
         say(line)
     if cfg.pause_fill:
         say(f"fills paused: dispatch.pause_fill is on, so {dispatch_hold.EFFECT['fill']}")
@@ -807,6 +809,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             nightly_command(cfg, args, say)
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action == "pace":
+            dispatch_pace.command(cfg, say)
         elif args.action == "saver":
             dispatch_saver.command(cfg, args.target, args.until, args.why or "", say, guard=dispatch_settings.guard)
         elif args.action in dispatch_settings.ACTIONS:
