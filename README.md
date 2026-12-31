@@ -29,7 +29,7 @@ OBD-II scan tool.
 - Tools that need no model: test-log digests, stale builds, build and test
   locks, merge dry runs and a roadmap, for any coding agent
   ([usage](docs/usage.md)).
-- Measured like an experiment: 91 registered measurements, each with a
+- Measured like an experiment: 92 registered measurements, each with a
   prediction and ship rule written before its first sample
   ([index](docs/decisions/README.md)).
 
