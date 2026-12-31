@@ -74,9 +74,15 @@ def unread_names(claim: str, given: Dict[str, str], elsewhere: Dict[str, str]) -
 
 BACKED, CONTRADICTED, UNBACKED, UNKNOWN = "backed", "contradicted", "unbacked", "unknown"
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
-TEST_NOUN = re.compile(r"\b(?:tests?|subtests?|suites?|unittest|pytest|test_[\w*.]+)\b", re.I)
-PASS_WORD = re.compile(r"\b(?:[Pp]ass(?:es|ed|ing)?|PASS(?:ED)?|[Gg]reen|OK)\b")
-HEDGED = re.compile(r"\b(?:should|would|will|may|might|could|to)\s+(?:\w+\s+)?pass", re.I)
+TEST_NOUN = re.compile(r"(?<!-)\b(?:tests?|subtests?|suites?|unittest|pytest|test_[\w*.]+)\b(?!-)", re.I)
+PASS_WORD = re.compile(r"(?<![-\w])(?:[Pp]ass(?:es|ed|ing)?|PASS(?:ED)?|OK)\b(?!-)")
+VERB_BEFORE = re.compile(r"(?:\b(?:tests?|suites?|files?|modules?|ones|cases|all|both|they|these|those|\d+)|`|\))\s*$", re.I)
+NOUN_PASS = re.compile(r"\b(?:a|the|kept|its|one|each)\s*$", re.I)
+QUALIFIED = re.compile(r"\bexcept\b|\bpass(?:es|ed)?\s+but\b|\b(?:also|still)\s+fail|\bfail(?:s|ed|ing)?\s+on\s+(?:origin/)?(?:dev|main)\b", re.I)
+NEAR = 40
+HEDGED = re.compile(r"\b(?:should|would|will|may|might|could|must|to)\s+(?:\w+\s+)?pass"
+                    r"|\b(?:if|once|until|unless|when)\b[^.;:]{0,50}\bpass", re.I)
+HANDOVER = re.compile(r"^\W*(?:RESUME|left|done|open):", re.I)
 NOT_RUN = re.compile(r"\b(?:not|never|nothing|no|didn't|did not|without)\b[^.;:]{0,40}\b(?:run|ran|pass\w*)\b", re.I)
 TEST_RUN = re.compile(r"\s-m\s+(?:unittest|pytest)\b|(?:^|[\s/\\\"'])(?:pytest|ctest)(?:\.exe)?(?=[\s\"';&|]|$)|\btest_run\.py\b")
 SUMMARY = re.compile(r"^(?:OK|FAILED)\b|\b\d+ (?:\w+ )?(?:passed|failed|errors?)\b.* in [\d.]+s\b|^\d+ modules, \d+ failed\b"
@@ -88,14 +94,38 @@ BACKGROUND = re.compile(r"(?<![&|])&\s*$|\bnohup\b|\bStart-Process\b")
 ELSEWHERE = re.compile(r"[/\\]\.scratch[/\\]|\bmktemp\b|\bworktree\s+add\b|\bgit\b[^;&|\n]*\barchive\b")
 PLACE = re.compile(r"(?:\b(?:cd|pushd)\s+|--cwd[\s=]+|\s-[st]\s+)[\"']?([^\s\"';&|)]+)|([^\s\"';&|=]+)[/\\]scripts[/\\]test_run\.py\b")
 SET_VAR = re.compile(r"\b([A-Za-z_]\w*)=[\"']?([^\s\"';&|]+)")
-STASH = re.compile(r"\bgit\b[^;&|\n]*?\bstash\b(?:\s+(push|save|apply|pop)\b)?")
+STASH = re.compile(r"\bgit(?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+--?[\w-]+(?:=\S+)?)*\s+stash\b(?:\s+([a-z]+)\b)?")
+REDIRECT = re.compile(r"\d*>>?\s*[\"']?[^\s\"';&|]+")
+STASH_BACK = ("apply", "pop", "branch")
+STASH_NEUTRAL = ("list", "show", "drop", "clear", "create", "store")
+SEGMENT_END = re.compile(r"&&|\|\||;|\n")
+
+
+def _passes(sentence: str) -> List[Tuple[int, int]]:
+    """The spans of the sentence's pass words that say something passed: a bare `pass` only as a verb, after a test
+    word, `all`, a closing backtick or parenthesis (`tests pass`, `` `x.py` pass ``), never as a noun (`a pass`,
+    `runner, pass, stop`)."""
+    out = []
+    for m in PASS_WORD.finditer(sentence):
+        before = sentence[:m.start()]
+        if NOUN_PASS.search(before) or (m.group().lower() == "pass" and not VERB_BEFORE.search(before)):
+            continue
+        out.append(m.span())
+    return out
+
+
+def _near(sentence: str) -> bool:
+    """Whether a pass word (_passes) is within NEAR characters of a test word."""
+    tests = [m.span() for m in TEST_NOUN.finditer(sentence)]
+    return any(max(a - y, x - b) <= NEAR for x, y in tests for a, b in _passes(sentence))
 
 
 def test_claims(text: str) -> List[str]:
-    """The sentences of a job's text that say tests ran and passed: a test word and a pass word, neither hedged
-    (`should pass`) nor said of a run that did not happen (`not run`)."""
-    return [s.strip() for s in SENTENCE.split(text or "")
-            if TEST_NOUN.search(s) and PASS_WORD.search(s) and not HEDGED.search(s) and not NOT_RUN.search(s)]
+    """The sentences of a job's text that say tests ran and passed: a pass word near a test word, neither hedged
+    (`should pass`, `if it passes`), qualified by a failure (`all pass except`, `also fails`), said of a run that did
+    not happen (`not run`) nor part of a handover note (`RESUME:`, `left:`)."""
+    return [s.strip() for s in SENTENCE.split(text or "") if _near(s) and not HEDGED.search(s)
+            and not QUALIFIED.search(s) and not NOT_RUN.search(s) and not HANDOVER.search(s)]
 
 
 def run_verdict(text: Optional[str], error: bool, interrupted: bool = False) -> Optional[bool]:
@@ -124,7 +154,15 @@ def _inside(path: str, tree: Optional[str]) -> bool:
 
 def _elsewhere(command: str, tree: Optional[str]) -> bool:
     """Whether a command runs in another tree than the job's: a scratch folder, a new worktree, a temporary folder or
-    an archive, or a cd, --cwd, discover -s or -t or a test_run.py outside the tree, its shell variables read."""
+    an archive, or a cd, --cwd, discover -s or -t or a test_run.py outside the tree, its shell variables read; only the
+    command up to the end of its last test run counts, so a commit after it whose message file is in scratch does not,
+    nor does a file in scratch the run's output is redirected to."""
+    runs = list(TEST_RUN.finditer(command))
+    if runs:
+        last = runs[-1]
+        end = SEGMENT_END.search(command, last.end())
+        command = command[:end.start()] if end else command
+    command = REDIRECT.sub(" ", command)
     for name, value in SET_VAR.findall(command):
         command = re.sub(r"\$\{?" + name + r"\b\}?", value.replace("\\", "\\\\"), command)
     return bool(ELSEWHERE.search(command)) or any(not _inside(a or b, tree) for a, b in PLACE.findall(command))
@@ -132,19 +170,24 @@ def _elsewhere(command: str, tree: Optional[str]) -> bool:
 
 def _aside(command: str, before: bool) -> Tuple[bool, bool]:
     """(whether the command's own run is with the work set aside, whether it is set aside after it): a `git stash`
-    or `git stash push|save` sets the work aside and `git stash apply|pop` brings it back."""
+    or `git stash push|save` sets the work aside, `git stash apply|pop|branch` brings it back and a `list`, `show`,
+    `drop` or other look at the stash changes nothing."""
     during, after = before, before
     for found in STASH.finditer(command):
-        after = found.group(1) not in ("apply", "pop")
+        if found.group(1) in STASH_NEUTRAL:
+            continue
+        after = found.group(1) not in STASH_BACK
         during = during or after
     return during, after
 
 
-def test_outcome(calls: Sequence, tree: Optional[str] = None) -> Tuple[str, str]:
+def test_outcome(calls: Sequence, tree: Optional[str] = None, cut: bool = False) -> Tuple[str, str]:
     """(outcome, command) of a job's test runs from its tool calls in order (client_adapter.ToolCall): backed when the
     last test command with a verdict (run_verdict) after the last edit to a code file in the tree passed, contradicted
     when it failed, unbacked when no such run came after that edit; the command is that run's, else the last run's
-    before the edit. A run in the background, in another tree or with the work stashed is no run of the job's code."""
+    before the edit. A run in the background, in another tree or with the work stashed is no run of the job's code.
+    Calls whose start was `cut` (a log trimmed to its tail) still settle backed and contradicted, and unbacked after a
+    kept code edit; with neither a kept run nor a kept edit the run may be in the cut part, so unknown."""
     last_edit, runs, aside = -1, [], False
     for at, call in enumerate(calls):
         if call.name in EDITS:
@@ -164,5 +207,5 @@ def test_outcome(calls: Sequence, tree: Optional[str] = None) -> Tuple[str, str]
             runs.append((at, verdict, " ".join(command.split())))
     after = [r for r in runs if r[0] > last_edit]
     if not after:
-        return UNBACKED, runs[-1][2] if runs else ""
+        return UNKNOWN if cut and last_edit < 0 else UNBACKED, runs[-1][2] if runs else ""
     return (BACKED if after[-1][1] else CONTRADICTED), after[-1][2]
