@@ -11,9 +11,18 @@ import json
 import time
 from typing import Optional, Tuple
 
-import requests
-
 from llmorch import gpu_guard, job_guard
+
+
+def __getattr__(name: str):
+    """`raw_call.requests`, imported on first use as in llmorch.agent_client: llmorch.gpu_run, which the coordinator
+    hooks reach, imports this module, and they run without the user site-packages."""
+    if name == "requests":
+        import requests
+
+        return requests
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 OLLAMA = "http://localhost:11434/api/chat"
 ATTEMPTS = 3
@@ -25,12 +34,16 @@ USED = set()
 
 def _guard() -> None:
     """Refuses a live request under a dispatcher job (llmorch/job_guard.py); every request here asks first."""
+    import requests
+
     job_guard.check(OLLAMA, requests.post, (requests.api.post,))
 
 
 def unload() -> None:
     """Unloads each model these calls used, one keep_alive 0 request per
     model; a failure is ignored."""
+    import requests
+
     for model in sorted(USED):
         try:
             _guard()
@@ -47,6 +60,8 @@ def review(model: str, system: str, code: str) -> Tuple[dict, Optional[str], str
     out, which is not retried (the probe measures the timeout rate); else
     'parse': no attempt returned a JSON object. reason says why the last
     attempt failed, with Ollama's own message for an HTTP error."""
+    import requests
+
     r = None
     reason = "no attempts made"
     if gpu_guard.closed():
@@ -93,6 +108,8 @@ def chat(model: str, system: str, user: str, json_mode: bool) -> Tuple[str, dict
     """(reply text, call info) for one request with CHAT_OPTIONS and no
     retry. info holds Ollama's done_reason and token counts, the thinking's
     length, the wall time, and error: None, or why no reply came."""
+    import requests
+
     payload = {"model": model, "stream": False,
                "messages": [{"role": "system", "content": system},
                             {"role": "user", "content": user}],
