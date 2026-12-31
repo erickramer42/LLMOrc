@@ -3,6 +3,7 @@
     "example": {
       "root": "../example-project",
       "github": "owner/example-project",
+      "github_host": "github.com",
       "rules": "docs/rules",
       "rules_map": {"agent_doc": "AGENTS.md", "map": "docs/rules/rules-map.json"},
       "context_cost": {"shared": [{"name": "agent doc", "kind": "file", "path": "AGENTS.md", "imports": true}], "roles": {"lane": [{"name": "skills", "kind": "skills", "glob": ".claude/skills/*/SKILL.md"}], "coordinator": [{"name": "memory index", "kind": "file", "path": "~/.claude/memory/MEMORY.md"}]}},

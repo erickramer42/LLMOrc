@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import subprocess
@@ -14,7 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import dispatch_config, dispatch_state, pool_budget, pr_notify, pr_service  # noqa: E402
+from agent_tools import review  # noqa: E402
+from tasks import dispatch_config, dispatch_state, github_host, pool_budget, pr_notify, pr_service  # noqa: E402
 from tasks.board import Board, records_dir  # noqa: E402
 from tasks.projects import projects_path  # noqa: E402
 
@@ -49,7 +51,17 @@ class Refused(Exception):
     """A pull this script will not make; the message says why."""
 
 
+@functools.lru_cache(maxsize=None)
+def _host(root: str) -> str:
+    """The github_host of the project whose repository holds root; the default host when none does."""
+    return review.checkout_host(root)
+
+
 def _run(args: List[str], env: Optional[dict] = None, cwd: Path = ROOT) -> subprocess.CompletedProcess:
+    """git, gh and python in cwd; a gh call with no environment of its own gets the host of the project the checkout
+    belongs to (the default host: gh's own environment, as before), so run, watch and view read that server."""
+    if env is None and args[:1] == ["gh"]:
+        env = github_host.gh_env(_host(str(cwd)))
     return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True,
                           encoding="utf-8", errors="replace",
                           timeout=None if args[:3] == WATCH else RUN_TIMEOUT_S)

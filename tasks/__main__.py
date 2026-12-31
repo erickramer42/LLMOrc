@@ -531,7 +531,7 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
 
 
 def _github_host_of(board: Board, project: "str | None") -> str:
-    """The project's github_host; github.com when the project cannot be read, which the call that needs it then reports."""
+    """The project's github_host; the default host when the project cannot be read, which the call that needs it then reports."""
     try:
         return pr_review.github_project(board, project).github_host
     except (TaskError, ProjectError, OSError):

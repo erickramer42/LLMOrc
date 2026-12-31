@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from agent_tools import prose_check, prose_tells
-from tasks import job_guard, stop_writes
+from tasks import github_host, job_guard, stop_writes
 
 DOCS_SCRIPT = "scripts/docs_map.py"
 ERROR_MARK = re.compile(r"^::error[^:]*::")
@@ -124,17 +124,18 @@ def docs_lines(code: int, text: str) -> List[str]:
             *lines[1:], "fix: touch the mapped doc, or add a line `Docs: none (<why>)` to the body, then rerun"]
 
 
-def _pr_base(repo: str, edit: str, run) -> Optional[str]:
+def _pr_base(repo: str, edit: str, run, host: str = github_host.DEFAULT_HOST) -> Optional[str]:
     """The base branch of the pull request an edit changes, through gh: pull request N, or with no number the current
     branch's (which gh resolves); None when gh cannot say."""
     done = run(["gh", "pr", "view", *([edit] if edit else []), "--json", "baseRefName", "--jq", ".baseRefName"],
-               capture_output=True, check=False, cwd=repo)
+               capture_output=True, check=False, cwd=repo, **github_host.gh_kwargs(host))
     return (done.stdout or b"").decode("utf-8", "replace").strip() or None if done.returncode == 0 else None
 
 
-def create(repo: str, title: str, body: str, gh_args: List[str], run=subprocess.run, edit: Optional[str] = None) -> int:
+def create(repo: str, title: str, body: str, gh_args: List[str], run=subprocess.run, edit: Optional[str] = None,
+           host: str = github_host.DEFAULT_HOST) -> int:
     """0 and gh's output when the pull request posted (or, with edit, was edited: edit is its number or "" for the current
-    branch's); 1 with the findings or gh's error and nothing posted. In a dispatcher job whose runner named its bases
+    branch's) on the host (the project's github_host); 1 with the findings or gh's error and nothing posted. In a dispatcher job whose runner named its bases
     (job_guard.own_bases), a --base outside them is refused, naming the right one, a create with no --base gets the right one
     (gh's default is the repository's default branch), and an edit that names a base outside them is refused too."""
     extra = prose_tells.load_extra(repo)
@@ -150,7 +151,7 @@ def create(repo: str, title: str, body: str, gh_args: List[str], run=subprocess.
     if (Path(repo) / DOCS_SCRIPT).is_file() and not wrong:
         base = base_of(gh_args)
         if edit is not None and not base:
-            base = _pr_base(repo, edit, run)
+            base = _pr_base(repo, edit, run, host)
             if base is None:
                 label = f"pull request {edit}" if edit else "this branch's pull request"
                 lines.append(f"docs map: cannot read {label}'s base; pass --base <branch>")
@@ -166,7 +167,7 @@ def create(repo: str, title: str, body: str, gh_args: List[str], run=subprocess.
         return 1
     verb = ["gh", "pr", "create"] if edit is None else ["gh", "pr", "edit", *([edit] if edit else [])]
     done = run([*verb, "--title", title, "--body-file", "-", *gh_args], input=body.encode("utf-8"),
-               capture_output=True, check=False, cwd=repo)
+               capture_output=True, check=False, cwd=repo, **github_host.gh_kwargs(host))
     print((done.stdout or b"").decode("utf-8", "replace").strip())
     if done.returncode:
         print((done.stderr or b"").decode("utf-8", "replace").strip()[:300] or f"gh exited {done.returncode}", file=sys.stderr)

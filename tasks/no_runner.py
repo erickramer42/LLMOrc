@@ -100,9 +100,8 @@ Run = Callable[[List[str]], subprocess.CompletedProcess]
 
 def _gh(args: List[str]) -> subprocess.CompletedProcess:
     """gh against the server the workflow runs on (GITHUB_SERVER_URL), with that run's own token for it."""
-    host = github_host.server_host(os.environ.get("GITHUB_SERVER_URL"))
-    extra = {} if host == github_host.DEFAULT_HOST else {"env": github_host.gh_env(host, secret=os.environ.get("GH_TOKEN"))}
-    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT_S, **extra)
+    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT_S,
+                          **github_host.server_gh_kwargs())
 
 
 def _get(run: Run, path: str):

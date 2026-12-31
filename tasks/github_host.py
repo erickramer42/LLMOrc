@@ -26,10 +26,11 @@ def parse(value: object, where: str = "github_host") -> str:
     if not isinstance(value, str) or not value.strip():
         raise HostError(f"{where}: a host name such as {DEFAULT_HOST}, not {value!r}")
     text = value.strip()
-    for mark, what in (("://", "a scheme"), ("@", "a user or a token"), ("/", "a path"), ("\\", "a path"),
+    for mark, what in (("@", "a user or a token"), ("://", "a scheme"), ("/", "a path"), ("\\", "a path"),
                        (":", "a scheme or a port"), ("?", "a query"), ("#", "a fragment")):
         if mark in text:
-            raise HostError(f"{where}: {value!r} holds {what}; give the bare host name, such as {DEFAULT_HOST}")
+            shown = "the value" if mark in "@:" else repr(value)
+            raise HostError(f"{where}: {shown} holds {what}; give the bare host name, such as {DEFAULT_HOST}")
     host = text.lower().rstrip(".")
     labels = host.split(".")
     if len(host) > MAX_HOST or len(labels) < 2 or not all(LABEL.fullmatch(label) for label in labels):
@@ -97,6 +98,16 @@ def gh_kwargs(host: str = DEFAULT_HOST) -> dict:
     return {} if host == DEFAULT_HOST else {"env": gh_env(host)}
 
 
+def server_gh_kwargs(environ: Optional[Mapping[str, str]] = None) -> dict:
+    """gh_kwargs for the server a workflow run is on (its GITHUB_SERVER_URL), with the run's own GH_TOKEN as that server's
+    token: nothing on github.com, so the default's call is unchanged."""
+    env = os.environ if environ is None else environ
+    host = server_host(env.get("GITHUB_SERVER_URL"))
+    if host == DEFAULT_HOST:
+        return {}
+    return {"env": gh_env(host, env, secret=env.get("GH_TOKEN") or None)}
+
+
 def gh_overlay(host: str = DEFAULT_HOST) -> dict:
     """What a runner that lays variables over the process environment (precheck.run_process) takes for the host: nothing
     for github.com, else GH_HOST and every token name emptied, which gh reads as unset, so none made for github.com
@@ -113,7 +124,7 @@ def gh_env(host: str = DEFAULT_HOST, env: Optional[Mapping[str, str]] = None, se
         if secret is None:
             return None if env is None else dict(env)
         return {**(os.environ if env is None else env), "GH_TOKEN": secret}
-    out = {k: v for k, v in (os.environ if env is None else env).items() if k not in TOKEN_VARS}
+    out = {k: v for k, v in (os.environ if env is None else env).items() if k not in TOKEN_VARS and not is_review_token(k)}
     out["GH_HOST"] = host
     if secret is not None:
         out["GH_ENTERPRISE_TOKEN"] = secret

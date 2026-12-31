@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
 from agent_tools import doc_claims, prose_check, prose_tells, ui_flows, unslop, where
+from tasks import github_host
 
 CHANGED = "{changed_py}"
 OFF = ("doc-links", "amendment-cites", "script-modes")
@@ -115,7 +116,8 @@ def _doc_hits(repo: str, base: str, head: str, extra: prose_tells.Extra, own: Op
     return mine, [h for h in every if h not in mine]
 
 
-def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable, trunk: str = "") -> Optional[object]:
+def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Callable, trunk: str = "",
+                       host: str = github_host.DEFAULT_HOST) -> Optional[object]:
     """The prose-rule findings in the range's commit messages, in the current branch's pull request title and body and,
     for the rules its `refuse_docs` names, on the Markdown lines the range adds: a failure when a rule the project's
     prose_refuse.json names has a finding the branch itself brings (those first, each with its fix), else a warning; with
@@ -129,7 +131,7 @@ def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Cal
     own = _own(run, repo, base, head, trunk)
     hits = prose_check.commit_hits(out, extra) if code == 0 else []
     landed = [h for h in hits if own and h.path.split()[-1] not in own[0]]
-    hits += prose_check.pull_hits(*pull, extra) if (pull := prose_check.pull_text(run, repo)) else []
+    hits += prose_check.pull_hits(*pull, extra) if (pull := prose_check.pull_text(run, repo, host=host)) else []
     refused = [h for h in hits if h.rule in extra.refuse and h not in landed]
     soft = [h for h in hits if h not in refused]
     mine, landed_docs = _doc_hits(repo, base, head, extra, own)

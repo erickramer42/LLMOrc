@@ -4,7 +4,7 @@ import argparse
 import sys
 from typing import List, Optional, Tuple
 
-from agent_tools import affected, lane_config, pr_create, precheck, prose_check, prose_tells, runlog, unslop
+from agent_tools import affected, lane_config, pr_create, precheck, prose_check, prose_tells, review, runlog, unslop
 from agent_tools.cli_lanes import _json, project_ui_sources
 
 
@@ -19,7 +19,7 @@ def _pull(args) -> Optional[Tuple[str, str]]:
             raise ProseCheckError(f"{args.event} has no pull_request title and body: run it on a pull_request event")
         return found
     if args.pr:
-        found = prose_check.pull_text(precheck.run_process, args.repo, args.pr)
+        found = prose_check.pull_text(precheck.run_process, args.repo, args.pr, host=review.checkout_host(args.repo))
         if not found:
             raise ProseCheckError(f"gh cannot read pull request #{args.pr}: check gh auth status and the number")
         return found
@@ -82,7 +82,7 @@ def pr_create_command(args) -> int:
         return 2
     try:
         return pr_create.create(args.repo, args.title, body, [a for a in args.gh_args if a != "--"],
-                                edit=getattr(args, "edit", None))
+                                edit=getattr(args, "edit", None), host=review.checkout_host(args.repo))
     except prose_tells.ProseError as exc:
         print(f"cannot check prose: {exc}", file=sys.stderr)
         return 2

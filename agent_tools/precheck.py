@@ -21,6 +21,7 @@ from agent_tools import (
     ui_screens,
     weakened_tests,
 )
+from tasks import github_host
 
 WORKFLOW = ".github/workflows/ci.yml"
 NOT_READ = "not read: git diff failed"
@@ -557,9 +558,10 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
           generated: Optional[dict] = None, checks: Optional[List[dict]] = None,
           ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: Optional[dict] = None,
-          trunk: str = "") -> List[Result]:
+          trunk: str = "", host: str = github_host.DEFAULT_HOST) -> List[Result]:
     """Each cheap check of the range; `trunk` is the ref of the project's dispatch trunk (see trunk_ref), which the ADR
-    check reads as `--trunk` and the prose result reads to tell the branch's own commits and lines from landed ones."""
+    check reads as `--trunk` and the prose result reads to tell the branch's own commits and lines from landed ones;
+    `host` is the project's github_host, the server its pull request text is read from."""
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -582,7 +584,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     sized = caps_check(repo, base, head, run, caps)
     if sized:
         results.append(sized)
-    prose = precheck_checks.prose_check_result(repo, base, head, run, Result, trunk)
+    prose = precheck_checks.prose_check_result(repo, base, head, run, Result, trunk, host)
     if prose:
         results.append(prose)
     results += precheck_checks.fix_cause_results(repo, base, head, run, Result, (caps or {}).get("off", ()),

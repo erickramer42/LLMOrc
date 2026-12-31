@@ -423,7 +423,7 @@ def _ci_repos(args, tgt) -> list[str]:
 
 
 def _ci_host(args) -> str:
-    """The github_host of the project --project names, else of the one the working folder belongs to; github.com for none."""
+    """The github_host of the project --project names, else of the one the working folder belongs to; the default host for none."""
     try:
         return review.project(args.project).github_host
     except review.ReviewError:

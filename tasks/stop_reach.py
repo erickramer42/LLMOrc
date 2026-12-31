@@ -53,7 +53,7 @@ def configs(project: Optional[str], load: Callable[[str], Config] = dispatch_con
 
 
 def _host(project: str, path: Optional[Path] = None) -> str:
-    """The project's github_host from the projects file; github.com when it names none. HostError when it names a bad one."""
+    """The project's github_host from the projects file; the default host when it names none. HostError when it names a bad one."""
     try:
         entry = json.loads(Path(path or projects_path()).read_text(encoding="utf-8"))["projects"][project]
     except (OSError, ValueError, KeyError, TypeError):

@@ -96,7 +96,7 @@ def load_config(args) -> tuple[dict, str, str | None]:
 
 
 def _host_of(args) -> str:
-    """The github_host of the project the run reads (--project, else the working folder's); github.com for --config alone."""
+    """The github_host of the project the run reads (--project, else the working folder's); the default host for --config alone."""
     if args.config:
         return github_host.DEFAULT_HOST
     try:

@@ -87,7 +87,7 @@ def in_job() -> bool:
 
 
 def token(host: str = github_host.DEFAULT_HOST) -> str:
-    """The review account's token for the host (github_host.token_var: LLMORC_GH_TOKEN for github.com, LLMORC_GH_TOKEN_<HOST>
+    """The review account's token for the host (github_host.token_var: LLMORC_GH_TOKEN for the default host, LLMORC_GH_TOKEN_<HOST>
     for another), never another host's. From this process's environment; else on Windows from the
     stored user environment, then the machine's, where setx puts it, and off
     Windows from the env file a job register stores (schedule_os.ENV_FILE). Inside a
@@ -166,7 +166,7 @@ def _sayer(where: Paths, prior: dict, running: dict, secret: str,
 
 
 def _host_of(board: Board, project: str) -> str:
-    """The project's github_host; github.com when the project cannot be read, which the pass then reports."""
+    """The project's github_host; the default host when the project cannot be read, which the pass then reports."""
     try:
         return pr_review.github_project(board, project).github_host
     except (TaskError, ProjectError, OSError):

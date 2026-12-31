@@ -115,6 +115,16 @@ def project_of_checkout(where: str):
         raise ReviewError(str(exc)) from None
 
 
+def checkout_host(where: str) -> str:
+    """The github_host of the project whose repository holds `where`; the default host when none does or projects.json cannot
+    be read (gh then reads the host from the checkout's own remote, as it always has)."""
+    try:
+        found = project_of_checkout(where)
+    except ReviewError:
+        return github_host.DEFAULT_HOST
+    return found.github_host if found else github_host.DEFAULT_HOST
+
+
 def project(name: str | None, github: bool = True):
     """The named project, or the one projects.json names with a github repository; github=False takes a named
     project that has none (a repository with no remote)."""

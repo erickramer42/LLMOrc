@@ -65,7 +65,8 @@ def precheck_command(args) -> int:
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
                                       screens=section.get("screens"), caps=precheck_caps.options(section),
-                                      trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")))
+                                      trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")),
+                                      host=proj.github_host if proj else github_host.DEFAULT_HOST)
             results += extra(repo, spec, results) if extra else []
             results += precheck_adr.results(repo, spec, trunk=trunk_branch(proj, ""))
             results += open_claims.precheck_results(

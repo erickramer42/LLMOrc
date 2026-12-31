@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import lane_config, precheck, precheck_caps
-from tasks import dispatch_config, pr_ci, pr_review
+from tasks import dispatch_config, github_host, pr_ci, pr_review
 from tasks.board import Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project, ProjectError
@@ -110,7 +110,8 @@ def cheap(repo: str, main: str, proj: Optional[Project] = None) -> List[precheck
     return precheck.check(repo, f"{main}..HEAD", tidy=False, test_paths=tuple(section.get("test_paths", ())),
                           generated=generated, checks=section.get("checks"), ui_sources=lane_config.ui_sources(proj) if proj else [],
                           ui_flows=lane_config.ui_flows(proj) if proj else [],
-                          screens=section.get("screens"), caps=precheck_caps.options(section), trunk=trunk_sha(proj))
+                          screens=section.get("screens"), caps=precheck_caps.options(section), trunk=trunk_sha(proj),
+                          host=proj.github_host if proj else github_host.DEFAULT_HOST)
 
 
 def checker_for(proj: Project) -> Checker:

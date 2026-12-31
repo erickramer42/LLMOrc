@@ -45,7 +45,8 @@ def publish(proj: Project, branch: str, worktree: str, base: str, body: str, cou
         seen.append((done.stdout or b"").decode("utf-8", "replace"))
         return done
 
-    if pr_create.create(worktree, title, body, ["--repo", proj.github, "--head", branch, "--base", base], capture):
+    if pr_create.create(worktree, title, body, ["--repo", proj.github, "--head", branch, "--base", base], capture,
+                         host=proj.github_host):
         raise ProjectError(f"the pull request was not opened; {branch} is pushed and {worktree} is kept: open it by hand")
     found = PULL.search("".join(seen))
     if not found:
