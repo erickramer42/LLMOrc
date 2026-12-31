@@ -17,7 +17,9 @@ from tasks.coord_restart_config import RECORD_ENV  # noqa: E402
 def run(ns, data: dict, environ=os.environ, owns=None, handoff_env=None) -> str:
     """The text to print, "" for none. The session goes into a file beside the record, never the record `lane open`
     writes the pid's start time into; owns (coord_save.own_session) says whether the record's pid is this process's.
-    On a Stop with a confirmed save that holds, the handoff to the detached run (coord_run.handoff), then return.
+    On a Stop with a confirmed save that holds, the handoff to the detached run (coord_run.handoff), then return. An
+    ask opens the hold on the coordinator's notifier lines (hold_lines); a Stop that neither asks nor hands off sends
+    them to this session, and one of a session other than the hold's sends them to it once its inbox is new.
     Every lane runs this hook, so the variable comes first, then the rule, and only past both the heavy imports."""
     where = environ.get(RECORD_ENV)
     if not where or not Path(where).is_file():
@@ -46,12 +48,36 @@ def run(ns, data: dict, environ=os.environ, owns=None, handoff_env=None) -> str:
     if fresh is not None:
         coord_save.write_json(path, fresh)
     kept = save if fresh is None else fresh
-    if not reason and kept.get("confirmed_utc"):
-        from agent_tools import coord_run
+    from agent_tools import coord_run
+    from tasks import coord_hold
 
-        make = handoff_env or coord_run.env_for
+    make = handoff_env or coord_run.env_for
+    shut = coord_hold.window(proj.name, rule.coordinator)
+    if shut.get("session_id") not in (None, record["session_id"]):
+        coord_run.release(proj, rule, make(proj, rule, common.projects_file(ns)), fresh=True)
+        shut = coord_hold.window(proj.name, rule.coordinator)
+    if reason:
+        coord_save.log(proj.name, rule.coordinator, "ask", again=bool(kept.get("again")), asks=kept.get("asks", 0),
+                       reasks=kept.get("reasks", 0))
+        hold_lines(proj, rule, ns, record)
+    elif kept.get("confirmed_utc"):
         coord_run.handoff(proj, rule, Path(where), kept, make(proj, rule, common.projects_file(ns)))
+    elif shut.get("session_id") == record["session_id"]:
+        coord_run.release(proj, rule, make(proj, rule, common.projects_file(ns)))
     return json.dumps({"decision": "block", "reason": reason}) if reason else ""
+
+
+def hold_lines(proj, rule, ns, record: dict) -> None:
+    """From the ask on, the notifier's lines for the coordinator's inbox are held (tasks/coord_hold.py)."""
+    from tasks import coord_hold, pr_notify
+    from tasks.board import Board
+
+    try:
+        inbox = pr_notify.inbox_file(Board(projects_file=common.projects_file(ns)), proj.name)
+    except projects.ProjectError:
+        return
+    if inbox is not None:
+        coord_hold.open_window(proj.name, rule.coordinator, inbox, record["session_id"])
 
 
 def main(argv=None) -> int:

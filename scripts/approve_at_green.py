@@ -232,6 +232,8 @@ def run(board: Board, project: str, number: int, checked: str, body_file: Path,
 
 def tell(inbox: Path, text: str) -> str:
     """Sends the text to the inbox file's session; returns why not, or ""."""
+    if pr_notify.pipe_inbox.held(inbox, [f"approve_at_green: {text}"]):
+        return ""
     box, why = pr_notify.read_inbox(inbox)
     if box is None:
         return why

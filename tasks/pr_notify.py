@@ -176,7 +176,10 @@ def _note(board: Board, project: str, key_text: str, text: str, also: Tuple[str,
 
 
 def _deliver(where: Path, lines: List[str]) -> str:
-    """Sends the lines in one write to the session at where's inbox; why not, or "" when they went."""
+    """Sends the lines in one write to the session at where's inbox, or holds them while a coordinator's restart holds
+    it (ADR-0206); why not, or "" when they went or were held."""
+    if pipe_inbox.held(where, lines):
+        return ""
     inbox, why = read_inbox(where)
     if inbox is not None:
         try:

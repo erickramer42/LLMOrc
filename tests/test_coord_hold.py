@@ -1,0 +1,216 @@
+"""ADR-0206's owner-only restart: origins at each stage, the held notifier lines, their release and the log."""
+
+import clean_env  # noqa: F401  # isort: skip
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from agent_tools import coord, coord_checks, coord_run, coord_save
+from plugin.hooks import common
+from plugin.hooks import coord_restart as hook
+from tasks import coord_hold, pipe_inbox, pr_notify
+from tasks.coord_restart_config import RestartConfig, parse
+from tests.coord_support import CoordCase
+from tests.test_coord_restart import RunCase, said, saved, text
+
+LATE = "2027-01-15T09:20:00Z"
+ORIGINS = (("peer", {"kind": "peer", "from": "lead@host", "name": "lead", "body": "go"}, True),
+           ("task notification", {"kind": "task-notification"}, True),
+           ("owner", None, False),
+           ("origin kind unread", {"kind": 7}, False),
+           ("origin not an object", "peer", False))
+
+
+def line(uuid, origin, at=LATE):
+    row = {"type": "user", "uuid": uuid, "timestamp": at, "message": {"role": "user", "content": "a line"}}
+    return row if origin is None else {**row, "origin": origin}
+
+
+def log_events(project="demo", coordinator="coord1"):
+    where = coord_save.log_path(project, coordinator)
+    rows = [json.loads(x) for x in where.read_text(encoding="utf-8").splitlines()] if where.exists() else []
+    assert all(r.get("utc") for r in rows), rows
+    return rows
+
+
+class HoldCase(RunCase):
+
+    def setUp(self):
+        super().setUp()
+        self.small = SimpleNamespace(coordinator="coord1", restart=RestartConfig(min_turns=1, context_tokens=1))
+        self.box = self.tmp / "box.json"
+        self.inbox("old")
+        self.sent, self.fail = [], ""
+
+    def inbox(self, socket):
+        self.box.write_text(json.dumps({"socket": socket, "token": "k"}), encoding="utf-8")
+
+    def deliver(self, to, lines):
+        if self.fail:
+            return self.fail
+        self.sent.append((Path(to), list(lines)))
+        return ""
+
+    def env(self):
+        return super().env()._replace(deliver=self.deliver)
+
+    def held(self):
+        return [e["text"] for e in coord_hold.notice_hold.read(coord_hold.path_of("demo", "coord1", "held.json"))]
+
+    def sweep(self):
+        with mock.patch.object(coord_run, "record_path", return_value=self.where):
+            return coord_run.sweep(self.proj, self.rule, self.env())
+
+
+class OriginTests(HoldCase):
+
+    def test_an_agents_line_asks_again_and_the_owners_or_an_unread_origin_refuses_at_each_stage(self):
+        """Stages: the save's hold check, the Stop after it, the detached run's check and its log line, and the
+        typing check; only the owner's activity (an origin that cannot be read counts as theirs) holds back."""
+        for name, origin, agent in ORIGINS:
+            with self.subTest(name):
+                self.write([*saved(), line("u9", origin), said("z2", text("ok"))])
+                why = coord_save.holds(self.save, self.record, lambda: ("n1", "b1"), lambda: [])
+                self.assertEqual(why.startswith(coord_save.AGAIN), agent, why)
+                self.assertEqual("a message from the owner" in why, not agent, why)
+
+                reason, fresh = coord_save.on_stop(self.proj, self.rule, {"session_id": "s1"}, self.record,
+                                                   {**self.save, "asks": 2}, lambda: ("n1", "b1"), self.told.append,
+                                                   lambda: [], when=lambda: "T")
+                self.assertNotIn("confirmed_utc", fresh)
+                if agent:
+                    self.assertTrue(reason.startswith("prepare to clear, again"), reason)
+                    self.assertEqual((fresh["asks"], fresh["reasks"], fresh["again"], fresh["crossing_asked"]),
+                                     (2, 1, True, True), "outside max_asks")
+                else:
+                    self.assertEqual((reason, fresh["crossing_asked"]), (None, False))
+
+                coord_save.log_path("demo", "coord1").unlink(missing_ok=True)
+                self.request()
+                self.assertIn("restart refused", self.restart()[0])
+                self.assertEqual([(r["event"], r["condition"]) for r in log_events()],
+                                 [("refused", coord_save.AGAIN if agent else "a message from the owner")])
+                self.assertEqual((self.killed, self.opened), ([], []))
+
+                ctx = coord_checks.Context(self.rule.restart, self.record, self.save, self.transcript, self.readers())
+                typed = coord_checks.typing([*saved(), line("u9", origin)], ctx)
+                self.assertEqual(typed is None, agent, typed)
+
+    def test_past_max_reasks_an_agents_line_drops_the_save_and_an_ask_again_takes_unchanged_notes(self):
+        self.write([*saved(), line("u9", ORIGINS[0][1]), said("z2", text("ok"))])
+        for reasks, again in ((2, True), (3, False)):
+            with self.subTest(reasks=reasks):
+                reason, fresh = coord_save.on_stop(self.proj, self.small, {"session_id": "s1"}, self.record,
+                                                   {**self.save, "reasks": reasks}, lambda: ("n1", "b1"),
+                                                   self.told.append, lambda: [], when=lambda: "T")
+                self.assertEqual((reason is not None, fresh["crossing_asked"]), (again, again))
+        self.assertEqual(parse({"max_reasks": 0}, "demo").max_reasks, 0)
+        self.write([*saved()[:5], said("c9", {"type": "tool_use", "id": "t9", "name": "Bash",
+                                              "input": {"command": "python -m agent_tools coord saved"}})])
+        asked = {"session_id": "s1", "asked_utc": "T", "notes_at_ask": "n1", "board_at_ask": "b1"}
+        out = coord_save.confirm(None, self.rule, self.record, {**asked, "again": True}, lambda: ("n1", "b1"),
+                                 lambda: [], [], [], when=lambda: "U")
+        self.assertEqual(out["confirmed_utc"], "U")
+        with self.assertRaises(coord_save.SaveError):
+            coord_save.confirm(None, self.rule, self.record, asked, lambda: ("n1", "b1"), lambda: [], [], [])
+
+
+class HeldLineTests(HoldCase):
+
+    def test_held_lines_reach_the_fresh_session_once_each_oldest_first(self):
+        coord_hold.open_window("demo", "coord1", self.box, "s1")
+        other = self.tmp / "lane.json"
+        with mock.patch.object(pipe_inbox, "send_raw", return_value="") as raw:
+            self.assertEqual(pipe_inbox.send_texts(self.box, ["l1"]), "")
+            self.assertEqual(pr_notify._deliver(self.box, ["l2", "l3"]), "")
+            self.assertEqual(pipe_inbox.send_texts(other, ["lane line"]), "")
+        self.assertEqual([c.args for c in raw.call_args_list], [(other, ["lane line"])])
+        self.assertEqual(self.held(), ["l1", "l2", "l3"])
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            lines = self.restart()
+        self.assertIn("restarted;", lines[0])
+        self.assertIn("has not written", lines[1], "the fresh session's inbox still names the old socket")
+        self.assertEqual(self.sent, [])
+        self.inbox("new")
+        coord_save.write_json(coord_save.session_path(self.where), {"session_id": "s2",
+                                                                  "transcript_path": str(self.transcript)})
+        self.fail = "pipe new closed"
+        self.sweep()
+        self.assertEqual((self.sent, self.held()), ([], ["l1", "l2", "l3"]), "a failed send keeps every line")
+        self.fail = ""
+        self.sweep()
+        self.sweep()
+        self.assertEqual(self.sent, [(self.box, ["l1", "l2", "l3"])])
+        self.assertEqual((self.held(), coord_hold.window("demo", "coord1")), ([], {}))
+        self.assertFalse(coord_hold.gate(self.box, ["after"]), "the window is closed: lines go straight out")
+        self.assertEqual([r["event"] for r in log_events()], ["restarted"])
+
+    def test_a_dropped_or_held_restart_releases_the_lines_to_the_old_session(self):
+        for name in ("dropped", "held"):
+            with self.subTest(name):
+                coord_hold.open_window("demo", "coord1", self.box, "s1")
+                self.assertTrue(coord_hold.gate(self.box, ["l1", "l2"]))
+                coord_save.log_path("demo", "coord1").unlink(missing_ok=True)
+                if name == "dropped":
+                    self.rule.restart = self.rule.restart._replace(max_retries=1)
+                    self.idle = 5.0
+                    self.request(refused="a person is typing", run_pid=None)
+                    self.sweep()
+                    self.assertEqual(self.sent, [])
+                    self.assertIn("dropped", self.sweep()[0])
+                    want = [("retry", None), ("refused", "a person is typing"), ("dropped", "a person is typing")]
+                else:
+                    self.stops, self.idle = False, 10_000.0
+                    self.request()
+                    with mock.patch.object(coord_checks, "never_while", return_value=None):
+                        self.restart()
+                    want = [("held", None)]
+                self.assertEqual(self.sent, [(self.box, ["l1", "l2"])])
+                self.assertEqual([(r["event"], r.get("condition")) for r in log_events()], want)
+                self.sent = []
+                coord_run.path_of(self.proj, self.rule, "hold").unlink(missing_ok=True)
+
+
+class HookHoldTests(CoordCase):
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.tmp / "records")}))
+        self.record = self.tmp / "records" / "lanes" / "demo-lane1.json"
+        self.record.parent.mkdir(parents=True)
+        self.record.write_text(json.dumps({"pid": 7}), encoding="utf-8")
+        self.transcript = self.tmp / "t.jsonl"
+        rows = [said(f"a{i}", text("x")) for i in range(25)]
+        for r in rows:
+            r["message"]["usage"] = {"cache_read_input_tokens": 200_000}
+        self.transcript.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        self.box = self.tmp / "box.json"
+        self.box.write_text(json.dumps({"socket": "old", "token": "k"}), encoding="utf-8")
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "restart": {}},
+                       notify={"inbox_file": str(self.box)})
+        self.env = {coord_save.RECORD_ENV: str(self.record)}
+
+    def run_hook(self, event, **data):
+        return hook.run(common.parse(self.argv()), {"hook_event_name": event, "session_id": "s1",
+                                                    "transcript_path": str(self.transcript), **data}, self.env,
+                        owns=lambda pid: pid == 7)
+
+    def test_the_ask_opens_the_hold_and_a_stop_with_no_confirmed_save_sends_the_lines_to_the_session(self):
+        self.run_hook("SessionStart")
+        with mock.patch.object(coord, "pause_for", return_value=lambda: []):
+            self.assertIn("prepare to clear", self.run_hook("Stop"))
+        self.assertEqual(coord_hold.window("demo", "lane1")["to"], str(self.box))
+        self.assertEqual([r["event"] for r in log_events("demo", "lane1")], ["ask"])
+        self.assertTrue(coord_hold.gate(self.box, ["l1"]))
+        with mock.patch.object(pipe_inbox, "send_raw", return_value="") as raw:
+            self.assertEqual(self.run_hook("Stop", stop_hook_active=True), "")
+        self.assertEqual([c.args for c in raw.call_args_list], [(self.box, ["l1"])])
+        self.assertEqual(coord_hold.window("demo", "lane1"), {})
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

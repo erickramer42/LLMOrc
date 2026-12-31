@@ -64,6 +64,8 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
     from agent_tools import coord_checks
 
     coord_save.write_json(where, {**out, "tree": (tree or coord_checks.tree_now)(record.get("pid"), os.getpid())})
+    coord_save.log(proj.name, rule.coordinator, "save", again=bool(out.get("again")), questions=len(questions),
+                   running=len(running))
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
             f"{where}; end the turn with this one reply, word for word: {coord_save.closing_reply(rule.restart)}"]
 

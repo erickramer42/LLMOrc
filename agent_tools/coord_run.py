@@ -10,7 +10,7 @@ from typing import Callable, NamedTuple, Optional
 
 from agent_tools import context_cost, coord, coord_checks, coord_save, lane_config, lane_open, lane_status, schedule_os
 from agent_tools import start as start_cmd
-from tasks import context_warn, dispatch_detach, hidden_console
+from tasks import context_warn, coord_hold, dispatch_detach, hidden_console
 from tasks.board import records_dir
 
 STOP_WAIT_S = 60
@@ -32,6 +32,28 @@ class Env(NamedTuple):
     open: Callable = lane_open.open_lane
     sleep: Callable = time.sleep
     now: Callable = lambda: datetime.now(timezone.utc)
+    deliver: Optional[Callable] = None
+
+
+CAUSES = (coord_save.AGAIN, "a message from the owner", "the save does not hold", "held", "min_turns", "max_per_day",
+          "the fresh session's fixed context", *(name for name, _ in coord_checks.CONDITIONS))
+
+
+def condition(why: str) -> str:
+    """The refusal's condition as the log counts it: the first known cause its text names, else "other"."""
+    return next((c for c in CAUSES if c in why), "other")
+
+
+def _log(proj, rule, env: Env, event: str, **fields) -> None:
+    coord_save.log(proj.name, rule.coordinator, event, lambda: _utc(env.now()), **fields)
+
+
+def release(proj, rule, env: Env, fresh: bool = False) -> str:
+    """The held lines to the fresh session (fresh) or the old one; why they stay held, or ""."""
+    try:
+        return coord_hold.release(proj.name, rule.coordinator, env.deliver, fresh)
+    except (TimeoutError, OSError) as exc:
+        return str(exc)
 
 
 def env_for(proj, rule, projects_file=None) -> Env:
@@ -162,7 +184,9 @@ def _hold(proj, rule, env: Env, why: str, **more) -> list:
     line = f"{rule.coordinator}: restart held: {why}" + (f"; resume the old session with: {more['resume']}"
                                                          if more.get("resume") else "")
     env.tell(f"coord-hold-{_utc(env.now())}", line + "; clear the hold with `coord restart --clear-hold`")
-    return [line]
+    _log(proj, rule, env, "held", why=why)
+    left = release(proj, rule, env)
+    return [line] + ([f"{rule.coordinator}: held lines wait: {left}"] if left else [])
 
 
 def run(proj, rule, env: Env) -> list:
@@ -178,11 +202,14 @@ def run(proj, rule, env: Env) -> list:
     confirmed = _parse(save.get("confirmed_utc"))
     if confirmed:
         env.sleep(max(0.0, (confirmed + timedelta(seconds=max(cfg.idle_s, cfg.input_idle_s)) - env.now()).total_seconds()))
+        if coord_save.read_json(path).get("confirmed_utc") != request.get("confirmed_utc"):
+            return [f"{rule.coordinator}: a newer save's request took this one's place"]
     where = Path(request.get("record") or record_path(proj, rule))
     record = coord_save.load_record(where)
     why = check(proj, rule, record, save, env) if confirmed else "no confirmed save"
     if why:
         coord_save.write_json(path, {**request, "refused": why, "run_pid": None})
+        _log(proj, rule, env, "refused", condition=condition(why), why=why, retries=request.get("retries", 0))
         return [f"{rule.coordinator}: restart refused: {why}"]
     readers, sid = env.readers, record["session_id"]
     if lane_open.same_session(record, readers.is_alive, readers.start_of):
@@ -213,7 +240,10 @@ def run(proj, rule, env: Env) -> list:
     kept = [t for t in coord_save.read_json(done).get("utc") or [] if (_parse(t) or env.now()) > env.now() - DAY]
     coord_save.write_json(done, {"utc": [*kept, _utc(env.now())], "confirmed_utc": save["confirmed_utc"]})
     path.unlink(missing_ok=True)
-    return [f"{rule.coordinator}: restarted; session pid {fresh['pid']}; the old one resumes with: {resume}"]
+    _log(proj, rule, env, "restarted", confirmed_utc=save["confirmed_utc"], pid=fresh["pid"])
+    left = release(proj, rule, env, fresh=True)
+    return [f"{rule.coordinator}: restarted; session pid {fresh['pid']}; the old one resumes with: {resume}"] + (
+        [f"{rule.coordinator}: held lines wait for the fresh session: {left}"] if left else [])
 
 
 def sweep(proj, rule, env: Env) -> list:
@@ -223,7 +253,17 @@ def sweep(proj, rule, env: Env) -> list:
     tells a person once per crossing and stops nothing."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     if coord_save.read_json(path_of(proj, rule, "hold")):
-        return [f"{rule.coordinator}: held; a person runs `coord restart --clear-hold`"]
+        left = release(proj, rule, env)
+        return [f"{rule.coordinator}: held; a person runs `coord restart --clear-hold`"] + (
+            [f"{rule.coordinator}: held lines wait: {left}"] if left else [])
+    shut = coord_hold.window(proj.name, rule.coordinator)
+    if shut.get("session_id"):
+        try:
+            now_sid = coord_save.load_record(record_path(proj, rule)).get("session_id")
+        except lane_open.ERRORS:
+            now_sid = None
+        if now_sid and now_sid != shut["session_id"]:
+            release(proj, rule, env, fresh=True)
     request, save_at = coord_save.read_json(path), coord_save.save_path(proj.name, rule.coordinator)
     save = coord_save.read_json(save_at)
     if request:
@@ -236,8 +276,13 @@ def sweep(proj, rule, env: Env) -> list:
             path.unlink(missing_ok=True)
             env.tell(f"coord-retries-{request.get('confirmed_utc')}", f"{rule.coordinator}: the restart was refused "
                      f"{cfg.max_retries + 1} times and is dropped: {request.get('refused')}")
-            return [f"{rule.coordinator}: request dropped after {cfg.max_retries} retries"]
+            _log(proj, rule, env, "dropped", condition=condition(str(request.get("refused"))),
+                 why=request.get("refused"), retries=request.get("retries", 0))
+            left = release(proj, rule, env)
+            return [f"{rule.coordinator}: request dropped after {cfg.max_retries} retries"] + (
+                [f"{rule.coordinator}: held lines wait: {left}"] if left else [])
         coord_save.write_json(path, {**request, "retries": request.get("retries", 0) + 1})
+        _log(proj, rule, env, "retry", retries=request.get("retries", 0) + 1, confirmed_utc=request.get("confirmed_utc"))
         return run(proj, rule, env)
     try:
         where = record_path(proj, rule)

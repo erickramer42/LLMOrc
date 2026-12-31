@@ -146,8 +146,22 @@ def _write(address: str, data: bytes) -> None:
         sock.sendall(data)
 
 
+def held(where: Path, contents: list) -> bool:
+    """Whether a coordinator's restart holds the lines for the inbox `where` (ADR-0206): each sender calls this first
+    and sends nothing when it is true."""
+    from tasks import coord_hold
+
+    return coord_hold.gate(where, contents)
+
+
 def send_texts(where: Path, contents: list) -> str:
-    """Sends the texts to the session whose inbox file is `where` with the standard library only; returns why not, or ""."""
+    """Sends the texts to the session whose inbox file is `where` with the standard library only, or holds them while
+    a coordinator's restart holds that inbox; returns why not, or ""."""
+    return "" if held(where, contents) else send_raw(where, contents)
+
+
+def send_raw(where: Path, contents: list) -> str:
+    """send_texts with no restart hold: the release of the held lines."""
     inbox, why = read_inbox(where)
     if inbox is None:
         return why
