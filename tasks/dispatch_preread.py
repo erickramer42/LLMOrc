@@ -56,7 +56,7 @@ def argv(cfg: Config, pre: PreRead, settings: Path, effort: str = "") -> List[st
     denied, pre_read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
     folder, the worktree. `effort` is the saver's, when it names one (no effort flag otherwise). RouteRefused when the
     project's routes block does not list the model on the client (tasks/routes.py)."""
-    routes.client_send(cfg, pre.model)
+    routes.client_send(cfg, pre.model, read=True)
     return client_adapter.of(cfg).read_argv(cfg.client, pre.model, READ_TOOLS, NO_TOOLS, pre.max_cost_usd,
                                             (cfg.settings_flag, settings), effort)
 
@@ -174,7 +174,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
                           trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "",
                           severity=SEVERITY if cfg.one_list else "", severity_json=SEVERITY_JSON if cfg.one_list else "")
-    refused = routes.client_refused(cfg, pre.model)
+    refused = routes.client_refused(cfg, pre.model, read=True)
     if refused:
         return {**out, "state": FAILED, "note": f"failed: {refused}"}
     try:

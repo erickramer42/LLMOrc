@@ -33,14 +33,15 @@ def _dispatch(p: Project):
 
 
 def _client_lines(p: Project) -> List[str]:
-    """The headless client's lines for fix_models, the reads that are on and the saver named on dispatch.client."""
+    """The headless client's lines for fix_models and the saver (a job's), and the reads that are on (a read's), each on
+    the host the client is sent to (routes.client_lines)."""
     cfg = _dispatch(p)
     if cfg is None:
         return []
-    models = [*cfg.fix_models, *(r.model for r in (cfg.pre_read, cfg.safety_read, cfg.hand_read, cfg.headless_check)
-                                 if r is not None and getattr(r, "on", True)),
-              *([cfg.saver.model] if cfg.saver and cfg.saver.model else [])]
-    return [routes.entry(routes.client_route(cfg.client), m) for m in models if m]
+    jobs = [*cfg.fix_models, *([cfg.saver.model] if cfg.saver and cfg.saver.model else [])]
+    reads = [r.model for r in (cfg.pre_read, cfg.safety_read, cfg.hand_read, cfg.headless_check) if r is not None and getattr(r, "on", True)]
+    return [*(x for m in jobs if m for x in routes.client_lines(cfg, m)),
+            *(x for m in reads if m for x in routes.client_lines(cfg, m, read=True))]
 
 
 def queued_models(cfg) -> List[str]:
@@ -53,7 +54,7 @@ def queued_models(cfg) -> List[str]:
 def _queue_lines(p: Project) -> List[str]:
     """The headless client's line for each model a queued item names."""
     cfg = _dispatch(p)
-    return [] if cfg is None else [routes.entry(routes.client_route(cfg.client), m) for m in p.queued(cfg) if m]
+    return [] if cfg is None else [x for m in p.queued(cfg) if m for x in routes.client_lines(cfg, m)]
 
 
 def _pool_spec(p: Project):
