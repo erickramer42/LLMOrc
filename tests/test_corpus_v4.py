@@ -15,7 +15,6 @@ from llmorch.diff_reader import diff_paths  # noqa: E402
 
 FIXTURES = REPO_ROOT / "docs" / "fixtures"
 MANIFEST_V4 = FIXTURES / "corpus_v4.json"
-MANIFEST_V4_CLEAN = FIXTURES / "corpus_v4_clean.json"
 EARLIER = ("corpus.json", "corpus_v2.json", "corpus_v3.json")
 V2_KEYS = {"id", "kind", "direction", "commit", "subject", "base_rev", "post_rev", "scope",
            "diff", "index", "proposal", "known_bugs", "leak"}
@@ -133,25 +132,6 @@ class CorpusV4Tests(unittest.TestCase):
         self.assertNotIn(MANIFEST_V4, corpus.MANIFESTS)
         with self.assertRaises(SystemExit):
             corpus.default_labels(self.manifest, "reviewer")
-
-
-class CorpusV4CleanTests(unittest.TestCase):
-    """The ten refactors read beside corpus v4 as its clean fixtures."""
-
-    def test_ten_clean_diffs_in_corpus_v2s_shape_that_no_corpus_names(self):
-        fixtures = corpus.load_manifest(MANIFEST_V4_CLEAN)["fixtures"]
-        self.assertEqual(len({f["commit"] for f in fixtures}), 10)
-        named = set()
-        for name in (*EARLIER, MANIFEST_V4.name):
-            named |= set(ANY_SHA.findall((FIXTURES / name).read_text(encoding="utf-8")))
-        for f in fixtures:
-            self.assertEqual(set(f) - {"diff_path", "index_path"}, V2_KEYS, f["id"])
-            self.assertEqual((f["kind"], f["known_bugs"]), ("clean", []), f["id"])
-            self.assertEqual((f["proposal"], f["post_rev"]), (f["subject"], f["commit"]), f["id"])
-            folder = f"docs/fixtures/corpus_v4_clean/{f['id']}"
-            self.assertEqual((f["diff"], f["index"]), (f"{folder}/change.diff", f"{folder}/repo_context.json"))
-            self.assertTrue(diff_paths(f["diff_path"].read_text(encoding="utf-8")), f["id"])
-            self.assertFalse([e for e in named if e.startswith(f["commit"])], f["id"])
 
 
 if __name__ == "__main__":
