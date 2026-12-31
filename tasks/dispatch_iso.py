@@ -52,6 +52,12 @@ class Job(NamedTuple):
     clone: str
     name: str
     names: Tuple[str, ...] = ()
+    steps: Optional[Dict[str, str]] = None
+
+    def step_env(self) -> Dict[str, str]:
+        """The environment of every step but the client's run: the secrets alone, so a gateway's variables reach the client only
+        (`env` when none was set aside)."""
+        return self.env if self.steps is None else self.steps
 
 
 def _secrets(value) -> Tuple[Tuple[str, str], ...]:
@@ -248,8 +254,9 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
         client = dispatch_client_env.read(cfg.client_env, (*KEEP_ENV, "WSLENV")) if cfg.client_env else {}
     except ValueError as exc:
         raise IsoError(str(exc)) from None
-    values = {**client, **read_secrets(run_in)}
-    env, names = environ(run_in, values), tuple(sorted(values))
+    secrets = read_secrets(run_in)
+    values = {**client, **secrets}
+    run_env, env, names = environ(run_in, values), environ(run_in, secrets), tuple(sorted(values))
     clone, name = clone_dir(run_in, tree), container(cfg.project, rec)
     head = run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     sha = (head.stdout or "").strip()
@@ -272,13 +279,13 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
     if out.returncode != 0:
         raise IsoError(f"run_in: the clone {clone} could not be prepared (exit {out.returncode}): {said(out)}")
     argv = entry(run_in, clone, name, "run", *inner(command, cfg.client, (cfg.settings_flag, cfg.mcp_flag)), interactive=True, names=names)
-    return Job([shutil.which(argv[0]) or argv[0], *argv[1:]], env, clone, name, names)
+    return Job([shutil.which(argv[0]) or argv[0], *argv[1:]], run_env, clone, name, names, env)
 
 
 def _step(cfg, job: Job, step: str, run: Callable, *args: str) -> Tuple[Optional[subprocess.CompletedProcess], str]:
     """One read-only step of the job-side script on the clone, and why it failed ('' when it ran and exited 0)."""
     try:
-        out = _call(entry(cfg.run_in, job.clone, f"{job.name}-{step}", step, *args), job.env, run, STOP_S)
+        out = _call(entry(cfg.run_in, job.clone, f"{job.name}-{step}", step, *args), job.step_env(), run, STOP_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, str(exc)
     said = ((out.stderr or "") + (out.stdout or "")).strip()[-200:]
@@ -414,7 +421,7 @@ def killer(cfg, job: Job, kill: Callable, run: Callable = subprocess.run) -> Cal
 
     def end(proc) -> None:
         try:
-            _call(stop, job.env, run, STOP_S)
+            _call(stop, job.step_env(), run, STOP_S)
         except (OSError, subprocess.TimeoutExpired):
             pass
         kill(proc)

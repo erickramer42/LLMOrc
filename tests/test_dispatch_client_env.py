@@ -107,6 +107,16 @@ class Native(Base):
         self.assertIn("echo", text)
         self.assertNotIn("GW_KEY", dispatch_job.env(make_config(self.root), "dispatch1", self.files))
 
+    def test_a_file_naming_a_variable_the_dispatcher_sets_is_refused_and_the_dispatchers_value_stands(self):
+        cfg = make_config(self.root, client_env=self.env_file, state_env=(("DEMO_STATE", "/s"),))
+        for name in ("PATH", "path", "LLMORC_GH_TOKEN", "GH_TOKEN", dispatch_job.DENY_ENV, "AGENT_TOOLS_WAIT_DIR", "DEMO_ROLE",
+                     "DEMO_STATE", "LLMORCH_JOB_BASES", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"):
+            with self.subTest(name=name):
+                self.env_file.write_text(f"{name}={KEY}\n", encoding="utf-8")
+                with self.assertRaisesRegex(EnvError, f"sets {name}") as caught:
+                    dispatch_job.env(cfg, "dispatch1", self.files)
+                self.assertNotIn(KEY, str(caught.exception))
+
     def test_an_unreadable_file_ends_the_start_with_an_error_naming_the_file_and_no_value(self):
         self.env_file.write_text(f"{KEY}\n", encoding="utf-8")
         with self.assertRaisesRegex(EnvError, "line 1 of .* is not NAME=value") as caught:
@@ -146,6 +156,11 @@ class RunIn(Base):
             self.assertNotIn(KEY, json.dumps(call["argv"]))
             self.assertNotIn(ADDRESS, json.dumps(call["argv"]))
             self.assertNotIn(KEY, call["stdin"])
+        for other in (c for c in calls if step(c) != "run"):
+            self.assertNotIn("GW_KEY", other["env"])
+            self.assertNotIn("GW_URL", other["env"])
+            self.assertNotIn("GW_KEY", other["env"].get("WSLENV", ""))
+        self.assertIn("prepare", [step(c) for c in calls])
         prepared = next(c for c in calls if step(c) == "prepare")
         self.assertNotIn("GW_KEY", " ".join(prepared["argv"]))
         text = (self.root / "log" / "x.log").read_text(encoding="utf-8")

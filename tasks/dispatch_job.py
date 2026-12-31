@@ -211,7 +211,7 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "") -> dict:
     """The client's environment; a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
-    out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg), **client_adapter.of(cfg).job_env()}
+    out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg, client_adapter.of(cfg).job_env()), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)
     if release:
         out[test_lock.RELEASE_ENV] = release
