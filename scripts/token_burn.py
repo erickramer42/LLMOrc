@@ -140,7 +140,9 @@ class Tally:
     def session(self, path: Path) -> None:
         trigger = OTHER
         for n, entry in enumerate(_entries(path)):
-            message = entry.get("message") or {}
+            message = entry.get("message")
+            if not isinstance(message, dict):
+                message = {}
             content = message.get("content")
             inside = self.inside(entry)
             if entry.get("type") == "user":
