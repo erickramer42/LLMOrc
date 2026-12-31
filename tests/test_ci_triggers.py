@@ -80,6 +80,7 @@ class CiTriggers(unittest.TestCase):
         self.assertIn("grep -E '^(FAIL|ERROR): '", text)
         self.assertIn('echo "::error::$line"', text)
         self.assertIn("exit $rc", text)
+        self.assertIn("each red test named in an error line\n        if: github.event_name != 'pull_request'\n", text)
 
     def test_ci_and_macos_run_one_path_rule(self):
         for name in ("ci.yml", "macos.yml"):
@@ -96,6 +97,7 @@ class CiTriggers(unittest.TestCase):
                  ("tasks/plain.py", "import sys\nx = sys.platform\n", "portability=true"),
                  ("tasks/dispatch_push_guard.py", "x = 1\n", "portability=true"),
                  ("docs/usage.md", "a\n", "code=false\nimage=false\ndashboard=false\nportability=false"),
+                 ("README.md", "a\n", "code=true\nimage=false\ndashboard=false\nportability=false"),
                  (".github/workflows/x.yml", "a: 1\n", "code=true\nimage=true\ndashboard=true\nportability=true")]
         for path, body, want in cases:
             with self.subTest(path=path, body=body), tempfile.TemporaryDirectory() as tmp:
