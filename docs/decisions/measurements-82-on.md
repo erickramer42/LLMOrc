@@ -156,10 +156,11 @@ and no exemption is drawn. The arms wait on their GPU window; the replay's numbe
 
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
-Status: Registered 2026-12-27, before any sample, and amended 2026-12-28, also before any sample (the hours below); [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
+Status: Recorded 2026-12-30 on the registered 67 reads; both ship lines are met, the seeded one exactly (12 of 20, 60%), so the read goes forward to a
+pull request of its own. Registered 2026-12-27, before any sample, and amended 2026-12-28, also before any sample (the hours below); [M-75](measurements-61-64.md#m-75-the-ui-copy-reviewer-prompt-rerun-with-a-flag-that-names-the-problem)'s
 successor, in place of a rerun with the note inside the bug read; the prompt (`llmorch/ui_copy_read.py`) and the runner
 (`eval_harness/m83_ui_copy_read.py`) are built (#407); its dry run lists the reads left and any diff of the sample, pinned
-at d414fbd, missing, and with a stand-in fetch in place of a Havne clone it lists 67 reads, none missing. No sample yet.
+at d414fbd, missing, and with a stand-in fetch in place of a Havne clone it lists 67 reads, none missing.
 Registered: d414fbd3e3d904b0cf200be45a5d098d5b0cb6ac
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 
@@ -204,6 +205,29 @@ Ship rule: the read goes forward when it flags at least 60% of the seeded proble
 controls with every control read; then a pull request of its own adds it to reviews, an extra read of about 30 s on a diff touching a UI-copy
 source, behind a setting off by default until a further pull request turns it on, the bug read and `PROMPT_VERSION` unchanged. A miss on
 either line drops the note for good: `LLMORCH_UI_COPY_PROMPT` stays off, the read is not built into reviews and no successor is registered.
+
+Result (2026-12-30): ran 15:33 to 15:53 local, all 67 diffs read, none refused or failed at the end (4 took a retry: 2 seeded, 1 clean, 1
+real). Rows in `docs/fixtures/m83_runs.jsonl`, each `record_path` cut to its file name; scored by
+`python -m eval_harness.m83_ui_copy_read score`. The flag is a rule, so there are no labelers here.
+
+| Set | Flagged | Prediction |
+|---|---|---|
+| Seeded problems | 12 of 20 (60%) | 10 to 17: inside |
+| Clean controls | 1 of 20 (`ui_clean_02`) | 0 to 3: inside |
+| Real, labeled problems | 1 of 4 (394; missed 72, 229, 234) | 0 to 1: inside |
+| Real, labeled no problem | 3 of 23 (139, 148, 382) | 0 to 3: inside, at its top |
+
+Flags per read: seeded 1.1 (inside 0.8 to 1.6), clean 0.2, real 0.56. Median wall time 12.6 s. By kind, 7 of the 10 repeated warnings
+and 5 of the 10 boilerplate lines are flagged. The misses: `ui_boilerplate_12` to `_15` and `_17` and `ui_repeat_03` give the string with no
+problem named, which the flag does not count; `ui_repeat_04` names the repeat and then calls it not clearly repetitive; `ui_repeat_08`
+quotes other lines. On the real diffs 1 of the 4 flagged is a labeled problem.
+
+Ship rule: seeded 12 of 20 with every seeded diff read meets 60% exactly, with no margin (one flag fewer misses); clean 1 of 20 with every
+control read meets at most 2. Both lines are met.
+
+Decision: the read goes forward: a pull request of its own adds it to reviews behind a setting off by default, the bug read and
+`PROMPT_VERSION` unchanged, and a further one turns it on. This entry changes no setting. The pass shows seeded value only: on real diffs
+the read finds 1 problem of 4 and raises 3 false flags in 23.
 
 ## M-84: The Model Pre-Read on Havne's Dispatch Pull Requests
 
@@ -284,7 +308,7 @@ check stays in every outcome: the pre-read is a first reader before it, never a 
 
 ## M-91: Qwen4-35B-A3B and ThinkingCap-Qwen4-35B with a Higher Output Cap, on Corpus v2
 
-Status: Registered 2026-12-29, before any read. No read yet.
+Status: Recorded 2026-12-30 on the registered 54 reads; Qwen4 misses the +0.10 recall line (0.545 against ThinkingCap's 0.606 on first attempts), so ThinkingCap is the one kept of the two. Nothing ships. Registered 2026-12-29, before any read.
 Registered: ec13b39fec574140433b4837e6d335bf61abdb51
 
 Why: M-79's smoke dropped `qwen4-35b-a3b-ctx24k-t4` on 5 failed first attempts of 9 and a 563 s median. Four of the five hit `NUM_PREDICT` (12,288 tokens, thinking included) and one ran past the 600 s request timeout, so M-79 says how it fits the everyday reader's limits, not how well it reviews when it can finish. ThinkingCap, a finetune of it that thinks less, had one failed first attempt and hit no cap. The question is which finds more of the known bugs at limits neither is cut off by. M-79's drop of Qwen4, its lines and ThinkingCap's idle repeat there stand unchanged. The smoke's figures above, both digests, the pinned commit, ThinkingCap's `-t4` tag and the 11,100-token figure below are read from M-79's smoke records and are not stated in M-79's entry.
@@ -296,3 +320,26 @@ Load: other jobs may run beside the reads. Each row records CPU use and build pr
 Measures, per arm: mean recall over the eleven known bugs, valid share of stored blockers, false blockers per run, stored blockers per run on the two clean fixtures, first attempts that failed and why (cap, timeout, refused or unparsed), output tokens per attempt (median and maximum), and median wall time. Recall and valid share are scored on the read as the pipeline returns it, retries included, and again on first attempts alone, a failed first attempt finding nothing. Labels as M-79 registers them, under M-69's rules and classes, with the reader's name stripped before labeling.
 Prediction (2026-12-29, before any read): Qwen4 fails 2 to 7 of 27 first attempts, at least one of them on the new cap, against 0 to 2 for ThinkingCap. Mean recall with retries is 0.25 to 0.45 for Qwen4 and 0.20 to 0.40 for ThinkingCap, and Qwen4 is ahead by less than 0.10 with probability about 0.7. Qwen4's median read takes 1.6 to 2.5 times ThinkingCap's. Basis: M-79's smoke token counts and times, which were read, and the makers' published coding scores (59.07 against 52.21); no M-79 recall was scored for either.
 Decision rule: nothing ships from this measurement, since corpus v2 is tuned-on evidence. Qwen4 becomes a candidate for a slow night reader, to be registered on its own, when its first-attempt recall is at least 0.30 and at least 0.10 above ThinkingCap's, its valid share is no more than 5 points below ThinkingCap's, and at most 5 of its 27 first attempts fail. If more than 5 fail and most of those hit the new cap, the result reads as runaway thinking, not a tight cap, and no higher cap is tried. Otherwise ThinkingCap is the one kept of the two, under M-79's own rules. 27 reads an arm is a small sample: the entry gives the per-fixture counts and says so.
+
+Result (2026-12-30): ran 2026-12-29 23:52 to 2026-12-30 04:56 local at 2b3a437; 54 reads, 3 per fixture and arm, none cut off or taken again. Every record shows the window, the cap, the prompt, pack and judge labels and its arm's model, and every row the 1,200 s timeout. CPU use at a read's start was 3 to 27% on 48 reads and 70 to 100% on 6 (5 of them ThinkingCap's); build processes ran at the start of 11 (10 of them ThinkingCap's), so its times carry more load.
+Labels: one listing of all 70 items of both arms, numbered and shuffled within each fixture, with no model name, arm, record name, time, symbol tag or stored or demoted mark, given with the known bugs, M-69's rules and classes and the rulings on these fixtures in `corpus_v2_labels.json`, without the code. Labels one, by an Opus-family model (`eval_harness/corpus_v2_m91_labels.json`), decide; labels two, by a Sonnet-family model that never saw them, are `eval_harness/corpus_v2_m91_labels2.json`; both cover all 70 items. Agreement: valid against false raw 0.986, kappa 0.966 (one item differs); whole labels raw 0.857, kappa 0.841 (10 differ). `corpus score` leaves retried records out, so its scoring functions ran once with the one retried read kept and once with it emptied.
+
+| Measure, 27 runs per arm, first labels | Qwen4 | ThinkingCap |
+|---|---|---|
+| Mean recall over the eleven, retries included (SE) | 0.576 (0.035) | 0.606 (0.025) |
+| Mean recall, first attempts alone (SE) | 0.545 (0.043) | 0.606 (0.025) |
+| Mean recall with demoted items, retries included and first alone | 0.606, 0.576 | 0.606, 0.606 |
+| Valid share, retries included | 24 of 32 (75.0%) | 24 of 33 (72.7%) |
+| Valid share, first attempts alone | 23 of 31 (74.2%) | 24 of 33 (72.7%) |
+| False blockers per run, either way | 0.296 (8) | 0.333 (9) |
+| Stored blockers per run, clean fixtures | 0.33 (2 in 6) | 0.00 (0 in 6) |
+| Failed first attempts | 1 of 27 (the 20,480 cap) | 0 of 27 |
+| Output tokens per attempt, median and maximum | 11,494 and 20,480 | 6,613 and 12,478 |
+| Median wall time, first attempts | 405 s | 242 s |
+
+Under the second labels Qwen4's valid share is 23 of 32 (71.9%), or 22 of 31 (71.0%) on first attempts alone, with 9 false blockers (0.333 per run); every recall and all of ThinkingCap's stored numbers are the same.
+Per bug, runs of 3 whose stored blocker finds it, Qwen4 then ThinkingCap: `backoff_overshoot` 3 (2 on first attempts alone) and 3, `count_under_error` 3 and 3, `start_before_gui_owns` 3 and 2, `decode_length_8` 3 and 3, `frame_count_race` 2 and 3, `cumulative_gate_freeze` 2 and 3, `payload_length_unclamped` 3 and 3; `poll_ignored`, `poll_needs_filter_at_parse`, `staging_clear_per_frame` and `drops_unreported_when_saturated` 0 in both.
+Per fixture, valid of stored blockers in 3 runs, retries included, Qwen4 then ThinkingCap: `backoff_tristate` 3 of 3 and 3 of 3, `loader_count` 3 of 3 and 3 of 3, `scheduler` 0 of 1 and 0 of 1, `profile_channels` 3 of 6 and 2 of 4, `connect_thread` 4 of 4 and 4 of 7, `coalescing` 3 of 5 and 3 of 6, `marshaling` 8 of 8 and 9 of 9, `init_noops` none and none, `ecu_support` 0 of 2 and none. Qwen4's first attempt alone on `backoff_tristate` takes that to 2 of 2.
+Against the prediction: Qwen4 fails 1 first attempt, under 2 to 7, and it is on the new cap as predicted; ThinkingCap 0, inside 0 to 2. Recall with retries is over both ranges (0.576 over 0.25 to 0.45, 0.606 over 0.20 to 0.40). Qwen4 is not ahead by 0.10: it is 0.030 behind. Its median takes 1.7 times ThinkingCap's, inside 1.6 to 2.5. 11 of Qwen4's 28 attempts and 1 of ThinkingCap's 27 wrote more than M-79's cap of 12,288 tokens, so the old cap did cut Qwen4 off.
+Decision rule: first-attempt recall 0.545 meets 0.30; it is 0.061 below ThinkingCap's and misses the +0.10 line by 6 finds; the valid share, 74.2% against 72.7%, meets its line; 1 failed first attempt meets at most 5. One of the four conditions fails, under the second labels too.
+Decision: Qwen4 is no candidate for a slow night reader, and ThinkingCap is the one kept of the two, under M-79's own rules. Nothing ships. 27 reads an arm is a small sample: 0.030 of recall is one find in 33, so this does not rank the two on recall. Corpus v2 is tuned-on evidence, the checklist's classes included, and [M-87](measurements-61-on.md#m-87-the-combined-local-reader-against-the-facts-on-default-on-corpus-v3-held-out) reads the same setting on laguna at 0.000 on held-out diffs against 0.364 on v2, so these recalls say nothing yet about fresh diffs.

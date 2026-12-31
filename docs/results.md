@@ -155,8 +155,8 @@ reader runs on it and nothing is fitted to it. The notes of
 
 ### Since the baseline
 
-Corpus v2 is now the tuning set: the readers in M-72, M-76 and M-81 were fitted on it, so only the gates' result is
-held out.
+Corpus v2 is now the tuning set: the readers in M-72, M-76 and M-81 were fitted on it, so only the gates' result and
+the corpus v3 comparison below are held out.
 
 - The blocker gates
   ([M-53](decisions/measurements-48-59.md#m-53-deterministic-gates-on-stored-blockers-held-out))
@@ -166,11 +166,19 @@ held out.
   stores 21 of 43 valid blockers (49%) at a mean recall of 0.309 over 45 runs and misses its ship rule (50% and 0.35).
 - With a plain count claim and gates that read the base files
   ([M-76](decisions/measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2))
-  it stores 23 of 37 (62%) at 0.364 over 45 runs and meets that rule, so it is a candidate for corpus v3.
+  it stores 23 of 37 (62%) at 0.364 over 45 runs and meets that rule, which made it a candidate for corpus v3.
 - Computed facts in the pack
   ([M-81](decisions/measurements-80-on.md#m-81-the-computed-facts-rerun-at-ten-reads-per-corpus-v2-fixture))
   lift mean recall from 0.164 to 0.300 over a fresh control at 90 runs each, with 49% of stored blockers valid; they are
   on by default for the local reader.
+- On corpus v3, twelve held-out diffs with ten known bugs
+  ([M-87](decisions/measurements-61-on.md#m-87-the-combined-local-reader-against-the-facts-on-default-on-corpus-v3-held-out)),
+  neither reader finds any known bug in 120 runs each: mean recall 0.000 for both, 0 of 69 and 0 of 59 stored blockers
+  valid. Tuning of the local reader stops there.
+- Two larger local models with a 20,480-token output cap
+  ([M-91](decisions/measurements-82-on.md#m-91-qwen4-35b-a3b-and-thinkingcap-qwen4-35b-with-a-higher-output-cap-on-corpus-v2))
+  reach a mean recall of 0.576 and 0.606 on corpus v2 at 27 runs each, with 75% and 73% of stored blockers valid. That is
+  tuned-on evidence and nothing ships from it.
 
 ## Levers that did not ship
 
