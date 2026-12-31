@@ -60,6 +60,15 @@ class DocLinks(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.found(rel, text, added), want)
 
+    def test_a_commit_context_takes_a_tracked_file_or_its_folders_as_existing(self):
+        ctx = doc_claims.RevCtx(self.root, ["docs/adr/j2534-backend.md"], {}, show=lambda rel: "# J2534\n")
+        cases = {"docs/adr/j2534-backend.md": (True, True), "docs/adr": (True, False), "docs/": (True, False),
+                 "docs/decisions/dispatch.md": (False, False), "docs/ad": (False, False)}
+        for rel, want in cases.items():
+            with self.subTest(rel):
+                self.assertEqual((ctx.exists(rel), ctx.is_file(rel)), want)
+        self.assertEqual(ctx.read("docs/decisions/dispatch.md"), "")
+
 
 class AmendmentCites(unittest.TestCase):
     def test_an_amendment_the_range_adds_needs_its_own_cite_line(self):
@@ -129,6 +138,13 @@ class OnARange(unittest.TestCase):
     def test_each_check_fails_the_range_and_the_project_turns_one_off_by_name(self):
         self.assertEqual(self.names(), {"doc-links": "fail", "amendment-cites": "fail", "script-modes": "fail"})
         self.assertEqual(self.names(("script-modes", "amendment-cites")), {"doc-links": "fail"})
+
+    def test_doc_links_reads_the_head_commit_not_the_checkout(self):
+        self.write({"README.md": "# r\nnew first line\n[gone](docs/gone.md)\n", "docs/gone.md": "# untracked\n"})
+        results = precheck.check(str(self.repo), "HEAD~1..HEAD", tidy=False,
+                                 caps={"mode": "warn", "off": ("script-modes", "amendment-cites")})
+        self.assertEqual([r.detail for r in results if r.name == "doc-links"],
+                         [["README.md:2: link `docs/gone.md`: no such file: fix: remove the link or restore the file"]])
 
     def test_checks_off_takes_only_the_check_names(self):
         self.assertEqual(precheck_checks.off_problem({"checks_off": ["doc-links"]}), "")

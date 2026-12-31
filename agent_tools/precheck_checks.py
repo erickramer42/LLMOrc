@@ -201,11 +201,14 @@ def _modes(run: Callable, repo: str, head: str, files: List[str]) -> Dict[str, s
 def fix_cause_results(repo: str, base: str, head: str, run: Callable, make: Callable, off,
                       added: Dict[str, Set[int]], files: List[str]) -> List[object]:
     """A failure per check that finds something on the range (doc-links, amendment-cites, script-modes), the checks
-    `off` names left out; the checkout is the head's tree."""
+    `off` names left out; each reads the head commit through git, never the checkout, so uncommitted edits and a head
+    other than the checked-out one leave the added line numbers matching the text they are read on."""
     found = {}
     if "doc-links" not in off and any(p.endswith(".md") for p in added):
-        tracked = (_git_text(run, repo, "ls-files", "-z") or "").split("\0")
-        found["doc-links"] = doc_link_lines(doc_claims.Ctx(Path(repo), [t for t in tracked if t], {}), added)
+        tracked = (_git_text(run, repo, "ls-tree", "-r", "-z", "--name-only", head) or "").split("\0")
+        ctx = doc_claims.RevCtx(Path(repo), [t for t in tracked if t], {},
+                                show=lambda rel: _git_text(run, repo, "show", f"{head}:{rel}"))
+        found["doc-links"] = doc_link_lines(ctx, added)
     if "amendment-cites" not in off and any(MEASUREMENTS.match(p) for p in files):
         touched = [p for p in (_git_text(run, repo, "diff", "--name-only", "--no-renames", base, head) or "").split()
                    if MEASUREMENTS.match(p)]
