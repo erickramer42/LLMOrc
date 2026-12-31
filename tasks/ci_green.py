@@ -154,7 +154,10 @@ def after_end(board: Board, project: str, github: Callable, number: int, notify:
     """Sends, through notify, each green line kept while a job worked on the pull request's head, now that the job ended and
     the head needs a hand check; one whose head moved, was armed or another job took is dropped from the pending file or kept
     there, and one whose state cannot be read is sent as it is. The pass's lines; the pending file is left as it was, and the
-    pass says so, while the webhook's judge holds its lock past the wait."""
+    pass says so, while the webhook's judge holds its lock past the wait. With no line for the pull request, nothing is
+    locked or written."""
+    if not any(e.get("pr") == number for e in _pending(board, project)):
+        return []
     try:
         with notice_hold.locked(pending_lock(board, project)):
             return _after_end(board, project, github, number, notify)
