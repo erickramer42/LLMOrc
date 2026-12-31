@@ -31,7 +31,7 @@ def no_change(cfg: Config, rec: dict, changes: dict, pushed: Optional[str], tree
         return None
     if changes.get("denials") != 0:
         return None
-    message = dispatch_job.final(log)
+    message = dispatch_job.final(cfg, log)
     if not message or pushed or dispatch_job.dirty(tree, run):
         return None
     if rec.get("safety") and (tree / dispatch_job.BODY_FILE).exists():

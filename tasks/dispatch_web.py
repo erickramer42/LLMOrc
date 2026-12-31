@@ -171,9 +171,9 @@ def marked(where: Path) -> Tuple[List[dict], bool]:
     return calls, False
 
 
-def streamed(log: Optional[Path]) -> int:
+def streamed(cfg: Config, log: Optional[Path]) -> int:
     """The WebSearch and WebFetch calls the job's stream holds, so a mark the job lost reads as short."""
-    client = client_adapter.of()
+    client = client_adapter.of(cfg)
     seen = set()
     for event in client.events(Path(log)) if log else []:
         for block in client.blocks(event):
@@ -206,7 +206,7 @@ def fields(cfg: Config, rec: dict, tree: Optional[Path], run: Callable = subproc
     if not getattr(cfg, "web_guard", False):
         return {}
     calls, unread = marked(dispatch_env.paths(cfg, rec).deny.parent / web_mark.NAME)
-    stream = streamed(Path(rec["log"]) if rec.get("log") else None)
+    stream = streamed(cfg, Path(rec["log"]) if rec.get("log") else None)
     if not calls and not unread and not stream:
         return {}
     out = {"calls": calls[:SEARCHES_KEPT], "count": max(len(calls), stream), "at": dispatch_state.stamp(),

@@ -11,6 +11,7 @@ from typing import Callable, NamedTuple, Optional
 from agent_tools import schedule_os, test_lock
 from plugin import settings_hooks
 from tasks import (
+    dispatch_client_env,
     dispatch_deny,
     dispatch_job_lookup,
     dispatch_light,
@@ -119,6 +120,17 @@ def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], s
         if not out.get(key):
             out[key] = value
     return out
+
+
+def client_vars(cfg: Config) -> dict:
+    """The variables of the project's dispatch.client_env file, read now; empty when it names none, EnvError when the file
+    cannot be read. The values go to the client's environment alone (tasks/dispatch_client_env.py)."""
+    if not cfg.client_env:
+        return {}
+    try:
+        return dispatch_client_env.read(cfg.client_env)
+    except ValueError as exc:
+        raise EnvError(str(exc)) from None
 
 
 def apply(cfg: Config) -> None:

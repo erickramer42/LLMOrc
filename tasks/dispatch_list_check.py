@@ -76,7 +76,7 @@ def read(cfg: Config, rec: dict, found: List[dict], head: str, tree: Path, run: 
     try:
         adapter = client_adapter.of(cfg)
         settings = dispatch_preread.settings_of(cfg, pr, head, run)
-        obj = (client or dispatch_preread.run_client)(dispatch_preread.argv(cfg, pre, settings), prompt, tree, pre.timeout_min * 60.0)
+        obj = dispatch_preread.reader(cfg, client)(dispatch_preread.argv(cfg, pre, settings), prompt, tree, pre.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
