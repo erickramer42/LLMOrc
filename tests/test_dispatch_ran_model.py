@@ -41,6 +41,8 @@ class Listed(unittest.TestCase):
                 ("a letter case", {"M-Opus-5-5": {}}, "OPUS", True),
                 ("no request", {"m-opus-5-5": {}}, "", True),
                 ("another model", OTHER, "opus", False),
+                ("a request that is the start of a longer number", {"m-10-5": {}, "m-10-5-20261201": {}}, "m-1", False),
+                ("a full name that is the start of a longer full name", {"m-opus-5-5": {}}, "m-opus-5", False),
                 ("a part of a word", {"m-sonnet-5-5": {}}, "son", False),
                 ("a part of an alias", {"m-opus-5-5": {}}, "opu", False),
                 ("no model listed", {}, "opus", False),
