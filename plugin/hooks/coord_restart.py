@@ -58,8 +58,6 @@ def run(ns, data: dict, environ=os.environ, owns=None, handoff_env=None) -> str:
         coord_run.release(proj, rule, make(proj, rule, common.projects_file(ns)), fresh=True)
         shut = coord_hold.window(proj.name, rule.coordinator)
     if reason:
-        coord_save.log(proj.name, rule.coordinator, "ask", again=bool(kept.get("again")), asks=kept.get("asks", 0),
-                       reasks=kept.get("reasks", 0))
         coord.hold_lines(proj, rule, record["session_id"], common.projects_file(ns))
     elif kept.get("confirmed_utc"):
         coord_run.handoff(proj, rule, Path(where), kept, make(proj, rule, common.projects_file(ns)))

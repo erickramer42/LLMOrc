@@ -205,7 +205,7 @@ class HookHoldTests(CoordCase):
         with mock.patch.object(coord, "pause_for", return_value=lambda: []):
             self.assertIn("prepare to clear", self.run_hook("Stop"))
         self.assertEqual(coord_hold.window("demo", "lane1")["to"], str(self.box))
-        self.assertEqual([r["event"] for r in log_events("demo", "lane1")], ["ask"])
+        self.assertEqual([r["event"] for r in log_events("demo", "lane1")], ["asked"])
         self.assertTrue(coord_hold.gate(self.box, ["l1"]))
         with mock.patch.object(pipe_inbox, "send_raw", return_value="") as raw:
             self.assertEqual(self.run_hook("Stop", stop_hook_active=True), "")
@@ -215,6 +215,9 @@ class HookHoldTests(CoordCase):
             coord.saved(load_project("demo", self.projects), [], [], environ=self.env, tree=lambda *a: {},
                         projects_file=self.projects)
         self.assertEqual(coord_hold.window("demo", "lane1")["session_id"], "s1", "a confirm in a later turn holds again")
+        saved_line = log_events("demo", "lane1")[-1]
+        self.assertEqual((saved_line["event"], saved_line["trigger"], saved_line["confirmed_utc"], saved_line["tokens"]),
+                         ("saved", "hook", "T", 200_000))
         self.assertTrue(coord_hold.gate(self.box, ["l2"]))
 
     def test_a_hold_that_cannot_open_is_logged_and_the_ask_still_goes_out(self):
@@ -225,8 +228,8 @@ class HookHoldTests(CoordCase):
                 coord_save.save_path("demo", "lane1").unlink(missing_ok=True)
                 coord_save.log_path("demo", "lane1").unlink(missing_ok=True)
                 self.assertIn("prepare to clear", json.loads(self.run_hook("Stop"))["reason"])
-                self.assertEqual([(r["event"], r.get("why")) for r in log_events("demo", "lane1")],
-                                 [("ask", None), ("hold failed", str(exc))])
+                self.assertEqual([(r["event"], r["reason"]) for r in log_events("demo", "lane1")],
+                                 [("asked", "context 200,000 tokens, past 150,000"), ("hold failed", str(exc))])
 
     def test_after_a_clear_the_stop_and_the_sweep_send_the_held_lines_once_the_inbox_was_written_again(self):
         """A /clear gives a new session id in the same process, whose inbox keeps its socket: the lines go to it once

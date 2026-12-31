@@ -64,7 +64,7 @@ def hold_lines(proj, rule, session_id: str, projects_file=None) -> str:
         return ""
     except (projects.ProjectError, TimeoutError, OSError) as exc:
         why = str(exc) or type(exc).__name__
-    coord_save.log(proj.name, rule.coordinator, "hold failed", why=why)
+    coord_save.log(proj.name, rule.coordinator, "hold failed", "hook", why)
     return why
 
 
@@ -84,7 +84,10 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
     from agent_tools import coord_checks
 
     coord_save.write_json(where, {**out, "tree": (tree or coord_checks.tree_now)(record.get("pid"), os.getpid())})
-    coord_save.log(proj.name, rule.coordinator, "save", again=bool(out.get("again")), questions=len(questions),
+    coord_save.log(proj.name, rule.coordinator, "saved", "hook",
+                   "the ask's answer: the notes and the board are written" if not out.get("again") else
+                   "the answer to an ask again after an agent's line", out.get("confirmed_utc"),
+                   coord_save.context_size(record), again=bool(out.get("again")), questions=len(questions),
                    running=len(running))
     hold_lines(proj, rule, record.get("session_id"), projects_file)
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
