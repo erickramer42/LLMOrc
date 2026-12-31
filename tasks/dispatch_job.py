@@ -225,6 +225,14 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
                                            cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
+def would_run(cfg: Config, rec: dict) -> str:
+    """A dry fill's line for a job: its command line, or why its start refuses it (a model its routes block does not list)."""
+    try:
+        return f"would run: {' '.join(argv(cfg, rec, dispatch_env.paths(cfg, rec)))}"
+    except JobError as exc:
+        return f"would not run {rec['item']}: {exc}"
+
+
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "") -> dict:
     """The client's environment; a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""

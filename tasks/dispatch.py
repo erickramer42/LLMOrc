@@ -239,7 +239,7 @@ def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable
                 if stale:
                     say(f"would skip {e.item.id}: stale, {stale}")
                     continue
-                say(_would_run(cfg, _new(cfg, e.item, records, e.batch)))
+                say(dispatch_job.would_run(cfg, _new(cfg, e.item, records, e.batch)))
             return 0
         try:
             dispatch_job.fetch(cfg, run=run)
@@ -261,14 +261,6 @@ def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
-
-
-def _would_run(cfg: Config, rec: dict) -> str:
-    """A dry fill's line for a job: its command line, or why its start refuses it (a model its routes block does not list)."""
-    try:
-        return f"would run: {' '.join(dispatch_job.argv(cfg, rec, dispatch_env.paths(cfg, rec)))}"
-    except dispatch_job.JobError as exc:
-        return f"would not run {rec['item']}: {exc}"
 
 
 def _run_queue(cfg: Config, say: Say, queue_step: Callable[[str], List[str]]) -> None:

@@ -270,6 +270,8 @@ class Plan(unittest.TestCase):
                 admission = dispatch_admit.Admission(cfg, None, lambda c, since: ([], "f" * 40), TODAY, {})
                 dispatch.show_plan(cfg, [], said.append, 64.0, machine=lambda c: None, admit=admission.hold)
                 line = next(s for s in said if s.startswith("cache:"))
+                ran = dispatch_job.would_run(cfg, job())
+                self.assertTrue(ran.startswith("would run:" if want is None else "would not run x: project 'demo'"), ran)
                 if want is None:
                     self.assertNotIn("not admitted", line)
                 else:
