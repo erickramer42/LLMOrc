@@ -298,3 +298,19 @@ Consent and confirmation text grew into legal jargon and nothing caught it, beca
 - **Rules.** A string on a line the range adds or changes (any line of a joined literal) is read with the review-label, marketing-word, US-spelling, em-dash and keyboard-character rules and the repository's `prose_rules.json`; the history rules are left out, since copy may say "used to". `unslop` prints each hit as `path:line` after the Markdown hits, reading the sources of `--project` (default: the project with github); `precheck` adds a `ui-copy` warning for every project that configures sources, never a failure.
 
 Tests pin each kind's extraction, the glob, the config refusal, a string outside the added lines, and the warning; each was seen to fail with its change reverted.
+
+## ADR-0218: One Coordinator Command Prints Only What Changed Since Its Last Call
+
+Status: Accepted
+Date: 2026-12-30
+
+A coordinator's round reads `round`, `pr-actions` and `dispatch status` again and again, and most rows are the same as the call before. Worse, `pr-actions` reads a file `pr-watch-service` wrote, so it said a job was running when its fix round was ready (Havne #606). `python -m agent_tools changes [--project P] [--full]` joins the three, prints only the rows that differ from the caller's last call, and writes only its own baseline.
+
+- **Sources.** The `round` sections except `queue` (each its own source: `prs`, `main`, `orphans`, `drift`, and `questions` and `prompts` when they print), `pr-actions` (the action list, shown as `tasks pr-actions` shows it) and `dispatch` (`dispatch status` over the job records, with no GitHub sweep, so it disposes nothing; absent when the project has no dispatcher). The capacity line and the coordination file's `now` and `sessions` parts are left out: a free-memory reading changes on every call, and the file is read directly.
+- **Live, or its age.** `round` and `dispatch` are read when the command runs. The action list is not: the header always says how old its file is, with a warning past `pr_service.STALE_MINUTES`, so a stale `job running` shows its age on the call that prints it.
+- **Rows.** A row is one line of a source, an indented line (a red check's first error) joined to the row above. It is compared without the parts that change every minute (`for 12 min`, `(since ...)`, `waits 3m`, `asked 2 h 0 min ago`, a job line's age), so a row differs only when its content does. A new or changed row prints as `+ source: line`, a row that is gone as `- source: line`; with none, `no row changed in the sources that were read`.
+- **A source that cannot be read.** It prints `source: not read (why)` on every call, never as unchanged and never as gone, and its last good rows stay the baseline until it reads again, so a row that changed while it was down prints once it is back.
+- **Caller and baseline.** The caller is `--caller`, else `$AGENT_TOOLS_CALLER`, else the repository's name (the usage log's rule); its last rows are kept in `changes/<project>__<caller>.json` under the records, written whole after each call. The first call, and `--full`, print every row and keep them. A baseline that cannot be written is said so on the call.
+- **`--json`.** The printed lines, the action file's age and each unread source's reason. Exit 0 and, for an unknown project, 2.
+
+Tests pin the row comparison with the minute-by-minute parts removed, a changed and a gone row, an unread source named on each call and its rows kept, the action file's age, the first call and `--full`, and one baseline per caller; each was seen to fail with its change reverted.

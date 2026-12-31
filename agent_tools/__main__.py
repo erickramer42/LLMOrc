@@ -20,6 +20,7 @@ from agent_tools import (  # noqa: E402
     asks_count,
     backup_remote,
     build_log,
+    changes,
     ci,
     ci_cost,
     clear_stale,
@@ -891,7 +892,7 @@ def dispatch(args) -> int:
             "brief": brief_command, "board": board_command,
             "precheck": precheck_command, "pre-land": lambda a: preland.main(a, lambda name: _lane_project(name, github=False)), "mutate-changed": lambda a: mutate_changed.main(a, _lane_project), "owner": owner_command, "adr-next": adr_next_command, "adr-reserve": adr_reserve_command,
             "lane-gate": lane_gates.main, "lane": lane_open.main, "coord": coord.main, "lane-status": lane_status_command, "lanes": lanes_command, "prune": prune_command, "tidy": tidy_command,
-            "round": round_command, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
+            "round": round_command, "changes": changes.main, "turn": turn_command, "ui-run": ui_run_command, "health": health_command, "health-digest": health_digest_command,
             "rules-map": rules_map.main, "context-cost": context_cost.main, "rule-check": rule_checks.main, "roadmap": roadmap.main, "measure": measure.main, "task-tokens": task_tokens.main, "mistakes": mistakes.main, "grades": grades.main, "router": router.main, "doc-check": doc_check.main, "config-check": config_check.main, "features": features.main,
             "reap": reap.main, "clear-stale": clear_stale.main, "start": start_command, "batch": batch_command,
             "outcome-report": outcome_report.main, "asks-count": asks_count.main, "notes-sweep": notes_sweep.main, "gpu-stop": gpu_stop.main}[args.command](args)
