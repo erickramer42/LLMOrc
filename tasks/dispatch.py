@@ -577,12 +577,13 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         return 0
     extra = _with_blocker(rec, extra)
     others = dispatch_end.others(hub, records, rec)
-    if dry and (reread or carried or rec["state"] == "unverified"):
+    recheck = rec["state"] == "unverified" and not (takes and dispatch_own.reads(hub, rec["pr"]))
+    if dry and (reread or carried or recheck):
         say(f"#{number}: dry run: would read the pull request again, nothing started or written")
         return 0
     if reread or carried:
         return _reread(cfg, hub, rec, others, number, say, notify, asked, records, popen)
-    if rec["state"] == "unverified" and not (takes and dispatch_own.reads(hub, rec["pr"])):
+    if recheck:
         say(dispatch_run.recheck(cfg, hub, rec, records, others, notify, popen))
         return 0
     if dry and asked and dispatch_docs.not_docs_only(rec):
@@ -592,9 +593,7 @@ def handle_pull(cfg: Config, number: int, say: Say, hub: Optional[Hub] = None, n
         say(dispatch_run.start_fix(cfg, hub, rec, records, dispatch_docs.turn_to_code(rec, {}), notify, popen, extra, asked))
         return 0
     changes = dispatch_end.handle(cfg, hub, rec, others, asked, dry or takes and dispatch_own.stays(rec))
-    problem = changes.get("trouble")
-    if not problem and extra and extra["note"] and not extra["only"]:
-        problem = "held: an extra round on the note, no item holds"
+    problem = changes.get("trouble") or ("held: an extra round on the note, no item holds" if extra and extra["note"] and not extra["only"] else None)
     if dry:
         say(f"#{number}: dry run: " + (f"would start a fix job: {problem}" if problem else "nothing to fix, nothing started or written"))
         return 0
