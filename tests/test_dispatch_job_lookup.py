@@ -1,6 +1,7 @@
 """dispatch.job_lookup: which new jobs get the files and symbols their item names in their brief, the arm and the pack's counts in the record."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -115,10 +116,17 @@ class Brief(unittest.TestCase):
                 self.assertNotIn(dispatch_job_lookup.STATS, rec)
         self.assertEqual(dispatch_run.job_notes(self.cfg._replace(run_in="host"), {**self.rec, FIELD: True}, self.tree), dispatch_run.RELAY_NOTE)
 
-    def test_a_tree_git_cannot_read_starts_the_job_without_a_pack_and_records_why(self):
-        rec = {**self.rec, FIELD: True}
-        self.assertEqual(dispatch_job_lookup.note(rec, self.root / "nowhere"), "")
-        self.assertIn("error", rec[dispatch_job_lookup.STATS])
+    def test_any_lookup_error_starts_the_job_with_its_notes_and_no_pack_and_records_why(self):
+        cases = (("a tree git cannot read", self.root / "nowhere", None, "WhereError"),
+                 ("a path with no blob", self.tree, KeyError("pkg/stats.py"), "KeyError: 'pkg/stats.py'"),
+                 ("code nested too deep to parse", self.tree, RecursionError("maximum recursion depth"), "RecursionError: maximum"))
+        for label, tree, raised, why in cases:
+            plain = dispatch_run.job_notes(self.cfg, dict(self.rec), tree)
+            build = mock.patch.object(dispatch_job_lookup.where_pack, "build", side_effect=raised) if raised else contextlib.nullcontext()
+            with self.subTest(label), build:
+                rec = {**self.rec, FIELD: True}
+                self.assertEqual(dispatch_run.job_notes(self.cfg, rec, tree), plain)
+                self.assertIn(why, rec[dispatch_job_lookup.STATS]["error"])
 
 
 if __name__ == "__main__":

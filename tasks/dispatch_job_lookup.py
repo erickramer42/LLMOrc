@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 from typing import Optional
 
-from agent_tools import where, where_pack
+from agent_tools import where_pack
 from tasks.dispatch_config import Config
 
 FIELD = "job_lookup"
@@ -29,14 +29,15 @@ def arm(cfg: Config, rec: dict) -> Optional[bool]:
 
 def note(rec: dict, tree: Path) -> str:
     """The pack for an armed task round, read at the worktree's HEAD (a new job's base commit), its counts kept in the record
-    under STATS; empty for a fix round, an unarmed job, an item that names nothing that resolves, or a tree git cannot read
-    (the job starts as it would without the key)."""
+    under STATS; empty for a fix round, an unarmed job, an item that names nothing that resolves, or any error in the lookup,
+    a tree git cannot read or a bug in where_pack alike, whose type and text go under STATS (the job starts as it would
+    without the key: the lookup is optional and must not fail the round)."""
     if not rec.get(FIELD) or rec.get("kind") == "fix" or not rec.get("text"):
         return ""
     try:
         pack = where_pack.build(str(tree), rec["text"])
-    except (where.WhereError, OSError, ValueError) as exc:
-        rec[STATS] = {"error": str(exc)[:200]}
+    except Exception as exc:  # noqa: BLE001 - any lookup error leaves the job without a pack, never fails the round
+        rec[STATS] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
         return ""
     rec[STATS] = pack.stats()
     return pack.text()
