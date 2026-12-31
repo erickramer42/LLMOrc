@@ -325,7 +325,8 @@ class Hub:
         return True, at
 
     def arm(self, number: int, method: str = "merge", head: Optional[str] = None) -> None:
-        """Arms auto-merge, recorded first, so an arm that lands while its record is lost cannot happen, then reads GitHub's
+        """Arms auto-merge, at the checked head when one is given (--match-head-commit, so a push after the check is not
+        merged unread), recorded first, so an arm that lands while its record is lost cannot happen, then reads GitHub's
         arm time back onto a confirm line, which is what makes the arm the dispatcher's. When gh fails, the read-back
         decides: not armed is recorded void, armed is confirmed, and an unreadable state leaves the arm live and
         unconfirmed, which reads as unknown."""
@@ -333,7 +334,8 @@ class Hub:
         with self._pr_lock(number, dispatch_acts.ARM):
             mark = self._note(number, dispatch_acts.ARM, head)
             try:
-                self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}")
+                self._gh("pr", "merge", str(number), "--repo", self.repo, "--auto", f"--{method}",
+                         *(("--match-head-commit", head) if head else ()))
             except HubError:
                 with contextlib.suppress(HubError):
                     armed, at = self._auto(number)
