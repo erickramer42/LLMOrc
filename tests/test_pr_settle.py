@@ -50,23 +50,27 @@ class SettleTests(PullTestCase):
         self.answer(rec["task_id"], [blocker()])
         self.assertRegex(self.watch(), r"^#5 posted: (REQUEST_CHANGES|COMMENT)")
 
-    def test_a_later_head_waits_for_its_checks_or_fifteen_quiet_minutes_and_a_first_read_does_not(
-            self):
+    def test_a_later_head_settles_then_is_read_only_once_its_checks_pass(self):
         self.checks("pending")
+        self.assertRegex(self.watch(), rf"^#5 skipped: no pool read: checks running at {self.head[:12]}")
+        self.checks("success")
         self.assertRegex(self.watch(), rf"^#5 submitted: read {TASK} at {self.head[:12]}")
         self.read_and_hold()
-        cases = [("quiet minutes", timedelta(minutes=15), "pending"),
-                 ("checks finished", timedelta(minutes=1), "failure")]
-        for name, wait, finished in cases:
+        cases = [("quiet minutes", timedelta(minutes=15), "pending", "checks running at {} (1 pending)"),
+                 ("checks finished", timedelta(minutes=1), "failure", "checks failed at {} (ci-result=failure)")]
+        for name, wait, then, held in cases:
             with self.subTest(name):
                 self.checks("pending")
                 head = self.push(f"int {name.split()[0]} = 1;\n")
                 start = self.now
-                self.assertEqual(self.watch(), f"#5 settling: {head[:12]} waits for its checks "
-                                               "(1 pending) or 15 more quiet minutes")
+                self.assertTrue(self.watch().startswith(
+                    f"#5 settling: {head[:12]} waits for its checks (1 pending) or 15 more quiet minutes"))
                 self.now = start + timedelta(minutes=14, seconds=30)
                 self.assertRegex(self.watch(), r"or 1 more quiet minutes$")
-                self.now, _ = start + wait, self.checks(finished)
+                self.now, _ = start + wait, self.checks(then)
+                self.assertTrue(self.watch().startswith(f"#5 skipped: no pool read: {held.format(head[:12])}; "))
+                self.assertFalse(pr_review.record_path(self.board, "owner/demo", 5, head).is_file())
+                self.checks("success")
                 self.assertRegex(self.watch(), rf"^#5 submitted: read {TASK} at {head[:12]}")
                 self.read_and_hold()
 
@@ -91,6 +95,7 @@ class SettleTests(PullTestCase):
                     self.assertIn(f"; shadow read {row['shadow_task']})", line)
                     self.assert_shadow(row["shadow_task"], skipped)
                 self.now += timedelta(minutes=15)
+                self.checks("success")
                 self.assertRegex(self.watch(), rf"^#5 submitted: read {TASK} at {head[:12]}")
                 self.read_and_hold()
         self.push("int read = 1;\n")

@@ -1,0 +1,53 @@
+diff --git a/cli/operation_lines.h b/cli/operation_lines.h
+index 25ada5483..4001576a4 100644
+--- a/cli/operation_lines.h
++++ b/cli/operation_lines.h
+@@ -286,8 +286,11 @@ inline void operation_closing(Line& l, const ecuio_plugin_t* p,
+         l.raw(i > 0 ? ",{\"request\":" : "{\"request\":");
+         l.hex_bytes(c.request, c.length);
+         l.raw((c.flags & ECUIO_OPERATION_CLOSING_FUNCTIONAL) != 0
+-                  ? ",\"functional\":true}"
+-                  : ",\"functional\":false}");
++                  ? ",\"functional\":true"
++                  : ",\"functional\":false");
++        l.raw((c.flags & ECUIO_OPERATION_CLOSING_MODULES) != 0
++                  ? ",\"modules\":true}"
++                  : ",\"modules\":false}");
+     }
+     l.ch(']');
+ }
+diff --git a/cli/operation_run.cpp b/cli/operation_run.cpp
+index ca10071f5..c073cdfe8 100644
+--- a/cli/operation_run.cpp
++++ b/cli/operation_run.cpp
+@@ -258,27 +258,10 @@ bool said_yes(const char* asked)
+ 
+ uint32_t closing_confirm(uint32_t index)
+ {
+-    ecuio_plugin_operation_t o;
+-    if (!plan_at(index, &o)) {
+-        return 0;
+-    }
+     uint32_t confirm = 0;
+-    for (uint32_t i = 0; i < o.closing_count; ++i) {
+-        ecuio_plugin_operation_closing_t c{};
+-        c.struct_size = sizeof c;
+-        if (ecuio_plugin_operation_closing(g_plugin, index, i, &c) !=
+-            ECUIO_OK) {
+-            continue;
+-        }
+-        if (c.request[0] == 0x31) {
+-            confirm |= ECUIO_CONFIRM_ROUTINE;
+-        } else {
+-            confirm |= (c.flags & ECUIO_OPERATION_CLOSING_FUNCTIONAL) != 0
+-                           ? ECUIO_CONFIRM_CLEAR_EVERY
+-                           : ECUIO_CONFIRM_CLEAR;
+-        }
+-    }
+-    return confirm;
++    return ecuio_plugin_operation_confirm(g_plugin, index, &confirm) == ECUIO_OK
++               ? confirm
++               : 0u;
+ }
+ 
+ uint32_t run_flags(const OperationArgs& a)
