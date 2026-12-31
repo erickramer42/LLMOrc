@@ -333,8 +333,9 @@ def start_command(args) -> int:
         except (start.StartError, OSError) as exc:
             print(f"cannot check the pause: {exc}", file=sys.stderr)
             return 2
-        n = checked.left_out
-        lines = checked.lines + ([f"left out {n} worktree{'' if n == 1 else 's'} the dispatcher or the run queue has a record of"] if n else [])
+        n, b = checked.left_out, checked.left_branches
+        what = [f"{n} worktree{'' if n == 1 else 's'}"] * bool(n) + [f"{b} branch{'' if b == 1 else 'es'}"] * bool(b)
+        lines = checked.lines + ([f"left out {' and '.join(what)} the dispatcher or the run queue has a record of"] if what else [])
         if lines:
             print(chr(10).join(lines))
         return 1 if checked.lines else 0

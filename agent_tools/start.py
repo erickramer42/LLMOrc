@@ -338,6 +338,22 @@ class Owned:
     runtimes: set = field(default_factory=set)
     snapshots: set = field(default_factory=set)
     queued: set = field(default_factory=set)
+    branches: set = field(default_factory=set)
+
+
+def job_branch(rec: dict) -> str:
+    """The branch a job record keeps out of the pause check, or "": a job with a pull request that is not settled, open or
+    merged, or a job with no pull request that is still live (an open state or blocked). A job that ended with no pull
+    request (failed, lost, stopped, unfinished, settled), one whose pull request was closed or dropped, and a record that
+    cannot be read keep the branch named; `done` is a pull request a person made ready, so it counts as open."""
+    from tasks import dispatch_state
+
+    branch, state = rec.get("branch"), rec.get("state")
+    if not isinstance(branch, str) or not branch or not isinstance(state, str) or state == "unreadable":
+        return ""
+    if not rec.get("pr"):
+        return branch if state in (*dispatch_state.OPEN_STATES, "blocked") else ""
+    return branch if state not in dispatch_state.SETTLED or state in ("merged", "done") else ""
 
 
 def _under(path: str, folder: str) -> bool:
@@ -366,9 +382,10 @@ def _queue_words(rec: dict) -> set:
     return {build_lock.normal(w.strip("\"'")) for w in words if w.strip("\"'")}
 
 
-def dispatcher_records() -> Owned:
+def dispatcher_records(project: Optional[str] = None) -> Owned:
     """Owned read from every project of the projects file with a dispatch block and from every project's run-queue
-    records; a project or a record that cannot be read adds nothing, so its trees stay named."""
+    records; a project or a record that cannot be read adds nothing, so its trees stay named. Branches come only from the
+    job records of `project` (every job branch is dispatch/<item>, so another project's would hide this one's)."""
     from tasks import dispatch_config, dispatch_runtime, dispatch_state, scratch_run
 
     own, path = Owned(), Path(projects_path())
@@ -384,6 +401,8 @@ def dispatcher_records() -> Owned:
             continue
         own.runtimes.add(build_lock.normal(str(cfg.state_dir / dispatch_runtime.FOLDER)))
         for rec in recs:
+            if name == project and job_branch(rec):
+                own.branches.add(rec["branch"])
             for tree in (rec.get("worktree"), rec.get("prev_worktree")):
                 if isinstance(tree, str) and tree:
                     own.jobs.add(build_lock.normal(tree))
@@ -405,6 +424,7 @@ def dispatcher_records() -> Owned:
 class Pause:
     lines: list
     left_out: int = 0
+    left_branches: int = 0
 
 
 def pause(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> list:
@@ -414,13 +434,14 @@ def pause(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> list:
 
 
 def pause_check(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> Pause:
-    """The pause lines and how many unnamed worktrees were left out as the dispatcher's or the run queue's own (left_out):
-    they come and go with each job, so no notes could name them."""
+    """The pause lines and how many unnamed worktrees (left_out) and branches (left_branches) were left out as the dispatcher's
+    or the run queue's own: they come and go with each job, so no notes could name them."""
     root_guess = _out(cwd, "rev-parse", "--show-toplevel")
     if not root_guess:
         raise StartError(f"{cwd} is not in a git repository: cd into the repository or its worktree")
     root = Path(root_guess)
-    cfg = config(root, _project(root, name))
+    proj = _project(root, name)
+    cfg = config(root, proj)
     if "notes" not in cfg:
         raise StartError("no start.notes in the start config: set start.notes and start.section so there are notes to check")
     if fetch:
@@ -436,7 +457,9 @@ def pause_check(cwd: Path, name: Optional[str] = None, fetch: bool = True) -> Pa
         raise StartError(f"{cfg['notes']} has no section starting {cfg['section']!r}: add it, or fix start.section")
     missing = start_notes.unnamed(body, root, trunk)
     trees = {build_lock.normal(t.path): t for t in owner.parse_trees(_out(root, "worktree", "list", "--porcelain"))}
-    own = dispatcher_records() if any(s.kind == "worktree" for s in missing) else Owned()
-    kept = [s for s in missing if s.kind != "worktree" or not (
-        (tree := trees.get(build_lock.normal(s.claim))) is not None and left_out(tree, own))]
-    return Pause([f"{s.kind} {s.claim}: {s.why} | fix: {s.fix}" for s in kept], len(missing) - len(kept))
+    own = dispatcher_records(proj.name if proj is not None else None) if missing else Owned()
+    kept = [s for s in missing if not (s.kind == "worktree" and (tree := trees.get(build_lock.normal(s.claim))) is not None
+                                       and left_out(tree, own)) and not (s.kind == "branch" and s.claim in own.branches)]
+    dropped = [s for s in missing if s not in kept]
+    return Pause([f"{s.kind} {s.claim}: {s.why} | fix: {s.fix}" for s in kept],
+                 sum(s.kind == "worktree" for s in dropped), sum(s.kind == "branch" for s in dropped))
