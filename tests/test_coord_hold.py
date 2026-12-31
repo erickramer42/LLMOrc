@@ -213,7 +213,7 @@ class HookHoldTests(CoordCase):
         self.assertEqual(coord_hold.window("demo", "lane1"), {})
         with mock.patch.object(coord_save, "confirm", return_value={"confirmed_utc": "T"}):
             coord.saved(load_project("demo", self.projects), [], [], environ=self.env, tree=lambda *a: {},
-                        projects_file=self.projects)
+                        projects_file=self.projects, readers=coord_checks.Readers(markers=self.box.parent / "no-markers"))
         self.assertEqual(coord_hold.window("demo", "lane1")["session_id"], "s1", "a confirm in a later turn holds again")
         saved_line = log_events("demo", "lane1")[-1]
         self.assertEqual((saved_line["event"], saved_line["trigger"], saved_line["confirmed_utc"], saved_line["tokens"]),

@@ -224,7 +224,11 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     cause = Cause(trigger, record, save.get("confirmed_utc"))
     why = check(proj, rule, record, save, env) if confirmed else "no confirmed save"
     if why:
-        coord_save.write_json(path, {**request, "refused": why, "run_pid": None})
+        again = request.get("refused") == why and request.get("told") != why
+        if again:
+            env.tell(f"coord-refused-{request.get('confirmed_utc')}-{condition(why)}",
+                     f"{rule.coordinator}: the restart was refused twice for the same reason: {why}")
+        coord_save.write_json(path, {**request, "refused": why, "run_pid": None, **({"told": why} if again else {})})
         _log(proj, rule, env, cause, "refused", why, condition=condition(why), retries=request.get("retries", 0))
         return [f"{rule.coordinator}: restart refused: {why}"]
     readers, sid = env.readers, record["session_id"]

@@ -402,8 +402,20 @@ class SweepTests(RunCase):
             self.assertIn("a person is typing", self.sweep()[0])
             self.assertEqual(self.read("restart")["retries"], n)
         self.assertIn("dropped after 6 retries", self.sweep()[0])
-        self.assertEqual((self.read("restart"), self.killed, len(self.told)), ({}, [], 1))
-        self.assertIn("refused 7 times", self.told[0])
+        self.assertEqual((self.read("restart"), self.killed, len(self.told)), ({}, [], 2))
+        self.assertIn("refused twice", self.told[0])
+        self.assertIn("refused 7 times", self.told[1])
+
+    def test_a_restart_refused_twice_for_the_same_reason_sends_it_once_and_a_new_reason_counts_again(self):
+        self.request()
+        for idle, told in ((5.0, 0), (5.0, 1), (5.0, 1), (6.0, 1), (6.0, 2)):
+            self.idle = idle
+            self.restart()
+            self.assertEqual(len(self.told), told, (idle, self.told))
+        self.assertIn("refused twice for the same reason: a person is typing", self.told[0])
+        self.idle = 7.0
+        self.restart()
+        self.assertEqual(len(self.told), 2)
 
     def test_past_the_size_with_no_save_the_sweep_tells_once_per_crossing_and_stops_nothing(self):
         coord_save.write_json(coord_save.save_path("demo", "coord1"), {"session_id": "s1", "asks": 2})

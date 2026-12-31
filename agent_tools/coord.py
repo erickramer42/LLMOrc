@@ -68,7 +68,8 @@ def hold_lines(proj, rule, session_id: str, projects_file=None) -> str:
     return why
 
 
-def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None, projects_file=None) -> list:
+def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None, projects_file=None,
+          readers=None) -> list:
     """The confirm, run from the coordinator's session: its record is the one LLMORCH_COORD_RECORD names, as the hook
     reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote. The confirm holds the notifier's
     lines (hold_lines) through the idle wait before the restart."""
@@ -79,10 +80,18 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
         raise coord_save.SaveError(f"{coord_save.RECORD_ENV} is not set: run `coord saved` from the coordinator's "
                                    "session, which `coord open` starts with it")
     record = coord_save.load_record(Path(named))
-    out = coord_save.confirm(proj, rule, record, coord_save.read_json(where), digests_for(proj, rule),
-                             pause or pause_for(proj), questions, running)
     from agent_tools import coord_checks
 
+    out = coord_save.confirm(proj, rule, record, coord_save.read_json(where), digests_for(proj, rule),
+                             pause or pause_for(proj), questions, running)
+    try:
+        left_out = coord_checks.unlisted(running, readers or coord_checks.LIVE)
+    except coord_checks.Unread:
+        left_out = None  # trap: the restart's check reads the markers again and refuses naming what it cannot read
+    if left_out:
+        name, pid = left_out.rsplit(" (pid ", 1)[0], left_out.rsplit(" ", 1)[1].rstrip(")")
+        raise coord_save.SaveError(f"a measurement runs that the save does not list: {left_out}; add `{name}` (or "
+                                   f"`pid {pid}`) to a --running item and run `coord saved` again")
     coord_save.write_json(where, {**out, "tree": (tree or coord_checks.tree_now)(record.get("pid"), os.getpid())})
     coord_save.log(proj.name, rule.coordinator, "saved", "hook",
                    "the ask's answer: the notes and the board are written" if not out.get("again") else

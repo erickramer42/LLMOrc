@@ -123,19 +123,39 @@ def background(rows, ctx) -> Optional[str]:
     return f"a background command runs: pid {extra[0]} ({table[extra[0]][1]}) is in the client's tree" if extra else None
 
 
-def measurement(rows, ctx) -> Optional[str]:
-    where = gpu_level.folder() if ctx.readers.markers is None else ctx.readers.markers
+def _live_runs(readers: Readers) -> list:
+    """The runs the markers name while their process runs, as `<label> (pid <n>)`."""
+    where = gpu_level.folder() if readers.markers is None else readers.markers
     try:
-        live = [gpu_level._marker_run(p, ctx.readers.is_alive, ctx.readers.start_of) for p in gpu_level._markers(where)]
+        live = [gpu_level._marker_run(p, readers.is_alive, readers.start_of) for p in gpu_level._markers(where)]
     except gpu_level.GpuUnread as exc:
         raise Unread(str(exc)) from None
+    return list(filter(None, live))
+
+
+def _pid_of(run: str) -> int:
+    return int(re.search(r"\(pid (\d+)\)$", run).group(1))
+
+
+def _is_listed(run: str, running: list) -> bool:
+    listed = " ".join(running or [])
+    # trap: the pid counts as a whole token: pid 9 is not named by "m92-gpu-run"
+    return bool(re.search(rf"(?<![\w-]){_pid_of(run)}(?![\w-])", listed)) or run.rsplit(" (pid", 1)[0] in listed
+
+
+def unlisted(running: list, readers: Readers = LIVE) -> Optional[str]:
+    """The first live measurement the `running` items leave out, else None; what `coord saved` refuses with, so the
+    session adds it in the same turn instead of the restart refusing 600 s later. Unread when the markers cannot be read."""
+    return next((run for run in _live_runs(readers) if not _is_listed(run, running)), None)
+
+
+def measurement(rows, ctx) -> Optional[str]:
+    live = _live_runs(ctx.readers)
     parents = {k: v[0] for k, v in ctx.readers.table().items()}
-    listed = " ".join(ctx.save.get("running") or [])
-    for run in filter(None, live):
-        pid = int(re.search(r"\(pid (\d+)\)$", run).group(1))
-        if ctx.record.get("pid") in dispatch_detach.ancestors(parents, pid):
+    for run in live:
+        if ctx.record.get("pid") in dispatch_detach.ancestors(parents, _pid_of(run)):
             return f"a measurement runs in the client's tree: {run}"
-        if str(pid) not in listed and run.rsplit(" (pid", 1)[0] not in listed:
+        if not _is_listed(run, ctx.save.get("running")):
             return f"a measurement runs that the save does not list: {run}"
     return None
 
