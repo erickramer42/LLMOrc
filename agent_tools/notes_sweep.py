@@ -213,13 +213,19 @@ def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: d
         _move(root, note, path, raw, stat, lines, take, now, out, before_write)
 
 
+def archive_name(note_path: str, now: datetime) -> str:
+    """The day's archive file for a notes file: the date and the file's path without its extension, folders joined by `--`, so a.md and b/a.md never share one."""
+    parts = Path(note_path.replace("\\", "/")).with_suffix("").parts
+    return f"{now.date().isoformat()}-{'--'.join(parts)}.md"
+
+
 def _move(root: Path, note: NotesFile, path: Path, raw: bytes, stat: os.stat_result, lines: List[str],
           take: List[Tuple[int, int, str]], now: datetime, out: Result, before_write: Optional[Callable[[], None]]) -> None:
     """Archive the blocks first, then replace the notes file only if it is still the bytes that were read; else undo the archive write and drop."""
     gone = {i for start, end, _ in take for i in range(start, end)}
     kept = "".join(line for i, line in enumerate(lines) if i not in gone).encode("utf-8", errors="surrogateescape")
     moved = "".join(line if line.endswith("\n") else line + "\n" for start, end, _ in take for line in lines[start:end])
-    archive = root / note.archive / f"{now.date().isoformat()}-{path.stem}.md"
+    archive = root / note.archive / archive_name(note.path, now)
     before = archive.read_bytes() if archive.is_file() else None
     head = "" if before is not None else f"# Archived from {note.path}, {now.date().isoformat()}\n\n"
     archive.parent.mkdir(parents=True, exist_ok=True)
