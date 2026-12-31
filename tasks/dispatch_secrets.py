@@ -43,7 +43,7 @@ def added_lines(git: Git, base: str, tip: str) -> List[Tuple[str, int, str]]:
 
 def _shapes_in(line: bytes, known: Sequence[bytes]) -> List[str]:
     found = [KNOWN] if any(value in line for value in known) else []
-    return found + [label for label, pattern in SHAPES if pattern.search(line)]
+    return list(dict.fromkeys(found + [label for label, pattern in SHAPES if pattern.search(line)]))
 
 
 def scan(lines: Iterable[Tuple[str, int, str]], known: Sequence[bytes] = (), allow: Sequence[Tuple[str, str]] = ()) -> List[Finding]:

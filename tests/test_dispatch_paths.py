@@ -150,7 +150,7 @@ class Read(unittest.TestCase):
         (self.repo / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         self.git("add", "-A")
         self.git("update-index", "--chmod=+x", "run.sh")
-        link = self.git("hash-object", "-w", "--stdin", data=b"keep.txt").strip()
+        link = self.git("hash-object", "-w", "--stdin", data=b"keep.txt").decode().strip()
         self.git("update-index", "--add", "--cacheinfo", f"120000,{link},link")
         sub = "1" * 40
         self.git("update-index", "--add", "--cacheinfo", f"160000,{sub},vendor/lib")

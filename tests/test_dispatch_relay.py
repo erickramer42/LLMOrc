@@ -216,6 +216,79 @@ class Taken(unittest.TestCase):
         self.assertIn("em dash", why)
         self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
 
+    def put(self, path, data=b"x\n"):
+        """A commit of one file at `path` (its folders made) in the clone."""
+        (self.clone / path).parent.mkdir(parents=True, exist_ok=True)
+        return self.commit(f"feat(x): add {Path(path).name}", path, data)
+
+    def test_a_change_the_checks_refuse_is_named_by_path_and_nothing_is_pushed_beside_its_passing_neighbor(self):
+        token = "xoxb-" + "1" * 12
+        for name, path, data, why in (
+                ("a workflow file", ".github/workflows/ci.yml", b"on: push\n", ".github/workflows/ci.yml"),
+                ("a file under the folder of a workflow", ".github/actions/a/action.yml", b"name: a\n", ".github/actions/a/action.yml"),
+                ("a .gitmodules change", ".gitmodules", b"[submodule \"s\"]\n", ".gitmodules: a .gitmodules change"),
+                ("a file over the blob cap", "big.txt", b"line\n" * 300000, "big.txt: a file over"),
+                ("an added line with a token shape", "src/conf.py", f"KEY = '{token}'\n".encode(), "src/conf.py:1: a Slack token")):
+            with self.subTest(name):
+                self.put(path, data)
+                said = self.relay.sync()
+                self.assertIn("the branch's changes are refused, and nothing of it was taken or pushed", said)
+                self.assertIn(why, said)
+                self.assertNotIn(token, said)
+                self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
+        tip = self.put("src/conf.py", b"KEY = 'not a token'\n")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual((self.origin_head(), self.relay.rec["held"]), (tip, []))
+
+    def test_a_workflow_file_a_later_commit_takes_out_again_is_no_change_of_the_branch(self):
+        self.put(".github/workflows/ci.yml", b"on: push\n")
+        self.git(self.clone, "rm", "-q", ".github/workflows/ci.yml")
+        self.git(self.clone, "commit", "-q", "-m", "feat(x): take it out again")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), self.git(self.host, "rev-parse", "HEAD"))
+
+    def test_a_workflow_item_the_owner_allows_and_a_token_shape_the_owner_allows_for_a_path_are_taken(self):
+        token = "xoxb-" + "1" * 12
+        allowed = self.cfg.checked_writes._replace(workflows_allow=("x",), secrets_allow=(("fixtures/*.txt", "a Slack token"),))
+        self.relay.cfg = self.cfg = self.cfg._replace(checked_writes=allowed)
+        self.put(".github/workflows/ci.yml", b"on: push\n")
+        self.assertEqual(self.relay.sync(), "")
+        self.put("fixtures/t.txt", f"{token}\n".encode())
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), self.git(self.host, "rev-parse", "HEAD"))
+        self.put("other/t.txt", f"{token}\n".encode())
+        self.assertIn("other/t.txt:1: a Slack token", self.relay.sync())
+
+    def test_a_guard_path_is_pushed_and_held_while_any_other_path_is_not(self):
+        for path in (".githooks/pre-commit", "deploy/run.sh", ".gitattributes"):
+            with self.subTest(path):
+                tip = self.put(path)
+                self.assertEqual(self.relay.sync(), "")
+                self.assertEqual((self.origin_head(), self.relay.rec["held"]), (tip, [path]))
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
+                self.git(self.host, "reset", "-q", "--hard", self.start)
+                subprocess.run(["git", "-C", str(self.origin), "update-ref", "-d", "refs/heads/dispatch/x"], check=True)
+        self.put("src/ok.txt")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.relay.rec["held"], [])
+
+    def test_a_secret_in_the_title_or_the_body_is_refused_before_anything_is_pushed_and_never_printed(self):
+        token = "ghp_" + "a" * 30
+        self.commit()
+        (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+        for title, body, where in ((f"feat(x): add {token}", b"The body.\n", "the title:1: a GitHub token"),
+                                   ("feat(x): add b", f"The body.\nkey {token}\n".encode(), "the body:2: a GitHub token")):
+            with self.subTest(where):
+                (self.clone / BODY_FILE).write_bytes(body)
+                code, said = self.asked("text", title)
+                self.assertEqual(code, 1)
+                self.assertIn(where, said)
+                self.assertNotIn(token, said)
+                self.assertEqual((self.origin_head(), self.hub.calls), ("", []))
+        (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+        self.assertEqual(self.asked("text", "feat(x): add b")[0], 0)
+
     def test_a_rewrite_of_commits_already_taken_is_not_a_fast_forward(self):
         self.commit()
         self.assertEqual(self.relay.sync(), "")
