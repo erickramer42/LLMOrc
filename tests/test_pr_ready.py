@@ -338,6 +338,41 @@ class OverlapTests(unittest.TestCase):
                                                                   "dispatch mark 3 --as held"), out["note"])
                     self.assertNotIn("skipped", out["note"])
 
+    def arm_settle(self, cfg, others, **patches):
+        """dispatch_end.settle of #5 against `others` (a list of a hub's views, built by the caller from #3's raw pull)."""
+        hub = FakeHub(raw_pull(5, head=self.heads["mine"], files=["a.cpp"], base="dev"),
+                      raw_pull(3, head=self.heads["conflict"], files=["a.cpp"], base="dev"))
+        rec = {"head": self.heads["mine"], "safety": False, "state": "ready", "item": "z"}
+        with mock.patch.object(main_precheck, "remote_url", return_value=str(self.origin)), \
+                mock.patch.object(pr_ready_merge, "trunk_sha", return_value=self.trunk), \
+                mock.patch.object(dispatch_end, "load_project", return_value=self.proj), \
+                mock.patch.object(dispatch_end.pr_check_pass, "standing", return_value=None), \
+                mock.patch.object(dispatch_end.dispatch_preread, "unavailable", return_value=None), \
+                mock.patch("tasks.dispatch_safety_read.unavailable", return_value=None), \
+                mock.patch.object(dispatch_end.dispatch_hold, "arm_held", return_value=patches.get("arm_held")), \
+                mock.patch.object(dispatch_end.pr_sweep_hold, "why", return_value=patches.get("sweep")), \
+                mock.patch.object(hub, "arm", side_effect=patches.get("arm_error")):
+            return dispatch_end.settle(cfg, hub, rec, hub.view(5), others(hub))
+
+    def test_the_arm_says_how_to_set_the_reverse_order_for_a_pull_request_it_could_not_read(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            out = self.arm_settle(make_config(Path(tmp)), lambda hub: [{**hub.view(3), "unread": True}])
+        self.assertEqual((out["state"], out["note"]),
+                         ("held", "overlap: #3 could not be read, held until it can" + pr_ready._reverse(3, 5)))
+
+    def test_every_note_of_the_arm_after_the_overlap_names_the_earlier_pull_request_it_skipped(self):
+        skip = "; overlap: #3 is held for merge order (dispatch mark --as held) and was skipped"
+        cases = [("a hold on the arm", {"arm_held": "release 4"}, "ready", "arming release 4; it is armed when the hold is lifted"),
+                 ("a sweep hold", {"sweep": "held: sweep"}, "held", "held: sweep"),
+                 ("an arm GitHub refuses", {"arm_error": dispatch_end.HubError("refused")}, "blocked", "no auto-merge: refused")]
+        for name, patches, state, note in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                cfg = make_config(Path(tmp))
+                self.marks("held", cfg)
+                out = self.arm_settle(cfg, lambda hub: [hub.view(3)], **patches)
+                self.assertEqual((out["state"], out["note"][:len(note)]), (state, note))
+                self.assertTrue(out["note"].endswith(skip + ": it cannot land first, so #5 does not wait for it"), out["note"])
+
     def test_order_bound_globs_match_by_path_part(self):
         proj = Project(name="demo", root=self.root, order_bound=("gen/**", "scripts/*.json"))
         self.assertEqual(proj.order_bound_of(["gen/a/b.json", "scripts/mut.json", "scripts/x/mut.json", "gen.json"]),
@@ -633,6 +668,23 @@ class DraftFlowTests(PullTestCase):
         self.assertIn("; ready: made ready for review at", line)
         self.assertIn("; #3 is held for merge order (dispatch mark --as held) and was skipped", line)
         self.assertEqual(len(self.fake.readied), 1)
+
+    def test_a_stop_after_the_overlap_passed_names_the_earlier_pull_request_it_skipped(self):
+        self.fake.files = {3: ["core/a.cpp"], 5: ["core/a.cpp"]}
+        self.read_answered()
+        mine = self.gh.pulls()
+        earlier = {"number": 3, "base_ref": mine[0]["base_ref"]}
+        state = self.tmp / "dispatch-state"
+        job = dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, None, 0)
+        dispatch_state.write(state, {**job, "state": "ready", "pr": 3, "cap_skip": "held"})
+        item = pr_open_items.Item("thread", "core/a.cpp:3", "a review thread someone opened is not resolved")
+        with mock.patch.object(pr_github.GitHub, "pulls", side_effect=[mine, [earlier] + mine]), \
+                mock.patch.object(dispatch_acts, "state_dir", return_value=state), \
+                mock.patch.object(pr_open_items, "open_items", return_value=[item]):
+            line, = self.watch()
+        self.assertIn("; not ready: 1 must-fix review items are open at this head: thread core/a.cpp:3: "
+                      "a review thread someone opened is not resolved; #3 is held for merge order (dispatch mark --as held) and was skipped", line)
+        self.assertEqual(self.fake.readied, [])
 
     def test_a_changed_file_list_that_cannot_be_read_stops_the_ready(self):
         self.fake.files = {5: None}

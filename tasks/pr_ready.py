@@ -104,7 +104,7 @@ def earlier_why(pull: dict, mine: Optional[List[str]], others: List[dict],
     mark --as held`) holds nothing: it cannot land first, so waiting for it would wait on nothing; each such one that
     shares a file with pull, or whose files cannot be listed, is named in `skipped`. A mark that cannot be read (held_of
     raises) is none, so the hold stays; a folded mark is not read. The skipped one, once unmarked, meets the trunk with
-    pull landed on it, and its own conflict there stops it (ADR-0143). Every hold ends with how to set the reverse order."""
+    pull landed on it, and its own conflict there stops it (ADR-0143). Every hold that names an earlier pull request carries how to set the reverse order."""
     number, base_ref = pull["number"], pull.get("base_ref")
     base = base_ref or "main"
     trunk_of = trunk_of or pr_ready_merge.trunk_sha
@@ -185,43 +185,46 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
                 "so pr-watch never makes a draft ready and a person does")
     if record.get("made_ready"):
         return f"; ready: made ready at {head[:12]} once already, left alone"
+    skipped: List[str] = []
+
+    def stopped(text: str) -> str:
+        return f"; not ready: {text}" + "".join(f"; {line}" for line in skipped)
     try:
         stop_writes.check("pr ready", proj.name, proj.github)
         why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull)
         if why:
-            return f"; not ready: {why}"
+            return stopped(why)
         why = light_why(gh.checks(head, proj.unrun_cancels), proj.light_checks)
         if why:
-            return f"; not ready: {why}"
+            return stopped(why)
         records = board.dir.parent
-        skipped: List[str] = []
         why = None if pr_check_pass.taken(records, proj, gh, pull, "overlap") else overlap_why(
             gh, proj, pull, held_of=held_marks(board, proj), skipped=skipped)
         if why:
-            return f"; not ready: {why}" + "".join(f"; {line}" for line in skipped)
+            return stopped(why)
         why = pr_open_items.refusal(board, proj, gh, number, head)
         if why:
-            return f"; not ready: {why}"
+            return stopped(why)
         passed = pr_check_pass.taken(records, proj, gh, pull, "ready-check")
         why = None if passed else pr_ready_merge.refusal(board, proj, pull)
         if why:
-            return f"; not ready: {why}"
+            return stopped(why)
         fresh = gh.pull(number)
         if fresh["state"] != "open" or not fresh["draft"] or fresh["head"] != head:
-            return "; not ready: the pull request moved while it was checked"
+            return stopped("the pull request moved while it was checked")
         why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, fresh)
         if why:
-            return f"; not ready: {why}"
+            return stopped(why)
         where = dispatch_acts.state_dir(proj.name, board.projects_file)
         if where:
             dispatch_acts.record(where, number, head, dispatch_acts.READY)
         gh.ready(number)
     except stop_writes.WritesStopped as exc:
-        return f"; not ready: writes stopped: {exc}"
+        return stopped(f"writes stopped: {exc}")
     except (DispatchError, OSError) as exc:
-        return f"; not ready: the ready could not be put on the dispatcher's action record: {exc}"
+        return stopped(f"the ready could not be put on the dispatcher's action record: {exc}")
     except TaskError as exc:
-        return f"; not ready: {exc}"
+        return stopped(str(exc))
     record["made_ready"] = {"utc": _now(), "head": head}
     pr_review._save(path, record)
     return f"; ready: made ready for review at {head[:12]}" + "".join(f"; {line}" for line in skipped)
