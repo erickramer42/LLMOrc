@@ -8,7 +8,7 @@ import threading
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import dispatch_client_env
+from tasks import dispatch_client_env, dispatch_scrub
 from tasks.dispatch_unpushed import BODY_FILE, scratch
 
 MODES = ("docker", "distro")
@@ -282,6 +282,16 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
     return Job([shutil.which(argv[0]) or argv[0], *argv[1:]], run_env, clone, name, names, env)
 
 
+def job_secrets(cfg, job: Optional[Job]) -> List[str]:
+    """The values the job's stream log and branch must not hold: each run_in secret, and each client variable but a model's
+    (dispatch_scrub.client_secrets); none before the clone is started."""
+    if not job:
+        return []
+    kept = [s for s, _ in cfg.run_in.secrets]
+    client = {name: job.env.get(name, "") for name in job.names if name not in kept}
+    return [*(job.env.get(name, "") for name in kept), *dispatch_scrub.client_secrets(client)]
+
+
 def _step(cfg, job: Job, step: str, run: Callable, *args: str) -> Tuple[Optional[subprocess.CompletedProcess], str]:
     """One read-only step of the job-side script on the clone, and why it failed ('' when it ran and exited 0)."""
     try:
@@ -407,8 +417,7 @@ class Isolate:
 
     def secret_values(self) -> List[str]:
         """The values of the job's secrets, read once the clone is started: the stream log scrubs them (ADR-0222)."""
-        env = self.job.env if self.job else {}
-        return [env.get(name, "") for name in dict.fromkeys([*(s for s, _ in self.cfg.run_in.secrets), *(self.job.names if self.job else ())])]
+        return job_secrets(self.cfg, self.job)
 
     def client_args(self) -> dict:
         return {"popen": self.popen, "kill": self.kill, "push": self.push, "secrets": self.secret_values}

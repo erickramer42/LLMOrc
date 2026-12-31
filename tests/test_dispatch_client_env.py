@@ -21,6 +21,15 @@ from tests.dispatch_fakes import FakeClient, assistant, completed, make_config  
 KEY = "gw-secret-value-7f3a91"
 ADDRESS = "https://gateway.example/v1"
 FILE_TEXT = f"# the gateway\nGW_KEY={KEY}\n\nexport GW_URL=\"{ADDRESS}\"\n"
+MODEL = "gw-sonnet-5-5"
+SCRUBBED = (
+    ("ANTHROPIC_MODEL", MODEL, True),
+    ("ANTHROPIC_DEFAULT_SONNET_MODEL", "gw-sonnet-default-5-5", True),
+    ("GW_KEY", KEY, False),
+    ("GW_URL", ADDRESS, False),
+    ("GW_AUTH", "gw-odd-named-credential", False),
+    ("GW_MODEL_API_KEY", "gw-model-key-4e9b2c", False),
+)
 FAKE_WSL = '''
 import json, os, sys
 from pathlib import Path
@@ -31,9 +40,11 @@ data = sys.stdin.read() if step in ("run", "prepare") else ""
 with open(here / "calls.jsonl", "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": args, "env": dict(os.environ), "stdin": data}) + "\\n")
 if step == "run":
-    said = "key " + os.environ.get("GW_KEY", "") + " at " + os.environ.get("GW_URL", "")
+    names = [n.split("/")[0] for n in os.environ.get("WSLENV", "").split(":") if n]
+    said = "key " + os.environ.get("GW_KEY", "") + " at " + os.environ.get("GW_URL", "") + "".join(" " + os.environ.get(n, "") for n in names)
     print(json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"output_tokens": 1}, "content": [{"type": "text", "text": said}]}}))
-    print(json.dumps({"type": "result", "total_cost_usd": 0.1, "usage": {"input_tokens": 7, "output_tokens": 3}}))
+    print(json.dumps({"type": "result", "total_cost_usd": 0.1, "usage": {"input_tokens": 7, "output_tokens": 3},
+                      "modelUsage": {os.environ.get("ANTHROPIC_MODEL", "m"): {}}}))
 '''
 
 
@@ -132,21 +143,23 @@ class RunIn(Base):
                   else dispatch_iso.RunIn("distro", "llmorc-job", secrets, "/srv/llmorc/clones", user="job"))
         return make_config(self.root, run_in=run_in, client="C:/bin/agent.exe", client_env=self.env_file)
 
-    def test_a_run_in_job_carries_the_variables_in_its_environment_by_name_and_neither_argv_nor_log_hold_a_value(self):
+    def isolated(self, cfg, rec, log):
+        """The job's client run through a fake wsl; each call of the fake, with its argv, environment and stdin."""
         fake = self.root / "fake" / "wsl.py"
-        fake.parent.mkdir()
+        fake.parent.mkdir(exist_ok=True)
         fake.write_text(FAKE_WSL, encoding="utf-8")
         tree = self.root / "trees" / "dispatch-pool.0"
-        tree.mkdir(parents=True)
-        cfg = self.cfg()
+        tree.mkdir(parents=True, exist_ok=True)
 
         def run(argv, *a, **kw):
             return completed("b" * 40 + "\n") if argv[0] == "git" else subprocess.run(argv, *a, **kw)
         with mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))):
-            iso = dispatch_iso.Isolate(cfg, self.rec, tree, subprocess.Popen, dispatch_budget.kill_tree, run)
-            dispatch_job.run_client(cfg, self.rec, "dispatch1", tree, "the brief", self.root / "log" / "x.log", self.files, run=run,
-                                    poll_s=0.01, **iso.client_args())
-        calls = [json.loads(line) for line in (fake.parent / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+            iso = dispatch_iso.Isolate(cfg, rec, tree, subprocess.Popen, dispatch_budget.kill_tree, run)
+            dispatch_job.run_client(cfg, rec, "dispatch1", tree, "the brief", log, self.files, run=run, poll_s=0.01, **iso.client_args())
+        return [json.loads(line) for line in (fake.parent / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_a_run_in_job_carries_the_variables_in_its_environment_by_name_and_neither_argv_nor_log_hold_a_value(self):
+        calls = self.isolated(self.cfg(), self.rec, self.root / "log" / "x.log")
         step = lambda c: c["argv"][c["argv"].index("llmorc-job:1") + 2] if "llmorc-job:1" in c["argv"] else ""  # noqa: E731
         ran = next(c for c in calls if step(c) == "run")
         self.assertEqual((ran["env"]["GW_KEY"], ran["env"]["GW_URL"], ran["env"]["GH_TOKEN"]), (KEY, ADDRESS, "job-token"))
@@ -167,6 +180,26 @@ class RunIn(Base):
         self.assertNotIn(KEY, text)
         self.assertNotIn(ADDRESS, text)
         self.assertIn("key ", text)
+
+    def test_the_stream_log_keeps_a_model_the_file_sets_and_scrubs_the_rest_so_the_job_is_not_refused(self):
+        self.env_file.write_text("".join(f"{name}={value}\n" for name, value, _ in SCRUBBED), encoding="utf-8")
+        rec = {**self.rec, "model": MODEL}
+        said = {"type": "assistant", "message": {"id": "m1", "usage": {"output_tokens": 1}, "content": [
+            {"type": "text", "text": " ".join(value for _, value, _ in SCRUBBED)}]}}
+        native = FakeClient([said, {"type": "result", "total_cost_usd": 0.1, "modelUsage": {MODEL: {}}}])
+        for mode in ("native", "run_in"):
+            with self.subTest(mode):
+                log = self.root / "log" / f"{mode}.log"
+                if mode == "native":
+                    cfg = make_config(self.root, client_env=self.env_file)
+                    dispatch_job.run_client(cfg, rec, "dispatch1", self.root, "go", log, self.files, popen=lambda c, **kw: native,
+                                            kill=lambda p: None, poll_s=0.01)
+                else:
+                    cfg = self.cfg()
+                    self.isolated(cfg, rec, log)
+                text = log.read_text(encoding="utf-8")
+                self.assertEqual({name: value in text for name, value, _ in SCRUBBED}, {name: kept for name, _, kept in SCRUBBED})
+                self.assertEqual(dispatch_job.wrong_model(cfg, log, MODEL), "")
 
     def test_a_name_the_runner_keeps_or_an_unreadable_file_blocks_the_start_before_the_client(self):
         tree = self.root / "trees" / "dispatch-pool.0"
