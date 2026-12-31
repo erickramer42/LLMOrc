@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools.doc_claims import Ctx, Finding, Line, close, matches, moved_to, prose, spans
+from agent_tools.doc_claims import Ctx, Finding, Line, close, count_claim, matches, moved_to, prose, spans
 
 CODE_EXTS = (".py", ".cpp", ".cc", ".c", ".h", ".hpp", ".cmake", ".json", ".yml", ".yaml", ".toml", ".txt", ".sh", ".ps1",
              ".ts", ".js", ".ini", ".cfg", ".qml", ".ui", ".in", ".rs", ".go")
@@ -277,7 +277,7 @@ def count_source(ctx: Ctx, entry: dict) -> tuple[int | None, str]:
 def check_counts(ctx: Ctx, rel: str, lines: list[Line]) -> list[Finding]:
     out = []
     for entry in ctx.cfg.get("counts", ()):
-        claim = re.compile(rf"(?<![\w.,])(\d[\d,]*)\s+{re.escape(entry['label'])}\b", re.IGNORECASE)
+        claim = count_claim(entry["label"])
         hits = [(ln, h) for ln in prose(lines) for h in claim.finditer(ln.text)]
         if not hits:
             continue

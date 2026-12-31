@@ -41,6 +41,11 @@ class Line:
     fenced: bool
 
 
+def count_claim(label: str) -> re.Pattern:
+    """A doc's `<number> <label>` claim, group 1 the number: the one pattern the count check and the registration check read."""
+    return re.compile(rf"(?<![\w.,])(\d[\d,]*)\s+{re.escape(label)}\b", re.IGNORECASE)
+
+
 def glob_regex(glob: str) -> re.Pattern:
     out, i = [], 0
     while i < len(glob):
