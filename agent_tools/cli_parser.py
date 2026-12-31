@@ -542,7 +542,9 @@ def _add_project_commands(sub) -> None:
     st.add_argument("--health", action="store_true", help="instead: only the review loop's health (each service's last pass, the reads waiting, the keeper STOP, the pool budget and the holds); exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
     st.add_argument("--pause", action="store_true", help="before /clear: list each open worktree and unlanded branch the "
-                                                         "notes section does not name; exit 1 when any, silent when none")
+                                                         "notes section does not name, leaving out (and counting) the "
+                                                         "worktrees the dispatcher or the run queue has a record of; exit 1 "
+                                                         "when any, silent when none")
     dc = sub.add_parser("doc-check", help="Claims in a project's committed docs that no longer match its code or records: "
                                            "links, cited paths, commands and flags, cited ADRs, symbols, versions and counts; "
                                            "each finding gives file:line, the claim, what is true now and the fix; exit 1 on any")
