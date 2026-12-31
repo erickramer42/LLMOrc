@@ -15,6 +15,7 @@ WHERE = re.compile(r"agent_tools\S*\s+where\b")
 TOOL_RESULT, PEER, NOTICE, OTHER = "tool result", "peer message", "task notification", "user or other"
 BUCKETS = ("input", "cache_write_5m", "cache_write_1h", "cache_read", "output")
 WRITE_5M, WRITE_1H, FAST = 1.25, 2.0, 2.0
+UNBILLED = "<synthetic>"
 
 
 def parse_time(text: str) -> datetime:
@@ -108,7 +109,10 @@ def buckets(usage: dict) -> dict:
 def estimate_usd(prices: dict, model: Optional[str], tokens: dict,
                  fast: bool = False) -> Optional[float]:
     """The call's cost at list prices, an estimate: no discounts, batch or
-    regional pricing; fast mode at twice the standard rates."""
+    regional pricing; fast mode at twice the standard rates. The client's own
+    placeholder turns (model "<synthetic>", no tokens, no request) cost nothing."""
+    if model == UNBILLED:
+        return 0.0
     price = price_of(prices, model)
     if price is None:
         return None
