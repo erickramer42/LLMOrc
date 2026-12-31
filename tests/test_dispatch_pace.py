@@ -2,11 +2,13 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -14,7 +16,6 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import dispatch_config, dispatch_pace, dispatch_queue, dispatch_saver, dispatch_usage, token_spend  # noqa: E402
 from tasks.dispatch_config import DispatchError, Pace  # noqa: E402
-from tasks.projects import Project  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
 NOW = datetime(2027, 1, 2, 12, 0).astimezone()
@@ -89,7 +90,7 @@ class PaceTest(unittest.TestCase):
                 self.assertFalse(got.known)
                 self.assertIn(words, got.why)
                 self.assertIn("unknown", dispatch_pace.line(self.cfg, NOW, got))
-        short = dispatch_pace.measure(self.cfg, NOW, rows(0.40, 0.05, hours=5))
+        short = dispatch_pace.measure(self.cfg, NOW, rows(0.50, 0.05, hours=5))
         self.assertEqual((short.known, short.projected, short.reaches, short.step), (True, False, None, dispatch_pace.OVER))
 
     def test_the_steps_from_the_used_share_and_the_projected_pass_of_the_next_point_and_the_saver_latch(self):
@@ -100,6 +101,7 @@ class PaceTest(unittest.TestCase):
             (0.40, 0.0062, False, dispatch_pace.HALVE),
             (0.40, 0.0080, False, dispatch_pace.SAVER),
             (0.40, 0.0060, True, dispatch_pace.SAVER),
+            (0.30, 0.0075, True, dispatch_pace.SAVER),
             (0.37, 0.0060, True, dispatch_pace.ON_LINE),
         )
         for used, rate, latched, want in cases:
@@ -121,6 +123,14 @@ class PaceTest(unittest.TestCase):
                       "reaches usage_hold 0.9", "step: halve max_jobs 6 -> 3"):
             self.assertIn(words, on)
         self.assertIn("dispatch.pace is off (would be: halve", dispatch_pace.line(self.cfg._replace(pace=Pace()), NOW))
+        bare = make_config(self.root / "bare")
+        for cfg, want in ((self.cfg._replace(pace=Pace()), "would be: halve"), (bare._replace(pace=Pace(on=True)), "unknown"),
+                          (bare, None)):
+            with self.subTest(on=cfg.pace.on, kept=cfg is not bare):
+                got = dispatch_pace.lines(cfg, NOW)
+                self.assertEqual(len(got), 0 if want is None else 1)
+                if want:
+                    self.assertIn(want, got[0])
 
     def test_tend_tells_each_step_once_in_the_window_and_the_saver_off_again_once_back_under_the_line(self):
         sent = []
@@ -168,7 +178,8 @@ class PaceTest(unittest.TestCase):
                 self.assertEqual(held.source if held else None, want)
 
     def test_the_config_block_is_off_by_default_and_refuses_a_bad_point_factor_or_key(self):
-        proj = Project(name="demo", repo=self.root, github="o/demo")
+        proj = mock.Mock(github="o/demo", coordination=None, owner=None)
+        proj.name = "demo"
         base = {"client": "agent", "settings_flag": "--settings", "worktree_root": "trees"}
         parse = lambda pace: dispatch_config.parse({**base, **({} if pace is None else {"pace": pace})}, proj, self.root, self.root)  # noqa: E731
         self.assertEqual(parse(None).pace, Pace())
@@ -196,6 +207,9 @@ class SpendTest(unittest.TestCase):
                 msg("m2", "X:/Code/wt/job-1", 0), msg("m3", "X:/Code/repo/trees/j", 0),
                 msg("m4", "X:/elsewhere", 0), msg("m5", "X:/Code/repo", 0, model="fable"),
                 msg("m6", "X:/Code/repo", 0, at=since - timedelta(hours=1)), "not json")), encoding="utf-8")
+            os.utime(root / "p" / "a.jsonl", (NOW.timestamp(), NOW.timestamp()))
+            (root / "p" / "old.jsonl").write_text(msg("m7", "X:/Code/repo", 0), encoding="utf-8")
+            os.utime(root / "p" / "old.jsonl", (since.timestamp() - 60, since.timestamp() - 60))
             prices = (("opus", (("input", 4.0), ("output", 20.0))),)
             where = token_spend.places([("demo", "X:/Code/repo", "X:/Code/wt"), ("nest", "", "X:/Code/repo/trees")])
             got = token_spend.split(token_spend.messages(root, since), where, prices)

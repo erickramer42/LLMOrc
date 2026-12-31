@@ -537,7 +537,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(slots)
     for line in dispatch_hold.lines(cfg) + dispatch_saver.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
         say(line)
-    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg) + [dispatch_pace.line(cfg)]:
+    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg) + dispatch_pace.lines(cfg):
         say(line)
     if cfg.pause_fill:
         say(f"fills paused: dispatch.pause_fill is on, so {dispatch_hold.EFFECT['fill']}")

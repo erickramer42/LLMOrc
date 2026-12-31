@@ -96,7 +96,8 @@ def _window(rows: Sequence[Reading]) -> List[Reading]:
 
 def measure(cfg: Config, now: datetime, rows: Optional[Sequence[Reading]] = None, latched: bool = False) -> Pace:
     """The pace from the readings (the kept ones when none are given) at `now`; `latched` is the saver step on since an
-    earlier look, which holds while the used share is over the line. The speed is kept as work at full metering (a share
+    earlier look, which holds while the used share is over the line or the projection still halves (so the saver does not
+    go off and on again from one hour's speed to the next). The speed is kept as work at full metering (a share
     read under dispatch.pace.metering counts `factor` per action), so a projection past the metering time runs faster.
     Over or under the line by GAP is a notice; projected to pass the next point's share HALVE_H hours early halves
     max_jobs, SAVER_H hours early turns the saver on. An old or missing reading is unknown, and no projection comes from
@@ -138,7 +139,7 @@ def measure(cfg: Config, now: datetime, rows: Optional[Sequence[Reading]] = None
     if projected and point:
         when = passes(point[1])
         early = (point[0] - when).total_seconds() / 3600 if when else None
-    if early is not None and early >= SAVER_H or latched and used > line:
+    if early is not None and early >= SAVER_H or latched and (used > line or early is not None and early >= HALVE_H):
         step = SAVER
     elif early is not None and early >= HALVE_H:
         step = HALVE
@@ -200,7 +201,8 @@ def saver_why(cfg: Config, now: Optional[datetime] = None) -> Optional[Tuple[str
     pace = in_force(cfg, now)
     if pace is None or pace.step != SAVER:
         return None
-    return f"the usage pace: {_why(pace)}; it goes off once the used share is back under the plan line", pace.reset
+    return (f"the usage pace: {_why(pace)}; it goes off once the used share is back under the plan line and "
+            f"not projected to pass its next point {HALVE_H:g} h early"), pace.reset
 
 
 def _why(pace: Pace) -> str:
@@ -237,9 +239,15 @@ def line(cfg: Config, now: Optional[datetime] = None, pace: Optional[Pace] = Non
             + (step if cfg.pace.on else f"none, dispatch.pace is off (would be: {step})"))
 
 
-def brief(cfg: Config, now: Optional[datetime] = None) -> str:
-    """The pace line cut for the round digest: used, expected by now, the speed, the projected end and the step in force."""
+def lines(cfg: Config, now: Optional[datetime] = None) -> List[str]:
+    """`dispatch status`'s pace line; none when dispatch.pace is off and no reading is kept to measure."""
     pace = now_pace(cfg, now)
+    return [line(cfg, now, pace)] if pace.known or cfg.pace.on else []
+
+
+def brief(cfg: Config, now: Optional[datetime] = None, pace: Optional[Pace] = None) -> str:
+    """The pace line cut for the round digest: used, expected by now, the speed, the projected end and the step in force."""
+    pace = pace or now_pace(cfg, now)
     if not pace.known:
         return f"unknown ({pace.why})"
     speed = pace.speeds[0] if pace.speeds else None
