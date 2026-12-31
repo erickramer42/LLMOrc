@@ -910,8 +910,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     rnd = len(fixes) + 1
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
     first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
-    base = cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]
-    model, armed = dispatch_fix_arm.pick(cfg, who, rec, list(known), failed, lambda: _held_now(cfg, hub, rec, problem), base, first["model"], rnd)
+    model, armed = dispatch_fix_arm.pick(cfg, who, rec, list(known), failed, lambda: _held_now(cfg, hub, rec, problem), first["model"], rnd)
     model, effort = dispatch_saver.pick(cfg, who["safety"], model, _raised(first["effort"], rnd))
     refused = routes.client_refused(cfg, model)
     if refused:

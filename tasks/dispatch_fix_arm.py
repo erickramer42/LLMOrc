@@ -123,13 +123,14 @@ def sign(cfg: Config, rec: dict, known: List[dict], failed: Optional[List[dict]]
 
 
 def pick(cfg: Config, who: dict, rec: dict, known: List[dict], failed: Optional[List[dict]], held: Callable[[], List[str]],
-         model: str, first: str, rnd: int, run: Callable = subprocess.run) -> Tuple[str, dict]:
-    """Fix round `rnd`'s model and the fields its record gains: `model` (as today) outside the arm; for an armed lineage
-    (`who`'s arm, not a safety item) the arm's model until a sign moves it, then, for this round and every later one, the
-    model the round gets without the key from round 0's (`first`), the sign kept on the round it moved."""
+         first: str, rnd: int, run: Callable = subprocess.run) -> Tuple[str, dict]:
+    """Fix round `rnd`'s model and the fields its record gains: today's outside the arm (`who`'s model, one step up
+    fix_models from fix_step_from on); for an armed lineage (`who`'s arm, not a safety item) the arm's model until a sign
+    moves it, then, for this round and every later one, the model the round gets without the key from round 0's (`first`),
+    the sign kept on the round it moved."""
     armed = who.get(FIELD)
     if not armed or who.get("safety"):
-        return model, {}
+        return (cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"]), {}
     if who.get(SIGN):
         return without_key(cfg, first, rnd), {}
     why = sign(cfg, rec, known, failed, held, run)
