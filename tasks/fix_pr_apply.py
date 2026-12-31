@@ -511,15 +511,16 @@ def apply(r: Run, github: str) -> str | None:
 
 def pool_ask(records: Path, project: str) -> Callable:
     """A model call through the project's pool command: its strong model for a strong path,
-    else its light one; (reply, usage with the model)."""
-    from tasks import pool_budget, worker_pool
+    else its light one; (reply, usage with the model), sent for the project (routes.sending_for)."""
+    from tasks import pool_budget, routes, worker_pool
     from tasks.board import Board
 
     spec = pool_budget.pool_spec(Board(records / "tasks"), project)
 
     def ask(text: str, path: str) -> tuple:
         chosen = spec.strong if any(path.startswith(p) for p in spec.strong_paths) else spec.light
-        reply, usage = worker_pool.ask(spec, chosen, text)
+        with routes.sending_for(project):
+            reply, usage = worker_pool.ask(spec, chosen, text)
         return reply, {**usage, "model": chosen}
 
     def identity(path: str) -> tuple:

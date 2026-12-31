@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from agent_tools import followups
+from tasks import routes
 from tasks.dispatch_config import SIZES, Config
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_queue import Item
@@ -23,6 +24,13 @@ def shape(cfg: Config, item: Item) -> Optional[str]:
     if cfg.max_size and SIZES.index(item.size) > SIZES.index(cfg.max_size):
         return f"not admitted: size {item.size} is over max_size {cfg.max_size}, split the line or give it to a lane"
     return None
+
+
+def route(cfg: Config, item: Item) -> Optional[str]:
+    """The refusal of the item's model on the project's client by its routes block (tasks/routes.py), with the line to
+    add; None when the block lists it. The job's start asks again (dispatch_job.route_check), since the block is read live."""
+    refused = routes.client_refused(cfg, item.model)
+    return f"not admitted: {refused}" if refused else None
 
 
 def read_trunk(cfg: Config, since: date) -> Optional[Tuple[list, str]]:
@@ -67,7 +75,7 @@ class Admission:
         holds the item, and each such hold is kept in `held` by item id for fill to put in `dispatch status`; `asked` names
         each item the plan asked, which it does only for an item with nothing else in its way."""
         self.asked.add(item.id)
-        lacks = shape(self.cfg, item)
+        lacks = shape(self.cfg, item) or route(self.cfg, item)
         if lacks:
             return lacks
         why = self.claimed(item, peers) or (self.on_trunk(item) if self.premise else None)

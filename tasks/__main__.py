@@ -40,6 +40,7 @@ from tasks import (
     pr_verify,
     pr_watch,
     profile_init,
+    routes_plan,
     run_queue,
     scratch_run,
     service_restart,
@@ -306,6 +307,9 @@ def _pool_parsers(sub) -> None:
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
+    sub.add_parser("routes", help="Per project, the projects.json routes block that covers every model route it sends to "
+                   "now, the lines its block lacks, each source that could not be read (exit 1) and why it is refused; "
+                   "no model, nothing written")
 
 
 def _hand_off_parsers(sub) -> None:
@@ -795,6 +799,8 @@ def main(argv=None) -> int:
         return _hand_off(board, args)
     if args.command in REPORTS:
         return _report(board, args)
+    if args.command == "routes":
+        return routes_plan.command(board)
     try:
         out = _board_command(board, args)
     except post_text.TextHeld as exc:

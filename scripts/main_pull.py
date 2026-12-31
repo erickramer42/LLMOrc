@@ -27,7 +27,7 @@ WATCH = ["gh", "run", "watch"]
 BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py",
               "tasks/board_files.py", "tasks/board_context.py", "tasks/board_moves.py",
               "tasks/kinds.py",
-              "tasks/projects.py", "tasks/quotes.py", "llmorch/adjudication.py", "llmorch/diff_reader.py")
+              "tasks/projects.py", "tasks/quotes.py", "tasks/routes.py", "llmorch/adjudication.py", "llmorch/diff_reader.py")
 RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/anchor.py", "llmorch/agent_client.py", "agent_tools/__init__.py",
                  "agent_tools/where.py", "llmorch/blocker_gates.py", "llmorch/config.py", "llmorch/data_fence.py", "llmorch/debate.py", "llmorch/decisions.py", "llmorch/diff_reader.py",
                  "llmorch/gpu_guard.py", "llmorch/hosted_check.py", "llmorch/index_symbols.py",
@@ -38,7 +38,7 @@ RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/anch
                  "mcp_server/tracing.py", "mcp_server/web.py", "llmorch/pack_arith.py", "llmorch/pack_facts.py", "llmorch/pack_flow.py",
                  "llmorch/pack_guards.py", "llmorch/profiles.py", "llmorch/retrieval.py", "llmorch/reviewer_prompt.py",
                  "scripts/token_burn.py", "llmorch/step_journal.py", "tasks/__init__.py", "tasks/board_worktrees.py",
-                 "tasks/coord_restart_config.py", "tasks/cost_view.py", "tasks/github_host.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/pool_live.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py", "tasks/router.py",
+                 "tasks/coord_restart_config.py", "tasks/cost_view.py", "tasks/github_host.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/pool_live.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py", "tasks/router.py", "tasks/routes.py",
                  "tasks/skills_config.py", "tasks/stop_writes.py", "tasks/sweeps_rule.py",
                  "llmorch/local_reader.py", "llmorch/thread_roles.py", "llmorch/transcript_text.py",
                  "llmorch/ui_copy_prompt.py", "llmorch/diff_input.py", "tasks/profile_pin.py", "llmorch/job_guard.py")
