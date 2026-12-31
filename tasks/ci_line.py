@@ -1,5 +1,6 @@
 """One inbox line for each finished workflow run of a project's repository, from the webhook event and one jobs read when red (ADR-0134); no model."""
 
+import re
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -13,6 +14,7 @@ SKIPPED = {"cancelled", "stale"}
 TRUNKS = {"main", "dev"}
 Run = Tuple
 TEST_WORKFLOW = "CI"
+NO_REF = re.compile(r"HTTP 404|named no commit")
 
 
 def _pulls(run: dict) -> Tuple[int, ...]:
@@ -61,10 +63,13 @@ def culprit(jobs: Optional[List[dict]]) -> str:
 
 
 def superseded(github: Callable[[], GitHub], run: Run) -> bool:
-    """True when GitHub names a head for the run's branch that is not the run's commit; an unreadable head is not."""
+    """True when GitHub names a head for the run's branch that is not the run's commit, or names no ref for the branch
+    (deleted after its merge); a head that failed to read (a timeout, a 5xx, a rate limit) is not."""
     try:
         return github().branch_head(run[1]) != run[2]
-    except (TaskError, OSError):
+    except TaskError as exc:
+        return NO_REF.search(str(exc)) is not None
+    except OSError:
         return False
 
 

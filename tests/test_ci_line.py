@@ -339,9 +339,11 @@ class DispatchTests(LineCase):
         red = f"CI 11 feat/x@{A[:12]}: red (failure): tests, step Run ./fuzz.sh"
         cases = [("no job, head moved on", [], B, False, []),
                  ("no job, at the head", [], A, False, [f"CI 11 feat/x@{A[:12]}: no job ran (failure)"]),
-                 ("no job, head unreadable", [], A, True, [f"CI 11 feat/x@{A[:12]}: no job ran (failure)"]),
+                 ("no job, head read failed", [], A, True, [f"CI 11 feat/x@{A[:12]}: no job ran (failure)"]),
+                 ("no job, branch deleted", [], A, "gh: Not Found (HTTP 404)", []),
                  ("a failed job, head moved on", [job(1, "tests")], B, False, [red]),
-                 ("a failed job, at the head", [job(1, "tests")], A, False, [red])]
+                 ("a failed job, at the head", [job(1, "tests")], A, False, [red]),
+                 ("a failed job, branch deleted", [job(1, "tests")], A, "gh: Not Found (HTTP 404)", [red])]
         for name, jobs, head, refused, want in cases:
             with self.subTest(name):
                 self.setUp()
