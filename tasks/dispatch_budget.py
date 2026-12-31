@@ -18,6 +18,7 @@ PAUSE_SHARE = 0.9
 COST_PAUSE_SHARE = 0.8
 PAUSE_LEAD_MIN = 5.0
 PAUSE_MARK = "budget pause:"
+TOOL_WAIT_MIN = 120.0
 CONTEXT = ("input_tokens", "cache_creation_input_tokens", CACHE_READ)
 SUBAGENT_TOOLS = ("Task", "Agent")
 
@@ -206,9 +207,20 @@ class Monitor:
         if self.repeats >= REPEAT:
             return Trip("repeat", f"repeat: the same tool call {self.repeats} times in a row")
         idle = self.idle(now)
-        calls = {k: now - t - (idle - self.pending_idle.get(k, idle)) for k, t in self.pending.items() if k not in self.delegated}
+        bound = b.get("max_tool_wait_min", TOOL_WAIT_MIN) * 60
+        calls, capped = {}, False
+        for k, t in self.pending.items():
+            if k in self.delegated:
+                continue
+            waited = idle - self.pending_idle.get(k, idle)
+            capped = capped or waited > bound
+            calls[k] = now - t - min(waited, bound)
         if calls and b.get("max_tool_min") and max(calls.values()) / 60 > b["max_tool_min"]:
-            return Trip("tool", f"tool: one call pending over max_tool_min {b['max_tool_min']:g}", self.calls.get(max(calls, key=calls.get), ""))
+            text = f"tool: one call pending over max_tool_min {b['max_tool_min']:g}"
+            if capped:
+                kinds = "/".join(sorted(self.waited_min(now))) or "build line"
+                text += f"; its wait on the {kinds} counted only up to max_tool_wait_min {bound / 60:g}"
+            return Trip("tool", text, self.calls.get(max(calls, key=calls.get), ""))
         if not self.pending and not self.background and b.get("stall_min") and (now - self.last) / 60 > b["stall_min"]:
             return Trip("stall", f"stall: no stream event for over stall_min {b['stall_min']:g}")
         return None
