@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional
 
-from tasks import dispatch_state
+from tasks import dispatch_state, replace_retry
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import main_root, process_env
 
@@ -243,7 +243,7 @@ def freshen(cfg: Config, n: int, found: Dict[str, str]) -> List[str]:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(found, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, target)
+    replace_retry.replace(tmp, target)
     return said
 
 

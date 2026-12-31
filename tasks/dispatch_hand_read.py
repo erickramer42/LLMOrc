@@ -19,6 +19,7 @@ from tasks import (
     dispatch_safety_read,
     dispatch_state,
     job_guard,
+    replace_retry,
     routes,
 )
 from tasks.dispatch_config import Config, DispatchError, HandRead
@@ -83,7 +84,7 @@ def _write(path: Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(obj, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
+    replace_retry.replace(tmp, path)
 
 
 def _load(path: Path) -> dict:
