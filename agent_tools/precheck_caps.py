@@ -46,7 +46,7 @@ def problem(section: dict) -> str:
 
 def options(section: dict) -> dict:
     return {"mode": section.get("caps", "fail"), "files": section.get("caps_files", ""),
-            "functions": section.get("caps_functions", "")}
+            "functions": section.get("caps_functions", ""), "off": tuple(section.get("checks_off", ()))}
 
 
 def python_functions(text: str) -> Dict[str, int]:

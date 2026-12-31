@@ -196,6 +196,15 @@ def check_links(ctx: Ctx, rel: str, lines: list[Line]) -> list[Finding]:
     return out
 
 
+def added_link_findings(ctx: Ctx, added: dict[str, set[int]]) -> list[Finding]:
+    """check_links on the lines a range adds to each Markdown file in `added` (path to its added line numbers)."""
+    out: list[Finding] = []
+    for rel, numbers in sorted(added.items()):
+        if rel.endswith(".md") and numbers:
+            out += [f for f in check_links(ctx, rel, doc_lines(ctx.read(rel))) if f.line in numbers]
+    return out
+
+
 def _norm(path: str) -> str:
     parts: list[str] = []
     for part in path.split("/"):
