@@ -134,7 +134,8 @@ Nothing is cached: a review is one sample of a nondeterministic process.
 9. **Records describe themselves:** input hashes, settings, demotion
    counts, per-attempt telemetry, the retrieved context.
 10. **Many samples over one run,** each measurement's prediction and
-    ship rule written before its first sample.
+    ship rule written before its first sample; a paid one also states
+    its decisions, spend cap and gain ([usage-dispatch.md](usage-dispatch.md#a-paid-measurements-worth)).
 
 ## Limits that stand
 
