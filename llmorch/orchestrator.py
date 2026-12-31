@@ -34,6 +34,7 @@ from llmorch.debate import run_debate
 from llmorch.golden_tests import print_summary, run_golden_tests
 from llmorch.gpu_run import live_run
 from llmorch.profiles import Profile, ProfileError
+from tasks import routes
 from tasks.projects import ProjectError, load_project
 
 EXIT_APPROVED = 0
@@ -149,6 +150,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error(str(exc))
     if args.proposal and not profile.local_review:
         parser.error(f"profile {profile.name} is hosted-only: it has no reviewer or engineer text for a local read")
+    with routes.sending_for(args.project):
+        return _run(args, profile)
+
+
+def _run(args: argparse.Namespace, profile: Profile) -> int:
+    """main's chosen mode, its model calls made for --project (routes.sending_for): with none, only a loopback model server
+    is sent to."""
     if args.index:
         with contextlib.nullcontext() if args.no_llm else live_run(profile.folder):
             run_index(args.index, use_llm=not args.no_llm, out_path=args.index_out,

@@ -29,6 +29,7 @@ from tasks import (
     dispatch_state_table,
     git_seal,
     job_guard,
+    routes,
     scratch_run,
 )
 from tasks.dispatch_config import Config
@@ -199,8 +200,19 @@ def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
     return text if (now or datetime.now().astimezone()) < until else ""
 
 
+def route_check(cfg: Config, rec: dict) -> None:
+    """JobError, naming the line to add, when the project's routes block does not list the job's model on its client
+    (tasks/routes.py): a job's start and each fix round ask here before anything is sent."""
+    try:
+        routes.client_send(cfg, rec.get("model") or "")
+    except routes.RouteRefused as exc:
+        raise JobError(str(exc)) from None
+
+
 def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
-    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in on stdin."""
+    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in
+    on stdin. JobError when the project's routes block does not list the job's model (route_check)."""
+    route_check(cfg, rec)
     denied = (*DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
               *(REPORT_DISALLOWED if rec.get("report") else ()))
     return client_adapter.of(cfg).job_argv(cfg.client, rec["model"], rec["effort"], (cfg.settings_flag, files.settings),

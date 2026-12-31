@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from llmorch.data_fence import fence
+from tasks import routes as model_routes
 
 LABEL_VERSION = "el2-fence"
 ESCAPED, NOT_ESCAPED, UNCLEAR = "escaped", "not_escaped", "unclear"
@@ -80,6 +81,7 @@ def command_runner(command: Sequence[str]) -> Runner:
             t.write(system)
         try:
             argv = [a.replace("{system_file}", t.name) for a in command]
+            model_routes.allowed(model_routes.current(), *model_routes.command_route(argv))
             done = subprocess.run(argv, input=user.encode("utf-8"), capture_output=True,
                                   timeout=TIMEOUT_S)
             return json.loads(done.stdout.decode("utf-8"))

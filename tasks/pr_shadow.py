@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Callable, ContextManager, List, Optional
 
 from llmorch import agent_client, config, gpu_guard, gpu_run, hosted_check
+from tasks import routes as model_routes
 from tasks.board import STAMP, TaskError
 from tasks.projects import ProjectError
 
@@ -60,6 +61,11 @@ def local_runner(model: str, left: Optional[Callable[[], float]] = None) -> host
     return run
 
 
+def local_route(model: str) -> str:
+    """The route the local runner sends the model's calls on: local@<host> of its provider's URL (agent_client)."""
+    return model_routes.local_route(agent_client.PROVIDERS[agent_client.provider_for(model)]["url"])
+
+
 def _guarded() -> ContextManager:
     return gpu_run.live_run(patient=False, quiet_exit=False)
 
@@ -104,6 +110,7 @@ def lumo_step(entry: dict, blockers: List[dict], lumo: Lumo, save: Callable[[], 
         if due(prior):
             attempts = (prior or {}).get("attempts", 0) + 1
             try:
+                model_routes.allowed(model_routes.current(), model_routes.WORKER, model_routes.worker_family(LUMO_WORKERS))
                 row = {"task_id": lumo.post(b), "verdict": PENDING}
             except MATERIAL as exc:
                 row = {"task_id": None, "verdict": hosted_check.SKIPPED, "error": f"post: {exc}"}
@@ -148,6 +155,14 @@ def local_step(entry: dict, items: List[dict], source, save: Callable[[], None],
         return
     budget = config.SHADOW_STEP_BUDGET_S if budget_s is None else budget_s
     model = config.SHADOW_LOCAL_MODEL
+    refused = model_routes.refused(model_routes.current(), local_route(model), model)
+    if refused:
+        for item in todo:
+            prior = _row(entry, item["finding"], LOCAL)
+            _put(entry, prior, {"finding": item["finding"], "route": LOCAL, "model": model,
+                                **hosted_check.skipped(item["blocker"], refused), "attempts": (prior or {}).get("attempts", 0)})
+        save()
+        return
     started = clock()
     try:
         with (guarded or _guarded)():

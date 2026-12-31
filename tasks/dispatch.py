@@ -240,7 +240,10 @@ def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable
                     say(f"would skip {e.item.id}: stale, {stale}")
                     continue
                 rec = _new(cfg, e.item, records, e.batch)
-                say(f"would run: {' '.join(dispatch_job.argv(cfg, rec, dispatch_env.paths(cfg, rec)))}")
+                try:
+                    say(f"would run: {' '.join(dispatch_job.argv(cfg, rec, dispatch_env.paths(cfg, rec)))}")
+                except dispatch_job.JobError as exc:
+                    say(f"would not run {e.item.id}: {exc}")
             return 0
         try:
             dispatch_job.fetch(cfg, run=run)

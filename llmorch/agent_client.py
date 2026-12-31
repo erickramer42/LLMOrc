@@ -48,6 +48,7 @@ def __getattr__(name: str):
 FAILURE_SENTINEL = {"verdict": "PARSE_FAILURE", "blockers": [],
                     "concerns": [], "questions": []}
 
+ROUTE_REFUSED = "route refused: "
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_S = 5
 RETRY_BACKOFF_CAP_S = 60
@@ -254,6 +255,9 @@ def call_agent(model: str, system_prompt: str, transcript: str,
             telemetry.append(stats)
         if reason is None:
             return result
+        if reason.startswith(ROUTE_REFUSED):
+            log.warning("    (%s: %s)", model, reason)
+            break
         if correction or body:
             attempt_temp = TEMPERATURE_RETRY
         if correction:
@@ -390,8 +394,13 @@ def _guard(url: str, sender) -> None:
 
 
 def _post(spec: dict, payload: dict, timeout: float):
+    """The request, once the project the call is made for (routes.sending_for) lists the provider's host and the model in
+    its routes block, or the host is loopback; routes.RouteRefused otherwise, with nothing sent."""
     import requests
 
+    from tasks import routes
+
+    routes.allowed(routes.current(), routes.local_route(spec["url"]), str(payload.get("model") or ""))
     _guard(spec["url"], requests.post)
     if spec["kind"] == "ollama":
         return requests.post(spec["url"], json=payload, timeout=timeout)
@@ -409,6 +418,8 @@ def _attempt(spec: dict, payload: dict, validate: Optional[Validator], timeout: 
     is a request failure on every backend, retried after the backoff."""
     import requests
 
+    from tasks.routes import RouteRefused
+
     kind = spec["kind"]
     body = {}
     try:
@@ -420,6 +431,8 @@ def _attempt(spec: dict, payload: dict, validate: Optional[Validator], timeout: 
         if not isinstance(content, str):
             raise TypeError(f"message.content is {type(content).__name__}, "
                             "expected a string")
+    except RouteRefused as e:
+        return {}, {}, None, f"{ROUTE_REFUSED}{e}", None
     except requests.exceptions.Timeout:
         return {}, {}, None, f"timeout after {timeout:g}s", None
     except requests.exceptions.RequestException as e:

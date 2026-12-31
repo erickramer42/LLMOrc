@@ -119,7 +119,8 @@ def allowed(project: Optional[str], route: str, model: str, path: Optional[Path]
     otherwise, with the line to add. A send that names no model, or no project, is refused unless it is loopback."""
     want = entry(route, model)
     if not (model or "").strip():
-        raise RouteRefused(f"project {project!r}: the send on route {route} names no model, so it is refused")
+        raise RouteRefused(f"project {project!r}: the send on route {route} names no model, so it is refused: name the "
+                           "model (a --model in its command), then add \"<route>:<model>\" to the project's routes.allow")
     if route.startswith(LOCAL + "@") and is_loopback(route[len(LOCAL) + 1:]):
         return want
     if not project:
@@ -133,6 +134,21 @@ def allowed(project: Optional[str], route: str, model: str, path: Optional[Path]
         raise RouteRefused(f"project {project!r}: {model} on route {route} is not in routes.allow, so it is refused: add "
                            f"\"{want}\" to its routes.allow in projects.json")
     return want
+
+
+def client_send(cfg, model: str) -> str:
+    """allowed for a send by a dispatch config's headless client: the config's project, its client's route and its
+    projects file."""
+    return allowed(cfg.project, client_route(cfg.client), model, getattr(cfg, "projects_file", None))
+
+
+def client_refused(cfg, model: str) -> str:
+    """Why client_send refuses the send, or "" when it allows it."""
+    try:
+        client_send(cfg, model)
+    except RouteRefused as exc:
+        return str(exc)
+    return ""
 
 
 def refused(project: Optional[str], route: str, model: str, path: Optional[Path] = None) -> str:

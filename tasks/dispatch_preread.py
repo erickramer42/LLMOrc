@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_env, dispatch_saver, dispatch_state, dispatch_usage
+from tasks import client_adapter, dispatch_env, dispatch_saver, dispatch_state, dispatch_usage, routes
 from tasks.dispatch_config import Config, DispatchError, PreRead
 from tasks.dispatch_hub import HubError
 
@@ -53,7 +53,9 @@ def run_dir(cfg: Config, pr: int, head: str) -> Path:
 def argv(cfg: Config, pre: PreRead, settings: Path, effort: str = "") -> List[str]:
     """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
     denied, pre_read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
-    folder, the worktree. `effort` is the saver's, when it names one (no effort flag otherwise)."""
+    folder, the worktree. `effort` is the saver's, when it names one (no effort flag otherwise). RouteRefused when the
+    project's routes block does not list the model on the client (tasks/routes.py)."""
+    routes.client_send(cfg, pre.model)
     return client_adapter.of(cfg).read_argv(cfg.client, pre.model, READ_TOOLS, NO_TOOLS, pre.max_cost_usd,
                                             (cfg.settings_flag, settings), effort)
 
@@ -166,6 +168,9 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
                           trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "",
                           severity=SEVERITY if cfg.one_list else "", severity_json=SEVERITY_JSON if cfg.one_list else "")
+    refused = routes.client_refused(cfg, pre.model)
+    if refused:
+        return {**out, "state": FAILED, "note": f"failed: {refused}"}
     try:
         settings = settings_of(cfg, pr, head, run)
     except (DispatchError, OSError) as exc:

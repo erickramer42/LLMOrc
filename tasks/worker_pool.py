@@ -24,6 +24,7 @@ from tasks import (
     pr_service,
     pr_settle,
     pr_verify,
+    routes,
 )
 from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_NOTE, SECOND_READ
@@ -317,6 +318,18 @@ def retry_prompt(first: str, reply: str, answer: dict) -> str:
             + " Reply with the same JSON object, holding those items only.\n")
 
 
+def command_of(spec: pool_budget.PoolSpec, model: str) -> List[str]:
+    """The pool's command with the model in its model slot."""
+    return [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
+
+
+def route_refused(project: str, spec: pool_budget.PoolSpec, model: str, worker: str) -> str:
+    """Why the project's routes block refuses a read by this worker on this model (the worker's family and the pool
+    command's route, tasks/routes.py), or "" when it lists both."""
+    return (routes.refused(project, routes.WORKER, routes.worker_family(worker))
+            or routes.refused(project, routes.command_route(command_of(spec, model))[0], model))
+
+
 def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subprocess.run,
         timeout: float = CALL_TIMEOUT_S) -> Tuple[str, dict]:
     """The model's reply text and the call's usage, from a fresh run of the
@@ -325,7 +338,11 @@ def ask(spec: pool_budget.PoolSpec, model: str, text: str, run: Callable = subpr
     is_error and modelUsage, which must name the model. Raises PoolError,
     with the call's spend (failed_call) once the command has started."""
     env = {k: v for k, v in os.environ.items() if k not in SECRET_VARS}
-    argv = [a.replace(pool_budget.MODEL_SLOT, model) for a in spec.command]
+    argv = command_of(spec, model)
+    try:
+        routes.allowed(routes.current(), routes.command_route(argv)[0], model)
+    except routes.RouteRefused as exc:
+        raise PoolError(str(exc)) from None
     price = pool_budget.price_of(spec.prices, model)
     bound = (pool_budget.prompt_bound(text, spec.max_output_tokens)
              if spec.estimate_from_prompt else None)
@@ -469,12 +486,22 @@ def read_one(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, 
     out = {"task_id": row["task_id"], "pr": number, "poster": row["poster"], "worker": worker,
            "side": row.get("side"), "commit": row["commit"]}
     started = time.monotonic()
+    refused = route_refused(project, spec, model, worker)
+    if refused:
+        return {**out, "outcome": "skipped", "why": refused}
     try:
         bundle = board.claim(row["task_id"], worker)
     except TaskError as exc:
         return {**out, "outcome": "skipped", "why": str(exc)}
     if bundle["task_id"] != row["task_id"]:
         out["part"] = bundle["task_id"]
+    with routes.sending_for(project):
+        return _answer(board, project, spec, row, model, run, timeout, worker, bundle, out, started)
+
+
+def _answer(board: Board, project: str, spec: pool_budget.PoolSpec, row: dict, model: str, run: Callable,
+            timeout: float, worker: str, bundle: dict, out: dict, started: float) -> dict:
+    """read_one past its claim: the model's answer, sent."""
     try:
         diff = _read(bundle["diff"]["read_from"]) if bundle.get("diff") else None
         out["model"] = model

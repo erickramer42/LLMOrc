@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from llmorch import config, decisions
 from llmorch.diff_reader import diff_paths
 from tasks import board as boards
-from tasks import kinds, pool_budget, pr_groups, pr_hand_check, pr_hosted, pr_release, pr_rules, pr_shadow
+from tasks import kinds, pool_budget, pr_groups, pr_hand_check, pr_hosted, pr_release, pr_rules, pr_shadow, routes
 from tasks.board import CLAIMED, DONE, OPEN, STAMP, Board, TaskError, _now
 from tasks.projects import PAIR_WAIT_MINUTES, Project, ProjectError, _glob, load_project
 
@@ -255,9 +255,11 @@ def lumo(board: Board, proj: Project, record: dict) -> pr_shadow.Lumo:
 
 def shadows_after(board: Board, proj: Project, record: dict, save: Callable[[], None],
                   budget_s: float) -> None:
-    """A reviewed head's shadow work (pr_shadow.after_post), within budget_s."""
-    pr_shadow.after_post(record, functools.partial(_hosted_source, board, proj, record), save,
-                         lumo(board, proj, record), budget_s=budget_s)
+    """A reviewed head's shadow work (pr_shadow.after_post), within budget_s, its sends made for the project
+    (routes.sending_for)."""
+    with routes.sending_for(proj.name):
+        pr_shadow.after_post(record, functools.partial(_hosted_source, board, proj, record), save,
+                             lumo(board, proj, record), budget_s=budget_s)
 
 
 def _late(until_utc: str) -> bool:
@@ -306,11 +308,12 @@ def step(board: Board, proj: Project, record: dict, view: dict,
     if view["state"] == DONE and config.HOSTED_CHECK:
         blockers = due(board, proj, record, view)
         later = standing(board, proj, record, view) if proj.hosted_release and proj.hand_check_blockers else []
-        left = pr_hosted.step(record, blockers + later,
-                              functools.partial(_hosted_source, board, proj, record), save,
-                              decided=decisions.load(proj.decisions),
-                              standing={b["finding"] for b in later})
-        pr_shadow.step(record, blockers, save, lumo(board, proj, record))
+        with routes.sending_for(proj.name):
+            left = pr_hosted.step(record, blockers + later,
+                                  functools.partial(_hosted_source, board, proj, record), save,
+                                  decided=decisions.load(proj.decisions),
+                                  standing={b["finding"] for b in later})
+            pr_shadow.step(record, blockers, save, lumo(board, proj, record))
     return _checks_step(board, proj, record, view, spec, save) or (
         f"waiting: hosted check of {len(left)} blockers at {record['head'][:12]}" if left else None)
 

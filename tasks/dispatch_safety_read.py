@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage, git_seal
+from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage, git_seal, routes
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -258,7 +258,9 @@ def checklist_of(last: Optional[dict], given: Optional[Path]) -> Tuple[List[dict
 def argv(cfg: Config, sr: SafetyRead, settings: Path) -> List[str]:
     """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
     denied, the read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
-    folder, the worktree."""
+    folder, the worktree. RouteRefused when the project's routes block does not list the model on the client
+    (tasks/routes.py)."""
+    routes.client_send(cfg, sr.model)
     return client_adapter.of(cfg).read_argv(cfg.client, sr.model, READ_TOOLS, NO_TOOLS, sr.max_cost_usd,
                                             (cfg.settings_flag, settings))
 
@@ -408,6 +410,9 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
     prompt = BRIEF.format(pr=pull["number"], branch=pull.get("branch"), head=head, kind=kind, base=base, source=source,
                           most=MAX_FINDINGS, checklist=text or "(none: this is the first read)", task=(rec or {}).get("text") or "",
                           diff=diff)
+    refused = routes.client_refused(cfg, sr.model)
+    if refused:
+        return {**out, "state": FAILED, "note": f"failed: {refused}"}
     cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run)), time.monotonic(), 0.0
     adapter = client_adapter.of(cfg)
     try:
