@@ -7,7 +7,7 @@ from typing import List, Optional, Sequence, Tuple
 
 ALL, LOW = "all", "low"
 SENT, KEPT, HELD = "sent", "kept", "held"
-BATCH = "batch_min"
+BATCH, NOW = "batch_min", "batch_now"
 ROUND_DONE = re.compile(r"(?m)^done: ")
 DRAFT_PLAIN = re.compile(r"#\d+ draft$|^batch \S+ #\d+ draft: [\w./-]+(?:, [\w./-]+)*$")
 HOLDS = ("drafted", "merged", "drafted-repeat", "merged-repeat", "clean-comment", "round-done")
@@ -71,18 +71,27 @@ def batch_min(entry: Optional[dict]) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-def decide(text: str, sent: Sequence[str], where: str, item: Optional[dict], low: bool, batch: bool) -> Tuple[str, str, List[str]]:
+def batch_now(entry: Optional[dict]) -> Tuple[str, ...]:
+    """The kinds the entry's `batch_now` (beside `batch_min`, ADR-0191) sends at once: the kinds of HOLDS in its list. An
+    unknown kind, or a value that is not a list, is ignored, so absent means none."""
+    value = entry.get(NOW) if isinstance(entry, dict) else None
+    return tuple(k for k in dict.fromkeys(value) if k in HOLDS) if isinstance(value, list) and all(isinstance(k, str) for k in value) else ()
+
+
+def decide(text: str, sent: Sequence[str], where: str, item: Optional[dict], low: bool, batch: bool,
+           now: Sequence[str] = ()) -> Tuple[str, str, List[str]]:
     """(kind, SENT, HELD or KEPT, the marks to keep when it is sent or held) for one line. low is the low level, which
-    drops what judge keeps; batch is the batch setting, which holds each kind in HOLDS instead of sending it. Without
-    either the verdict is SENT. A question, failure or decision is never held, as judge checks them first, and a drafted
-    line with anything after the word draft is sent, since what follows may be a problem."""
+    drops what judge keeps; batch is the batch setting, which holds each kind in HOLDS instead of sending it, except a
+    kind in now (the batch_now kinds), which is sent. Without either the verdict is SENT. A question, failure or decision
+    is never held, as judge checks them first, and a drafted line with anything after the word draft is sent, since what
+    follows may be a problem."""
     kind, verdict, marks = judge(text, sent, where, item)
     body = FOR_LANE.sub("", text)
     if kind == "unclassified" and ROUND_DONE.search(body):
         kind = "round-done"
     if low and verdict == KEPT:
         return kind, KEPT, []
-    if batch and kind in HOLDS and (not kind.startswith("drafted") or DRAFT_PLAIN.search(body)):
+    if batch and kind in HOLDS and kind not in now and (not kind.startswith("drafted") or DRAFT_PLAIN.search(body)):
         return kind, HELD, marks
     return kind, SENT, marks if low else []
 
