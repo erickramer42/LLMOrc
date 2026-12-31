@@ -279,6 +279,7 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
         try:
             dispatch_end.disarm_confirmed(hub, rec["pr"])
         except dispatch_end.NotUnarmed as exc:
+            _unstarted(cfg, rec, stop, notify)
             return f"{rec['item']}: not continued: {exc}"
     new = dispatch_state.new_record(rec["item"], "fix" if rec.get("pr") else "task", rec["text"], rec["model"], rec["effort"],
                                     rec["safety"], rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
@@ -291,10 +292,19 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     dispatch_cause.mark(new, dispatch_cause.RESEND)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
+        _unstarted(cfg, rec, stop, notify)
         return f"{rec['item']}: not continued: {new['note']}"
-    notify(f"dispatch:{rec['item']}:{new['round']}:continued",
-           f"{rec['item']} continues as {new['lane']} in its worktree after {after}: one automatic round, nothing to do")
+    if stop != FRESH:
+        notify(f"dispatch:{rec['item']}:{new['round']}:continued",
+               f"{rec['item']} continues as {new['lane']} in its worktree after {after}: one automatic round, nothing to do")
     return f"{rec['item']} continued as {new['lane']} after {after}"
+
+
+def _unstarted(cfg: Config, rec: dict, stop: str, notify: dispatch_run.Notify) -> None:
+    """A handover whose automatic round did not start: its report is sent after all (a started one sends nothing)."""
+    if stop == FRESH:
+        dispatch_run.notice(cfg, rec, notify, whole=True)
+        dispatch_state.write(cfg.state_dir, rec)
 
 
 def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:

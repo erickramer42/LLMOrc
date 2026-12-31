@@ -335,8 +335,12 @@ def _stopped(hub: Hub, rec: dict, trip: dispatch_budget.Trip, proj: Optional[Pro
     return out
 
 
-def notice(cfg: Config, rec: dict, notify: Notify) -> None:
+def notice(cfg: Config, rec: dict, notify: Notify, whole: bool = False) -> None:
+    """The line a record's state sends report_to. A handover the dispatcher continues by itself sends none (the round that
+    starts is the news, and that sends none either); `whole` sends its report anyway, for the one that did not start."""
     key = f"dispatch:{rec['item']}:{rec['round']}:{rec['state']}"
+    if not whole and dispatch_pause.continues(rec):
+        return
     if rec["state"] in REPORTED:
         text = dispatch_end.report(rec, cfg)
     elif rec["state"] == "reported":

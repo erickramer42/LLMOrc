@@ -130,6 +130,15 @@ def fresh_for(cfg: Config, rec: dict, records: List[dict]) -> Optional[object]:
     return cfg.fresh_context if len(done) < cfg.fresh_context.max else None
 
 
+def continues(rec: dict) -> bool:
+    """Whether the record is a fresh-context handover the dispatcher continues by itself (`dispatch_retry.paused`: a task with no
+    pull request, or a non-safety, unadopted one with a pull request, its worktree still there): its next round starts with no
+    word to anyone, so the handover's own report is not sent."""
+    mine = rec["kind"] == "task" and not rec.get("pr") or bool(rec.get("pr")) and not rec["safety"] and not rec.get("adopted")
+    return (rec["state"] == "stopped" and rec.get("stop") == "fresh" and bool(rec.get("paused")) and not rec.get("trunk_moved")
+            and mine and bool(rec.get("worktree")) and Path(rec["worktree"]).is_dir())
+
+
 def left(log: Path, kind: Optional[str] = None) -> Optional[str]:
     """What follows the last `RESUME:` line of the client's final message, wherever it stands in it (a report line such as
     `Reported to ...` may follow it), cut to LEFT_CAP (a fresh-context handover's, which carries the whole state, to
