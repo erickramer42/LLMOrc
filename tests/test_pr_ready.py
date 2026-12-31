@@ -19,6 +19,8 @@ for p in (TESTS.parent, TESTS):
 from tasks import (  # noqa: E402
     dispatch_acts,
     dispatch_end,
+    dispatch_mark,
+    dispatch_state,
     main_precheck,
     pr_check_pass,
     pr_github,
@@ -172,7 +174,7 @@ class OverlapTests(unittest.TestCase):
         git(root, "commit", "-q", "-m", "c")
         return git(root, "rev-parse", "HEAD")
 
-    def why(self, files, heads, bases=None, trunk=None):
+    def why(self, files, heads, bases=None, trunk=None, **kw):
         trunks = []
 
         def trunk_of(proj, base):
@@ -181,7 +183,7 @@ class OverlapTests(unittest.TestCase):
         shas = {n: self.heads.get(h, h) for n, h in {5: "mine", **heads}.items()}
         with mock.patch.object(main_precheck, "remote_url", return_value=str(self.origin)):
             why = pr_ready.overlap_why(StubGh(files, bases, shas), self.proj,
-                                       {"number": 5, "base_ref": "dev", "head": shas[5]}, trunk_of=trunk_of)
+                                       {"number": 5, "base_ref": "dev", "head": shas[5]}, trunk_of=trunk_of, **kw)
         self.assertLessEqual(len(trunks), 1)
         return why
 
@@ -230,11 +232,12 @@ class OverlapTests(unittest.TestCase):
 
     def test_a_trunk_or_scratch_repo_that_cannot_be_read_holds_a_shared_file_and_not_a_disjoint_one(self):
         unread = "waits for #3, open before it and changing a.cpp, and the merge of the two on dev could not be read: "
+        reverse = "; to let #5 go first instead, hold #3 for merge order: dispatch mark 3 --as held (it takes a dispatcher job's pull request only)"
         self.assertEqual(self.why({3: ["a.cpp"], 5: ["a.cpp"]}, {3: "clean"}, trunk=""),
-                         unread + "dev's head could not be read")
+                         unread + "dev's head could not be read" + reverse)
         self.assertIsNone(self.why({3: ["b.cpp"], 5: ["a.cpp"]}, {3: "clean"}, trunk=""))
         with mock.patch.object(pr_ready_merge.tempfile, "TemporaryDirectory", side_effect=OSError("no space left")):
-            self.assertEqual(self.why({3: ["a.cpp"], 5: ["a.cpp"]}, {3: "clean"}), unread + "no space left")
+            self.assertEqual(self.why({3: ["a.cpp"], 5: ["a.cpp"]}, {3: "clean"}), unread + "no space left" + reverse)
 
     def test_the_dispatchers_arm_holds_on_an_overlap_by_the_same_rule(self):
         waits = "overlap: waits for #3, open before it and changing "
@@ -265,6 +268,75 @@ class OverlapTests(unittest.TestCase):
                 rec = {"head": mine, "safety": False, "state": "ready", "item": "x"}
                 out = dispatch_end.settle(make_config(Path(tmp)), hub, rec, hub.view(5), [hub.view(3)])
                 self.assertEqual((out["state"], out["note"][:len(note)]), (state, note))
+
+    def marks(self, how, cfg):
+        """The dispatcher's records of #3 after `how`: held by `dispatch mark`, held and cleared, an unreadable record file,
+        a mark that is neither folded nor held, folded, or a mark on another pull request."""
+        job = dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, None, 0)
+        job.update(state="ready", pr=3)
+        other = {**job, "item": "y", "pr": 4}
+        said = lambda text: None  # noqa: E731
+        if how == "unreadable":
+            (cfg.state_dir / "jobs").mkdir(parents=True)
+            (cfg.state_dir / "jobs" / "broken-0.json").write_text("{not json", encoding="utf-8")
+            dispatch_state.write(cfg.state_dir, {**job, "cap_skip": "held"})
+            return
+        dispatch_state.write(cfg.state_dir, {**job, "cap_skip": "bogus"} if how == "bad mark" else job)
+        dispatch_state.write(cfg.state_dir, {**other, "cap_skip": "held"} if how == "another" else other)
+        if how in ("held", "cleared"):
+            dispatch_mark.mark(cfg, "3", "held", "lands after #5", False, said)
+        if how == "cleared":
+            dispatch_mark.mark(cfg, "x", None, "", True, said)
+        if how == "folded":
+            dispatch_mark.mark(cfg, "3", "folded", "", False, said)
+
+    HOLDS = [("held", True), ("cleared", False), ("unreadable", False), ("bad mark", False), ("folded", False),
+             ("another", False), ("none", False)]
+
+    def test_an_earlier_pull_request_held_for_merge_order_is_skipped_by_the_ready(self):
+        hold = f"waits for #3, open before it and changing a.cpp, where the two conflict on dev at {self.trunk[:7]}"
+        reverse = "; to let #5 go first instead, hold #3 for merge order: dispatch mark 3 --as held (it takes a dispatcher job's"
+        for how, skips in self.HOLDS:
+            with self.subTest(how), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+                    mock.patch.object(dispatch_acts, "state_dir", return_value=make_config(Path(tmp)).state_dir):
+                self.marks(how, make_config(Path(tmp)))
+                skipped = []
+                got = self.why({3: ["a.cpp"], 5: ["a.cpp", "gen/list.json"]}, {3: "conflict"},
+                               held_of=pr_ready.held_marks(SimpleNamespace(projects_file=None), self.proj), skipped=skipped)
+                if skips:
+                    self.assertIsNone(got)
+                    self.assertEqual(len(skipped), 1)
+                    self.assertIn("#3 is held for merge order (dispatch mark --as held) and was skipped", skipped[0])
+                else:
+                    self.assertEqual(got and got[:len(hold) + len(reverse)], hold + reverse)
+                    self.assertEqual(skipped, [])
+
+    def test_the_dispatchers_arm_skips_an_earlier_job_pull_request_held_for_merge_order(self):
+        hold = f"overlap: waits for #3, open before it and changing a.cpp, where the two conflict on dev at {self.trunk[:7]}"
+        for how, skips in self.HOLDS:
+            with self.subTest(how), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+                    mock.patch.object(main_precheck, "remote_url", return_value=str(self.origin)), \
+                    mock.patch.object(pr_ready_merge, "trunk_sha", return_value=self.trunk), \
+                    mock.patch.object(dispatch_end, "load_project", return_value=self.proj), \
+                    mock.patch.object(dispatch_end.pr_check_pass, "standing", return_value=None), \
+                    mock.patch.object(dispatch_end.dispatch_preread, "unavailable", return_value=None), \
+                    mock.patch("tasks.dispatch_safety_read.unavailable", return_value=None), \
+                    mock.patch.object(dispatch_end.dispatch_hold, "arm_held", return_value=None):
+                cfg = make_config(Path(tmp))
+                self.marks(how, cfg)
+                hub = FakeHub(raw_pull(5, head=self.heads["mine"], files=["a.cpp", "gen/list.json"], base="dev"),
+                              raw_pull(3, head=self.heads["conflict"], files=["a.cpp"], base="dev"))
+                rec = {"head": self.heads["mine"], "safety": False, "state": "ready", "item": "z"}
+                out = dispatch_end.settle(cfg, hub, rec, hub.view(5), [hub.view(3)])
+                if skips:
+                    self.assertEqual(out["state"], "armed")
+                    self.assertIn("auto-merge armed; overlap: #3 is held for merge order (dispatch mark --as held) and was "
+                                  "skipped", out["note"])
+                else:
+                    self.assertEqual(out["state"], "held")
+                    self.assertTrue(out["note"].startswith(hold + "; to let #5 go first instead, hold #3 for merge order: "
+                                                                  "dispatch mark 3 --as held"), out["note"])
+                    self.assertNotIn("skipped", out["note"])
 
     def test_order_bound_globs_match_by_path_part(self):
         proj = Project(name="demo", root=self.root, order_bound=("gen/**", "scripts/*.json"))
@@ -546,6 +618,21 @@ class DraftFlowTests(PullTestCase):
         self.assertEqual(self.fake.readied, [])
         self.assertNotIn("made_ready", self.record())
         self.assertIn("; ready: made ready", self.watch()[0])
+
+    def test_the_pass_makes_a_draft_ready_past_an_earlier_one_held_for_merge_order_and_says_so(self):
+        self.fake.files = {3: ["core/a.cpp"], 5: ["core/a.cpp"]}
+        self.read_answered()
+        mine = self.gh.pulls()
+        earlier = {"number": 3, "base_ref": mine[0]["base_ref"]}
+        state = self.tmp / "dispatch-state"
+        job = dispatch_state.new_record("x", "task", "do x", "opus", "medium", False, None, 0)
+        dispatch_state.write(state, {**job, "state": "ready", "pr": 3, "cap_skip": "held"})
+        with mock.patch.object(pr_github.GitHub, "pulls", side_effect=[mine, [earlier] + mine]), \
+                mock.patch.object(dispatch_acts, "state_dir", return_value=state):
+            line, = self.watch()
+        self.assertIn("; ready: made ready for review at", line)
+        self.assertIn("; #3 is held for merge order (dispatch mark --as held) and was skipped", line)
+        self.assertEqual(len(self.fake.readied), 1)
 
     def test_a_changed_file_list_that_cannot_be_read_stops_the_ready(self):
         self.fake.files = {5: None}
