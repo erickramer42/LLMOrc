@@ -15,13 +15,17 @@ from agent_tools import pr_create, prose_tells
 from tasks import (
     dispatch_env,
     dispatch_iso,
+    dispatch_paths,
     dispatch_push,
     dispatch_push_guard,
     dispatch_readback,
+    dispatch_scrub,
+    dispatch_secrets,
     dispatch_state_table,
     stop_writes,
 )
 from tasks.dispatch_unpushed import BODY_FILE
+from tasks.pr_github import TOKEN_VAR
 
 POLL_S = 3.0
 STEP_S = dispatch_iso.STOP_S
@@ -104,6 +108,17 @@ def host_git(tree: Path, hooks: Path, *args: str) -> List[str]:
     """A host git command line in the job's tree with `hooks` as its hooks folder and its attributes read from the empty tree,
     so no hook, filter or diff driver the job's commits name runs on the host."""
     return ["git", "-C", str(tree), "-c", f"core.hooksPath={hooks.as_posix()}", "-c", f"attr.tree={dispatch_push_guard.EMPTY_TREE}", *args]
+
+
+def _commits(records: List[str]) -> List[Tuple[str, List[str], str]]:
+    """(commit, its parents, its message) of each record of the take's git log that reads as one (the commit loop refuses one
+    that does not), a commit with no parent read against the empty tree."""
+    out = []
+    for record in records:
+        parts = record.split("\x1f", 6)
+        if len(parts) == 7 and SHA.match(parts[0]):
+            out.append((parts[0], parts[1].split() or [dispatch_push_guard.EMPTY_TREE], parts[6]))
+    return out
 
 
 DOCS_CHECK = "\n".join([
@@ -229,6 +244,11 @@ class Relay:
         if self.hub is None:
             raise Refused("the runner has no GitHub access for a pull request here")
         body = self._body()
+        known = self._known()
+        leaks = [*dispatch_secrets.scan_text("the title", args[0], known), *dispatch_secrets.scan_text("the body", body, known)]
+        if leaks:
+            raise Refused(f"the pull request text is refused, and nothing of it was pushed: {'; '.join(leak.said() for leak in leaks[:6])}. "
+                          "Take the secret out and ask again")
         note = self._sync()
         docs = self.docs(dispatch_readback.head_of(self.tree, self.run))
         if docs:
@@ -350,17 +370,21 @@ class Relay:
             raise Refused(str(exc)) from None
         return True
 
-    def _git(self, repo: Path, hooks: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
+    def _git(self, repo: Path, hooks: Path, env: dict, *args: str, raw: bool = False) -> subprocess.CompletedProcess:
+        """A git run in the scratch repository; `raw` answers in bytes, since text mode reads a lone carriage return as a line break."""
+        text = {} if raw else {"text": True, "encoding": "utf-8", "errors": "replace"}
         return self.run(["git", "-C", str(repo), "-c", f"core.hooksPath={hooks}", "-c", "transfer.fsckObjects=true",
                          "-c", "fetch.fsckObjects=true", *args],
-                        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, env=env, timeout=GIT_S)
+                        capture_output=True, check=False, env=env, timeout=GIT_S, **text)
 
     def _accept(self, data: bytes, base: str) -> str:
         """The bundle checked in a scratch repository of the runner's own (the host's objects read through alternates, the
-        bundle's written to the scratch alone): the job's branch only, a fast-forward of `base`, every commit the host tree's own
-        origin/<trunk> lacks by the owner as author and committer with a message the text rules pass (so a trunk merge brings
-        GitHub's commits in), fsck on, no hook or config of the clone read; then its tip fetched into the host tree and
-        fast-forwarded there. The tip."""
+        bundle's written to the scratch alone): the job's branch only, a fast-forward of `base`, fsck on, no hook or config of
+        the clone read, what the branch changes checked (_checked: no workflow file, unsafe path, oversize change, or secret in
+        a commit's added lines or message; the guard paths it touches kept as held), read before the message rules so none of
+        them prints a secret, and every commit the host tree's own origin/<trunk> lacks by the owner as author and committer
+        with a message the text rules pass (so a trunk merge brings GitHub's commits in); then its tip fetched into the host
+        tree and fast-forwarded there. The tip."""
         branch, tree, run = self.rec["branch"], self.tree, self.run
         who = dispatch_iso.identity(tree, run)
         scratch = Path(tempfile.mkdtemp(prefix="llmorc-take-"))
@@ -376,6 +400,7 @@ class Relay:
             (repo / "objects" / "info").mkdir(parents=True, exist_ok=True)
             (repo / "objects" / "info" / "alternates").write_text(objects.stdout.strip() + "\n", encoding="utf-8", newline="\n")
             git = lambda *a: self._git(repo, hooks, env, *a)  # noqa: E731
+            raw = lambda *a: self._git(repo, hooks, env, *a, raw=True)  # noqa: E731
             want = f"refs/heads/{branch}"
             heads = git("bundle", "list-heads", str(bundle))
             refs = [line.split(None, 1) for line in (heads.stdout or "").splitlines() if line.strip()]
@@ -393,12 +418,13 @@ class Relay:
                 raise Refused(f"the branch's tip tracks {BODY_FILE}, the runner's pull request body file, which stays untracked: "
                               f"git rm --cached {BODY_FILE}, commit, and ask again")
             trunk = dispatch_iso.trunk_head(tree, self.cfg.trunk, run)
-            log = git("log", f"--max-count={COMMITS_MAX + 1}", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", f"{base}..{tip}",
+            log = git("log", f"--max-count={COMMITS_MAX + 1}", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e", f"{base}..{tip}",
                       *([f"^{trunk}"] if trunk else []))
             records = [r.strip("\n") for r in (log.stdout or "").split("\x1e") if r.strip()]
             if log.returncode != 0 or tip == base or len(records) > COMMITS_MAX:
                 raise Refused(f"the bundle holds {'over ' + str(COMMITS_MAX) if records else 'no'} commits after {base[:7]} "
                               f"that the host's origin/{self.cfg.trunk} lacks")
+            self._checked(git, raw, base, tip, trunk, records)
             for record in records:
                 self._commit(record, who)
             got = run(host_git(tree, hooks, "-c", "transfer.fsckObjects=true", "fetch", "--quiet", "--no-recurse-submodules", str(repo), INCOMING),
@@ -411,12 +437,45 @@ class Relay:
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
 
+    def _known(self) -> List[bytes]:
+        """The values a branch's lines and a pull request's text must never hold: the job's secrets and the review account's token."""
+        env = self.job.env or {}
+        mine = [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token(), *(env.get(name, "") for name, _ in self.cfg.run_in.secrets)]
+        return dispatch_scrub.known_values(env, mine)
+
+    def _checked(self, git: Callable, raw: Callable, base: str, tip: str, trunk: str, records: List[str]) -> None:
+        """What the branch changes, read from the commits in the scratch repository and never from what the job says
+        (ADR-0225): its net change from where it left the trunk (or, with no trunk, from `base`) refused for a workflow file,
+        an unsafe path or an oversize change; then each commit of `records` (those the push publishes for the first time) read
+        through `raw`, in bytes, for a secret in the lines it adds (for a merge, those that differ from every parent) or in its
+        message. Each cause is named by path (and commit and line) and never by content; otherwise the guard paths the branch
+        changes are kept in the record's `held`, which keeps its pull request out of the auto-arm."""
+        policy = self.cfg.checked_writes
+        merge = (git("merge-base", trunk, tip).stdout or "").strip() if trunk else ""
+        since = merge if SHA.match(merge) else base
+        try:
+            found = dispatch_paths.changes(git, since, tip, policy.max_files)
+            tree = dispatch_paths.tree_names(git, tip) if any(c.status == "A" for c in found) else []
+            causes = dispatch_paths.refusals(found, policy, self.rec["item"], tree)
+            leaks = [] if causes else dispatch_secrets.scan_commits(raw, _commits(records), self._known(), policy.secrets_allow)
+        except dispatch_paths.PathsError as exc:
+            raise Refused(str(exc)) from None
+        if causes or leaks:
+            shown = causes or [leak.said() for leak in leaks]
+            more = f" and {len(shown) - 6} more" if len(shown) > 6 else ""
+            fix = ("Take them out of the branch, commit that and ask again" if causes else
+                   f"A new commit does not take a secret out: the commit that holds it is still pushed. Rewrite the commits after "
+                   f"{base[:7]}, the head the runner already holds (git commit --amend, or git reset --soft {base[:7]} and commit "
+                   "again), and ask again")
+            raise Refused(f"the branch's changes are refused, and nothing of it was taken or pushed: {'; '.join(shown[:6])}{more}. {fix}")
+        self.rec["held"] = dispatch_paths.held(found, policy)
+
     @staticmethod
     def _commit(record: str, who: Tuple[str, str]) -> None:
         parts = record.split("\x1f")
-        if len(parts) != 6:
+        if len(parts) != 7:
             raise Refused("a commit message holds a control character the runner does not take")
-        sha, author, author_mail, committer, committer_mail, message = parts
+        sha, _, author, author_mail, committer, committer_mail, message = parts
         if (author, author_mail) != who or (committer, committer_mail) != who:
             raise Refused(f"commit {sha[:7]} is by {author} <{author_mail}> and committed by {committer} <{committer_mail}>, not by the "
                           f"owner {who[0]} <{who[1]}>: the clone's git carries the owner's name and email, so a commit made another way is not taken")
