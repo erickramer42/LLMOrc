@@ -83,14 +83,14 @@ def readings(cfg: Config, kind: str) -> List[Tuple[datetime, float, datetime]]:
 
 
 def _kept(history: dict, found: Sequence[client_adapter.Window], now: datetime) -> dict:
-    """The history with each reading in `found` that is newer than its kind's last one added, thinned to one per HISTORY_MIN
-    minutes unless the share moved, and readings past HISTORY_DAYS days dropped."""
+    """The history with each reading in `found` (each with its time) that is newer than its kind's last one added, thinned to
+    one per HISTORY_MIN minutes unless the share moved, and readings past HISTORY_DAYS days dropped."""
     out = {k: [r for r in v if (_at(r[0]) or now) > now - timedelta(days=HISTORY_DAYS)] for k, v in history.items()}
     for w in found:
-        if w.used is None or w.resets_at is None:
+        if w.used is None or w.resets_at is None or w.at is None:
             continue
         rows = out.setdefault(w.kind, [])
-        at = w.at or now
+        at = w.at
         last = _at(rows[-1][0]) if rows else None
         if last and (at <= last or (at - last < timedelta(minutes=HISTORY_MIN) and rows[-1][1] == w.used)):
             continue
@@ -140,7 +140,9 @@ def recent_logs(records: Sequence[dict], now: Optional[datetime] = None) -> List
 
 def observe(cfg: Config, logs: Sequence[Path], now: Optional[datetime] = None, done: bool = False) -> None:
     """The newest rate limit event of each window in the logs (through the adapter) kept in the usage file, and the windows
-    that reset already dropped; nothing is written when there is nothing new and nothing to drop. `done`: the logs end a
+    that reset already dropped, and the readings added to the history: each window at its event's time, and the newest one of a
+    kind whose event gives no time at `now` (an older one with no time is never stamped now); nothing is written when there
+    is nothing new and nothing to drop. `done`: the logs end a
     round in a result of the client's own with no outage, clean or not, which clears the streak of outage ends
     (clear_streak)."""
     if done:
@@ -157,7 +159,8 @@ def observe(cfg: Config, logs: Sequence[Path], now: Optional[datetime] = None, d
             if w.resets_at is None or w.resets_at > now:
                 kept[kind] = {"used": w.used, "resets_at": _iso(w.resets_at), "status": w.status, "overage": w.overage,
                               "seen": dispatch_state.stamp()}
-        history = _kept(data["history"], sorted(found, key=lambda w: w.at or now), now)
+        dated = [w for w in found if w.at] + [w._replace(at=now) for w in seen.values() if not w.at]
+        history = _kept(data["history"], sorted(dated, key=lambda w: w.at), now)
         if kept != data["windows"] or history != data["history"]:
             _write(cfg, {**data, "windows": kept, "history": history})
 

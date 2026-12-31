@@ -65,6 +65,15 @@ class PaceTest(unittest.TestCase):
         got = [(a, u) for a, u, _ in dispatch_usage.readings(self.cfg, "seven_day")]
         self.assertEqual(got, [(base, 0.30), (base + timedelta(minutes=6), 0.31), (base + timedelta(minutes=30), 0.31)])
 
+    def test_readings_with_no_written_at_keep_only_the_newest_of_the_kind_at_now(self):
+        old, new = self.root / "old.log", self.root / "new.log"
+        for log, used in ((old, 0.20), (new, 0.30)):
+            e = event(used, NOW)
+            del e["written_at"]
+            log.write_text(json.dumps(e), encoding="utf-8")
+        dispatch_usage.observe(self.cfg, [old, new], NOW)
+        self.assertEqual([(a, u) for a, u, _ in dispatch_usage.readings(self.cfg, "seven_day")], [(NOW, 0.30)])
+
     def test_the_plan_line_is_even_without_points_and_runs_through_the_points_of_this_window_only(self):
         start = RESET - dispatch_pace.WEEK
         mid = datetime(2027, 1, 3, 18, 0).astimezone()
@@ -176,6 +185,27 @@ class PaceTest(unittest.TestCase):
                 dispatch_saver.path(self.cfg).write_text(json.dumps(data), encoding="utf-8")
                 held = dispatch_saver.state(self.cfg, NOW)
                 self.assertEqual(held.source if held else None, want)
+
+    def test_the_pace_files_latch_holds_the_saver_only_in_its_own_window_and_stands_while_the_pace_is_unknown(self):
+        before, gone = RESET - dispatch_pace.WEEK, NOW - timedelta(minutes=1)
+        stale = rows(0.40, 0.0060, end=NOW - timedelta(hours=5))
+        cases = (
+            (RESET, rows(0.40, 0.0060), RESET),
+            (before, rows(0.40, 0.0060), None),
+            (RESET, stale, RESET),
+            (RESET, [], RESET),
+            (before, stale, None),
+            (gone, rows(0.40, 0.0060, reset=gone), None),
+        )
+        for stored, history, want in cases:
+            with self.subTest(stored=stored, kept=len(history)):
+                self.keep(self.cfg, history)
+                dispatch_pace.path(self.cfg).write_text(json.dumps({"reset": stored.isoformat(timespec="seconds"), "told": ["saver"],
+                                                          "saver": True}), encoding="utf-8")
+                held = dispatch_saver.state(self.cfg, NOW)
+                self.assertEqual(held.until if held else None, want)
+                if held:
+                    self.assertEqual(held.source, dispatch_saver.PACE)
 
     def test_the_config_block_is_off_by_default_and_refuses_a_bad_point_factor_or_key(self):
         proj = mock.Mock(github="o/demo", coordination=None, owner=None)

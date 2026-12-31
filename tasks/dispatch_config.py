@@ -98,7 +98,7 @@ class Saver(NamedTuple):
 
 
 class Pace(NamedTuple):
-    """dispatch.pace (absent: the pace line shows and no step runs; tasks/dispatch_pace.py): `on` runs the steps against the
+    """dispatch.pace (absent: the pace line shows while a current reading is kept and no step runs; tasks/dispatch_pace.py): `on` runs the steps against the
     plan line, `points` the plan's (time, share) points, straight between them (an even week when none falls in the window);
     `metering_until` and `metering_factor` a metering change inside the window: until that time each action counts `factor`
     against the windows; `target_usd` the project's weekly spend target that `dispatch pace` sets its spend against."""

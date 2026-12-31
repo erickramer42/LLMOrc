@@ -351,7 +351,7 @@ def question_lines(ctx: Context) -> list[str]:
 
 def pace_lines(ctx: Context) -> list[str]:
     """The usage pace of the project's weekly window (tasks/dispatch_pace.py); none when the project has no dispatcher, or
-    when dispatch.pace is off and no reading is kept to measure."""
+    when dispatch.pace is off and no current reading is kept to measure."""
     try:
         cfg = dispatch_config.load(ctx.proj.name)
     except dispatch_config.DispatchError:

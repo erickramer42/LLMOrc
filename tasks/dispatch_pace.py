@@ -165,14 +165,25 @@ def _state(cfg: Config) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _latched(cfg: Config, data: dict) -> bool:
-    return bool(data.get("saver"))
+def _latched(data: dict, rows: Sequence[Reading], now: datetime) -> bool:
+    """Whether the pace file's saver latch is set for the window of the newest reading at or before `now` (its stored reset
+    that window's, give or take SAME_WINDOW): a latch of an earlier window never carries into the next one."""
+    stored = dispatch_usage._at(data.get("reset"))
+    rows = [r for r in rows if r[0] <= now]
+    if not data.get("saver") or stored is None or not rows:
+        return False
+    return abs(max(rows, key=lambda r: r[0])[2] - stored) <= SAME_WINDOW
+
+
+def _look(cfg: Config, now: datetime) -> Tuple[Pace, dict, Sequence[Reading]]:
+    """The pace at `now` with the pace file's saver latch for the window, the pace file and the readings it came from."""
+    data, rows = _state(cfg), dispatch_usage.readings(cfg, WEEKLY)
+    return measure(cfg, now, rows, _latched(data, rows, now)), data, rows
 
 
 def now_pace(cfg: Config, now: Optional[datetime] = None) -> Pace:
     """The pace at `now` with the saver latch the pace file holds for the window."""
-    now = now or dispatch_usage._now()
-    return measure(cfg, now, latched=_latched(cfg, _state(cfg)))
+    return _look(cfg, now or dispatch_usage._now())[0]
 
 
 def in_force(cfg: Config, now: Optional[datetime] = None) -> Optional[Pace]:
@@ -197,12 +208,22 @@ def slots(cfg: Config, now: Optional[datetime] = None) -> Optional[Tuple[int, st
 
 
 def saver_why(cfg: Config, now: Optional[datetime] = None) -> Optional[Tuple[str, datetime]]:
-    """Why the pace turns the saver on and the window's reset; None when its step is not the saver."""
-    pace = in_force(cfg, now)
-    if pace is None or pace.step != SAVER:
+    """Why the pace turns the saver on and the window's reset; None when its step is not the saver or the key is off. While
+    the pace is unknown the pace file's latch stands (an old or missing reading changes nothing): the saver stays on when
+    the latch is set for the newest reading's window (or no reading is kept), until the reset the file stored."""
+    if not cfg.pace.on:
         return None
-    return (f"the usage pace: {_why(pace)}; it goes off once the used share is back under the plan line and "
-            f"not projected to pass its next point {HALVE_H:g} h early"), pace.reset
+    now = now or dispatch_usage._now()
+    pace, data, rows = _look(cfg, now)
+    off = (f"it goes off once the used share is back under the plan line and not projected to pass its next point "
+           f"{HALVE_H:g} h early")
+    if pace.known:
+        return (f"the usage pace: {_why(pace)}; {off}", pace.reset) if pace.step == SAVER else None
+    stored = dispatch_usage._at(data.get("reset"))
+    if data.get("saver") and stored and stored > now and (_latched(data, rows, now) or not [r for r in rows if r[0] <= now]):
+        return (f"the usage pace's saver step stands while the pace is unknown ({pace.why}); {off}, "
+                "and at the window's reset at the latest"), stored
+    return None
 
 
 def _why(pace: Pace) -> str:
@@ -240,7 +261,7 @@ def line(cfg: Config, now: Optional[datetime] = None, pace: Optional[Pace] = Non
 
 
 def lines(cfg: Config, now: Optional[datetime] = None) -> List[str]:
-    """`dispatch status`'s pace line; none when dispatch.pace is off and no reading is kept to measure."""
+    """`dispatch status`'s pace line; none when dispatch.pace is off and no current reading is kept to measure."""
     pace = now_pace(cfg, now)
     return [line(cfg, now, pace)] if pace.known or cfg.pace.on else []
 
@@ -263,8 +284,7 @@ def tend(cfg: Config, notify: Optional[Notify], now: Optional[datetime] = None) 
     if not cfg.pace.on:
         return None
     now = now or dispatch_usage._now()
-    data = _state(cfg)
-    pace = measure(cfg, now, latched=_latched(cfg, data))
+    pace, data, _ = _look(cfg, now)
     if not pace.known:
         return pace
     reset = pace.reset.isoformat(timespec="seconds")
