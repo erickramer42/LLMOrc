@@ -7,7 +7,7 @@ import subprocess
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, List, NamedTuple, Optional, Sequence
+from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
 from tasks import client_adapter, dispatch_fill_holds, dispatch_state
 from tasks.dispatch_config import Config
@@ -22,6 +22,8 @@ CHECK_COST_USD = 0.05
 CHECK_TIMEOUT_S = 120.0
 CHECK_PROMPT = "Reply with the single word ok."
 LOG_HOURS = 12
+HISTORY_DAYS = 8
+HISTORY_MIN = 15
 Notify = Callable[[str, str], str]
 Say = Callable[[str], None]
 Probe = Callable[[List[str], str, Path, float], dict]
@@ -63,9 +65,37 @@ def read(cfg: Config) -> dict:
     except (OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
+    history = data.get("history") if isinstance(data.get("history"), dict) else {}
     return {"windows": data.get("windows") if isinstance(data.get("windows"), dict) else {},
             "strikes": [s for s in data.get("strikes") or [] if isinstance(s, dict)],
-            "breaker": data.get("breaker") if isinstance(data.get("breaker"), dict) else None}
+            "breaker": data.get("breaker") if isinstance(data.get("breaker"), dict) else None,
+            "history": {k: [r for r in v if isinstance(r, list) and len(r) == 3] for k, v in history.items() if isinstance(v, list)}}
+
+
+def readings(cfg: Config, kind: str) -> List[Tuple[datetime, float, datetime]]:
+    """The kept readings of a window kind, oldest first: when each was written, its used share and its window's reset."""
+    out = []
+    for at, used, reset in read(cfg)["history"].get(kind, []):
+        at, reset = _at(at), _at(reset)
+        if at and reset and isinstance(used, (int, float)) and not isinstance(used, bool):
+            out.append((at, float(used), reset))
+    return sorted(out, key=lambda r: r[0])
+
+
+def _kept(history: dict, found: Sequence[client_adapter.Window], now: datetime) -> dict:
+    """The history with each reading in `found` (each with its time) that is newer than its kind's last one added, thinned to
+    one per HISTORY_MIN minutes unless the share moved, and readings past HISTORY_DAYS days dropped."""
+    out = {k: [r for r in v if (_at(r[0]) or now) > now - timedelta(days=HISTORY_DAYS)] for k, v in history.items()}
+    for w in found:
+        if w.used is None or w.resets_at is None or w.at is None:
+            continue
+        rows = out.setdefault(w.kind, [])
+        at = w.at
+        last = _at(rows[-1][0]) if rows else None
+        if last and (at <= last or (at - last < timedelta(minutes=HISTORY_MIN) and rows[-1][1] == w.used)):
+            continue
+        rows.append([_iso(at), w.used, _iso(w.resets_at)])
+    return out
 
 
 def _write(cfg: Config, data: dict) -> None:
@@ -110,15 +140,18 @@ def recent_logs(records: Sequence[dict], now: Optional[datetime] = None) -> List
 
 def observe(cfg: Config, logs: Sequence[Path], now: Optional[datetime] = None, done: bool = False) -> None:
     """The newest rate limit event of each window in the logs (through the adapter) kept in the usage file, and the windows
-    that reset already dropped; nothing is written when there is nothing new and nothing to drop. `done`: the logs end a
+    that reset already dropped, and the readings added to the history: each window at its event's time, and the newest one of a
+    kind whose event gives no time at `now` (an older one with no time is never stamped now); nothing is written when there
+    is nothing new and nothing to drop. `done`: the logs end a
     round in a result of the client's own with no outage, clean or not, which clears the streak of outage ends
     (clear_streak)."""
     if done:
         clear_streak(cfg)
-    now, client, seen = now or _now(), client_adapter.of(cfg), {}
+    now, client, seen, found = now or _now(), client_adapter.of(cfg), {}, []
     for log in logs:
         for window in client.windows(log):
             seen[window.kind] = window
+            found.append(window)
     with contextlib.suppress(OSError), _locked(cfg):
         data = read(cfg)
         kept = {k: v for k, v in data["windows"].items() if (_at(v.get("resets_at")) or now) > now}
@@ -126,8 +159,10 @@ def observe(cfg: Config, logs: Sequence[Path], now: Optional[datetime] = None, d
             if w.resets_at is None or w.resets_at > now:
                 kept[kind] = {"used": w.used, "resets_at": _iso(w.resets_at), "status": w.status, "overage": w.overage,
                               "seen": dispatch_state.stamp()}
-        if kept != data["windows"]:
-            _write(cfg, {**data, "windows": kept})
+        dated = [w for w in found if w.at] + [w._replace(at=now) for w in seen.values() if not w.at]
+        history = _kept(data["history"], sorted(dated, key=lambda w: w.at), now)
+        if kept != data["windows"] or history != data["history"]:
+            _write(cfg, {**data, "windows": kept, "history": history})
 
 
 @contextlib.contextmanager

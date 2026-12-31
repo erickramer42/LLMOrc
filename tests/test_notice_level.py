@@ -46,6 +46,7 @@ TABLE = (
      "runs; the read waits for its push; dispatch #577: its job is still running", "fix-round-wait", KEPT),
     ("#486 1d69c645 | answer the REQUEST_CHANGES: fix what it names and push | posted: REQUEST_CHANGES at 1d69c645fe61; "
      "dispatch #486: its job is still running", "job-running", KEPT),
+    ("bug report bug-1a2b3c4d from havne", "unclassified", SENT),
     ("pr-watch havne: #522 c012c83b has waited on its author 21 h 10 min with no lane and no running job on it",
      "unclassified", SENT),
     ("#552 638cb572 | answer the COMMENT: fix what it names and push | posted: COMMENT at 638cb572710f; "

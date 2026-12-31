@@ -1,0 +1,55 @@
+diff --git a/core/src/mock_transport.cpp b/core/src/mock_transport.cpp
+index 2ce39d909..ca0030180 100644
+--- a/core/src/mock_transport.cpp
++++ b/core/src/mock_transport.cpp
+@@ -494,6 +494,26 @@ const ecuio_transport_ops_t kMockTransportOps = {
+     mock_detach
+ };
+ 
++ecuio_status_t take_params(const ecuio_uri_query* query, request_params* params)
++{
++    for (size_t i = 0; i < query->count; ++i) {
++        const char* wanted = nullptr;
++        if (ecuio_request_param(query->params[i], params, &wanted) &&
++            wanted != nullptr) {
++            ecuio_detail_bad_value(query->params[i], wanted);
++            return ECUIO_ERR_BAD_URI;
++        }
++        if (query->params[i].is("session") &&
++            params->session != ECUIO_SESSION_DEFAULT) {
++            ecuio_detail_bad_value(query->params[i],
++                                   "01 (mock:// enters only a declared "
++                                   "session, and only with consent)");
++            return ECUIO_ERR_BAD_URI;
++        }
++    }
++    return ECUIO_OK;
++}
++
+ } // namespace
+ 
+ extern "C" {
+@@ -515,20 +535,9 @@ ecuio_status_t ecuio_mock_transport_attach(ecuio_session_t* session,
+         return ECUIO_OK; /* idempotent */
+     }
+     request_params params;
+-    for (size_t i = 0; i < query->count; ++i) {
+-        const char* wanted = nullptr;
+-        if (ecuio_request_param(query->params[i], &params, &wanted) &&
+-            wanted != nullptr) {
+-            ecuio_detail_bad_value(query->params[i], wanted);
+-            return ECUIO_ERR_BAD_URI;
+-        }
+-        if (query->params[i].is("session") &&
+-            params.session != ECUIO_SESSION_DEFAULT) {
+-            ecuio_detail_bad_value(query->params[i],
+-                                   "01 (mock:// enters only a declared "
+-                                   "session, and only with consent)");
+-            return ECUIO_ERR_BAD_URI;
+-        }
++    const ecuio_status_t taken = take_params(query, &params);
++    if (taken != ECUIO_OK) {
++        return taken;
+     }
+     ecuio_mock_transport* impl = nullptr;
+     std::unique_ptr<ecuio_request_engine> probe; /* attach's alone */

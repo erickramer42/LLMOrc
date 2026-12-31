@@ -21,7 +21,9 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import __main__ as cli  # noqa: E402
 from agent_tools import owner, round_digest, round_orphans  # noqa: E402
 from tasks import dispatch_state  # noqa: E402
+from tasks.dispatch_config import Pace  # noqa: E402
 from tasks.projects import load_project  # noqa: E402
+from tests.dispatch_fakes import make_config  # noqa: E402
 
 NOW = datetime(2026, 12, 12, 17, 0, tzinfo=timezone.utc)
 MAIN_SHA = "8265ca9f" + "c" * 32
@@ -177,7 +179,7 @@ class DigestTest(Case):
     def test_every_part_reads_in_order(self):
         digest, fake = self.build()
         text = "\n".join(digest.lines())
-        self.assertEqual([s.name for s in digest.sections], ["questions", "prompts", "now", "sessions", "queue", "prs", "main", "orphans", "drift"])
+        self.assertEqual([s.name for s in digest.sections], ["questions", "prompts", "pace", "now", "sessions", "queue", "prs", "main", "orphans", "drift"])
         self.assertIn("v0.9.1 released", text)
         self.assertIn("havne2: 12-12: #257 REQUEST_CHANGES fix", text)
         self.assertIn("queue: not read (no action list yet", text)
@@ -193,8 +195,8 @@ class DigestTest(Case):
     def test_the_board_parts_print_only_with_board_and_a_quiet_prompts_part_prints_nothing(self):
         digest = round_digest.build(self.proj, self.records, FakeGh(), NOW)
         self.assertEqual([s.name for s in digest.sections],
-                         ["questions", "prompts", "queue", "prs", "main", "orphans", "drift"])
-        self.assertFalse([x for x in digest.lines() if x.startswith(("questions", "prompts", "now", "sessions"))])
+                         ["questions", "prompts", "pace", "queue", "prs", "main", "orphans", "drift"])
+        self.assertFalse([x for x in digest.lines() if x.startswith(("questions", "prompts", "pace", "now", "sessions"))])
 
     def test_drift_names_listed_open_pull_requests_github_closed_and_open_ones_without_a_lane(self):
         digest, fake = self.build()
@@ -231,11 +233,19 @@ class QuestionTest(Case):
             rec = dispatch_state.new_record(item, "task", "t", "sonnet", "high", False, None, rnd)
             rec.update(state=kind, question=f"{item} which one? lean A", asked="2026-12-12T09:00:00-06:00", **extra)
             dispatch_state.write(state, rec)
-        with mock.patch.object(round_digest.dispatch_config, "load", return_value=SimpleNamespace(state_dir=state, project="havne")):
+        with mock.patch.object(round_digest.dispatch_config, "load", return_value=make_config(self.dir, state_dir=state, project="havne")):
             digest, _ = self.build()
         self.assertEqual(digest.lines()[1], 'questions: uds asked 2 h 0 min ago: uds which one? lean A; answer: '
                                             'python -m tasks dispatch answer uds --text "<answer>" --project havne')
         self.assertEqual(self.sections(self.build()[0])["questions"].lines, [])
+
+
+class PaceTest(Case):
+    def test_the_pace_part_shows_with_the_key_on_and_stays_quiet_with_it_off_and_no_reading(self):
+        for on, want in ((True, ["unknown (no seven_day reading is kept yet)"]), (False, [])):
+            cfg = make_config(self.dir / "pace", project="havne", pace=Pace(on=on))
+            with self.subTest(on=on), mock.patch.object(round_digest.dispatch_config, "load", return_value=cfg):
+                self.assertEqual(self.sections(self.build()[0])["pace"].lines, want)
 
 
 class StaleQueueTest(Case):
@@ -298,7 +308,7 @@ class BudgetTest(Case):
         answer = json.loads(out.getvalue())
         self.assertEqual((status, answer["version"], answer["project"]), (0, cli.VERSION, "havne"))
         self.assertEqual([s["name"] for s in answer["sections"]],
-                         ["questions", "prompts", "capacity", "queue", "prs", "main", "orphans", "drift"])
+                         ["questions", "prompts", "capacity", "pace", "queue", "prs", "main", "orphans", "drift"])
         capacity_line = next(s for s in answer["sections"] if s["name"] == "capacity")["lines"][0]
         self.assertTrue(capacity_line.startswith("build slots "), capacity_line)
         self.assertLessEqual(answer["bytes"], round_digest.BUDGET)

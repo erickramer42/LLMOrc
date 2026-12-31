@@ -43,6 +43,7 @@ TEXT_HELD = "held for a person, no fix job: "
 RED_RUNNING = "red: a check failed while others still run; the fix round waits for the run to end"
 REREAD = ("moved:", "no auto-merge")
 LIFTED = ("draft", "ready", "armed", "merge-ready", "merged", "closed")
+WAITING_CI = "waiting on CI at"
 
 class BadRecord(HubError):
     """The dispatcher's action record has an unreadable line that may be the pull request's."""
@@ -211,22 +212,25 @@ def person_problem(cfg: Config, hub: Hub, pull: Pull) -> Optional[str]:
     return f"held: a person's review at the head asks for changes: {person_review.first_words(found, CLAIM_CHARS)}"
 
 
-def overlap_why(cfg: Config, pull: Pull, others: List[Pull]) -> Optional[str]:
+def overlap_why(cfg: Config, pull: Pull, others: List[Pull], skipped: Optional[List[str]] = None) -> Optional[str]:
     """Why a lower-numbered open job pull request holds the arm, or None. One GitHub could not read holds until it can,
     since neither its files nor its base are known; the rest go through pr_ready.earlier_why, the rule pr-watch's ready
     reads: a shared file holds when an order_bound glob names it, the two conflict on the base's current head or that
     merge (the project included) cannot be read, and a clean overlap or one into another base holds nothing. Only the
-    lower number holds, so of two overlapping pull requests the lower one arms and the two never hold each other."""
+    lower number holds, so of two overlapping pull requests the lower one arms and the two never hold each other. A
+    lower one marked held for merge order (`dispatch mark --as held`, read from the job records) holds nothing and is
+    named in `skipped`; a mark that cannot be read keeps the hold."""
+    # trap: pr_ready's imports reach dispatch_run, which imports this module, so a top-level import is a cycle
+    from tasks import pr_ready
     unread = next((o["number"] for o in sorted(others, key=lambda o: o["number"])
                    if o["number"] < pull["number"] and o.get("unread")), None)
     if unread:
-        return f"#{unread} could not be read, held until it can"
-    # trap: pr_ready's imports reach dispatch_run, which imports this module, so a top-level import is a cycle
-    from tasks import pr_ready
+        return f"#{unread} could not be read, held until it can" + pr_ready._reverse(unread, pull["number"])
     seen = [{"number": o["number"], "base_ref": o.get("base"), "head": o.get("head"), "files": o["files"]} for o in others]
     return pr_ready.earlier_why({"number": pull["number"], "base_ref": pull.get("base"), "head": pull["head"]},
                                 pull["files"], seen, lambda o: o["files"],
-                                lambda: load_project(cfg.project, cfg.projects_file))
+                                lambda: load_project(cfg.project, cfg.projects_file), None,
+                                lambda: dispatch_state.held_for_order(dispatch_state.read_all(cfg.state_dir)), skipped)
 
 
 def others(hub: Hub, records: List[dict], rec: dict) -> List[Pull]:
@@ -495,8 +499,9 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
-    from tasks import dispatch_safety_read
-    unread = dispatch_preread.unavailable(rec) or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
+    from tasks import dispatch_list_check, dispatch_safety_read
+    unread = (dispatch_preread.unavailable(rec) or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
+              or dispatch_list_check.held(rec, pull["head"]))
     if unread:
         held = {"state": "held", "note": unread}
         return held if rec["safety"] or rec.get("owner_armed") else _disarmed(hub, pull, held)
@@ -522,9 +527,11 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             out["hand_armed"] = True
         return out
     passed = pr_check_pass.standing(records_dir(), cfg.project, pull["number"], "overlap", pull["head"])
-    why = None if passed else overlap_why(cfg, pull, others)
+    skipped: List[str] = []
+    why = None if passed else overlap_why(cfg, pull, others, skipped)
+    skips = "".join(f"; overlap: {line}" for line in skipped)
     if why:
-        return {"state": "held", "note": f"overlap: {why}"}
+        return {"state": "held", "note": f"overlap: {why}{skips}"}
     held, by_read = dispatch_hold.arm_held(cfg), None
     if held:
         # trap: dispatch_hand_read imports dispatch_safety_read, which imports this module
@@ -536,17 +543,18 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
             if by_read is not None and by_read.kind == dispatch_hand_read.HOLD:
                 out["note"] += f"; headless hand check: {by_read.why}"
                 out["headless"] = {"verdict": "sampled" if by_read.sampled else "held", "why": by_read.why, "head": pull["head"]}
+            out["note"] += skips
             return out
     held = pr_sweep_hold.why(records_dir(), cfg.github, cfg.project, pull)
     if held:
-        return {"state": "held", "note": held}
+        return {"state": "held", "note": held + skips}
     try:
         hub.arm(pull["number"], cfg.merge_method, pull["head"])
         if not hub.view(pull["number"])["armed"]:
-            return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed"}
+            return {"state": "blocked", "note": "no auto-merge: GitHub did not report it armed" + skips}
     except (HubError, WritesStopped) as exc:
-        return {"state": "blocked", "note": f"no auto-merge: {exc}"}
-    out = {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "")}
+        return {"state": "blocked", "note": f"no auto-merge: {exc}{skips}"}
+    out = {"state": "armed", "note": "auto-merge armed" + (f"; overlap passed by hand: {passed['reason']}" if passed else "") + skips}
     if by_read is not None:
         out["note"] += f"; hand check: {by_read.why}" + (f"; {len(by_read.follow_ups)} follow-up(s) recorded" if by_read.follow_ups else "")
         out["headless"] = {"verdict": "passed", "why": by_read.why, "head": pull["head"], "follow_ups": list(by_read.follow_ups)}
@@ -642,8 +650,31 @@ def handle(cfg: Config, hub: Hub, rec: dict, others: List[Pull], rewrite: bool =
         rec = dict(rec)
     took = adopt(cfg, hub, rec, pull, rewrite, look)
     out = _text_held(cfg, hub, rec, pull, look) or _trouble(cfg, hub, pull) or (
-        {} if look else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
+        {} if look or ci_pending(rec, pull) else _draft(cfg, hub, rec, pull) if pull["draft"] else settle(cfg, hub, rec, pull, others))
+    if rec.get("ci_head") and not look and pull.checks == "green":
+        out = {**out, "ci_head": None}
     return {**out, "head": rec["head"], "adopted": rec["adopted"]} if took else out
+
+
+def ci_pending(rec: dict, pull: Pull) -> bool:
+    """Whether the job ended at its push (dispatch.end_at_push) and CI still runs at that head: nothing settles, arms or
+    labels until the webhook or the scheduled pass reads the checks ended."""
+    return bool(rec.get("ci_head")) and rec["ci_head"] == pull["head"] and pull.checks == "pending"
+
+
+def ci_wait(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str]) -> Optional[dict]:
+    """A round's end at its push under dispatch.end_at_push while CI runs at the pushed head: ready (draft for a draft pull
+    request), noted as waiting on CI at the head, with `ci_head` the pushed sha, and nothing settled or armed; the record's
+    job slot is free. None with the setting off, nothing pushed, or the checks ended or unread (the end reads them as now)."""
+    if not cfg.end_at_push or not pushed or not rec.get("pr"):
+        return None
+    try:
+        pull = hub.view(rec["pr"])
+    except HubError:
+        return None
+    if pull["state"] != "OPEN" or pull["head"] != pushed or pull.checks != "pending":
+        return None
+    return {"state": "draft" if pull["draft"] else "ready", "note": f"{WAITING_CI} {pushed[:7]}", "ci_head": pushed}
 
 
 def _text_held(cfg: Config, hub: Hub, rec: dict, pull: Pull, look: bool) -> Optional[Dict[str, object]]:
@@ -717,8 +748,21 @@ def _without(pull: Pull, jobs: List[str]) -> Pull:
     return Pull({**pull, "rollup": [c for c in pull["rollup"] if _job_name(c) not in jobs]})
 
 
+QUOTE_CHARS = 300
+
+
+def _cut(text: object, cfg: Config, rec: dict) -> str:
+    """A note or denial quoted in the report: whole up to QUOTE_CHARS, else cut there with the path of the job record, which
+    keeps all of it (the next round reads it from there)."""
+    text = str(text)
+    if len(text) <= QUOTE_CHARS:
+        return text
+    return f"{text[:QUOTE_CHARS].rstrip()}... (all of it: {dispatch_state.record_path(cfg.state_dir, rec)})"
+
+
 def report(rec: dict, cfg: Config) -> str:
-    """The runner's report for a state that goes to the coordinator, at most report_lines lines, built from the record."""
+    """The runner's report for a state that goes to the coordinator, at most report_lines lines, built from the record; the
+    note and the first denial are quoted at most QUOTE_CHARS characters each."""
     state = rec["state"]
     if state == "merge-ready" and rec["safety"] and rec.get("owner_armed"):
         said = "merge-ready (armed by the owner)"
@@ -727,13 +771,13 @@ def report(rec: dict, cfg: Config) -> str:
     elif state == "merge-ready":
         said = "merge-ready (auto-merge armed)"
     else:
-        said = f"{state}: {rec['note']}"
+        said = f"{state}: {_cut(rec['note'], cfg, rec)}"
     nxt = {"merge-ready": "arm it" if rec["safety"] else "merge it", "ready": "wait for its checks",
            "done": rec.get("settled") or "drop its roadmap line",
            "question": f'dispatch answer {rec["item"]} --text "<answer>" --project {cfg.project}'}.get(
         state, "read the job log and decide")
     pr = f"#{rec['pr']}" if rec.get("pr") else "none"
-    denied = f", {rec['denials']} denied: {rec.get('first_denial')}" if rec.get("denials") else ""
+    denied = f", {rec['denials']} denied: {_cut(rec.get('first_denial'), cfg, rec)}" if rec.get("denials") else ""
     lines = [rec["item"], f"{rec['branch']}@{str(rec.get('head') or '-')[:7]}", f"pull request {pr}", said,
              f"{rec['tokens']} tokens, {'~' if rec.get('cost_est') else ''}${rec['cost']:.2f}, {rec['wall_min']:.0f} min{denied}"
              + dispatch_preread.line(rec), f"next: {nxt}"]
@@ -742,6 +786,8 @@ def report(rec: dict, cfg: Config) -> str:
 
 def update(state_dir, rec: dict, changes: dict) -> dict:
     rec.update({k: v for k, v in changes.items() if k not in ("trouble", "cold_wait", "red_jobs")})
+    if "ci_head" in changes and not changes["ci_head"]:
+        rec.pop("ci_head", None)
     if changes.get("state") in ("merged", "closed"):
         rec["undisposed"] = True
     if rec["state"] in FAULTS:

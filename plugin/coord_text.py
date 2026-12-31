@@ -90,12 +90,14 @@ def notes_rule(rule: CoordinationRule) -> str:
     """Which file holds the open work and when to write an (until ...) tag on one of its lines."""
     files = rule.notes_files()
     names = ", ".join(f"`{n.path}`" for n in files)
+    folders = (f"`{files[0].archive}/`" if len({n.archive for n in files}) == 1
+               else "its own folder (" + ", ".join(f"`{n.path}` to `{n.archive}/`" for n in files) + ")")
     limits = "; ".join(f"`{n.path}` holds at most {n.max_line_chars} characters a line" for n in files if n.max_line_chars)
     return (f"The open work is in {names} in the state folder. End a list line that waits on one outside event with its tag: "
             "`(until #N)` for a pull request (merged or closed), `(until item:<id>)` for a roadmap item (done), "
             "`(until YYYY-MM-DD HH:MM)` for a local time or `(until pid:N)` for a process (gone). The tag takes the lines nested under "
             f"that line; `agent_tools notes-sweep` runs at session start and nightly and moves a line whose event is over to "
-            f"`{files[0].archive}/`, never deleting it. A line with no tag, a table row and a heading never move, so tag a line when you write it."
+            f"{folders}, never deleting it. A line with no tag, a table row and a heading never move, so tag a line when you write it."
             + (f" {limits[0].upper()}{limits[1:]}." if limits else ""))
 
 

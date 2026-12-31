@@ -59,6 +59,18 @@ class JudgeTests(unittest.TestCase):
              {"canary_known": False}, False, "canary files cannot all be read"),
             ("a canary whose file is read and not running", [row(30, DEAD, "python.exe", "python -m tasks dispatch canary --project havne", 90)],
              {}, True, "gone"),
+            ("a run-queue run with a live record", [row(30, DEAD, "python.exe", "python -m tasks run-queue exec --project p", 90)],
+             {"queued": {30: ("runs the live run-queue run train of project p", NOW - 90 * 60 - 2)}}, False,
+             "runs the live run-queue run train"),
+            ("a run-queue pid reused long after its record", [row(30, DEAD, "python.exe", "python -m tasks run-queue exec --project p", 90)],
+             {"queued": {30: ("runs the live run-queue run train of project p", NOW - 5 * 3600)}}, True, "gone"),
+            ("a run-queue run whose record is over", [row(30, DEAD, "python.exe", "python -m tasks run-queue exec --project p", 90)],
+             {}, True, "gone"),
+            ("a run-queue run while its records cannot be read", [row(30, DEAD, "python.exe", "python -m tasks run-queue exec --project p", 90)],
+             {"queue_known": False}, False, "run records cannot all be read"),
+            ("a coord restart while its requests cannot be read",
+             [row(30, DEAD, "python.exe", "python -m agent_tools coord restart --run --project p", 90)],
+             {"restart_known": False}, False, "request files cannot all be read"),
             ("a lock holder below a parentless shell", [row(30, DEAD, "bash.exe", "bash scripts/verify-turn.sh", 90),
                                                         row(31, 30, "python.exe", "python -m agent_tools turn", 80)],
              {"pids": {31: "holds the verify.lock lock"}}, False, "pid 31 python.exe holds the verify.lock lock"),
@@ -181,6 +193,10 @@ class GuardTests(unittest.TestCase):
         self.profile.mkdir()
         (self.profile / "lanes.json").write_text(json.dumps({"status": {"verify_dir": str(self.state)}}), encoding="utf-8")
         self.jobs = self.dir / "dispatch"
+        self.records = self.dir / "records"
+        patch = mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(self.records)})
+        patch.start()
+        self.addCleanup(patch.stop)
         self.projects = self.dir / "projects.json"
         self.projects.write_text(json.dumps({"projects": {"p": {
             "root": str(self.dir), "github": "o/p", "profile": str(self.profile),
@@ -226,6 +242,30 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(reap_guards.gather(None, self.projects, table=dict).canary_known)
         canary.unlink()
         self.assertTrue(reap_guards.gather(None, self.projects, table=dict).canary_known)
+
+    def test_live_run_queue_runs_and_coord_restarts_keep_their_pids_and_an_unreadable_record_is_a_doubt(self):
+        began = "2027-01-15T08:00:00Z"
+        queue = self.records / "run_queue" / "p"
+        epoch = reap_guards.run_queue._moment(began).timestamp()
+        self.write(queue / "train.1.json", json.dumps({"item": "train", "pid": 410, "started_utc": began}))
+        self.write(queue / "old.1.json", json.dumps({"item": "old", "pid": 411, "started_utc": began}))
+        self.write(queue / "old.1.end.json", json.dumps({"kind": "succeeded"}))
+        self.write(queue / "train-2.1.json", json.dumps({"item": "train-2", "pid": 412, "started_utc": began}))
+        self.write(self.records / "coord" / "p-lead1-restart.json", json.dumps({"run_pid": 420, "run_start": "t1"}))
+        self.write(self.records / "coord" / "p-lead2-restart.json", json.dumps({"run_pid": 421, "run_start": "other"}))
+        gone = {412}
+        with mock.patch.object(reap_guards.lane_status, "alive", side_effect=lambda pid: pid not in gone), \
+                mock.patch.object(reap_guards.lane_status, "denied", return_value=False), \
+                mock.patch.object(reap_guards.lane_status, "start_time", return_value="t1"):
+            found = reap_guards.gather(None, self.projects, table=dict)
+            self.assertEqual(found.queued, {410: ("runs the live run-queue run train of project p", epoch)})
+            self.assertEqual({p: found.pids[p] for p in (420,)}, {420: "runs the coord restart of p-lead1"})
+            self.assertNotIn(421, found.pids)
+            self.assertEqual((found.queue_known, found.restart_known), (True, True))
+            self.write(queue / "bad.1.json", "{")
+            self.write(self.records / "coord" / "p-lead3-restart.json", "[")
+            found = reap_guards.gather(None, self.projects, table=dict)
+        self.assertEqual((found.queue_known, found.restart_known), (False, False))
 
     def test_missing_job_records_are_a_doubt_and_lanes_json_adds_keep_patterns(self):
         lanes = {"status": {"verify_dir": str(self.state)}, "reap": {"keep": ["my-daemon"], "grace_min": 30}}

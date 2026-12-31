@@ -153,7 +153,7 @@ class Stopped(unittest.TestCase):
     def test_the_wip_hooks_pass_one_wip_subject_alone_and_hand_every_other_message_to_the_tree_hook(self):
         self.own_hooks()
         folder = dispatch_wip.commit_hooks(self.tree, subprocess.run)
-        self.assertEqual(folder, self.tree / ".git" / dispatch_wip.HOOKS)
+        self.assertEqual(folder.resolve(), (self.tree / ".git" / dispatch_wip.HOOKS).resolve())  # trap: git names the long form of an 8.3 temp path
         hook = (self.tree / ".git" / dispatch_wip.HOOKS / "commit-msg").as_posix()
         for message, code in [("wip(x): stopped at wall\n", 0), ("wip(a.b/c-d): stopped at question\n# comment\n", 0),
                               ("wip(x): stopped at wall\n\nmore\n", 1), ("wip(x y): stopped at wall\n", 1),

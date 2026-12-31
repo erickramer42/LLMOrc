@@ -56,7 +56,7 @@ def found(file="src/a.py", line=3, claim="x is set and never read.", fix="Read x
 
 def answer(findings, cost=1.25, **kw) -> dict:
     return {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": cost,
-            "result": json.dumps({"findings": findings}), **kw}
+            "result": json.dumps({"findings": findings}), "modelUsage": {"m-opus-5-5": {}, "m-fable-5-2": {}}, **kw}
 
 
 class FakeClient:

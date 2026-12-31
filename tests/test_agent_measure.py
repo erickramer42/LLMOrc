@@ -106,17 +106,24 @@ class CheckTests(Repo):
                 self.assertIn(want, out)
 
     def test_the_readme_measurements_count_may_move_with_a_registration_and_nothing_else_in_it(self):
-        readme = "# Project\n\n- 5 measurements, each with its prediction and ship rule written\n  before the first sample.\n- Other line.\n"
+        readme = ("# Project\n\n- Measured like an experiment: 5 registered measurements, each with a\n"
+                  "  prediction and ship rule written before its first sample.\n- Other line.\n")
+        count = "5 registered measurements"
         cases = [
-            ("the count moves", readme.replace("- 5 measurements", "- 6 measurements"), 0, ""),
+            ("the count moves", readme.replace(count, "6 registered measurements"), 0, ""),
+            ("the count gains a digit", readme.replace(count, "10 registered measurements"), 0, ""),
             ("the count is unchanged", readme.replace("- Other line.", "- Other line.\n"), 1, "also changes README.md"),
-            ("the count moves and the text after it changes", readme.replace("- 5 measurements, each", "- 6 measurements, every"),
+            ("the count moves and the text after it changes", readme.replace(f"{count}, each", "6 registered measurements, every"),
              1, "also changes README.md"),
-            ("the count moves and another line changes", readme.replace("- 5 measurements", "- 6 measurements")
+            ("the count moves and the text before it changes", readme.replace("Measured like", "Measured as").replace(count, "6 registered measurements"),
+             1, "also changes README.md"),
+            ("the count moves and the label's word changes", readme.replace(count, "6 measurements"),
+             1, "also changes README.md"),
+            ("the count moves and another line changes", readme.replace(count, "6 registered measurements")
              .replace("Other line.", "Another line."), 1, "also changes README.md"),
             ("another line only", readme.replace("Other line.", "Another line."), 1, "also changes README.md"),
             ("a line that is not the measurements count", readme.replace("Project", "Project 2"), 1, "also changes README.md"),
-            ("the count line is rewritten as prose", readme.replace("- 5 measurements", "- about 5 measurements"),
+            ("the count line is rewritten as prose", readme.replace(count, "about 5 registered measurements"),
              1, "also changes README.md"),
         ]
         for name, new_readme, status, want in cases:
@@ -130,8 +137,17 @@ class CheckTests(Repo):
                 if want:
                     self.assertIn(want, out)
 
+    def test_the_repository_readme_line_is_the_one_the_doc_check_counts(self):
+        config = json.loads((REPO_ROOT / "profiles/llmorch/ci-projects.json").read_text(encoding="utf-8"))
+        labels = [c["label"] for c in config["projects"]["llmorch"]["doc_check"]["counts"] if c.get("count") == "headings"]
+        self.assertEqual(labels, [measure.COUNT_LABEL])
+        line = next(ln for ln in (REPO_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+                    if measure.README_COUNT.search(ln))
+        self.assertTrue(measure._readme_count_only(measure.Diff(
+            added=[(1, line.replace(measure.README_COUNT.search(line).group(1), "1"))], removed=[line])))
+
     def test_the_readme_count_is_not_allowed_in_a_registration_that_deletes_or_adds_the_file(self):
-        self.cite(self.register(beside={"README.md": "- 6 measurements, each with its prediction\n"}))
+        self.cite(self.register(beside={"README.md": "- 6 registered measurements, each with its prediction\n"}))
         status, out, _ = self.check()
         self.assertEqual(status, 1)
         self.assertIn("also changes README.md", out)

@@ -15,7 +15,8 @@ from agent_tools import coord_save, gpu_level, lane_status, push_notice, schedul
 from tasks import dispatch_detach
 
 HELPERS = ("Task", "Agent")
-BACKGROUND_ID = re.compile(r"\bID:?\s*([\w-]+)")
+# trap: no \b before agentId; the result is matched as JSON text, where the line break before it reads \n.
+BACKGROUND_ID = re.compile(r"(?:agentId|\bID):?\s*([\w-]+)")
 NOTICE = re.compile(r"(task|bash)-notification")
 IDLE_NS = re.compile(r'"HIDIdleTime"\s*=\s*(\d+)')
 READ_S = 10
@@ -45,6 +46,15 @@ def _stamp(row: dict) -> float:
 def _text(row: dict) -> str:
     content = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
     return content if isinstance(content, str) else json.dumps(content)
+
+
+def _queued(row: dict) -> str:
+    """The text of a notice that arrived while a turn ran: an attachment row of type queued_command, in attachment.prompt."""
+    att = row.get("attachment") if row.get("type") == "attachment" else None
+    if not isinstance(att, dict) or att.get("type") != "queued_command":
+        return ""
+    prompt = att.get("prompt")
+    return prompt if isinstance(prompt, str) else json.dumps(prompt)
 
 
 def open_calls(rows: list) -> list:
@@ -90,7 +100,12 @@ def background(rows, ctx) -> Optional[str]:
     rows = [r for r in rows if not r.get("isSidechain")]
     results = {b.get("tool_use_id"): json.dumps(b.get("content")) for r in rows for b in coord_save._blocks(r)
                if b.get("type") == "tool_result"}
+    failed = {b.get("tool_use_id") for r in rows for b in coord_save._blocks(r)
+              if b.get("type") == "tool_result" and b.get("is_error")}
     notices = [_text(r) for r in rows if r.get("type") == "user" and NOTICE.search(_text(r))]
+    notices += [t for t in map(_queued, rows) if NOTICE.search(t)]
+    notices += [results[c["id"]] for r in rows for c in coord_save._calls(r)
+                if c.get("name") == "TaskStop" and c.get("id") in results and c["id"] not in failed]
     for call in (c for r in rows if r.get("type") == "assistant" for c in coord_save._calls(r)):
         if not (isinstance(call.get("input"), dict) and call["input"].get("run_in_background")) or call.get("id") not in results:
             continue
@@ -126,8 +141,9 @@ def measurement(rows, ctx) -> Optional[str]:
 
 
 def typing(rows, ctx) -> Optional[str]:
-    said = [r for r in rows if r.get("type") == "user" and not r.get("isSidechain") and not any(
-        b.get("type") == "tool_result" for b in coord_save._blocks(r))]
+    """A message of the owner's, or one whose origin cannot be read, within input_idle_s, or machine-wide input idle
+    under it; an agent's line (coord_save.from_agent) is not a person typing."""
+    said = [r for r in coord_save.messages(rows) if not coord_save.from_agent(r)]
     wait = ctx.cfg.input_idle_s
     if said and ctx.readers.clock() - _stamp(said[-1]) < wait:
         return f"a person is typing: a user entry within {wait} s"

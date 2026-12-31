@@ -7,6 +7,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import Callable, Optional
 
 FENCE = re.compile(r"^\s*(```|~~~)")
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
@@ -39,6 +40,11 @@ class Line:
     number: int
     text: str
     fenced: bool
+
+
+def count_claim(label: str) -> re.Pattern:
+    """A doc's `<number> <label>` claim, group 1 the number: the one pattern the count check and the registration check read."""
+    return re.compile(rf"(?<![\w.,])(\d[\d,]*)\s+{re.escape(label)}\b", re.IGNORECASE)
 
 
 def glob_regex(glob: str) -> re.Pattern:
@@ -119,6 +125,12 @@ class Ctx:
                 self.cache[rel] = ""
         return self.cache[rel]
 
+    def exists(self, rel: str) -> bool:
+        return (self.root / rel).exists()
+
+    def is_file(self, rel: str) -> bool:
+        return (self.root / rel).is_file()
+
     def is_record(self, rel: str) -> bool:
         return matches(rel, DEFAULT_RECORDS + tuple(self.cfg.get("records", ())) + tuple(self.cfg.get("adrs", ADR_GLOBS)))
 
@@ -154,6 +166,29 @@ class Ctx:
         return found
 
 
+@dataclass
+class RevCtx(Ctx):
+    """A Ctx that reads each file and whether a path exists from one commit, not the disk: `tracked` is that commit's
+    file list and `show` returns a tracked file's text at the commit (None when git cannot read it)."""
+    show: Optional[Callable[[str], Optional[str]]] = None
+
+    @cached_property
+    def dirs(self) -> set[str]:
+        return {path.rsplit("/", i)[0] for path in self.tracked for i in range(1, path.count("/") + 1)}
+
+    def read(self, rel: str) -> str:
+        if rel not in self.cache:
+            self.cache[rel] = (self.show(rel) if self.show and rel in self.tracked_set else None) or ""
+        return self.cache[rel]
+
+    def exists(self, rel: str) -> bool:
+        rel = rel.strip("/")
+        return not rel or rel in self.tracked_set or rel in self.dirs
+
+    def is_file(self, rel: str) -> bool:
+        return rel in self.tracked_set
+
+
 def close(name: str, candidates, cutoff: float = 0.75) -> str:
     pool = [c for c in candidates if c[:1] == name[:1] and abs(len(c) - len(name)) <= 4]
     hit = difflib.get_close_matches(name, pool, n=1, cutoff=cutoff)
@@ -179,15 +214,24 @@ def check_links(ctx: Ctx, rel: str, lines: list[Line]) -> list[Finding]:
                 dest = _norm(file_part)
             else:
                 dest = _norm((base / file_part).as_posix())
-            if file_part and not (ctx.root / dest).exists():
+            if file_part and not ctx.exists(dest):
                 there = moved_to(ctx, file_part)
                 out.append(Finding(rel, ln.number, "link", target, "no such file" + (f"; a file of that name is {there}" if there else ""),
                                    f"point the link at {there}" if there else "remove the link or restore the file"))
-            elif anchor and dest.endswith(".md") and (ctx.root / dest).is_file() and not ANCHOR_LINE.fullmatch(anchor) \
+            elif anchor and dest.endswith(".md") and ctx.is_file(dest) and not ANCHOR_LINE.fullmatch(anchor) \
                     and anchor not in ctx.anchors(dest):
                 near = close(anchor, ctx.anchors(dest), 0.6)
                 out.append(Finding(rel, ln.number, "anchor", target, f"{dest} has no heading that makes #{anchor}",
                                    f"use #{near}" if near else "point the anchor at a heading that exists"))
+    return out
+
+
+def added_link_findings(ctx: Ctx, added: dict[str, set[int]]) -> list[Finding]:
+    """check_links on the lines a range adds to each Markdown file in `added` (path to its added line numbers)."""
+    out: list[Finding] = []
+    for rel, numbers in sorted(added.items()):
+        if rel.endswith(".md") and numbers:
+            out += [f for f in check_links(ctx, rel, doc_lines(ctx.read(rel))) if f.line in numbers]
     return out
 
 

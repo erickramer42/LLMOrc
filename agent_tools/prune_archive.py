@@ -2,6 +2,7 @@
 
 import io
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from agent_tools import lane_config
 
 REF_PREFIX = "refs/archive/"
 BRANCH_DAYS = 14
+BUNDLE_DAYS = 7
+BUNDLE_BASE = "refs/remotes/origin/dev"
 ACTIVE_HOURS = 6.0
 
 
@@ -44,6 +47,52 @@ def idle_hours(run, path: str, now: float) -> float | None:
         except OSError:
             continue
     return (now - max(times)) / 3600 if times else None
+
+
+def bundle_days(proj) -> float:
+    """The age in days of a branch's tip at which the scheduled pass bundles it: lanes.json tidy.branch_days, else 7."""
+    return float(lane_config.tidy(proj).get("branch_days", BUNDLE_DAYS))
+
+
+def _unique(folder: Path, stamp: str) -> Path:
+    target = folder / f"branches-{stamp}.bundle"
+    count = 1
+    while target.exists():
+        count += 1
+        target = folder / f"branches-{stamp}-{count}.bundle"
+    return target
+
+
+def _restored(run, root, target: Path, base: str) -> dict[str, str]:
+    """Fetches the bundle into a new bare repository that holds only the base ref's history and returns each branch it restored as name -> tip."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        check = str(Path(scratch) / "check.git")
+        _out(run, scratch, ["init", "-q", "--bare", check])
+        _out(run, check, ["fetch", "-q", "--no-tags", str(root), f"+{base}:{base}"])
+        _out(run, check, ["fetch", "-q", "--no-tags", str(target), "+refs/heads/*:refs/restored/*"])
+        _out(run, check, ["fsck", "--connectivity-only", "--no-dangling"])
+        rows = _out(run, check, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/restored"]).decode("utf-8", "replace")
+    return {name.removeprefix("refs/restored/"): tip for name, _, tip in (r.partition(" ") for r in rows.splitlines())}
+
+
+def bundle_branches(run, root, folder: Path, tips: dict[str, str], base: str = BUNDLE_BASE) -> Path | None:
+    """Writes the commits of the branches (name -> tip) that the base ref lacks to one git bundle under folder, restores it into a bare repository holding only the base ref's history and compares every tip; the file when it restored whole, None for no branches. A bundle that cannot be written or restored is deleted and raises ArchiveError."""
+    if not tips:
+        return None
+    target = _unique(folder, time.strftime("%Y%m%d-%H%M%S"))
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        _out(run, root, ["bundle", "create", "-q", str(target), *(f"refs/heads/{n}" for n in tips), f"^{base}"])
+        got = _restored(run, root, target, base)
+        if got != tips:
+            raise ArchiveError(f"{target.name} restored {len(got)} of {len(tips)} branches with other tips than saved")
+    except (OSError, ArchiveError) as exc:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise ArchiveError(str(exc) if isinstance(exc, ArchiveError) else f"cannot write the bundle to {folder}: {exc}") from None
+    return target
 
 
 def _safe(label: str) -> str:

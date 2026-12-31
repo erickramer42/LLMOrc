@@ -11,12 +11,7 @@ Supersedes: ADR-0006
 The pool is the main token spend (about $3.35 for a strong-model read), so its
 spend is a ledger with a daily cap that counts reads in flight.
 
-**Ledger.** Each read with a model call adds one line to
-`<records>/worker_pool/<name>.costs.jsonl`, append-only: time, task, pull
-request, side, model, outcome, calls, dollars and `estimated` (ADR-0032), summed
-over the read's calls. A call whose JSON has no numeric `total_cost_usd` fails,
-so no spend goes uncounted. A ledger line that is not an entry fails the pass,
-which claims nothing. Side A and side B count toward the day's budget.
+**Ledger.** Each read with a model call adds one line to `<records>/worker_pool/<name>.costs.jsonl`, append-only: time, task, pull request, side, model, outcome, calls, dollars and `estimated` (ADR-0032), summed over the read's calls. A call whose JSON has no numeric `total_cost_usd` fails, so no spend goes uncounted. A ledger line that is not an entry fails the pass, which claims nothing. Side A and side B count toward the day's budget.
 
 **Stages.** The pool entry takes `daily_usd`, a positive number, and
 `light_overflow_usd`, zero or more; without a valid `daily_usd` a pass claims
@@ -33,12 +28,7 @@ A diff the pool cannot read takes the strong model, so it waits in `light only`.
 A running read finishes whatever the stage, so a day can end past a limit by the
 last read's cost. Reads past a limit stay open for any other worker.
 
-**Reservation.** A pass takes eligible reads in the board's claim order, up to
-its limit. Each read taken reserves its estimate, and each later read's stage is
-found from the spend plus the estimates reserved so far. A read that stage holds
-back waits for the next pass (`budget reserved: <n> reads wait on $<x> reserved
-for the reads in flight`) and keeps its fallback (ADR-0022); only the stage from
-the spend itself returns a fallback read to every worker.
+**Reservation.** A pass takes eligible reads in the board's claim order, up to its limit. Each read taken reserves its estimate, and each later read's stage is found from the spend plus the estimates reserved so far. A read that stage holds back waits for the next pass (`budget reserved: <n> reads wait on $<x> reserved for the reads in flight`) and keeps its fallback (ADR-0022); only the stage from the spend itself returns a fallback read to every worker.
 
 A read's estimate is its pull request's last full read on the same model: the
 last non-estimated ledger entry whose task is the read that pr-submit's record
@@ -230,21 +220,9 @@ reads once each commit on the main line's first-parent history (default
 as its change from its first parent. It never posts to GitHub and never gates; its
 findings feed the escape labels (ADR-0068).
 
-**The read.** Each merge is a `large_diff_read` at the merge commit, base its
-first parent, held for `merge-review-*` so no other worker claims it. The pool's
-read answers it through the pool's `uncopied_route` command and model (ADR-0077),
-whatever the shadow-only mode. Only checked blockers and concerns are findings. A
-diff over the board's read cap, or with no change, is recorded `not read` with
-why; a merge read is never split.
+**The read.** Each merge is a `large_diff_read` at the merge commit, base its first parent, held for `merge-review-*` so no other worker claims it. The pool's read answers it through the pool's `uncopied_route` command and model (ADR-0077), whatever the shadow-only mode. Only checked blockers and concerns are findings. A diff over the board's read cap, or with no change, is recorded `not read` with why; a merge read is never split.
 
-**The cap.** `"merge_review": {"daily_usd": <dollars>}` in the `pool` entry;
-without it or the route, the command names the fix and reads nothing. A read is
-a ledger row with `route: "merge_review"`; the day's spend is those rows' dollars
-on the local day, failed reads included. At or past the cap before a read, the
-merge is `cap reached` and stays unread, so a run passes the cap by one read at
-most. The other caps and stages count only their own rows; the uncopied route's
-estimate (ADR-0023) takes the model's rows of both. The per pull request flag
-(ADR-0045) leaves these rows out.
+**The cap.** `"merge_review": {"daily_usd": <dollars>}` in the `pool` entry; without it or the route, the command names the fix and reads nothing. A read is a ledger row with `route: "merge_review"`; the day's spend is those rows' dollars on the local day, failed reads included. At or past the cap before a read, the merge is `cap reached` and stays unread, so a run passes the cap by one read at most. The other caps and stages count only their own rows; the uncopied route's estimate (ADR-0023) takes the model's rows of both. The per pull request flag (ADR-0045) leaves these rows out.
 
 **Once per merge.** A done read writes `<records>/merge_reviews/<repo>_<sha12>.json`:
 the merge, its pull request (from the subject, as ADR-0068 finds it), the task,
@@ -254,11 +232,7 @@ request's records with a checked finding in the same file quoting one of its lin
 merge is not read again. A read with no answer writes no record: its calls are
 priced as ADR-0074 prices them, its task is withdrawn, and the next run reads it.
 
-**Digest and notice.** A run appends each merge's outcome and each finding to
-`<records>/merge_reviews/<project>_digest_<day>.txt` and sends one line to the
-project's inbox when its reads found anything. `--dry-run` lists what it would
-read and writes nothing else. A run while another holds the merge-review lock
-prints `skipped`; a merge with no answer exits 1.
+**Digest and notice.** A run appends each merge's outcome and each finding to `<records>/merge_reviews/<project>_digest_<day>.txt` and sends one line to the project's inbox when its reads found anything. `--dry-run` lists what it would read and writes nothing else. A run while another holds the merge-review lock prints `skipped`; a merge with no answer exits 1.
 
 ## ADR-0197: One Adapter Module Owns the Headless Client's Command Lines, Stream Events and Result Fields
 
@@ -294,3 +268,32 @@ M-86 asks whether a read with a fixed input finds what the coordinator's hand ch
 **Past the sample (amended 2026-12-28):** the stop would leave every draft after the sample unread, though the read found 10 of M-86's 13 serious findings. `hand_read.after_sample` (false by default) and `weekly_cap_usd` (20) let a pull request the stop refuses (it has no read in the sample) be read at the round's end, or by `dispatch hand-read`, once per head, under the same `max_cost_usd`; no read starts when that cap on top of what the reads past the sample cost in the last 7 days passes `weekly_cap_usd`. Such a record carries `outside_sample: true`. It counts towards neither `max_pulls`, `days`, `total_cap_usd` nor "read already" for a pull request of the sample, and `hand-read-report` leaves it out of the pull requests read, the spend, the merged list and every count, so M-86's numbers are the sample's alone; the report adds one line with the reads outside it and their spend in the last 7 days. The read stays sealed, arms nothing and holds nothing. Once the stop has closed the sample, a pull request read in it gets no read at a later head; a pull request with a read outside the sample stays outside it at every later head, though the stop reopens (a read that ended skipped no longer counts). `weekly_cap_usd` under `max_cost_usd` is refused as a config, as no read past the sample could start.
 
 **What it does not do:** the seal is the command's, not the file system's: the record is a plain file in the state folder, and a session that reads it first has broken the measurement, which the coordinator's discipline keeps. M-86's ship rule is not coded: the report gives counts and costs. Tests (`tests/test_dispatch_hand_read.py`) pin the config defaults and refusals, the command line with the effort and the cap, the prompt's packet, task and diff, the confining settings, the read's tree holding the head while the job's worktree gains a commit and an edit and gone after a done, failed or timed-out read, a malformed finding dropped and a wrong line kept, one read per head, a failed read carrying its cost, the stop on spend, pull requests and days, the round end reading only a ready pull request and sending one notice with no finding in it, the seal refusing before the record and printing after it, the record's checks and its single write, the shuffle fixed by the head with no source in it, and the counts with repeats counted once.
+
+## ADR-0216: One in N New Jobs Starts Without the Client's Git Instructions and the User's Output Style
+
+Status: Accepted
+Date: 2026-12-30
+
+LLMOrc's jobs from 12-23 to 12-27 loaded a median 33.6k to 35.8k tokens at the first turn (input, cache creation and cache read of the first request in the stream logs): 28 or 53 tools, 56 slash commands and up to 2 MCP servers. ADR-0198 cut that to a median 12.0k from 12-29 (183 jobs), so the 34k of the task is the old command line. **Measured** with one-line runs of the job command line (the job's model, 8 tools, strict MCP, no slash commands, auto-memory off): 9,017 tokens, of which tool schemas 5,643 (`--tools ""` gives 3,374), the client's system prompt about 1,993 (a `--system-prompt` replacement gives 7,024; not taken, as it carries the client's own safety text), the client's commit and pull request instructions with its git status snapshot 621 (8,396 without), and the user's Concise output style 482 (8,535 with `outputStyle` default). The project and user instruction files (none in the repository or the user folder), rules, the memory index (auto-memory off), the skills list and MCP servers load nothing. The brief is the rest of a real job's first turn, about 2,950.
+
+**Decision:** `dispatch.light_start` (absent or null: off; `{"one_in": n}`, default 1) puts one in `n` new jobs, those whose SHA-256 of `light-start:<item>` mod `n` is 0, in the light arm (`tasks/dispatch_light.py`). `dispatch_env.build` writes the arm into the job record as `light_start` true or false and, for a light job, adds `"includeGitInstructions": false` and `"outputStyle": "default"` to the job's settings file. The brief already says how a job commits, pushes and opens its pull request, and its rules and the deny hooks enforce it; a job's terminal text is read by no one. Only a new job (round 0) draws; each later round, fix rounds and a fold member's included, copies the round before's arm, or its absence, into its record (`dispatch_state.carry`), so a lineage is not split when the key is turned on or off or `one_in` changes. An arm already in the record stays. With the key off and under `dispatch.run_in` (the clone's client gets no settings file) nothing is written. The hooks, the deny file, the env and the permissions are the same in both arms, and the brief's safety lines are untouched. A light one-line run loads 7,914 tokens (-1,103), so a light job starts at about 10.9k with its brief, under the 20k the task set.
+
+**Not taken:** dropping tools (each of the 8 is used; ADR-0198), replacing the system prompt (it holds the client's safety text), and `--setting-sources project,local` (8,743, -274 tokens, the user's attribution settings, which no job uses, and every other user setting with them). Tests (`tests/test_dispatch_light.py`) pin the key's parse and refusals, its settable path, the draw being the item's alone, a later round and a fold member's fix round keeping their lineage's arm or its absence after the key changes, no arm with the key off or under run_in and an arm already written kept, and a light job's settings gaining only the two keys beside the same hooks, env and deny file.
+
+## ADR-0219: One `where` Call Runs Several Searches and File Ranges, and a Hook Names It After Four Single Reads
+
+Status: Accepted
+Date: 2026-12-30
+
+LLMOrc's jobs since 12-23 made one tool call in two thirds of 25,548 turns, and the turns that only searched or read cost about 620 of the 1,073 USD those jobs spent: each such turn sends the whole context again for one small answer. **The command** is `agent_tools where` (ADR-0007's symbol lookup, extended rather than a new command): `where [<symbol> ...] [--grep <regex> ...] [--read <path>[:A[-B]] ...] [--in <pathspec> ...] [--cap <n>] [--commit C] [--json]`. A symbol answers as before; each `--grep` is a `git grep -E` of the working tree's tracked files (the commit's, with `--commit`; `--in` limits it); each `--read` prints a file's lines `A` to `B`, `A-` to the end, a bare path whole, from the working tree or the commit's blob. Answers print in that order under one cap (default 150 lines, `--cap`): an answer that fits a fair share of the room keeps every row, the rest split what those leave, and each cut answer ends in a line naming what it cut (matches by file, or the line numbers of a read), the head line giving the count of rows cut. A cap too small for the answers is refused with the least that works. Exit 1 when any answer found nothing (a symbol with no definition, a search with no match, a range past the file's end), 2 when the repository, a path, a range or a pattern cannot be read. `agent_tools/where_multi.py` holds it; `where <symbol>` alone prints and exits as before.
+
+**The key and the hint.** `dispatch.multi_read` (absent or null: off; `{"one_in": n}`, default 1; set with `dispatch set multi_read`) puts one in `n` new jobs, those whose SHA-256 of `multi-read:<item>` mod `n` is 0 (its own draw, not `light_start`'s), in the armed arm (`tasks/dispatch_multi_read.py`). `dispatch_env.build` writes the arm into the job record as `multi_read` true or false; a later round copies its lineage's arm or its absence (`dispatch_state.carry`); nothing is drawn with the key off or under `dispatch.run_in`. An armed job's brief gains one line naming the command with its flags and the default cap (`dispatch_run.job_notes`), and its env gains `LLMORCH_MULTI_READ`, which switches on the plugin's `single_reads` PostToolUse hook (`plugin/hooks/single_reads.py`, run with the job's other post hooks). The hook reads the transcript's last turns; after four in a row that each made one call that only searches or reads (Read, Grep, Glob, a shell command of search, read or listing programs, `sed -n` or `where`) it adds one line of context naming the command, once per run (a mark in the temp folder, kept by session). It advises and never refuses; a mark that cannot be written, an unreadable transcript or a job not armed print nothing. **Not decided here:** whether the hint changes the share of single-call turns or the cost; that needs the key on for a sample of jobs and the arm in their records, which this ADR makes possible and does not measure. Tests (`tests/test_where_multi.py`, `tests/test_single_reads.py`, `tests/test_dispatch_multi_read.py`) pin the ranges, searches at a commit and in the tree, the cap holding for any mix with each cut named, the exits, the four-turn run and its once-per-run mark, the key's parse, draw, lineage and run_in guard, the env and the brief's line.
+
+## ADR-0220: One in N New Jobs Starts With the Files and Symbols Its Item Names Already Looked Up
+
+Status: Accepted
+Date: 2026-12-30
+
+LLMOrc's jobs since 12-23 spent about 300 of 1,073 USD before their first edit, most of it finding the files and functions their item already names. **The pack.** `agent_tools/where_pack.py` reads the item's text with no model and takes, in the text's order and each once: paths (`a/b.py`, with `:A` or `:A-B` when the text gives one), dotted names (`module.name`, `Class::name`), single names in backticks, snake_case and CamelCase words, and hyphened words (a command's name). At one commit, read from git objects, a path resolves to the tracked file it names or the one tracked file ending in it; a symbol through `where`'s index (`agent_tools/where.py`, ADR-0007) to its definitions, and a `module.name` whose qualifier is a file's stem to the name's definitions in that file; a symbol with no definition, or a hyphened word read with `_` for `-`, to the one code file with that stem. Each resolved name is an entry: a symbol's definitions (at most 2) as path and line range, the definition's text when it is at most 12 lines and 900 characters, and its callers and tests (at most 4 each, with the rest counted); a file's line range (the text's, or the whole file) and, for a Python module, the files that use it and its tests. A path or symbol that resolves to nothing is left out and counted in the head line; a hyphened word that names no file is prose and is not counted. At most 24 names are looked up (the rest counted). **The cap.** The pack is at most 60 lines and 6,000 characters with its head line; entries are kept whole in order while they fit and an entry that does not fit is cut and counted, never shortened. An item that resolves to nothing adds nothing.
+
+**The key.** `dispatch.job_lookup` (absent or null: off; `{"one_in": n}`, default 1; `dispatch set job_lookup`) puts one in `n` new jobs, those whose SHA-256 of `job-lookup:<item>` mod `n` is 0 (its own draw), in the armed arm (`tasks/dispatch_job_lookup.py`). `dispatch_env.build` writes the arm into the job record as `job_lookup` true or false; a later round copies its lineage's arm or its absence (`dispatch_state.carry`); nothing is drawn with the key off or under `dispatch.run_in`. An armed task round's brief ends in the pack (`dispatch_run.job_notes`), read at the worktree's HEAD after the rebase and prepare, which for a new job is its base commit, and the record gains `job_lookup_pack` (commit, entries, names left out, entries cut, lines, characters); any error in the lookup, a tree git cannot read or a fault in the pack's code alike, records the error's type and text there and starts the job without a pack, never failing the round. A fix round gets none: its brief is the pull request's. **Not decided here:** whether the pack lowers the cost before a job's first edit; that needs the key on for a sample of jobs and the two arms compared from their records. Tests (`tests/test_where_pack.py`, `tests/test_dispatch_job_lookup.py`) pin the names taken from a text, the entries and counts at a commit and not the working tree, the stem fallback, the cap with whole entries, the name limit, the key's parse, draw, lineage and run_in guard, and the brief's pack for an armed task round only.

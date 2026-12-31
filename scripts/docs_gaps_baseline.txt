@@ -1,4 +1,3 @@
-command tasks ci-wait
 command tasks gh-webhook
 command tasks gh-webhook-service
 command tasks pr-hand-check-waiting

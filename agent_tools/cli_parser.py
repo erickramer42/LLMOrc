@@ -4,7 +4,7 @@ import argparse
 import difflib
 import textwrap
 
-from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log
+from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log, where_multi
 
 PROG = "python -m agent_tools"
 DESCRIPTION = "Short answers about builds, tests, findings, mutants and symbols."
@@ -79,10 +79,19 @@ def _add_log_commands(sub) -> None:
     m.add_argument("--recover", action="store_true", help="put back a killed run's backup, even over an edited file")
     m.add_argument("--step", help=argparse.SUPPRESS)
     m.add_argument("--logs", help=argparse.SUPPRESS)
-    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit")
-    w.add_argument("symbol", help="a name, Class::name or Class.name")
+    w = sub.add_parser("where", help="A symbol's definitions, callers and tests at a commit; with --grep and --read, "
+                                     "several searches and file ranges in one call under an output cap")
+    w.add_argument("symbol", nargs="*", help="a name, Class::name or Class.name")
     w.add_argument("--repo", default=".", help="a clone or worktree (default: here)")
-    w.add_argument("--commit", default="HEAD")
+    w.add_argument("--commit", help="the commit to read (default: HEAD for a symbol; the working tree for --grep and --read)")
+    w.add_argument("--grep", action="append", default=[], metavar="PATTERN",
+                   help="an extended regular expression to search for, as often as needed")
+    w.add_argument("--read", action="append", default=[], metavar="PATH[:A[-B]]",
+                   help="a file's lines A to B (a bare path: the whole file), as often as needed")
+    w.add_argument("--in", dest="paths", action="append", default=[], metavar="PATHSPEC",
+                   help="limit every --grep to these paths, as often as needed")
+    w.add_argument("--cap", type=int, default=where_multi.DEFAULT_CAP,
+                   help="the most lines printed for all answers, the cut named (default %(default)s)")
     y = sub.add_parser("why", help="One line's history: its commit, pull request, recorded review and "
                                    "blockers, cited ADRs and later commits")
     y.add_argument("target", help="file:line, the file relative to the checkout")
@@ -375,6 +384,11 @@ def _add_round_command(sub) -> None:
                                                          "draft, armed and hold state; capped at 2400 bytes")
     rd.add_argument("--checked", action="store_true", help="with --pr: record the head as hand-checked, so the next "
                                                            "packet lists only the commits after it")
+    ch = sub.add_parser("changes", help="Only the rows of round, pr-actions and dispatch status that differ from this "
+                                        "caller's last call; round and dispatch are read now, the action file's age is printed")
+    ch.add_argument("--project", help="the projects.json project (default: the one with github)")
+    ch.add_argument("--full", action="store_true", help="print every row, not only the changed ones, and keep them as the "
+                                                        "baseline of the next call")
 
 
 def _add_report_commands(sub) -> None:
@@ -491,6 +505,22 @@ def _add_gpu_command(sub) -> None:
     gs.add_argument("--reason", metavar="WHY", help="why, kept in mcp_records/recovery_log.jsonl with who and when")
 
 
+def _add_report_bug(sub) -> None:
+    rb = sub.add_parser("report-bug", help="Report a defect in these tools from a project that uses them: adds one open roadmap item "
+                                           "(tags bug, reported; never ready or ranked up) to the tools' own project, which the "
+                                           "reporting project's `report_bug` key in projects.json names; off with no key; a repeat "
+                                           "of an open item adds nothing; a secret shape, a control character or an oversized "
+                                           "field is refused")
+    rb.add_argument("--title", help="the defect in one line")
+    rb.add_argument("--command", dest="bug_command", help="the command that showed it")
+    rb.add_argument("--expected", help="what it should have given")
+    rb.add_argument("--actual", help="what it gave")
+    rb.add_argument("--record", help="a path to the job record or log that shows it (kept as text, never read)")
+    rb.add_argument("--sha", help="the commit of the tools the command ran against")
+    rb.add_argument("--project", help="the reporting project (default: the one whose folder this is)")
+    rb.add_argument("--dry-run", action="store_true", help="run every check and say what would be added; write and send nothing")
+
+
 def _add_project_commands(sub) -> None:
     """The roadmap to features: roadmap, measurements, docs and features."""
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
@@ -523,6 +553,7 @@ def _add_project_commands(sub) -> None:
     rp.add_argument("--detail", help="add, intake: the item's longer text")
     rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, ready, gate, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
+    _add_report_bug(sub)
     ms = sub.add_parser("measure", help="The measurement playbook: next names the next M-NN, the file with room for its "
                                          "entry and the index section to add to; check M-NN verifies the registration "
                                          "commit holds only that entry and its index bullet, that a sample file does "
@@ -537,7 +568,10 @@ def _add_project_commands(sub) -> None:
     st.add_argument("--health", action="store_true", help="instead: only the review loop's health (each service's last pass, the reads waiting, the keeper STOP, the pool budget and the holds); exit 0 OK, 1 WARN, 2 FAIL")
     st.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (offline)")
     st.add_argument("--pause", action="store_true", help="before /clear: list each open worktree and unlanded branch the "
-                                                         "notes section does not name; exit 1 when any, silent when none")
+                                                         "notes section does not name, leaving out (and counting) the "
+                                                         "worktrees the dispatcher or the run queue has a record of; exit 1 "
+                                                         "when any, 0 when none (silent only when nothing was left out "
+                                                         "either)")
     dc = sub.add_parser("doc-check", help="Claims in a project's committed docs that no longer match its code or records: "
                                            "links, cited paths, commands and flags, cited ADRs, symbols, versions and counts; "
                                            "each finding gives file:line, the claim, what is true now and the fix; exit 1 on any")
@@ -750,8 +784,9 @@ def _add_lane_open_command(sub) -> None:
 def _add_coord_command(sub) -> None:
     co = sub.add_parser("coord", help="`open` opens the coordinator as `lane open` opens a lane, its record named to the "
                                       "session; `saved` confirms the save the Stop hook asks for past "
-                                      "coordination.restart.context_tokens (ADR-0206)")
-    co.add_argument("action", choices=("open", "saved"))
+                                      "coordination.restart.context_tokens; `restart` sweeps for a confirmed save "
+                                      "to carry out, --run carries out the hook's request (ADR-0206)")
+    co.add_argument("action", choices=("open", "saved", "restart"))
     co.add_argument("--project", help="the projects.json project (default: the one with github)")
     co.add_argument("--model", help="open: the session's model, as the client takes it")
     co.add_argument("--effort", help="open: the session's effort level")
@@ -763,6 +798,14 @@ def _add_coord_command(sub) -> None:
                                                          "context (repeat for each)")
     co.add_argument("--running", action="append", help="saved: one piece of running work and how to find it "
                                                         "(repeat for each)")
+    co.add_argument("--run", action="store_true", help="restart: carry out the request the Stop hook wrote (the "
+                                                       "detached run); without it, the 10-minute sweep")
+    co.add_argument("--clear-hold", action="store_true", help="restart: clear the hold a failed restart set")
+    co.add_argument("--install", action="store_true", help="restart: print the 10-minute sweep's job; with --apply, "
+                                                           "register it on this machine")
+    co.add_argument("--apply", action="store_true", help="restart --install: register the job")
+    co.add_argument("--os", choices=("windows", "linux", "macos"), help="restart --install: the target OS (default: "
+                                                                        "this one)")
 
 
 def build_parser() -> tuple[argparse.ArgumentParser, tuple[str, ...]]:

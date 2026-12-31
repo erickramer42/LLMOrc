@@ -21,6 +21,7 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 NO_TOOLS = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
 OPEN = ("draft", "ready", "held", "armed", "merge-ready")
 CLEAN, FINDINGS, FAILED, SKIPPED, UNAVAILABLE = "clean", "findings", "failed", "skipped", "unavailable"
+BLOCKER, CONCERN = "blocker", "concern"
 BRIEF = """\
 You read pull request #{pr} (branch {branch} at {head}) while its CI runs, before a person's hand check.
 Hand-check the diff against the task: read the changed code and every changed doc claim against the code.
@@ -28,15 +29,19 @@ You are in the pull request's worktree with read-only tools (Read, Glob, Grep).
 Report the defects this change brings in and each changed doc claim the code does not bear out, the most serious first,
 at most {most}. Leave out style, taste and lines the change did not touch.
 Each finding names the file (its path from the worktree root), the line as the file stands at this head, the problem in a
-sentence, and the fix.
+sentence, and the fix.{severity}
 Answer with one JSON object and nothing else: {{"findings": [{{"file": "path/to/file.py", "line": 12, "problem": "...",
-"fix": "..."}}]}}, an empty list when you find nothing.
+"fix": "..."{severity_json}}}]}}, an empty list when you find nothing.
 {web}
 Task:
 {task}
 
 Diff against {trunk}:
 {diff}"""
+SEVERITY = """
+Give each finding its severity: "blocker" when it holds against the code and, shipped, gives a wrong result, loses data,
+breaks a build or a test, or is a changed doc claim the code contradicts; else "concern"."""
+SEVERITY_JSON = ', "severity": "blocker"'
 Client = Callable[[List[str], str, Path, float], dict]
 
 
@@ -69,16 +74,21 @@ def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dic
     return client_adapter.of().run_read(cmd, prompt, tree, timeout_s)
 
 
-def parse(text: str) -> list:
-    """The findings list of the answer, a fenced block or JSON with words around it taken too; ValueError when there is none."""
+def answer(text: str) -> object:
+    """The JSON of the answer, a fenced block or JSON with words around it taken too; None when there is none."""
     st = text.strip()
     if st.startswith("```") and st.endswith("```") and "\n" in st:
         st = st[st.index("\n") + 1:-3].strip()
     try:
-        obj = json.loads(st)
+        return json.loads(st)
     except ValueError:
         m = re.search(r"\{.*\}", st, re.S)
-        obj = json.loads(m.group(0)) if m else None
+        return json.loads(m.group(0)) if m else None
+
+
+def parse(text: str) -> list:
+    """The findings list of the answer; ValueError when there is none."""
+    obj = answer(text)
     if not isinstance(obj, dict) or not isinstance(obj.get("findings"), list):
         raise ValueError(f"no findings object: {text[:200]!r}")
     return obj["findings"]
@@ -96,8 +106,9 @@ def _lines(tree: Path, name: str) -> Optional[Tuple[str, int]]:
 
 
 def checked(found: list, tree: Path) -> Tuple[List[dict], int]:
-    """The findings that name a file in the worktree, a line inside it, a problem and a fix, the first MAX_FINDINGS of them;
-    and how many were dropped."""
+    """The findings that name a file in the worktree, a line inside it, a problem and a fix, the first MAX_FINDINGS of them,
+    each a blocker unless the read called it a concern (a read from before the severity is all blockers); and how many were
+    dropped."""
     keep: List[dict] = []
     for f in found:
         f = f if isinstance(f, dict) else {}
@@ -108,7 +119,8 @@ def checked(found: list, tree: Path) -> Tuple[List[dict], int]:
         at = _lines(tree, name)
         if at is None or line > at[1]:
             continue
-        keep.append({"file": at[0], "line": line, "problem": " ".join(problem.split()), "fix": " ".join(fix.split())})
+        keep.append({"file": at[0], "line": line, "problem": " ".join(problem.split()), "fix": " ".join(fix.split()),
+                     "severity": CONCERN if f.get("severity") == CONCERN else BLOCKER})
     return keep[:MAX_FINDINGS], len(found) - len(keep[:MAX_FINDINGS])
 
 
@@ -152,7 +164,8 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     if len(diff) > DIFF_CHARS:
         diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
-                          trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "")
+                          trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "",
+                          severity=SEVERITY if cfg.one_list else "", severity_json=SEVERITY_JSON if cfg.one_list else "")
     try:
         settings = settings_of(cfg, pr, head, run)
     except (DispatchError, OSError) as exc:
@@ -170,6 +183,9 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
                         "note": f"unavailable: the client's {gone.kind} error ({gone.text}); the read has not run, so the pull "
                                 "request is held and never counts as clean"}
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
+        wrong = adapter.not_ran(obj, pre.model)
+        if wrong:
+            raise ValueError(wrong)
         found, dropped = checked(parse(adapter.text(obj)), tree)
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
         return {**out, "state": FAILED, "cost": round(cost, 4), "secs": round(time.monotonic() - started, 1),

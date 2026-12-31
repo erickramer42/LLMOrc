@@ -65,7 +65,8 @@ class FakeGh:
         path = args[-1]
         if "/git/ref/heads/" in path:
             if self.head_refused:
-                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"gh: HTTP 502")
+                err = b"gh: HTTP 502" if self.head_refused is True else str(self.head_refused).encode()
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=err)
             branch = path.split("/git/ref/heads/")[1]
             pushed = sorted(self.runs, key=lambda r: r["created_at"])
             head = (self.head if branch == "main" else None) or self.heads.get(branch) \

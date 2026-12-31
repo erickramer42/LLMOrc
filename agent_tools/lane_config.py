@@ -78,18 +78,19 @@ def precheck(proj) -> dict:
     caps, fail (the default) or warn for the size-caps result, with caps_files, the project's file-length script (its LIMIT, exempt and BASELINE), and caps_functions, its function baseline, and checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
     templates with {sha} (under the main checkout, the git common directory's parent) whose file marks a commit another tool
     already verified, so a push of it skips the pre-push checks, and fix_rounds and first_pushes, each full (the default)
-    or quick, with fix_round_suites, fix_round_ci and fix_round_log, a dispatcher job's quick push (precheck_quick.py)."""
+    or quick, with fix_round_suites, fix_round_ci and fix_round_log, a dispatcher job's quick push (precheck_quick.py),
+    and checks_off, the fix-cause checks the project turns off by name (precheck_checks.OFF)."""
     # trap: precheck imports this module and precheck_quick imports precheck, so a top-level import is a cycle
     from agent_tools import precheck_quick
     section = _paths(proj, "precheck", "compile_db", *precheck_caps.KEYS, *precheck_quick.KEYS,
-                     lists=("test_paths", "passed_records", *precheck_quick.LISTS),
+                     lists=("test_paths", "passed_records", "checks_off", *precheck_quick.LISTS),
                      raw=("generated", "parity", "checks", "screens", *precheck_quick.RAW))
     bad = precheck_quick.problem(section)
     bad = bad or (generated_files.problem(section["generated"]) if "generated" in section else "")
     bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
-    bad = bad or precheck_caps.problem(section)
+    bad = bad or precheck_caps.problem(section) or precheck_checks.off_problem(section)
     if not bad and "screens" in section:
         bad = f"screens: {ui_screens.problem(section['screens'])}" if ui_screens.problem(section["screens"]) else ""
     for template in section.get("passed_records", []):
@@ -134,8 +135,8 @@ def status(proj) -> dict:
 
 def tidy(proj) -> dict:
     """The project's optional tidy section: out_dirs, the folders whose files expire (log_dir's parent when absent), and
-    keep, fnmatch globs of branch and worktree folder names the scheduled pass never removes; days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes."""
-    return _paths(proj, "tidy", numbers=("days", "out_days"), lists=("out_dirs", "keep"))
+    keep, fnmatch globs of branch and worktree folder names the scheduled pass never removes; days, out_days, the age in days at which clutter, an idle worktree or an out folder file goes; branch_days, the age in days of its tip commit at which the scheduled pass bundles and deletes a local branch that holds work no remote has (7)."""
+    return _paths(proj, "tidy", numbers=("days", "out_days", "branch_days"), lists=("out_dirs", "keep"))
 
 
 def build_home(proj) -> dict:
@@ -190,9 +191,11 @@ POS = re.compile(r"^-?\d+,-?\d+$")
 def launch(proj) -> dict:
     """The project's optional launch section for `lane open`: windows, linux and macos, each the terminal command (a list of
     words; {project}, {lane} and {cwd} are filled, {pos} becomes --pos x,y or nothing, {command} becomes the session's
-    command) that opens a tab, client, the session's program and its first words ({model} and {effort} filled; the
-    defaults are in agent_tools/lane_launch.json), and pos, a window's x,y."""
-    section = _paths(proj, "launch", "pos", lists=(*LAUNCH_OS, "client"))
+    command) that opens a tab, client, the session's program and its first words ({lane}, {model} and {effort} filled; the
+    defaults are in agent_tools/lane_launch.json), resume, the words that resume a coordinator's old session after a
+    failed restart ({session} filled too; default the client's words with --resume {session}, ADR-0206), and pos, a
+    window's x,y."""
+    section = _paths(proj, "launch", "pos", lists=(*LAUNCH_OS, "client", "resume"))
     if "pos" in section and not POS.match(section["pos"]):
         raise LaneConfigError(f"lanes.json: launch.pos is x,y in whole numbers, not {section['pos']!r}")
     bad = next((k for k in LAUNCH_OS if k in section and section[k].count("{command}") != 1), None)

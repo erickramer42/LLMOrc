@@ -18,7 +18,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import cli_lanes, start, start_notes  # noqa: E402
+from agent_tools import cli_lanes, coord, coord_save, owner, start, start_notes  # noqa: E402
+from tasks import dispatch_state, profile_pin  # noqa: E402
+from tasks.projects import load_project  # noqa: E402
+from tests.test_coord_save import saved_rows  # noqa: E402
 
 
 def git(cwd, *args) -> str:
@@ -230,6 +233,133 @@ class PauseTest(Repo):
         (self.root / ".agent_tools" / "start.json").unlink()
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli_lanes.start_command(args), 2)
+
+
+class DispatcherTreesTest(Repo):
+    """The pause check leaves out a worktree the dispatcher or the run queue of any project has a record of; every other
+    worktree and every unlanded branch stays named, and coord saved passes while a job runs."""
+
+    def setUp(self):
+        super().setUp()
+        base = self.root.parent
+        (base / "other").mkdir()
+        self.demo_state, other_state, jobs = base / "state-demo", base / "state-other", base / "jobs"
+        self.projects = base / "projects.json"
+        self.coord = base / "coord"
+        self.coord.mkdir()
+        (self.coord / "coordination.md").write_text("| Lane | Status |\n", encoding="utf-8")
+        coordination = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": str(self.coord), "restart": {}}
+        client = {"client": "agent", "settings_flag": "--settings", "worktree_root": str(jobs)}
+        self.projects.write_text(json.dumps({"projects": {
+            "demo": {"root": str(self.root), "github": "o/demo", "coordination": coordination,
+                     "dispatch": {**client, "state_dir": str(self.demo_state)}},
+            "other": {"root": str(base / "other"), "github": "o/other", "dispatch": {**client, "state_dir": str(other_state)}}}}),
+            encoding="utf-8")
+        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.projects),
+                                                       "LLMORCH_RECORDS_DIR": str(base / "records")}))
+
+        def tree(path, *how):
+            git(self.root, "worktree", "add", "-q", *how, str(path), "main")
+            return path
+
+        def job(state, item, worktree, **more):
+            dispatch_state.write(state, {**dispatch_state.new_record(item, "code", item, "m", "low", False, None),
+                                         "worktree": str(worktree), **more})
+
+        job_a = tree(jobs / "job-a", "-b", "dispatch/a")
+        commit(job_a, "work.txt")
+        tree(jobs / ".scratch" / "job-a" / "parent", "--detach")
+        job(self.demo_state, "a", job_a, runtime=str(tree(self.demo_state / "runtime" / "bbbbbbbbbbbb", "--detach")))
+        job(other_state, "b", tree(jobs / "job-b", "-b", "dispatch/b"))
+        tree(other_state / "runtime" / "aaaaaaaaaaaa", "--detach").joinpath(profile_pin.MARKER).write_text("x", encoding="utf-8")
+        tree(self.demo_state / "runtime" / "cccccccccccc", "--detach")
+        for name in ("rq-locked", "rq-open", "locked-alone"):
+            tree(base / name, "--detach")
+        for name in ("rq-locked", "locked-alone"):
+            git(self.root, "worktree", "lock", "--reason", "a run", str(base / name))
+        queue = base / "records" / "run_queue" / "other"
+        queue.mkdir(parents=True)
+        for n, name in enumerate(("rq-locked", "rq-open"), 1):
+            (queue / f"m{n}.1.json").write_text(json.dumps({"item": f"m{n}", "cwd": str(self.root),
+                                                             "cmd": f"python run.py {(base / name).as_posix()}"}), encoding="utf-8")
+        tree(base / "plain", "-b", "feat/plain")
+        self.kinds = {"job-a": "job", "parent": "scratch", "job-b": "job", "aaaaaaaaaaaa": "runtime", "bbbbbbbbbbbb": "runtime",
+                      "cccccccccccc": "", "rq-locked": "run-queue", "rq-open": "", "locked-alone": "", "plain": ""}
+
+    def test_each_kind_of_tree_is_left_out_or_named_and_the_count_says_how_many(self):
+        own = start.dispatcher_records()
+        trees = owner.parse_trees(git(self.root, "worktree", "list", "--porcelain"))[1:]
+        self.assertEqual({Path(t.path).name: start.left_out(t, own) for t in trees}, self.kinds)
+        self.notes("nothing here")
+        checked = start.pause_check(self.root, fetch=False)
+        named = {Path(row.removeprefix("worktree ").partition(": open")[0]).name for row in checked.lines if row.startswith("worktree ")}
+        self.assertEqual(named, {name for name, kind in self.kinds.items() if not kind})
+        self.assertEqual(checked.left_out, sum(1 for kind in self.kinds.values() if kind))
+        self.assertFalse(any(row.startswith("branch dispatch/") for row in checked.lines), checked.lines)
+        self.assertEqual(checked.left_branches, 1)
+        args = SimpleNamespace(pause=True, health=False, project=None, no_fetch=True, json=False)
+        out, cwd = io.StringIO(), os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli_lanes.start_command(args), 1)
+        self.assertTrue(out.getvalue().endswith("left out 6 worktrees and 1 branch the dispatcher or the run queue has a record of\n"))
+
+    def test_a_branch_is_left_out_only_while_its_job_runs_or_its_pull_request_is_open_or_merged(self):
+        base_tree = git(self.root, "rev-parse", "main^{tree}")
+        table = [
+            ("running", None, True), ("blocked", None, True), ("question", None, True),
+            ("failed", None, False), ("lost", None, False), ("stopped", None, False), ("unfinished", None, False),
+            ("failed", 7, True), ("ready", 7, True), ("armed", 7, True), ("merged", 7, True), ("done", 7, True),
+            ("closed", 7, False), ("dropped", 7, False), ("stale", 7, False),
+            ("merged", None, False), ("done", None, False), ("dropped", None, False), ("reported", None, False)]
+        for n, (state, pr, _left) in enumerate(table):
+            git(self.root, "branch", f"dispatch/t{n}", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", f"t{n}"))
+            dispatch_state.write(self.demo_state, {**dispatch_state.new_record(f"t{n}", "code", "t", "m", "low", False, None),
+                                                   "state": state, "pr": pr})
+        git(self.root, "branch", "dispatch/norecord", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "n"))
+        git(self.root, "branch", "dispatch/zzz", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "z"))
+        (dispatch_state.jobs_dir(self.demo_state) / "zzz-0.json").write_text("{", encoding="utf-8")
+        git(self.root, "branch", "dispatch/theirs", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", "o"))
+        dispatch_state.write(self.demo_state.parent / "state-other",
+                             dispatch_state.new_record("theirs", "code", "t", "m", "low", False, None))
+        self.notes("nothing here")
+        checked = start.pause_check(self.root, fetch=False)
+        named = {row.split(":")[0].removeprefix("branch ") for row in checked.lines if row.startswith("branch ")}
+        want = ({f"dispatch/t{n}" for n, (_, _, left) in enumerate(table) if not left}
+                | {"dispatch/norecord", "dispatch/zzz", "dispatch/theirs"})
+        self.assertEqual(named, want)
+        self.assertEqual(checked.left_branches, 1 + sum(left for *_, left in table))
+
+    def test_a_branch_is_judged_by_its_newest_round_not_by_any_round(self):
+        base_tree = git(self.root, "rev-parse", "main^{tree}")
+        table = [
+            (("question", None), ("dropped", None), False), (("blocked", None), ("failed", None), False),
+            (("ready", 7), ("closed", 7), False), (("question", None), ("running", None), True),
+            (("failed", None), ("ready", 7), True), (("dropped", None), None, False), (("question", None), None, True)]
+        for n, (first, second, _left) in enumerate(table):
+            git(self.root, "branch", f"dispatch/r{n}", git(self.root, "commit-tree", base_tree, "-p", "main", "-m", f"r{n}"))
+            for rnd, step in enumerate(filter(None, (first, second))):
+                dispatch_state.write(self.demo_state, {**dispatch_state.new_record(f"r{n}", "code", "t", "m", "low", False, None, rnd),
+                                                       "branch": f"dispatch/r{n}", "state": step[0], "pr": step[1]})
+        self.notes("nothing here")
+        checked = start.pause_check(self.root, fetch=False)
+        named = {row.split(":")[0].removeprefix("branch ") for row in checked.lines if row.startswith("branch ")}
+        self.assertEqual(named, {f"dispatch/r{n}" for n, (*_, left) in enumerate(table) if not left})
+        self.assertEqual(checked.left_branches, 1 + sum(left for *_, left in table))
+
+    def test_coord_saved_passes_with_a_job_running_once_the_notes_name_the_rest(self):
+        self.notes("cccccccccccc rq-open locked-alone plain")
+        transcript = self.root.parent / "t.jsonl"
+        transcript.write_text("".join(json.dumps(r) + "\n" for r in saved_rows()), encoding="utf-8")
+        record = self.root.parent / "records" / "lanes" / "demo-lane1.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"pid": 7, "session_id": "s1", "transcript_path": str(transcript)}), encoding="utf-8")
+        coord_save.write_json(coord_save.save_path("demo", "lane1"), {"session_id": "s1", "asks": 1, "asked_utc": "T",
+                                                                     "notes_at_ask": "n1", "board_at_ask": "b1"})
+        proj = load_project("demo", self.projects)
+        line = coord.saved(proj, [], ["job a"], environ={coord_save.RECORD_ENV: str(record)}, tree=lambda *_: [])[0]
+        self.assertIn("save confirmed", line)
 
 
 class ConfigTest(unittest.TestCase):

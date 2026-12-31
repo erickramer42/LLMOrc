@@ -32,6 +32,8 @@ def tell(inbox: Optional[str], text: str) -> str:
     """Sends the text to the inbox file's session; returns why not, or ""."""
     if not inbox:
         return "no inbox known"
+    if pipe_inbox.held(Path(inbox), [text]):
+        return ""
     box, why = pr_notify.read_inbox(Path(inbox))
     if box is None:
         return why

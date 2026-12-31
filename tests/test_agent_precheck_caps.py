@@ -109,7 +109,8 @@ class Caps(unittest.TestCase):
             with self.subTest(value):
                 self.assertEqual(precheck_caps.problem({"caps": value}), bad)
         self.assertIn("inside the checkout", precheck_caps.problem({"caps_files": "../x.py"}))
-        self.assertEqual(precheck_caps.options({"caps_files": "s.py"}), {"mode": "fail", "files": "s.py", "functions": ""})
+        self.assertEqual(precheck_caps.options({"caps_files": "s.py", "checks_off": ["script-modes"]}),
+                         {"mode": "fail", "files": "s.py", "functions": "", "off": ("script-modes",)})
 
     def test_what_the_project_exempts_or_baselines_passes(self):
         script = "LIMIT = 500\nBASELINE = 'scripts/base.txt'\n\n\ndef exempt(path):\n    return path.startswith('gen/')\n"

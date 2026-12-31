@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import flake_rerun, infra_rerun, lane_route, no_runner, pr_notify, pr_service
+from tasks import flake_rerun, infra_rerun, lane_route, no_runner, pipe_inbox, pr_notify, pr_service
 from tasks.board import STAMP, Board, TaskError
 from tasks.lane_route import LaneOf
 from tasks.pr_github import PASSED_CHECKS, GitHub, newest_workflow_runs
@@ -233,7 +233,10 @@ def write_file(where: Path, data: str) -> None:
 
 
 def send_texts(where: Path, contents: List[str]) -> str:
-    """Sends the texts to the inbox file's session; returns why not, or ""."""
+    """Sends the texts to the inbox file's session, or holds them while a coordinator's restart holds it; returns why
+    not, or ""."""
+    if pipe_inbox.held(where, contents):
+        return ""
     inbox, why = pr_notify.read_inbox(where)
     if inbox is None:
         return why

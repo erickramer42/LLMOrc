@@ -264,9 +264,12 @@ class GrantTest(unittest.TestCase):
                 mock.patch.object(dispatch_end, "load_project", return_value=load_project("demo", self.projects)), \
                 mock.patch.object(pr_ready_merge, "trunk_sha", return_value=""):
             settle = lambda: dispatch_end.settle(cfg, hub, rec, hub.view(5), [hub.view(3)])  # noqa: E731
-            self.assertEqual(settle(), {"state": "held", "note": "overlap: waits for #3, open before it and changing "
-                                        "docs/a.md, and the merge of the two on main could not be read: main's head "
-                                        "could not be read"})
+            held = settle()
+            self.assertEqual(held["state"], "held")
+            self.assertTrue(held["note"].startswith(
+                "overlap: waits for #3, open before it and changing docs/a.md, and the merge of the two on main could not "
+                "be read: main's head could not be read; to let #5 go first instead, hold #3 for merge order: "
+                "dispatch mark 3 --as held"), held["note"])
             self.grant("overlap", pull={**PLAIN, "head": NEW}, head=NEW)
             self.assertEqual(settle()["state"], "held")
             self.grant("overlap")

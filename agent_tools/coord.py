@@ -1,4 +1,4 @@
-"""coord open and coord saved (ADR-0206): the coordinator opened as a lane is, its record named to the session, and the confirm of the save the Stop hook asks for."""
+"""coord open, coord saved and coord restart (ADR-0206): the coordinator opened as a lane is, its record named to the session, the confirm of the save the Stop hook asks for, and the restart (coord_run)."""
 
 import os
 import sys
@@ -27,7 +27,9 @@ def digests_for(proj, rule):
 
 
 def pause_for(proj):
-    """`start --pause`'s lines for the project's checkout: empty when it passes, its error as one line when it cannot run."""
+    """`start --pause`'s lines for the project's checkout, the worktrees the dispatcher or the run queue has a record of
+    left out (start.pause_check), so a job running does not hold the save: empty when it passes, its error as one line
+    when it cannot run."""
     def read():
         try:
             return start.pause(Path(proj.root), proj.name)
@@ -49,9 +51,27 @@ def tell_for(proj, projects_file=None):
     return tell
 
 
-def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None) -> list:
+def hold_lines(proj, rule, session_id: str, projects_file=None) -> str:
+    """From the ask on, and again from a confirmed save on (a Stop between them may have sent the held lines to the
+    session), the notifier's lines for the coordinator's inbox are held (tasks/coord_hold.py). "" when held or the
+    project has no inbox, else why the hold did not open, which goes into the log and stops nothing."""
+    from tasks import coord_hold, projects
+
+    try:
+        inbox = pr_notify.inbox_file(Board(projects_file=projects_file), proj.name)
+        if inbox is not None:
+            coord_hold.open_window(proj.name, rule.coordinator, inbox, session_id)
+        return ""
+    except (projects.ProjectError, TimeoutError, OSError) as exc:
+        why = str(exc) or type(exc).__name__
+    coord_save.log(proj.name, rule.coordinator, "hold failed", "hook", why)
+    return why
+
+
+def saved(proj, questions: list, running: list, pause=None, environ=os.environ, tree=None, projects_file=None) -> list:
     """The confirm, run from the coordinator's session: its record is the one LLMORCH_COORD_RECORD names, as the hook
-    reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote."""
+    reads it, so a Sessions row keyed `name [..]` reads the record `coord open` wrote. The confirm holds the notifier's
+    lines (hold_lines) through the idle wait before the restart."""
     rule = rule_of(proj)
     where = coord_save.save_path(proj.name, rule.coordinator)
     named = environ.get(coord_save.RECORD_ENV)
@@ -64,12 +84,22 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
     from agent_tools import coord_checks
 
     coord_save.write_json(where, {**out, "tree": (tree or coord_checks.tree_now)(record.get("pid"), os.getpid())})
+    coord_save.log(proj.name, rule.coordinator, "saved", "hook",
+                   "the ask's answer: the notes and the board are written" if not out.get("again") else
+                   "the answer to an ask again after an agent's line", out.get("confirmed_utc"),
+                   coord_save.context_size(record), again=bool(out.get("again")), questions=len(questions),
+                   running=len(running))
+    hold_lines(proj, rule, record.get("session_id"), projects_file)
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
             f"{where}; end the turn with this one reply, word for word: {coord_save.closing_reply(rule.restart)}"]
 
 
 def main(args, load=review.project) -> int:
-    """coord open|saved: 0 done, 2 refused or not read, with the reason on stderr."""
+    """coord open|saved|restart: 0 done, 2 refused or not read, with the reason on stderr."""
+    if args.action == "restart":
+        from agent_tools import coord_run
+
+        return coord_run.main(args, load)
     try:
         proj = load(args.project)
         if args.action == "open":

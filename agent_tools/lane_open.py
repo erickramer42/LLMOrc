@@ -18,6 +18,7 @@ from tasks.projects import projects_path
 REPO = Path(__file__).resolve().parents[1]
 GATE = REPO / "plugin" / "hooks" / "start_gate.py"
 SESSION = Path(__file__).resolve().with_name("lane_session.py")
+TAB = SESSION.with_name("lane_tab.py")
 DEFAULTS = json.loads(Path(__file__).with_name("lane_launch.json").read_text(encoding="utf-8"))
 GATE_SECS = 120
 PID_SECS = 20
@@ -148,10 +149,10 @@ def launch_argv(proj, lane: str, cwd: Path, command: list, os_name: str | None =
     return out
 
 
-def session_argv(proj, record: Path, model: str, effort: str, coord: bool = False) -> list:
+def session_argv(proj, lane: str, record: Path, model: str, effort: str, coord: bool = False) -> list:
     client = lane_config.launch(proj).get("client", DEFAULTS["client"])
-    return [sys.executable, str(SESSION), "--record", str(record), *(["--coord"] if coord else []), "--",
-            *(w.replace("{model}", model).replace("{effort}", effort) for w in client)]
+    return [sys.executable, *([str(TAB)] if os.name == "nt" else []), str(SESSION), "--record", str(record), *(["--coord"] if coord else []), "--",
+            *(w.replace("{lane}", lane).replace("{model}", model).replace("{effort}", effort) for w in client)]
 
 
 def wait_pid(path: Path, secs: float, start_of=lane_status.start_time, sleep=time.sleep) -> int | None:
@@ -184,7 +185,7 @@ def open_lane(proj, lane: str, model: str, effort: str, start_file: str, task: s
         raise LaneOpenError(why)
     edit = cells_edit(proj, key, {"model": f"{model} {effort}", "task": task or task_of(text), "status": "running"})
     where = Path(cwd) if cwd else proj.root
-    argv = launch_argv(proj, key, where, session_argv(proj, path, model, effort, coord))
+    argv = launch_argv(proj, key, where, session_argv(proj, key, path, model, effort, coord))
     if dry_run:
         return ["start gate: passes", *board_rows.diff(edit), "launch: " + subprocess.list2cmdline(argv),
                 "dry run: nothing written or launched"]

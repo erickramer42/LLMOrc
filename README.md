@@ -29,7 +29,7 @@ OBD-II scan tool.
 - Tools that need no model: test-log digests, stale builds, build and test
   locks, merge dry runs and a roadmap, for any coding agent
   ([usage](docs/usage.md)).
-- Measured like an experiment: 89 registered measurements, each with a
+- Measured like an experiment: 91 registered measurements, each with a
   prediction and ship rule written before its first sample
   ([index](docs/decisions/README.md)).
 
@@ -74,8 +74,9 @@ More: [design and key decisions](docs/design.md).
 | Local reviewer on the same diffs ([M-41](docs/decisions/measurements-37-47.md#m-41-the-corpus-v2-baseline), [M-81](docs/decisions/measurements-80-on.md#m-81-the-computed-facts-rerun-at-ten-reads-per-corpus-v2-fixture)) | 31% valid and 0.16 held out (285 runs); 49% and 0.30 with computed facts, now the default (90 runs) |
 
 Review is the hardest part. Corpus v2 has since become the tuning set, so
-later gains on it are not held-out evidence; a held-out comparison on corpus
-v3 is running. The Havne job sample after the preparation fix
+later gains on it are not held-out evidence. On corpus v3, held out, the local
+reviewer finds none of ten known bugs, with computed facts or the combined setting
+([M-87](docs/decisions/measurements-61-on.md#m-87-the-combined-local-reader-against-the-facts-on-default-on-corpus-v3-held-out)). The Havne job sample after the preparation fix
 ([M-73](docs/decisions/measurements-72-on.md#m-73-dispatcher-jobs-that-finish-unattended-after-the-prepare-fix))
 is not scored yet. Details, misses included: [results](docs/results.md).
 

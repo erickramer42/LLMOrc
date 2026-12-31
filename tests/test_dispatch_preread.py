@@ -39,7 +39,8 @@ def git_run(head: str = HEAD, diff: str = "diff --git a/src/a.py b/src/a.py\n+x 
 
 def answer(findings, cost=0.37, **kw) -> dict:
     return {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": cost,
-            "result": json.dumps({"findings": findings}), **kw}
+            "result": json.dumps({"findings": findings}), "modelUsage": {f"m-{name}-5": {} for name in ("fable", "opus", "sonnet")},
+            **kw}
 
 
 class FakeClient:
@@ -98,6 +99,16 @@ class ConfigBlock(Base):
 
 
 class Read(Base):
+    def test_the_severity_is_asked_only_under_one_list_and_kept_a_blocker_unless_a_concern(self):
+        for one_list, asked in ((False, False), (True, True)):
+            with self.subTest(one_list=one_list):
+                client = FakeClient(answer([{**finding(), "severity": "concern"}, {**finding(line=5), "severity": "odd"}, finding(line=6)]))
+                cfg = self.cfg._replace(one_list=one_list)
+                got = dispatch_preread.read(cfg, self.job(), 7, HEAD, self.tree, git_run(), client)
+                self.assertEqual(["concern", "blocker", "blocker"], [f["severity"] for f in got["findings"]])
+                self.assertEqual(asked, '"blocker" when it holds against the code' in client.calls[0][1])
+                self.assertEqual(asked, '"fix": "...", "severity": "blocker"}]}' in client.calls[0][1])
+
     def test_a_dry_run_with_a_fake_client_keeps_findings_that_name_a_real_line(self):
         client = FakeClient(answer([finding(), finding(file="src/none.py"), finding(line=99), finding(fix=""),
                                     finding(file="../outside.py"), finding(line=5, problem="Wrong\n  count.")]))

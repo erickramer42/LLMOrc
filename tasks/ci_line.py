@@ -1,9 +1,10 @@
 """One inbox line for each finished workflow run of a project's repository, from the webhook event and one jobs read when red (ADR-0134); no model."""
 
+import re
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import ci_read, dispatch_event, flake_rerun, infra_rerun, lane_route, no_runner, pr_ci, pr_notify
+from tasks import ci_green, ci_read, dispatch_event, flake_rerun, infra_rerun, lane_route, no_runner, pr_ci, pr_notify
 from tasks.board import Board, TaskError
 from tasks.pr_ci import SHA
 from tasks.pr_github import PASSED_CHECKS, GitHub
@@ -13,6 +14,7 @@ SKIPPED = {"cancelled", "stale"}
 TRUNKS = {"main", "dev"}
 Run = Tuple
 TEST_WORKFLOW = "CI"
+NO_REF = re.compile(r"HTTP 404|named no commit")
 
 
 def _pulls(run: dict) -> Tuple[int, ...]:
@@ -52,7 +54,7 @@ def culprit(jobs: Optional[List[dict]]) -> str:
     if jobs is None:
         return "jobs unread"
     if not jobs:
-        return "no failed job listed"
+        return "no job ran"
     ran = [j for j in jobs if no_runner.ran_a_step(j)]
     ran = [j for j in ran if j.get("name") not in no_runner.GATES] or ran or jobs
     job = next((j for j in ran if j.get("conclusion") == "failure"), ran[0])
@@ -60,14 +62,28 @@ def culprit(jobs: Optional[List[dict]]) -> str:
     return f"{job.get('name')}" + (f", step {step}" if step else "")
 
 
-def line(github: Callable[[], GitHub], run: Run, again: bool = False) -> Tuple[str, bool]:
-    """The run's line and whether it says the run is not judged (no runner took its failed jobs)."""
+def superseded(github: Callable[[], GitHub], run: Run) -> bool:
+    """True when GitHub names a head for the run's branch that is not the run's commit, or names no ref for the branch
+    (deleted after its merge); a head that failed to read (a timeout, a 5xx, a rate limit) is not."""
+    try:
+        return github().branch_head(run[1]) != run[2]
+    except TaskError as exc:
+        return NO_REF.search(str(exc)) is not None
+    except OSError:
+        return False
+
+
+def line(github: Callable[[], GitHub], run: Run, again: bool = False, quiet_stale: bool = False) -> Tuple[str, bool]:
+    """The run's line and whether it says the run is not judged (no runner took its failed jobs). A red run whose jobs
+    read lists none says no job ran; with quiet_stale and its commit no longer its branch's head, the line is empty."""
     number, branch, sha, conclusion = run[:4]
     head = f"CI {number} {branch}@{sha[:12]}: "
     if conclusion in PASSED_CHECKS:
         return head + "green", False
     jobs = _jobs(github, number)
     ci_read.keep(sha, jobs)
+    if jobs == []:
+        return ("" if quiet_stale and superseded(github, run) else f"{head}no job ran ({conclusion})"), False
     stuck = no_runner.not_judged(jobs or [])
     if stuck:
         return f"{head}not judged, no runner took {', '.join(stuck)}: gh run rerun {number} --failed", True
@@ -135,7 +151,7 @@ def to_lane(board: Board, project: str, run: Run, said: str, where: str = "") ->
     if lane is None:
         return pr_notify.note(board, project, where, said)
     got = pr_notify.note(board, project, where, said, to=lambda _b, _p: lane)
-    if got == "" or got.startswith(("noted:", pr_notify.KEPT)):
+    if got == "" or got.startswith(("noted:", pr_notify.KEPT, pr_notify.HELD)):
         return got
     return pr_notify.note(board, project, where, f"for {lane.stem} (its inbox is gone): {said}")
 
@@ -161,7 +177,8 @@ def settled_green(github: Callable[[], GitHub], run: Run) -> bool:
 
 
 def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run) -> List[str]:
-    """Tells the project's inbox the run's line once per run id and attempt; the pass's line, or none."""
+    """Tells the project's inbox the run's line once per run id and attempt; the pass's line, or none. At the low notify
+    level a green line is sent only when its pull request needs a hand check now, saying so, else kept (ci_green)."""
     green = run[3] in PASSED_CHECKS
     mine = run[5] == test_workflow(board, project)
     if green and not mine:
@@ -173,11 +190,18 @@ def announce(board: Board, project: str, github: Callable[[], GitHub], run: Run)
         return []
     if green and not settled_green(github, run):
         return []
-    said, unjudged = line(github, run, attempt_after_rerun(board, project, run))
+    said, unjudged = line(github, run, attempt_after_rerun(board, project, run), quiet_stale=True)
+    if not said:
+        return []
     if unjudged:
         where = key(run)
         if pr_notify.told(board, project, where):
             return []
+    if green and ci_green.low(board, project):
+        text, kept = ci_green.judge(board, project, github, run, where, said)
+        if text is None:
+            return [kept] if kept else []
+        said = text
     got = dispatch_event.report_line(board, project, run[1], where, said)
     if got is None:
         got = to_lane(board, project, run, said, where)

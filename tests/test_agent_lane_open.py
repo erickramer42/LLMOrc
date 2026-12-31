@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_config, lane_open, lane_session, lane_status  # noqa: E402
+from agent_tools import lane_config, lane_open, lane_session, lane_status, lane_tab  # noqa: E402
 from tests.test_agent_prune import Case, git  # noqa: E402
 
 HEAD = ["## Sessions", "", "| Session | Model | Task | Status |", "|---|---|---|---|"]
@@ -88,9 +88,7 @@ class OpenTests(OpenCase):
         self.assertIsNotNone(record["start"])
         self.assertEqual(Path(record["start_file"]).read_text(encoding="utf-8"), START)
         command = self.launched[0][self.launched[0].index(str(lane_open.SESSION)):]
-        client = [w.replace("{model}", "sonnet").replace("{effort}", "high") for w in lane_open.DEFAULTS["client"]]
-        self.assertEqual(command[3:], ["--", *client])
-        self.assertIn("sonnet", client)
+        self.assertEqual((command[3], command[5:]), ("--", ["-n", "lane3", "--model", "sonnet", "--effort", "high"]))
         self.assertIn(f"session pid {os.getpid()}", lines[-1])
 
     def test_a_gate_refusal_writes_launches_and_records_nothing(self):
@@ -189,10 +187,10 @@ class LaunchTests(OpenCase):
                 self.launch(section)
             self.assertIn(words, str(caught.exception))
 
-    def test_a_configured_client_takes_the_model_and_effort(self):
-        self.launch({"client": ["agent", "-m", "{model}/{effort}"]})
-        argv = lane_open.session_argv(self.proj, Path("r.json"), "opus", "max")
-        self.assertEqual(argv[-4:], ["--", "agent", "-m", "opus/max"])
+    def test_a_configured_client_takes_the_lane_model_and_effort(self):
+        self.launch({"client": ["agent", "-m", "{lane}/{model}/{effort}"]})
+        argv = lane_open.session_argv(self.proj, "lane3", Path("r.json"), "opus", "max")
+        self.assertEqual(argv[-4:], ["--", "agent", "-m", "lane3/opus/max"])
 
 
 class CloseTests(OpenCase):
@@ -286,8 +284,38 @@ class SessionAndCommandTests(OpenCase):
                 self.assertEqual(lane_session.main(["--record", str(record), *words, "--", "agent"]), 0)
                 self.assertEqual(os.environ.get(lane_session.COORD_ENV), named)
             call.assert_called_once_with(["agent", START])
-        self.assertIn("--coord", lane_open.session_argv(self.proj, record, "m", "e", coord=True))
-        self.assertNotIn("--coord", lane_open.session_argv(self.proj, record, "m", "e"))
+        self.assertIn("--coord", lane_open.session_argv(self.proj, "l", record, "m", "e", coord=True))
+        self.assertNotIn("--coord", lane_open.session_argv(self.proj, "l", record, "m", "e"))
+
+    def test_a_stopped_sessions_tab_ends_with_0_and_a_coordinators_waits_for_the_next_pid(self):
+        record = self.dir / "rec.json"
+        for name, words, code, ran, after, want, waits in (
+                ("a stopped coordinator", ["--coord"], 1, 60, {"pid": 8}, 0, 2),
+                ("a restart that never opens", ["--coord"], 1, 60, None, 0, lane_tab.NEXT_S),
+                ("a stopped lane", [], 1, 60, None, 0, 0),
+                ("a client that fails to start", ["--coord"], 1, 5, None, 1, 0),
+                ("a missing client", ["--coord"], 127, 60, None, 127, 0),
+                ("a session that ends", ["--coord"], 0, 60, None, 0, 0)):
+            with self.subTest(name):
+                record.write_text(json.dumps({"pid": 7}), encoding="utf-8")
+                clock, slept, ran_argv = [0], [], []
+
+                def start(argv, clock=clock, ran_argv=ran_argv, ran=ran, code=code):
+                    ran_argv.append(argv)
+                    clock[0] += ran
+                    return SimpleNamespace(pid=7, wait=lambda: code)
+
+                def sleep(secs, clock=clock, slept=slept, after=after):
+                    slept.append(secs)
+                    clock[0] += secs
+                    if after and len(slept) == 2:
+                        record.write_text(json.dumps(after), encoding="utf-8")
+                    elif after:
+                        record.write_text("{}", encoding="utf-8")
+
+                argv = ["s.py", "--record", str(record), *words, "--", "agent"]
+                self.assertEqual(lane_tab.main(argv, start, sleep, lambda clock=clock: clock[0]), want)
+                self.assertEqual((ran_argv, len(slept)), ([[sys.executable, *argv]], waits))
 
     def test_the_start_time_reads_proc_on_linux_and_ps_where_there_is_no_proc(self):
         proc = self.dir / "proc"

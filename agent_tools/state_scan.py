@@ -11,7 +11,7 @@ TOKENS = (
     ("a Slack token", re.compile(rb"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("a Google API key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("a private key block", re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
-    ("a password in a URL", re.compile(rb"\bhttps?://[^/\s:@]+:[^/\s:@]+@")),
+    ("a password in a URL", re.compile(rb"\bhttps?://[^/\s:@\"]+:[^/\s:@\"]+@")),
 )
 CREDENTIAL_NAMES = (
     ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "id_rsa*", "id_dsa*",

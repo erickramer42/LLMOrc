@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from tasks import notice_level, pipe_inbox, pr_actions, pr_hand_check, stop_writes
+from tasks import notice_hold, notice_level, pipe_inbox, pr_actions, pr_hand_check, stop_writes
 from tasks.board import Board
 from tasks.pipe_inbox import SOCKET_VAR, TOKEN_VAR, read_inbox, write_inbox  # noqa: F401
 from tasks.projects import ProjectError, projects_path
@@ -124,32 +124,140 @@ def note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, 
     none was due, no inbox is configured or the line was sent before, and the
     reason when the send failed (tried again next pass). At the project's low
     notify level a line it drops is kept as told and in the kept log, and the
-    pass's line starts with KEPT (ADR-0191)."""
+    pass's line starts with KEPT (ADR-0191). With the entry's batch_min a line
+    that can wait is held (the pass's line starts with HELD) and goes out with
+    the next line sent to the same inbox, or alone once the oldest held line
+    has waited batch_min minutes, whichever inbox the call is for (also one with
+    none); the lines sent alone, or why they were not, follow the pass's own
+    line after "; ". The held lines are under a lock, so two senders neither
+    lose nor repeat one."""
     try:
         where = to(board, project)
     except ProjectError as exc:
         return f"notify: {exc}"
+    if notice_level.batch_min(_entry(board, project)) is None:
+        return "" if where is None else _note(board, project, key_text, text, also, where, False)
+    if where is None:
+        return "; ".join(release(board, project))
+    try:
+        with notice_hold.locked(lock_path(board, project)):
+            lines = _release(board, project, skip=str(where))
+            said = _note(board, project, key_text, text, also, where, True)
+            if not said.startswith(("noted:", "notify:")):
+                lines += _release(board, project)
+            return "; ".join(x for x in [said, *lines] if x)
+    except TimeoutError as exc:
+        return f"notify: the line for {key_text} is unsent, {exc}"
+
+
+def _note(board: Board, project: str, key_text: str, text: str, also: Tuple[str, ...], where: Path, batch: bool) -> str:
     store = noted_path(board, project)
-    if where is None or key_text in _sent(store):
+    if key_text in _sent(store):
         return ""
+    low = notice_level.level(_entry(board, project)) == notice_level.LOW
     marks: List[str] = []
-    if notice_level.level(_entry(board, project)) == notice_level.LOW:
-        kind, verdict, marks = notice_level.judge(text, _sent(store), str(where))
+    if low or batch:
+        kind, verdict, marks = notice_level.decide(text, _sent(store), str(where), None, low, batch)
         if verdict == notice_level.KEPT:
             return _kept(board, project, store, [key_text, *also], kind, text)
+        if verdict == notice_level.HELD:
+            _hold(board, project, where, key_text, kind, text)
+            store.parent.mkdir(parents=True, exist_ok=True)
+            _keep(store, _sent(store) + [key_text, *also, *marks])
+            return f"{HELD} {text} (notice batch: {kind})"
+    group = _held_for(board, project, where) if batch else []
+    why = _deliver(where, [e["text"] for e in group] + [text])
+    if why:
+        return f"notify: the line for {key_text} is unsent, {why}"
+    _release_held(board, project, group)
+    store.parent.mkdir(parents=True, exist_ok=True)
+    _keep(store, _sent(store) + [key_text, *also, *marks])
+    return f"noted: {text}"
+
+
+def _deliver(where: Path, lines: List[str]) -> str:
+    """Sends the lines in one write to the session at where's inbox, or holds them while a coordinator's restart holds
+    it (ADR-0206); why not, or "" when they went or were held."""
+    if pipe_inbox.held(where, lines):
+        return ""
     inbox, why = read_inbox(where)
     if inbox is not None:
         try:
-            send(inbox["socket"], texts(inbox["token"], [text]))
+            send(inbox["socket"], texts(inbox["token"], lines))
         except stop_writes.WritesStopped as exc:
             why = str(exc)
         except OSError as exc:
             why = f"pipe {inbox['socket']} closed ({type(exc).__name__})"
-    if inbox is None or why:
-        return f"notify: the line for {key_text} is unsent, {why}"
-    store.parent.mkdir(parents=True, exist_ok=True)
-    _keep(store, _sent(store) + [key_text, *also, *marks])
-    return f"noted: {text}"
+    return why if inbox is None or why else ""
+
+
+HELD = "held:"
+
+
+def held_path(board: Board, project: str) -> Path:
+    """The lines the project's notify batch holds (ADR-0191), kept across a restart of the sender."""
+    return sent_path(board, project).with_name(f"{project}.held.json")
+
+
+def lock_path(board: Board, project: str) -> Path:
+    return sent_path(board, project).with_name(f"{project}.held.lock")
+
+
+def _held_for(board: Board, project: str, where: Path) -> List[dict]:
+    return [e for e in notice_hold.read(held_path(board, project)) if e["to"] == str(where)]
+
+
+def _hold(board: Board, project: str, where: Path, key_text: str, kind: str, text: str) -> None:
+    """Adds the line to the held file once per key and writes it to the kept log; the caller holds the lock."""
+    path = held_path(board, project)
+    entries = notice_hold.read(path)
+    if key_text in {e.get("key") for e in entries}:
+        return
+    entries.append({"key": key_text, "to": str(where), "kind": kind, "text": text, "at": notice_hold.stamp(notice_hold.now())})
+    notice_hold.write(path, entries)
+    notice_level.keep(kept_log(board, project), kind, key_text, text, "held")
+
+
+def _release_held(board: Board, project: str, group: List[dict]) -> None:
+    """Takes the lines that went out off the held file and says so in the kept log; the caller holds the lock."""
+    if not group:
+        return
+    gone = {e.get("key") for e in group}
+    path = held_path(board, project)
+    notice_hold.write(path, [e for e in notice_hold.read(path) if e.get("key") not in gone])
+    for e in group:
+        notice_level.keep(kept_log(board, project), e.get("kind", "?"), str(e.get("key")), e["text"], "released")
+
+
+def _release(board: Board, project: str, skip: str = "") -> List[str]:
+    """Sends alone each inbox's held lines whose oldest has waited batch_min minutes, oldest first, except those for the
+    inbox `skip`, which the caller's own line is about to go to; the pass's lines, with one that says why a group stays
+    held. The caller holds the lock."""
+    minutes = notice_level.batch_min(_entry(board, project))
+    entries = notice_hold.read(held_path(board, project))
+    lines: List[str] = []
+    for to in dict.fromkeys(e["to"] for e in entries) if minutes else ():
+        group = notice_hold.due(entries, to, minutes, notice_hold.now()) if to != skip else []
+        if not group:
+            continue
+        why = _deliver(Path(to), [e["text"] for e in group])
+        if why:
+            lines.append(f"notify: {len(group)} held lines unsent, {why}")
+            continue
+        _release_held(board, project, group)
+        lines += [f"noted: {e['text']}" for e in group]
+    return lines
+
+
+def release(board: Board, project: str) -> List[str]:
+    """What _release says, under the lock; none when the project has no batch_min."""
+    if notice_level.batch_min(_entry(board, project)) is None:
+        return []
+    try:
+        with notice_hold.locked(lock_path(board, project)):
+            return _release(board, project)
+    except TimeoutError as exc:
+        return [f"notify: held lines not sent, {exc}"]
 
 
 KEPT = "kept:"
@@ -249,7 +357,29 @@ def notify(board: Board, project: str,
     owner's move (merge-ready) not sent before, once. Returns the lines to log and why items stay unsent (None when none
     wait); a key leaves the sent list when its item leaves the action list. An item the project's low notify level drops
     is written to the kept log once, its line in the lines to log, and kept under kept_key, not its own key: the item is
-    judged again each pass, so one whose state changes at the same head (its job ended) is sent then (ADR-0191)."""
+    judged again each pass, so one whose state changes at the same head (its job ended) is sent then (ADR-0191). With
+    the entry's batch_min, an item that can wait is held under held_key and goes out with the next item sent, or alone
+    once the oldest held line has waited batch_min minutes; the lines due alone come first in the lines to log."""
+    if notice_level.batch_min(_entry(board, project)) is None:
+        return _notify(board, project, actions, False)
+    try:
+        with notice_hold.locked(lock_path(board, project)):
+            where = inbox_file(board, project)
+            due = _release(board, project, skip=str(where))
+            lines, why = _notify(board, project, actions, True)
+            if why is None:
+                due += _release(board, project)
+    except TimeoutError as exc:
+        return [], f"notify: {exc}"
+    return due + lines, why
+
+
+def held_key(item: dict, kind: str) -> str:
+    """The sent-store mark of an action item the batch holds as kind; it lasts while the item is judged so."""
+    return f"{key(item)} {HELD} {kind}"
+
+
+def _notify(board: Board, project: str, actions: Optional[dict], batch: bool) -> Tuple[List[str], Optional[str]]:
     where = inbox_file(board, project)
     if where is None or actions is None:
         return [], None
@@ -261,29 +391,34 @@ def notify(board: Board, project: str,
     before = [k for k in sent if k in live]
     new = [i for i in waiting if key(i) not in before]
     dropped: List[str] = []
-    if new and notice_level.level(_entry(board, project)) == notice_level.LOW:
-        held = []
+    low = notice_level.level(_entry(board, project)) == notice_level.LOW
+    if new and (low or batch):
+        away = []
         for i in new:
-            kind, verdict, _ = notice_level.judge(message(i), [], str(where), i)
+            kind, verdict, _ = notice_level.decide(message(i), [], str(where), i, low, batch)
             if verdict == notice_level.KEPT:
                 mark = kept_key(i, kind)
                 if mark not in sent:
                     notice_level.keep(kept_log(board, project), kind, key(i), message(i))
                     dropped.append(f"{KEPT} {message(i)} (notice level low: {kind})")
-                before.append(mark)
-                held.append(id(i))
-        new = [i for i in new if id(i) not in held]
+            elif verdict == notice_level.HELD:
+                mark = held_key(i, kind)
+                if mark not in sent:
+                    _hold(board, project, where, mark, kind, message(i))
+                    dropped.append(f"{HELD} {message(i)} (notice batch: {kind})")
+            else:
+                continue
+            before.append(mark)
+            away.append(id(i))
+        new = [i for i in new if id(i) not in away]
     if not new:
         _keep(store, before)
         return dropped, None
-    inbox, why = read_inbox(where)
-    if inbox is not None:
-        try:
-            send(inbox["socket"], frames(inbox["token"], new))
-        except OSError as exc:
-            why = f"pipe {inbox['socket']} closed ({type(exc).__name__})"
-    if inbox is None or why:
+    group = _held_for(board, project, where) if batch else []
+    why = _deliver(where, [e["text"] for e in group] + [message(i) for i in new])
+    if why:
         _keep(store, before)
         return dropped, f"notify: {len(new)} unsent, {why}"
+    _release_held(board, project, group)
     _keep(store, before + [key(i) for i in new])
     return [f"notified: {message(i)}" for i in new] + dropped, None

@@ -1,11 +1,21 @@
-"""The checks a repository without a CI workflow runs in its place (lanes.json precheck.checks, unslop on the range) and the prose check every repository gets."""
+"""The checks a repository without a CI workflow runs in its place (lanes.json precheck.checks, unslop on the range), the prose check every repository gets, and the fix-cause checks (doc-links, amendment-cites, script-modes) a project's precheck.checks_off turns off by name."""
 
+import re
 import sys
-from typing import Callable, List, Optional
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Set
 
-from agent_tools import prose_check, prose_tells, ui_flows, unslop, where
+from agent_tools import doc_claims, prose_check, prose_tells, ui_flows, unslop, where
 
 CHANGED = "{changed_py}"
+OFF = ("doc-links", "amendment-cites", "script-modes")
+MEASUREMENTS = re.compile(r"^docs/decisions/measurements-[^/]*\.md$")
+M_ENTRY = re.compile(r"^## (M-\d{2,}): ", re.MULTILINE)
+AMEND_DATE = re.compile(r"\bamend(?:ed|ment)\b(?:\s+(?:of|on))?\s+(\d{4}-\d{2}-\d{2})|(\d{4}-\d{2}-\d{2})\s+amendment\b",
+                        re.IGNORECASE)
+AMENDED_LINE = re.compile(r"^Amended:", re.MULTILINE)
+SCRIPT_DIRS = ("scripts",)
+EXECUTABLE = "100755"
 NO_TESTS = 5
 NO_TESTS_FIX = "pytest collected no tests (exit 5), which is a failure, not a pass: add a pytest test, or list each test script as its own check, python <file>"
 
@@ -133,3 +143,82 @@ def prose_check_result(repo: str, base: str, head: str, run: Callable, make: Cal
     heads, body = prose_check.describe(refused + soft, what, f"{len(refused)} refused, {len(soft)} warned")
     return make("prose", "fail", heads + body[:2 * len(refused)] + body[2 * len(refused):][:12]
                 + ["fix: edit each refused line above (a commit message through a new commit or a rebase, the pull request through its text), then rerun"])
+
+
+def off_problem(section: dict) -> str:
+    """Why the precheck section's checks_off cannot be used, or an empty string."""
+    value = section.get("checks_off", [])
+    if not isinstance(value, list) or any(v not in OFF for v in value):
+        return f"checks_off is a list of check names from: {', '.join(OFF)}"
+    return ""
+
+
+def doc_link_lines(ctx: doc_claims.Ctx, added: Dict[str, Set[int]]) -> List[str]:
+    """Each link or anchor on an added Markdown line that points at no file or heading, with its fix."""
+    return [f"{f.file}:{f.line}: link `{f.claim}`: {f.now}: fix: {f.fix}" for f in doc_claims.added_link_findings(ctx, added)]
+
+
+def entries(text: str) -> Dict[str, str]:
+    """Each measurement entry's text by its id."""
+    marks = list(M_ENTRY.finditer(text))
+    return {m.group(1): text[m.start():marks[i + 1].start() if i + 1 < len(marks) else len(text)] for i, m in enumerate(marks)}
+
+
+def amendment_lines(old: Dict[str, str], new: Dict[str, str], where: Dict[str, str]) -> List[str]:
+    """Each entry whose new text names an amendment date the old text does not, with fewer new `Amended:` lines than
+    new dates, and its fix; `where` names the file each entry is in."""
+    out = []
+    for ident, body in sorted(new.items()):
+        before = old.get(ident, "")
+        dates = sorted({a or b for a, b in AMEND_DATE.findall(body)} - {a or b for a, b in AMEND_DATE.findall(before)})
+        cites = len(AMENDED_LINE.findall(body)) - len(AMENDED_LINE.findall(before))
+        if len(dates) > max(cites, 0):
+            out.append(f"{ident} in {where[ident]}: the range adds the amendment of {', '.join(dates)} with "
+                       f"{max(cites, 0)} new `Amended:` lines: fix: add one `Amended: <full sha>` line per amendment "
+                       "under the entry's Registered line, or `Amended: pending` until its commit lands")
+    return out
+
+
+def loose_scripts(modes: Dict[str, str], heads: Dict[str, str], dirs=SCRIPT_DIRS) -> List[str]:
+    """Each file under `dirs` that starts with a shebang and is not executable (`modes` and `heads` hold its git mode
+    and first bytes), with its fix."""
+    return [f"{p}: starts with #! and its git mode is {m}, not {EXECUTABLE}: fix: git update-index --chmod=+x {p}"
+            for p, m in sorted(modes.items())
+            if p.split("/", 1)[0] in dirs and m != EXECUTABLE and heads.get(p, "").startswith("#!")]
+
+
+def _git_text(run: Callable, repo: str, *args: str) -> Optional[str]:
+    code, out = run(["git", "--no-optional-locks", "-C", repo, *args], repo, None)
+    return out if code == 0 else None
+
+
+def _modes(run: Callable, repo: str, head: str, files: List[str]) -> Dict[str, str]:
+    paths = [f for f in files if f.split("/", 1)[0] in SCRIPT_DIRS]
+    listed = _git_text(run, repo, "ls-tree", head, "--", *paths) if paths else ""
+    return {ln.split("\t", 1)[1]: ln.split()[0] for ln in (listed or "").splitlines() if "\t" in ln}
+
+
+def fix_cause_results(repo: str, base: str, head: str, run: Callable, make: Callable, off,
+                      added: Dict[str, Set[int]], files: List[str]) -> List[object]:
+    """A failure per check that finds something on the range (doc-links, amendment-cites, script-modes), the checks
+    `off` names left out; each reads the head commit through git, never the checkout, so uncommitted edits and a head
+    other than the checked-out one leave the added line numbers matching the text they are read on."""
+    found = {}
+    if "doc-links" not in off and any(p.endswith(".md") for p in added):
+        tracked = (_git_text(run, repo, "ls-tree", "-r", "-z", "--name-only", head) or "").split("\0")
+        ctx = doc_claims.RevCtx(Path(repo), [t for t in tracked if t], {},
+                                show=lambda rel: _git_text(run, repo, "show", f"{head}:{rel}"))
+        found["doc-links"] = doc_link_lines(ctx, added)
+    if "amendment-cites" not in off and any(MEASUREMENTS.match(p) for p in files):
+        touched = [p for p in (_git_text(run, repo, "diff", "--name-only", "--no-renames", base, head) or "").split()
+                   if MEASUREMENTS.match(p)]
+        old = {k: v for p in touched for k, v in entries(_git_text(run, repo, "show", f"{base}:{p}") or "").items()}
+        now = {p: entries(_git_text(run, repo, "show", f"{head}:{p}") or "") for p in touched}
+        found["amendment-cites"] = amendment_lines(old, {k: v for e in now.values() for k, v in e.items()},
+                                                   {k: p for p, e in now.items() for k in e})
+    if "script-modes" not in off:
+        modes = _modes(run, repo, head, files)
+        heads = {p: (_git_text(run, repo, "show", f"{head}:{p}") or "")[:2] for p in modes}
+        found["script-modes"] = loose_scripts(modes, heads)
+    return [make(name, "fail", lines[:12] + ([f"... {len(lines) - 12} more"] if len(lines) > 12 else []))
+            for name, lines in found.items() if lines]

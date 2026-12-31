@@ -6,6 +6,7 @@ import os
 import random
 import re
 import subprocess
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,7 +73,7 @@ def run_dir(cfg: Config, pr: int, head: str) -> Path:
 
 def _write(path: Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(obj, indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, path)
 
@@ -259,6 +260,9 @@ def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: P
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")
+        wrong = adapter.not_ran(obj, hand.model)
+        if wrong:
+            raise ValueError(wrong)
         found, dropped = checked(dispatch_preread.parse(adapter.text(obj)))
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
         note = f"failed: {_words(exc)}"

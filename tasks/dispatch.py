@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from agent_tools import brief_pr, capacity, followups, notes_sweep, roadmap_stale
+from agent_tools import brief_pr, capacity, followups, roadmap_stale
 from tasks import (
     dispatch_admit,
     dispatch_batch,
@@ -32,12 +32,14 @@ from tasks import (
     dispatch_hold_text,
     dispatch_job,
     dispatch_late,
+    dispatch_list_check,
     dispatch_m68,
     dispatch_mark,
     dispatch_nightly,
     dispatch_one_list,
     dispatch_orphan,
     dispatch_own,
+    dispatch_pace,
     dispatch_prepare,
     dispatch_preread,
     dispatch_prune,
@@ -62,15 +64,16 @@ from tasks import (
     dispatch_usage,
     dispatch_wait,
     pr_check_pass,
+    run_queue,
     stop_writes,
 )
-from tasks.board import records_dir
+from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
 from tasks.projects import ProjectError, load_project
 
-ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
+ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", "pace", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
@@ -150,7 +153,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
                                         dispatch_state.live, machine(cfg), cfg.batch_max, admit, queue.known, queue.landed, cfg.areas(),
-                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg), _usage_hold(cfg))
+                                        dispatch_fold.caps(cfg), dispatch_fill_holds.read(cfg), _usage_hold(cfg), dispatch_pace.slots(cfg))
     for e in entries:
         tags = " ".join(w for w in ("trunk" if e.item.trunk else "", "safety" if e.item.safety else "", f"area={e.item.area}" if e.item.area else "",
                                            f"after={e.item.after}" if e.item.after else "", f"size={e.item.size}" if e.item.size else "") if w)
@@ -172,7 +175,18 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
          run: Callable = subprocess.run, free: Callable = dispatch_job.free_gb, hub: Optional[Hub] = None,
          notify: Optional[dispatch_run.Notify] = None,
          machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False,
-         admission: Optional[dispatch_admit.Admission] = None) -> int:
+         admission: Optional[dispatch_admit.Admission] = None,
+         queue_step: Callable[[str], List[str]] = lambda project: run_queue.step(Board(), project)) -> int:
+    """A scheduled fill that is not a dry run first takes one pass over the project's queued local runs (queue_step), whether
+    the fill is paused, held by usage or has no free slot, then starts the items (_fill_items)."""
+    if scheduled and not dry:
+        _run_queue(cfg, say, queue_step)
+    return _fill_items(cfg, say, dry, popen, run, free, hub, notify, machine, scheduled, admission)
+
+
+def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable, free: Callable, hub: Optional[Hub],
+                notify: Optional[dispatch_run.Notify], machine: Callable[[Config], Optional[str]], scheduled: bool,
+                admission: Optional[dispatch_admit.Admission]) -> int:
     """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
     reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
     retries, restarts and resumes, and starts nothing."""
@@ -250,6 +264,17 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
             return _launch(cfg, ready, records, say, popen)
 
 
+def _run_queue(cfg: Config, say: Say, queue_step: Callable[[str], List[str]]) -> None:
+    """The run-queue pass, so a project with no pr-watch task still starts a queued local run that is due. It costs no usage, so
+    no fill hold stops it; an error is one line and never stops the fill. pr-watch's pass shares its lock, so a run starts once."""
+    try:
+        lines = queue_step(cfg.project)
+    except Exception as exc:  # noqa: BLE001 - nothing in the pass may stop the fill
+        lines = [f"run-queue {cfg.project}: {exc}"]
+    for line in lines:
+        say(line)
+
+
 def _ready(cfg: Config, entries: List[dispatch_queue.Entry], admission: dispatch_admit.Admission, notify: Optional[Callable]) -> List[dispatch_queue.Entry]:
     """The planned entries that can start. A real fill (notify given) also puts each item the plan holds on its premise
     among the fill holds `status` lists, and ends such a hold whose item the plan asked and found clear or that left the
@@ -272,6 +297,7 @@ def _client_wait(cfg: Config, say: Say, popen: Callable, run: Callable, free: Ca
     notify, records = notify or notifier(cfg), dispatch_state.read_all(cfg.state_dir)
     dispatch_run.tell_unreadable(cfg, records, notify)
     dispatch_usage.tend(cfg, records, notify, say)
+    dispatch_pace.tend(cfg, notify)
     settle = lambda number: handle_pull(cfg, number, say, hub, notify, popen)  # noqa: E731
     dispatch_wait.reread(cfg, say, run, settle)
     dispatch_wait.safety_again(cfg, say, lambda args, log: dispatch_run.detach(cfg, args, log), settle, hub)
@@ -345,7 +371,7 @@ def slot_free(cfg: Config) -> bool:
     records = dispatch_state.read_all(cfg.state_dir)
     entries, _ = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, None, 0.0, dispatch_state.live, None, cfg.batch_max,
                                      dispatch_admit.Admission(cfg).hold, queue.known, queue.landed, cfg.areas(),
-                                     dispatch_fold.caps(cfg), None, _usage_hold(cfg))
+                                     dispatch_fold.caps(cfg), None, _usage_hold(cfg), dispatch_pace.slots(cfg))
     return (bool(dispatch_retry.queued(records) or dispatch_retry.fix_due(records)) or bool(dispatch_retry.lean_due(cfg, records))
             or bool(dispatch_wait.waiting(records) or dispatch_wait.held_reads(records) or dispatch_usage.read(cfg)["breaker"])
             or any(e.blocker is None for e in entries) or dispatch_batch_rebuild.due(records)
@@ -360,18 +386,6 @@ def _waits_retry(records: List[dict]) -> tuple:
     return (*dispatch_retry.faulted(records), *dispatch_retry.paused(records), *dispatch_batch_run.push_blocked(records))
 
 
-def _sweep_notes(project: str, stamp: datetime, say: Say) -> None:
-    """The nightly's last step: the project's finished notes lines archived (agent_tools notes-sweep --apply), each line said; a
-    project with no coordination block says nothing and a failure is one line."""
-    try:
-        found = notes_sweep.for_project(project, apply=True, now=stamp)
-    except Exception as exc:  # trap: the sweep must never stop the nightly report
-        say(f"notes sweep: not run: {exc}")
-        return
-    for line in found.lines if found else []:
-        say(f"notes sweep: {line}")
-
-
 def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callable, free: Callable, machine: Callable,
                 admission: dispatch_admit.Admission) -> None:
     """Each item about to start that is stale, or that the trunk took since its line's date, is recorded stale and told once; the
@@ -380,7 +394,7 @@ def _skip_stale(cfg: Config, records: List[dict], say: Say, notify, run: Callabl
         queue = queue_of(cfg)
         entries, _ = dispatch_queue.plan(queue.items, records, cfg.max_jobs, cfg.max_open, free(), cfg.min_free_gb, dispatch_state.live,
                                          machine(cfg), cfg.batch_max, admission.hold, queue.known, queue.landed, cfg.areas(), dispatch_fold.caps(cfg),
-                                         dispatch_fill_holds.read(cfg), _usage_hold(cfg))
+                                         dispatch_fill_holds.read(cfg), _usage_hold(cfg), dispatch_pace.slots(cfg))
         hit = next(((e.item, why) for e in entries if e.blocker is None
                     and (why := dispatch_stale.reason(cfg, e.item, records, run) or admission.landed(e.item))), None)
         if hit is None:
@@ -456,6 +470,11 @@ def _waits(rec: dict, waiting: Callable) -> str:
     return "; " + "; ".join(parts) if parts else ""
 
 
+def _on_ci(rec: dict) -> bool:
+    """Whether the job ended at its push (dispatch.end_at_push) and its pushed head still waits on CI: no slot, not lost."""
+    return bool(rec.get("ci_head")) and rec["ci_head"] == rec.get("head") and rec["state"] in ("draft", "ready")
+
+
 def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, every: bool = False,
            hub: Optional[Hub] = None, run: Callable = subprocess.run, waiting: Optional[Callable] = None,
            as_json: bool = False) -> None:
@@ -475,8 +494,9 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
              and r is dispatch_state.latest(records, r["item"])}
     orphans = {id(r) for r in records if r.get("orphan") and Path(r["orphan"]).exists()}
     due = {id(r) for r in dispatch_retry.fix_due(records)}
+    on_ci = {id(r) for r in records if _on_ci(r) and r is dispatch_state.latest(records, r["item"])}
     shown = [r for r in records if every or r["state"] in ("running", "unreadable") or id(r) in stuck or id(r) in orphans
-             or id(r) in due or (r["state"] == "waiting" and r is dispatch_state.latest(records, r["item"]))]
+             or id(r) in due or id(r) in on_ci or (r["state"] == "waiting" and r is dispatch_state.latest(records, r["item"]))]
     if as_json:
         say(json.dumps([{**r, "age_min": int((now - datetime.fromisoformat(r["started"])).total_seconds() // 60),
                          "restart": dispatch_retry.restart_command(cfg, r) if id(r) in stuck else ""} for r in shown],
@@ -489,6 +509,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
             f"{int(age.total_seconds() // 60)}m" + (f" denied {r['denials']}" if r.get("denials") else "")
             + (f"; {r['context_warn']}" if r.get("context_warn") else "")
             + _waits(r, waiting)
+            + (f"; {dispatch_end.WAITING_CI} {r['ci_head'][:7]}" if _on_ci(r) else "")
             + dispatch_late.pending(r)
             + (f"; {r['note']}" if r["state"] in ("unreadable", "waiting") else "")
             + (f"; readied by {r['readied_by']}" if r.get("readied_by") else "")
@@ -505,7 +526,7 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
         say(slots)
     for line in dispatch_hold.lines(cfg) + dispatch_saver.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
         say(line)
-    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg):
+    for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg) + dispatch_pace.lines(cfg):
         say(line)
     if cfg.pause_fill:
         say(f"fills paused: dispatch.pause_fill is on, so {dispatch_hold.EFFECT['fill']}")
@@ -765,7 +786,7 @@ def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
             say(f"settled again: {row}")
     dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
                             stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
-    _sweep_notes(cfg.project, stamp, say)
+    dispatch_nightly.sweep_notes(cfg.project, stamp, say)
 
 
 def command(args: argparse.Namespace, say: Say = print) -> int:
@@ -807,6 +828,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             nightly_command(cfg, args, say)
         elif args.action in ("hold-arm", "hold-fill"):
             hold_command(cfg, args.action[5:], args.target, args.why or "", say)
+        elif args.action == "pace":
+            dispatch_pace.command(cfg, say)
         elif args.action == "saver":
             dispatch_saver.command(cfg, args.target, args.until, args.why or "", say, guard=dispatch_settings.guard)
         elif args.action in dispatch_settings.ACTIONS:
@@ -873,6 +896,7 @@ def _runner(cfg: Config, item_id: Optional[str]) -> int:
         if line:
             print(f"dispatch: {line}", file=sys.stderr)
         if cfg.one_list and done.get("pr"):
+            dispatch_list_check.tell(done, notify)
             said = list_post(cfg, done["pr"], lambda text: None, hub, notify, subprocess.Popen)
             if said:
                 print(f"dispatch: #{done['pr']}: {said}", file=sys.stderr)

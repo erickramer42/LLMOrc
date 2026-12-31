@@ -390,6 +390,16 @@ class HubCommands(unittest.TestCase):
                     hub.arm(7, method)
                 self.assertEqual(run.call_args_list[0].args[0][-2:], ["--auto", f"--{method}"])
 
+    def test_arm_pins_the_merge_to_the_checked_head_when_one_is_given(self):
+        for name, head, tail in (("given", "a" * 40, ["--match-head-commit", "a" * 40]), ("none", None, []), ("empty", "", [])):
+            with self.subTest(name):
+                run = mock.Mock(return_value=completed("{}"))
+                hub = dispatch_hub.Hub("o/demo", run=run, acts=self.acts)
+                with mock.patch("tasks.stop_writes.reason", return_value=None):
+                    hub.arm(7, "squash", head)
+                self.assertEqual(run.call_args_list[0].args[0],
+                                 ["gh", "pr", "merge", "7", "--repo", "o/demo", "--auto", "--squash", *tail])
+
     def test_a_view_that_lists_fewer_files_than_it_counts_is_unreadable(self):
         files = [{"path": f"src/f{i}.py"} for i in range(100)]
         for name, count, ok in (("all listed", 100, True), ("cut at 100", 101, False), ("no count", None, False)):

@@ -1,6 +1,6 @@
-# Measurements 65 to 69, and 87
+# Measurements 65 to 69, 87 and 93
 
-The measurements M-65 to M-69 and M-87: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69, M-87 and M-93: each prediction as registered, the result and the decision.
 
 ## M-65: The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item
 
@@ -211,81 +211,87 @@ them stored mean recall would be 0.345, still under 0.35.
 
 ## M-87: The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out
 
-Status: Registered 2026-12-28, before any sample and before any read of corpus v3's diffs, indexes, proposals or known-bug text; the
-design is the owner's, approved 2026-12-28. 4 of the 240 reads are taken; the rest run whenever the GPU is free, at any hour, after
-M-79's smoke. The squash commit on origin/dev that landed this entry is cited on the Registered line. Amendment 2026-12-29 (owner
-decision), made after 4 of the 240 reads, their finds not looked at, and before any sample was scored or labeled: a first attempt
-that Ollama ends itself counts as one that fails closed (Order, below).
+Status: Recorded 2026-12-30 on the registered 120 first attempts per arm; the combined reader finds none of the ten known bugs (mean recall 0.000 against the 0.25 line), and neither does the facts arm, so tuning of the local reader stops and corpus v3 is spent. Registered 2026-12-28, before any sample and before any read of corpus v3's diffs, indexes, proposals or known-bug text; the design is the owner's, approved 2026-12-28. The squash commit on origin/dev that landed this entry is cited on the Registered line. Amendment 2026-12-29 (owner decision), made after 4 of the 240 reads, their finds not looked at, and before any sample was scored or labeled: a first attempt that Ollama ends itself counts as one that fails closed (Order, below).
 Registered: 94f4be45f242ac983e7ecb7e9705485f57bebce0
 Amended: 96976f88739dda8ad8d53c3c37a4611f65cfde2f
 
-Question: does [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)'s
-combined reader hold up on diffs nothing was tuned on, and does it beat the facts-on default there? Both settings were fitted on corpus
-v2, so their v2 numbers are tuned-on: M-76's mean recall 0.364 and
-[M-81](measurements-80-on.md#m-81-the-computed-facts-rerun-at-ten-reads-per-corpus-v2-fixture)'s facts arm's 0.300. Corpus v3
-(`docs/fixtures/corpus_v3.json`, built 2026-12-22) is the held-out set: 12 fixtures, 10 known bugs in 9 of them, 3 clean. This entry
-uses only its counts and its notes: Havne commits that brought a bug in, none used in any tuning, in corpus v1 or v2 or in an earlier
-measurement, chosen without running a model on any of them; forward diffs of the commits, tests and docs left out; the clean fixtures
-are refactors that no later commit names. No prompt, fact, gate or judge was fitted to v3, and none of its diffs, indexes, proposals or
-known-bug text is read before all 240 reads are taken.
+Question: does [M-76](measurements-72-on.md#m-76-the-combined-local-reader-with-a-plain-count-claim-and-gates-that-read-the-base-files-on-corpus-v2)'s combined reader hold up on diffs nothing was tuned on, and does it beat the facts-on default there? Both settings were fitted on corpus v2, so their v2 numbers are tuned-on: M-76's mean recall 0.364 and [M-81](measurements-80-on.md#m-81-the-computed-facts-rerun-at-ten-reads-per-corpus-v2-fixture)'s facts arm's 0.300. Corpus v3 (`docs/fixtures/corpus_v3.json`, built 2026-12-22) is the held-out set: 12 fixtures, 10 known bugs in 9 of them, 3 clean. This entry uses only its counts and its notes: Havne commits that brought a bug in, none used in any tuning, in corpus v1 or v2 or in an earlier measurement, chosen without running a model on any of them; forward diffs of the commits, tests and docs left out; the clean fixtures are refactors that no later commit names. No prompt, fact, gate or judge was fitted to v3, and none of its diffs, indexes, proposals or known-bug text is read before all 240 reads are taken.
 
-Arms: two, one entry, 120 first attempts each (the 12 corpus v3 fixtures at 10 per fixture, retries excluded, no top-up), 240 reads
-in all. Labels as the code gives them at this registration:
+Arms: two, one entry, 120 first attempts each (the 12 corpus v3 fixtures at 10 per fixture, retries excluded, no top-up), 240 reads in all. Labels as the code gives them at this registration:
 
-1. Combined: `LLMORCH_LOCAL_READER_COMBINED=1`, as M-76. Prompt `v11.4-marked-intent+combined6`, pack
-   `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-state-hosted-refuted`. None of the combined reader's arm settings
-   (`LLMORCH_LOCAL_READER_REMOVAL_QUOTES`, `_REMOVED_LINE_QUOTES`, `_KEEP_REMOVED_PACK`, `_HEDGE_BAN_OFF`) is set, so no suffix is added.
-2. Facts: `LLMORCH_PACK_FACTS=1` set explicitly, otherwise the shipped defaults. Prompt `v11.4-marked-intent+diff-facts2`, pack
-   `f6-diff-facts`, judge `j36-hosted-refuted-demotes`.
+1. Combined: `LLMORCH_LOCAL_READER_COMBINED=1`, as M-76. Prompt `v11.4-marked-intent+combined6`, pack `f11-diff-facts-lean-flow-unread-base`, judge `j37-comment-state-hosted-refuted`. None of the combined reader's arm settings (`LLMORCH_LOCAL_READER_REMOVAL_QUOTES`, `_REMOVED_LINE_QUOTES`, `_KEEP_REMOVED_PACK`, `_HEDGE_BAN_OFF`) is set, so no suffix is added.
+2. Facts: `LLMORCH_PACK_FACTS=1` set explicitly, otherwise the shipped defaults. Prompt `v11.4-marked-intent+diff-facts2`, pack `f6-diff-facts`, judge `j36-hosted-refuted-demotes`.
 
-Both: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone; `LLMORCH_BLOCKER_GATES` and `LLMORCH_GATES_REPO` unset, so the default thread
-and claim gates run and read the base files from the facts repository (ADR-0090); `LLMORCH_UI_COPY_PROMPT` unset; hosted check off;
-laguna-xs-2.1; M-41's first stage otherwise. M-81 ran with the gates off, so its facts arm is another setting and its numbers are no
-control here. All 240 reads run at one dev commit and one Ollama model digest, both pinned in the run's first record and checked at
-each start; a record at another commit, digest, prompt, pack or judge label, or with gates other than thread and claim, is not kept.
-Order: by fixture, and within each fixture the combined and facts reads alternate, so a window that closes early leaves the arms
-matched by fixture. A first attempt that fails closed or hits the `NUM_PREDICT` cap stays in its arm's 120 as a zero-find run, and the
-count is reported per arm. Ended by Ollama (amendment 2026-12-29): a first attempt that Ollama ends itself, its request failing with
-`prediction aborted` because the token repeat limit is reached, counts as one that fails closed: a zero-find run in its arm's 120 and
-in that count, whatever its retry finds. No code under `llmorch/` matches that error, so it is recognized by hand: the read's failed
-request carries Ollama's error text, and an attempt whose text holds `prediction aborted` is the one this names. Its error text is kept
-with the result and named in the count; its retry, if one ran, is kept and reported but enters no measure. Any other failed request
-stops the run (this amendment states that rule; the entry had none before it).
+Both: `LLMORCH_PACK_FACTS_REPO` naming the Havne clone; `LLMORCH_BLOCKER_GATES` and `LLMORCH_GATES_REPO` unset, so the default thread and claim gates run and read the base files from the facts repository (ADR-0090); `LLMORCH_UI_COPY_PROMPT` unset; hosted check off; laguna-xs-2.1; M-41's first stage otherwise. M-81 ran with the gates off, so its facts arm is another setting and its numbers are no control here. All 240 reads run at one dev commit and one Ollama model digest, both pinned in the run's first record and checked at each start; a record at another commit, digest, prompt, pack or judge label, or with gates other than thread and claim, is not kept. Order: by fixture, and within each fixture the combined and facts reads alternate, so a window that closes early leaves the arms matched by fixture. A first attempt that fails closed or hits the `NUM_PREDICT` cap stays in its arm's 120 as a zero-find run, and the count is reported per arm. Ended by Ollama (amendment 2026-12-29): a first attempt that Ollama ends itself, its request failing with `prediction aborted` because the token repeat limit is reached, counts as one that fails closed: a zero-find run in its arm's 120 and in that count, whatever its retry finds. No code under `llmorch/` matches that error, so it is recognized by hand: the read's failed request carries Ollama's error text, and an attempt whose text holds `prediction aborted` is the one this names. Its error text is kept with the result and named in the count; its retry, if one ran, is kept and reported but enters no measure. Any other failed request stops the run (this amendment states that rule; the entry had none before it).
 
-Labels: as M-81. One listing of both arms' first attempts, taken after all 240 reads, shuffled and stripped of arm, prompt, pack, time
-and record name; an Opus-family labeler and a blind Sonnet-family second labeler, each given only that listing, the fixtures' known
-bugs and M-69's rules and classes; `corpus score --labels --labels2` with the v3 manifest reports kappa (valid against false, and whole
-labels) and each score under both sets; the first set decides. No labeled score runs before all 240 reads are in.
+Labels: as M-81. One listing of both arms' first attempts, taken after all 240 reads, shuffled and stripped of arm, prompt, pack, time and record name; an Opus-family labeler and a blind Sonnet-family second labeler, each given only that listing, the fixtures' known bugs and M-69's rules and classes; `corpus score --labels --labels2` with the v3 manifest reports kappa (valid against false, and whole labels) and each score under both sets; the first set decides. No labeled score runs before all 240 reads are in.
 
-Measures, per arm: reads; first attempts that fail closed or hit the cap; mean recall over the ten known bugs, stored and with demoted
-items; valid share of stored blockers; false blockers per run; stored blockers per run on the three clean fixtures; per bug the runs
-whose stored blocker finds it; false blockers by class; evidence-, hedge- and gate-demoted items; median first-attempt wall time; and
-the gain, combined less facts mean recall. Recall is reported beside precision, and the ship call reads both.
+Measures, per arm: reads; first attempts that fail closed or hit the cap; mean recall over the ten known bugs, stored and with demoted items; valid share of stored blockers; false blockers per run; stored blockers per run on the three clean fixtures; per bug the runs whose stored blocker finds it; false blockers by class; evidence-, hedge- and gate-demoted items; median first-attempt wall time; and the gain, combined less facts mean recall. Recall is reported beside precision, and the ship call reads both.
 
-Noise: as M-81, one arm's SE of mean recall is the square root of the sum of p(1-p)/n over the bugs, divided by the number of bugs.
-The combined reader's v2 per-bug rates in M-76 (stored finds in 5 runs: 4, 2, 2, 3, 4, 5 and five zeros) give a sum of p(1-p) of 1.04
-over eleven bugs. The facts arm's in M-81 (stored finds in 10 runs: 8, 8, 8, 5, 1, 2, 1 and four zeros) give 1.07. Taken over ten bugs
-at the same spread per bug, the sums are 0.945 and 0.973. At n = 10 the combined arm's SE is the square root of 0.945/10 over 10,
-0.031, and the facts arm's is the square root of 0.973/10 over 10, 0.031; the arms are independent, so the gain's is the square root
-of 1.918/10 over 10, 0.044. One stored find of one bug moves an arm's mean recall by 0.010. The 0.25 recall line sits at the middle of
-the predicted range, 3.7 SE under the combined reader's v2 mean and 1.6 SE under the facts arm's. The +0.05 gain line is 1.1 SE of the
-gain. On the other two lines, with about 100 stored blockers per arm, a valid share near 60% has an SE of about 5 points, so the 50%
-line is about 2 SE under a share of 60%; false blockers at 0.3 per run have an SE of about 0.05 over 120 runs, so the 0.6 line is about
-6 SE above. These SEs count run-to-run spread on these ten bugs only: ten bugs is a small sample of bugs, and the spread from one set of
-ten bugs to another, which this SE leaves out, is likely larger.
+Noise: as M-81, one arm's SE of mean recall is the square root of the sum of p(1-p)/n over the bugs, divided by the number of bugs. The combined reader's v2 per-bug rates in M-76 (stored finds in 5 runs: 4, 2, 2, 3, 4, 5 and five zeros) give a sum of p(1-p) of 1.04 over eleven bugs. The facts arm's in M-81 (stored finds in 10 runs: 8, 8, 8, 5, 1, 2, 1 and four zeros) give 1.07. Taken over ten bugs at the same spread per bug, the sums are 0.945 and 0.973. At n = 10 the combined arm's SE is the square root of 0.945/10 over 10, 0.031, and the facts arm's is the square root of 0.973/10 over 10, 0.031; the arms are independent, so the gain's is the square root of 1.918/10 over 10, 0.044. One stored find of one bug moves an arm's mean recall by 0.010. The 0.25 recall line sits at the middle of the predicted range, 3.7 SE under the combined reader's v2 mean and 1.6 SE under the facts arm's. The +0.05 gain line is 1.1 SE of the gain. On the other two lines, with about 100 stored blockers per arm, a valid share near 60% has an SE of about 5 points, so the 50% line is about 2 SE under a share of 60%; false blockers at 0.3 per run have an SE of about 0.05 over 120 runs, so the 0.6 line is about 6 SE above. These SEs count run-to-run spread on these ten bugs only: ten bugs is a small sample of bugs, and the spread from one set of ten bugs to another, which this SE leaves out, is likely larger.
 
-Prediction (before any sample): combined arm mean recall 0.15 to 0.35 (the 0.25 line met with probability 0.5); valid share of stored
-blockers 40 to 65%; false blockers per run 0.2 to 0.5; stored blockers per run on the three clean fixtures 0.0 to 0.4. Facts arm mean
-recall 0.10 to 0.28. Gain 0.00 to +0.12. All four lines met with probability 0.25. Basis: both v2 numbers are tuned-on, and the move
-from tuned to fresh diffs cost recall before: [M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline) read 0.158 on corpus v2
-against corpus v1's 0.41.
+Prediction (before any sample): combined arm mean recall 0.15 to 0.35 (the 0.25 line met with probability 0.5); valid share of stored blockers 40 to 65%; false blockers per run 0.2 to 0.5; stored blockers per run on the three clean fixtures 0.0 to 0.4. Facts arm mean recall 0.10 to 0.28. Gain 0.00 to +0.12. All four lines met with probability 0.25. Basis: both v2 numbers are tuned-on, and the move from tuned to fresh diffs cost recall before: [M-41](measurements-37-47.md#m-41-the-corpus-v2-baseline) read 0.158 on corpus v2 against corpus v1's 0.41.
 
-Ship rule, on the combined arm's 120 reads, first labels: mean recall over the ten bugs at least 0.25, valid share of stored blockers at
-least 50%, false blockers per run at most 0.6, and mean recall at least 0.05 over the facts arm. All four met: the combined setting is
-ready for a default decision by the owner, and `LLMORCH_LOCAL_READER_COMBINED` stays off by default until then. Mean recall under 0.25:
-tuning of the local reader stops, and the effort moves to the blocker check and the repro stages (owner decision of 2026-12-22). Recall
-met and another line missed: the setting stays off, and the result names the line and by how many finds. In every outcome corpus v3 is
-spent as a held-out set for the local reader, there is no second run, and corpus v4 stays unopened.
+Ship rule, on the combined arm's 120 reads, first labels: mean recall over the ten bugs at least 0.25, valid share of stored blockers at least 50%, false blockers per run at most 0.6, and mean recall at least 0.05 over the facts arm. All four met: the combined setting is ready for a default decision by the owner, and `LLMORCH_LOCAL_READER_COMBINED` stays off by default until then. Mean recall under 0.25: tuning of the local reader stops, and the effort moves to the blocker check and the repro stages (owner decision of 2026-12-22). Recall met and another line missed: the setting stays off, and the result names the line and by how many finds. In every outcome corpus v3 is spent as a held-out set for the local reader, there is no second run, and corpus v4 stays unopened.
 
-Cost: the median first-attempt wall time is 121 s in M-76; it is 103 s in M-81. Derived from them, 120 reads per arm come to about
-4.0 h and 3.4 h, about 7.5 h of GPU in all, at any hour, after M-79's smoke; wall time enters no line.
+Cost: the median first-attempt wall time is 121 s in M-76; it is 103 s in M-81. Derived from them, 120 reads per arm come to about 4.0 h and 3.4 h, about 7.5 h of GPU in all, at any hour, after M-79's smoke; wall time enters no line. The attempts took 5.8 h and 6.7 h, slot 4 left out.
+
+Result (2026-12-30): ran 2026-12-29 02:48 to 2026-12-30 07:34 local in three stretches, at 94f4be4 with laguna-xs-2.1 digest 0175be1e57f4; 240 slots, 239 records, each with its arm's prompt, pack and judge label and the corpus v3 manifest. The gates read thread and claim on every record that holds a review; the 14 whose three attempts all failed hold none. The records hold no commit or digest field, so both come from the run's pin, checked at each start. Two departures:
+
+- Slot 4 (`seed_reask_8265ca9`, second facts read) has no record: Ollama ended its first attempt (`prediction aborted, token repeat limit reached`), the run stopped there, and the nightly prune removed the worktree that held the record. Its error text is kept; it says 2 attempts and 0 blockers. It counts as a zero-find run, as the amendment says.
+- On 2026-12-28, before the reads were in, a search of `docs/fixtures` printed 9 of corpus v3's folder names. A name hints at its fixture's subject; no diff, index, proposal or known-bug text was read with it, and no setting changed after it.
+
+First attempts that failed, each a zero-find run whatever its retry found: combined 18 (16 at the `NUM_PREDICT` cap, 1 past the 600 s request timeout, 1 reply missing a required key; 4 failed on every attempt), facts 23 (22 at the cap, 10 of them on every attempt; and slot 4). By fixture, combined then facts: `seed_reask` 2 and 5, `stop_timeout` 2 and 2, `exit_signal` 2 and 0, `dvi_leave` 1 and 3, `run_entry` 2 and 1, `nodata_reask` 0 and 2, `journal_back` 2 and 1, `alloc_cap` 0 and 0, `journal_end` 3 and 6, `wide_path` 0 and 1, `words_helper` 2 and 2, `errno_words` 2 and 0. The timeout came before the amendment and was kept as a failed first attempt.
+
+Labels: one listing of the 164 items of the 199 accepted first attempts, numbered and shuffled within each fixture, with no arm, prompt, pack, record name, time, symbol tag or stored or demoted mark. Labels one, by an Opus-family model (`eval_harness/corpus_v3_m87_labels.json`), decide; labels two, by a Sonnet-family model that never saw them, are `eval_harness/corpus_v3_m87_labels2.json`; both cover all 164 items. Neither labeler had the code, and the listing told both to take `real-defect` only where an item's own quote shows the defect, so a true defect that is not a known bug can be labeled false: the valid share is a floor. Recall does not rest on that, since each known bug's text was in the listing. A second hand read of every item that names two or more of a known bug's symbols finds none that states the bug, and each bug's file and symbols are in its fixture's diff, so the zero is not a labeling or fixture fault. `corpus score` leaves retried records out, so its scoring functions ran with the failed first attempts emptied and slot 4 added. Agreement: valid against false raw 0.988, kappa 0.000 (the first set has 2 valid items, the second none, so kappa says nothing here); whole labels raw 0.890, kappa 0.787; 18 items differ.
+
+| Measure, 120 runs per arm, first labels | Combined | Facts |
+|---|---|---|
+| Mean recall over the ten, stored | 0.000 | 0.000 |
+| Mean recall with demoted items | 0.000 | 0.000 |
+| Valid share of stored blockers | 0 of 69 (0%) | 0 of 59 (0%) |
+| False blockers per run | 0.575 (69) | 0.492 (59) |
+| Stored blockers per run, clean fixtures | 0.30 (9 in 30) | 0.13 (4 in 30) |
+| Evidence-, hedge- and gate-demoted, valid demoted items | 10, 3, 0, 1 | 16, 7, 0, 1 |
+| Median wall time, accepted first attempts (all first attempts with a record) | 76 s (101 s) | 72 s (127 s) |
+
+The second labels give the same stored numbers in every row; their valid demoted items are 0 and 0.
+
+Per bug, runs of 10 whose stored blocker finds it: 0 in both arms, and 0 with demoted items, for each of `late_asked_rearmed`, `timeout_stops_run_before_floor`, `ctrl_c_taken_after_first_ask`, `exit_flag_set_after_finalizers`, `leave_dropped_when_stopped`, `stale_run_entry_skips_obd_hold`, `no_data_asked_again_at_once`, `journal_goes_back_ignores_whole_write`, `cap_judged_after_the_sum` and `journal_sector_end_unchecked`. No first attempt on `run_entry_c5332f4` stores or demotes any item. The registered SE is 0 at zero finds; 0 of 100 bug reads puts an arm's mean recall under about 0.03 at 95%, taking the reads as independent. False blockers by class, combined then facts: `other-fp` 36 and 42, `thread-confusion` 26 and 13, `bounds-fixed-array` 5 and 2, `invariant-elsewhere` 1 and 0, `deletion` 1 and 0, `not-a-defect` 0 and 2. The two valid items are evidence-demoted and neither is a known bug.
+
+Against the prediction: combined mean recall 0.000, under 0.15 to 0.35; valid share 0%, under 40 to 65%; false blockers per run 0.575, over 0.2 to 0.5; clean stored blockers per run 0.30, inside 0.0 to 0.4; facts mean recall 0.000, under 0.10 to 0.28; gain 0.000, inside 0.00 to +0.12 at its floor, since both arms find nothing.
+
+Ship rule, first labels: mean recall 0.000 misses 0.25 by 25 stored finds; valid share 0% misses 50%; false blockers per run 0.575 meet 0.6 (4 more would miss); the gain 0.000 misses +0.05 by 5 finds. Three of the four lines are missed, under the second labels too.
+
+Decision: mean recall is under 0.25, so tuning of the local reader stops and the effort moves to the blocker check and the repro stages. `LLMORCH_LOCAL_READER_COMBINED` stays off. The v2 recalls, 0.364 for the combined reader and 0.300 for the facts, do not carry to these diffs, the shipped facts-on default included; this entry changes no default. Corpus v3 is spent as a held-out set for the local reader, there is no second run, and corpus v4 stays unopened.
+
+## M-93: The Coordinator Restart for Two Weeks on LLMOrchestrator
+
+Status: Registered 2026-12-30, before the setting is on. The event log it needs is kept ([#577](mcp-web-and-deploy.md#adr-0206-a-coordinator-session-past-its-context-size-saves-its-state-then-restarts-only-when-idle)); the trial starts once the setting is on.
+Registered: 728f5db44b59153650fc8005d7615dd1a4564958
+
+Question: does the restart of [ADR-0206](mcp-web-and-deploy.md#adr-0206-a-coordinator-session-past-its-context-size-saves-its-state-then-restarts-only-when-idle) save tokens on a real coordinator without losing an open question or a running item, and without stopping a session that is at work?
+
+Sample: one project, LLMOrchestrator, and its coordinator, opened with `coord open`. `coordination.restart` keeps its defaults: `context_tokens` 150,000, `idle_s` 300, `input_idle_s` 600, `max_per_day` 3, `min_turns` 20, `max_asks` 2 and `max_retries` 6. No value changes during the trial.
+Window: two weeks from the start of the first session opened with `coord open` after the setting is on, whose time the result records, and no later than 2027-01-20, so that it reports before the freeze of 2027-01-25. A start after 2027-01-06 gives a shorter window, which the result states.
+Hand clears: the owner clears past the size only after the second ask has failed and a person was told, or on a hold. Each such clear is counted apart from the restarts.
+
+Kept, read in the code at b8162d1: an ask (its text, "prepare to clear") and a save (the `coord saved` call, its two lists and its result) are in the old session's transcript, and a finished restart is the fresh session's transcript, whose first message holds the start text and the same two lists. The save, request, hold and done files do not serve: the save file holds one session's state, the request file is overwritten and then deleted, the hold file is deleted by `--clear-hold`, and the done file keeps one day of times.
+The log: one append-only line per event, in `<records>/coord/<project>-<coordinator>-log.jsonl`, with `utc`, `confirmed_utc` (the confirm's time, null before one), `trigger` (hook, run or sweep), `event`, `reason` and `tokens` (the session's context at the event, null when its transcript cannot be read). The events are asked, saved, stale (the hook dropped a save that no longer holds), refused (with its `condition`), held, dropped and restarted, and a refused request's retry and a hold that failed to open are lines of the same shape. A refusal, a retry and a stale drop are therefore kept with their reason and time; a log that cannot be written is left out and stops nothing, so a missing line is possible and the counts are checked against the transcripts.
+
+Measures: restarts asked, saved and done, holds and failed starts, and each refusal by its condition (the save does not hold, a cap, or one of the never-while conditions), from that log, with the asks, saves and restarts checked against the transcripts.
+The size (reported, outside the ship rule): `context_tokens` 150,000 is a default nobody measured, so each restart also gets a row with the context tokens at the ask, at the save and at the stop; its cost, in tokens and at the price table's rates, as the save turn, the fresh session's first 5 messages and every file or command output the old session held that the fresh one reads again in its first 20 messages; the messages until the saving passes that cost; and what State lost found. The same sums are replayed over the window's coordinator transcripts at 100,000, 125,000, 150,000 and 200,000 tokens, with the asks each size would have made. The result proposes a size from these rows or says they are too few; a new size is registered before it is set.
+State lost: each item of the save's two lists, and each branch the notes name, that the fresh session did not carry within 24 hours of its start, in it or in a session that follows it: a question dropped, sent again as new or acted on without its answer, a running item not watched, a branch not named. Read by hand from the old call's lists against the fresh transcripts, the notes and the board, beside the owner's own reports of a forgotten item.
+Wrong stops: a session stopped with a tool call, a helper, a background command or an unlisted measurement open, from the old transcript's end and the job records, or while a person was typing, from a user entry after the confirm or the owner's report, since text typed and not sent leaves no record.
+Tokens saved, as the ADR defines them: for each restart, the mean cache-read tokens per message over the 20 messages before the ask, less the mean over the fresh session's messages until its next restart, clear or the window's end, times those messages; less the save turn's tokens, and less the cache-creation and cache-read tokens of the fresh session's first 5 messages. The net total also takes off the save turns of asks that ended in no restart. Both totals are reported, in tokens and at the price table's rates, where a cache-creation token costs 25 times a cache-read one; the token net with every ask in it decides.
+
+Basis (counts only, from the coordinator's 54 closed transcripts of 2026-12-21 23:39 to 2026-12-30 21:15 local): 11,549 messages with a mean of 179,420 cache-read tokens, 236,384 at or past 150,000 tokens of context and 94,996 under it. The last message's context at a session's end has a median of 202,300 tokens (quartiles 136,178 and 265,755), and a fresh session opens at about 32,000. 44 sessions ended a turn past the size with 20 turns or more. A replay that asks at the first such turn end, and again two turn ends later when the first ask fails, gives 83 asks with a message after them, and only 2 were followed by 660 s with no message, the least a restart needs; one of the 2 also passes the transcript's tool-call, helper and background conditions. Over all 1,877 turn ends past the size 55 (2.9%) have that quiet, and the median gap after the 83 asks is 34 s: most of what follows a turn is a message from another session, a job or a notice, not a person. The process tree, the machine's input idle and `start --pause` are not in a transcript, so the replay is an upper bound on their side. `start --pause` named 20 worktrees and branches at registration; it now leaves out job branches and the dispatcher's worktrees ([#573, #576](agent-tools-fixes.md)), so its count is read again at the start, and it must name none for a save to pass.
+Savings in the same replay, at the first crossing of 41 sessions against the session that followed: 36,232 fewer cache-read tokens per message at the median (45,340 at the upper quartile), a save of 4 messages at about 620,000 tokens, and a median net of 1.1 million tokens (quartiles -0.4 and 3.0 million), above zero in 24 of 41.
+
+Prediction (2026-12-30, before any sample): 40 to 130 asks (83 in 9 days, but 1 session on the last day passed the size), 0 to 4 restarts done, so more likely than not fewer than 5. "The save does not hold", a message after the confirm above all, is at least 80% of the saves that end in no restart. No wrong stop, no lost owner question, at most 1 failed start and at most 1 running item not picked up. Median net per finished restart -0.5 to 3 million tokens; the net with every ask in it is below zero, since at about 0.6 million a save 40 asks cost 25 million.
+
+Ship rule: with 5 restarts or more, the setting stays on for LLMOrchestrator and is offered to Havne when there is no wrong stop, no lost question, no lost running item and a net above zero tokens. Any wrong stop or lost owner question, at any count, turns it off and the result says why. A lost running item alone, or a net at or below zero, turns it off until the cause is fixed and registered again.
+Too small: fewer than 5 restarts is undecided whatever the other counts, and is no evidence of safety. The setting goes off at the window's end, nothing is offered to Havne, and the result names the conditions that held restarts back and the asks' token cost. The window is not extended.
+Stop: a failed start sets the hold by itself, and nothing restarts until a person has read why and runs `coord restart --clear-hold`. A second hold, a wrong stop or a lost owner question ends the trial at once: the `coordination.restart` block is removed from `projects.json`, after which the hook does nothing and the sweep refuses, then the hooks are applied again and the job is unregistered.
+
+Choices, each with its alternative: the quiet a restart needs stays at 600 s (300 s was there after 163 of the 1,877 turn ends, 8.7%); unfinished asks count against the net (or are only reported beside it); tokens decide (or dollars); 20 messages before and 5 first messages (or the whole session past the size and 10); 24 hours for "first day" (or the first session alone); at least 5 restarts (or 3); the setting goes off when undecided (or stays on with no offer); hand clears wait for the second ask (or stay free, which leaves fewer restarts).

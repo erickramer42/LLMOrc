@@ -1,6 +1,26 @@
 # Measurement Index
 
-One section per measurements file: its scope line and one bullet `- <title> (M-NN)` per entry, read by `scripts/adr_check.py` with this folder's README.
+One section per measurements file: its scope line and one bullet `- <title> (M-NN)` per entry, read by `scripts/adr_check.py` with this folder's README. The Review Pipeline Checks area's section comes first, in the README's form, since the README is at its line cap.
+
+## [Review Pipeline Checks](review-pipeline-checks.md)
+
+The guardrails applied to findings that did not come from a debate (other reviewers' findings, injected text in the reviewed code, a task-board blocker's cause), the gates on a debate's stored blockers, a hosted check of each stored blocker with its shadows on cheap routes and the release of a blocker it supports from the hand check, and the commands run at a head: a blocker's repro and the executable verifier of a change.
+
+- Checking Other Reviewers' Findings (0005)
+- Prompt-Injection Cases Against the Deterministic Layer (0011)
+- A Blocker Quotes Its Cause (0019)
+- Deterministic Gates on Stored Blockers (0090)
+- A Hosted Check of Each Stored Blocker, Off by Default (0091)
+- Shadow Checks of Each Hosted-Checked Blocker on Cheap Routes, Off by Default (0097)
+- A Blocker the Hosted Check Supports Posts Without a Hand Check, Off by Default (0167)
+- A Blocker May Carry a Repro the Board Runs at the Head, in Shadow (0105)
+- A Paid Multi-Step Job Keeps a Step Journal and Replays the Steps That Match (0110)
+- An Executable Verifier Runs a Head's Tests and One Worker-Written Probe, Off Until M-58 Clears (0111)
+- A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
+- Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
+- A Full Read Carries the Last Read's Standing Blockers (0181)
+- One Fix Round per Pull Request, for Its Blockers Only; Concerns Are Filed as Follow-Ups (0215)
+- A Usage Pace Reads the Weekly Window Against a Plan Line and Slows the Fill by Steps, Behind a Key That Is Off When Absent (0217)
 
 ## [Measurements 1 to 12, and 88](measurements-01-12.md)
 
@@ -104,9 +124,9 @@ The measurements M-61 to M-64 and M-75: each prediction as registered, the resul
 - A Leaner Base Context for Lanes and the Coordinator, Tokens per Task (M-64)
 - The UI-Copy Reviewer Prompt Rerun With a Flag That Names the Problem (M-75)
 
-## [Measurements 65 to 69, and 87](measurements-61-on.md)
+## [Measurements 65 to 69, 87 and 93](measurements-61-on.md)
 
-The measurements M-65 to M-69 and M-87: each prediction as registered, the result and the decision.
+The measurements M-65 to M-69, M-87 and M-93: each prediction as registered, the result and the decision.
 
 - The Dispatcher's Headless Jobs on Mid-Size Roadmap Items, Merge-Ready Rate and Tokens per Item (M-65)
 - Do Concerns Demoted After the First Posted Review Hold? (M-66)
@@ -114,6 +134,7 @@ The measurements M-65 to M-69 and M-87: each prediction as registered, the resul
 - Dispatcher Jobs That Finish Unattended After the Self-Recovery Fixes (M-68)
 - The Combined Local Reader on Corpus v2 (M-69)
 - The Combined Local Reader Against the Facts-On Default on Corpus v3, Held Out (M-87)
+- The Coordinator Restart for Two Weeks on LLMOrchestrator (M-93)
 
 ## [Measurements 70, 71, 77 and 79](measurements-70-71.md)
 
@@ -150,6 +171,7 @@ The measurements from M-82: each prediction as registered, the result and the de
 - The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
 - The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
 - Qwen4-35B-A3B and ThinkingCap-Qwen4-35B with a Higher Output Cap, on Corpus v2 (M-91)
+- Four Local Reviewer Models on Corpus v4, Held Out (M-92)
 
 ## Measurements
 
@@ -166,4 +188,5 @@ python -m eval_harness.shadow_score --labels <labels> [--records <dir>] [--board
 python -m eval_harness.m58_heads ...; python -m eval_harness.m58_verify run|score ...   # the 58th's heads (no model) and the verifier at each of them; run calls the model; python -m eval_harness.m60_replay run|score ...   # the 60th's replay of stored heads with a cheaper reader; run --dry-run lists heads, reads and cost, --go posts shadow reads
 python -m eval_harness.m62_repro run|score ...; python -m eval_harness.m63_repro dry-run|run|score ...   # the 62nd's repro of each buggy head's first known bug at the head and the fix; the 63rd's C++ repro of each stored Havne blocker at its head (dry-run lists the sample and preflight, --build-head cold-builds one head; run resumes from --out; score needs M-54's labels committed); run calls the model; python -m eval_harness.m67_ui_copy run [--set S] [--arm current|new] [--runs N] [--repo CLONE] [--dry-run]|score   # the 67th's two prompt arms on the local tribunal (docs/fixtures/m67*, corpus v2 bugs); run only 23:00 to 04:00, resumes from --out, --dry-run counts reads per arm; score --rule m67|m75 (M-75's rerun, --out docs/fixtures/m75_runs.jsonl); a flag needs a finding that quotes a UI string and names the problem; real labels: m67_real_labels.json {"PR": {"problem": bool}}
 python scripts/token_burn.py <transcripts> <from> [<to>] [--totals]   # session traffic; the $ is an estimate
+python scripts/token_split.py <week anchor> [--since T] [--until T] [--transcripts DIR] --project NAME=MARKER[,MARKER]... [--pool NAME=LEDGER]... [--before NAME=LOW-HIGH]... [--measure RE] [--job RE] [--prices FILE]   # each 7-day week from the anchor, per project: the list-price $ of sessions, delegates (a transcript more than two levels below the transcripts folder: one a session keeps in a folder of its own), jobs (working folder matches --job, default `dispatch`), pool reads (the pool cost ledger) and measurements (a folder matching --measure, default `m<N>-` or `measure`, or a pool read on the m60 replay route), each with its share spent in calls above 200k context (n/a for pool reads) and the week's $ by model, beside the --before range; a model with no price is named, not summed (the client's `<synthetic>` placeholder turns cost 0)
 ```

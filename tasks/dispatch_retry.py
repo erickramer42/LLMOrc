@@ -29,6 +29,7 @@ from tasks.dispatch_notify import UNSENT
 
 Say = Callable[[str], None]
 CAUSE_CHARS = 200
+HELD_REPORT_MIN = 30
 FRESH = "fresh"
 PAUSES = ("wall", "tokens", FRESH)
 ENDS = ("lost", "failed")
@@ -88,6 +89,7 @@ def paused(records: List[dict]) -> List[dict]:
             latest[rec["item"]] = rec
     return [r for r in latest.values()
             if pause(r) and (_budget_fix(r) or (r["kind"] == "task" and not r.get("pr")))
+            and not r.get("unstarted")
             and (r.get("stop") == FRESH or not continued(records, r["item"]))
             and r.get("worktree") and Path(r["worktree"]).is_dir()]
 
@@ -279,6 +281,7 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
         try:
             dispatch_end.disarm_confirmed(hub, rec["pr"])
         except dispatch_end.NotUnarmed as exc:
+            _unstarted(cfg, rec, stop, notify)
             return f"{rec['item']}: not continued: {exc}"
     new = dispatch_state.new_record(rec["item"], "fix" if rec.get("pr") else "task", rec["text"], rec["model"], rec["effort"],
                                     rec["safety"], rec["area"], rec["round"] + 1, rec.get("intent"), rec.get("report", False))
@@ -291,10 +294,39 @@ def _continue(cfg: Config, hub: Hub, rec: dict, records: List[dict], notify: dis
     dispatch_cause.mark(new, dispatch_cause.RESEND)
     records.append(new)
     if not dispatch_run.launch(cfg, new, popen):
+        _unstarted(cfg, rec, stop, notify)
         return f"{rec['item']}: not continued: {new['note']}"
-    notify(f"dispatch:{rec['item']}:{new['round']}:continued",
-           f"{rec['item']} continues as {new['lane']} in its worktree after {after}: one automatic round, nothing to do")
+    if stop != FRESH:
+        notify(f"dispatch:{rec['item']}:{new['round']}:continued",
+               f"{rec['item']} continues as {new['lane']} in its worktree after {after}: one automatic round, nothing to do")
     return f"{rec['item']} continued as {new['lane']} after {after}"
+
+
+def _unstarted(cfg: Config, rec: dict, stop: str, notify: dispatch_run.Notify) -> None:
+    """A handover whose automatic round did not start: its report is sent after all (a started one sends nothing), and the
+    record is stamped `unstarted`, so no later pass continues it (and sends again): a person resumes it."""
+    if stop == FRESH:
+        rec.pop("held_report", None)
+        rec["unstarted"] = dispatch_state.stamp()
+        dispatch_run.notice(cfg, rec, notify, whole=True)
+        dispatch_state.write(cfg.state_dir, rec)
+
+
+def release_held(cfg: Config, records: List[dict], notify: dispatch_run.Notify, say: Say) -> None:
+    """The report of each latest handover that `dispatch_run.notice` held back for its automatic round (`held_report`) when that
+    round did not come: the record no longer qualifies for `paused` (its worktree removed, its pull request adopted, the trunk
+    moved), or it has waited HELD_REPORT_MIN minutes for the start gate. A round that started made the record not the latest."""
+    waiting = {r["item"] for r in paused(records)}
+    for rec in dispatch_state.latest_per_item(records):
+        since = rec.get("held_report")
+        if not since or rec["state"] != "stopped":
+            continue
+        if rec["item"] in waiting and (datetime.now().astimezone() - datetime.fromisoformat(since)).total_seconds() < HELD_REPORT_MIN * 60:
+            continue
+        rec.pop("held_report")
+        dispatch_run.notice(cfg, rec, notify, whole=True)
+        dispatch_state.write(cfg.state_dir, rec)
+        say(f"{rec['item']}: its handover's automatic round did not start, so its report is sent")
 
 
 def unpushed(rec: dict, run: Callable = subprocess.run) -> bool:
@@ -571,6 +603,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
     """Retries each faulted item once while the start gate (dispatch_run.start_gate) is open: a slot free, memory readable and
     at min_free_gb, the machine gate (the GPU) open; a push-only retry and a block run with no gate. A second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
     hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    release_held(cfg, records, notify, say)
     taken = _push_retries(cfg, records, notify, say, run)
     resumed = taken | dispatch_resume.resume_all(cfg, hub, [r for r in records if r["item"] not in taken], notify, say, popen,
                                                  run, free, machine)

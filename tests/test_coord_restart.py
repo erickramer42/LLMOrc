@@ -1,18 +1,24 @@
-"""ADR-0206's never-while checks from fakes: each condition's pass, refuse and unreadable rows, and each OS's idle reader."""
+"""ADR-0206's restart from fakes: the never-while rows, idle readers, both triggers, the run, the hold, the sweep and the caps."""
 
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
+import io
 import json
 import os
 import tempfile
 import unittest
+from argparse import Namespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from agent_tools import coord_checks
+from agent_tools import coord, coord_checks, coord_run, coord_save, lane_open
+from plugin.hooks import common
+from plugin.hooks import coord_restart as hook
 from tasks.coord_restart_config import RestartConfig
+from tasks.projects import load_project
+from tests.coord_support import CoordCase
 
 T0 = datetime(2027, 1, 15, 8, 0, tzinfo=timezone.utc)
 STAMP = "2027-01-15T08:00:00Z"
@@ -33,9 +39,9 @@ def call(cid, name="Bash", **given):
     return {"type": "tool_use", "id": cid, "name": name, "input": given}
 
 
-def result(uuid, cid, out="ok"):
+def result(uuid, cid, out="ok", error=False):
     return {"type": "user", "uuid": uuid, "timestamp": STAMP, "message": {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": cid, "content": out}]}}
+        {"type": "tool_result", "tool_use_id": cid, "content": out, **({"is_error": True} if error else {})}]}}
 
 
 def text(words):
@@ -95,6 +101,8 @@ class NeverWhileTests(RestartCase):
         """A listed open question never refuses; an open AskUserQuestion refuses as an open tool call."""
         helpers = self.tmp / "s1" / "side"
         bg = call("b1", command="make", run_in_background=True)
+        agent = call("b2", "Agent", prompt="look", run_in_background=True)
+        launched = "Async agent launched successfully.\nagentId: a1b2c3 (This is an internal ID for your use)"
         rows = {
             "pass": (saved(), {}, None),
             "AskUserQuestion open": ([*saved(), said("q", call("t9", "AskUserQuestion"), stop="tool_use")], {},
@@ -108,6 +116,24 @@ class NeverWhileTests(RestartCase):
                                       "bx7 has no completion notice"),
             "background, its notice": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
                                              person("n1", "<task-notification>bx7 done</task-notification>")), {}, None),
+            "background, notice queued mid-turn": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"), {
+                "type": "attachment", "uuid": "q1", "timestamp": STAMP, "attachment": {
+                    "type": "queued_command", "prompt": "<task-notification>bx7 done</task-notification>"}}), {}, None),
+            "background, queue-operation row only": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"), {
+                "type": "queue-operation", "operation": "enqueue", "timestamp": STAMP,
+                "content": "<task-notification>bx7 done</task-notification>"}), {}, "bx7 has no completion notice"),
+            "background, stopped": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
+                                          said("s", call("k1", "TaskStop", task_id="bx7")),
+                                          result("s1", "k1", "Successfully stopped task: bx7 (make)")), {}, None),
+            "background, stop failed": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7"),
+                                              said("s", call("k1", "TaskStop", task_id="bx7")),
+                                              result("s1", "k1", "Failed to stop task bx7", error=True)), {},
+                                        "bx7 has no completion notice"),
+            "background agent, no notice": (saved(said("g", agent), result("g1", "b2", launched)), {},
+                                            "a1b2c3 has no completion notice"),
+            "background agent, its notice": (saved(said("g", agent), result("g1", "b2", launched),
+                                                   person("n1", "<task-notification>a1b2c3 done</task-notification>")),
+                                             {}, None),
             "background, no id": (saved(said("g", bg), result("g1", "b1", "started")), {},
                                   "a background command runs cannot be read"),
             "a process in the tree": (saved(), {"table": {102: (101, "sleep")}}, "pid 102 (sleep)"),
@@ -188,6 +214,243 @@ class NeverWhileTests(RestartCase):
                 idle(os_name, run, env, which)
         with mock.patch.object(coord_checks, "_windows_idle", return_value=7.0):
             self.assertEqual(idle("windows"), 7.0)
+
+
+class RunCase(RestartCase):
+
+    def setUp(self):
+        super().setUp()
+        self.start = self.tmp / "start.txt"
+        self.start.write_text("You are {coordinator}. Run agent_tools start; read the notes and the board.",
+                              encoding="utf-8")
+        self.proj = SimpleNamespace(name="demo", root=self.tmp, profile=None)
+        self.rule = SimpleNamespace(coordinator="coord1", restart=RestartConfig(start_file=str(self.start), min_turns=1))
+        self.where = self.tmp / "records" / "lanes" / "demo-coord1.json"
+        coord_save.write_json(self.where, {k: v for k, v in self.record.items() if k not in ("session_id", "transcript_path")})
+        coord_save.write_json(coord_save.session_path(self.where), {"session_id": "s1", "transcript_path": str(self.transcript)})
+        coord_save.write_json(coord_save.save_path("demo", "coord1"), self.save)
+        self.told, self.killed, self.opened, self.slept, self.started = [], [], [], [], []
+        self.fresh, self.fixed, self.stops = 200, 1_000, True
+
+    def kill(self, pid):
+        self.killed.append(pid)
+        if self.stops:
+            self.alive.discard(pid)
+
+    def open(self, proj, lane, model, effort, start_file, cwd=None, coord=False, wait=None):
+        self.opened.append(Path(start_file).read_text(encoding="utf-8"))
+        if isinstance(self.fresh, Exception):
+            raise self.fresh
+        if self.fresh:
+            self.alive.add(self.fresh)
+            lane_open.write_record(self.where, {"pid": self.fresh, "start": f"t{self.fresh}"})
+        else:
+            lane_open.write_record(self.where, {})
+        return ["opened"]
+
+    def fixed_size(self, text):
+        if isinstance(self.fixed, Exception):
+            raise self.fixed
+        return self.fixed
+
+    def env(self):
+        def start(argv, log, cwd, env, flags, fallback):
+            self.started.append((argv, env))
+            return 555
+
+        return coord_run.Env(self.readers(), lambda: ("n1", "b1"), lambda: [],
+                             lambda key, line: self.told.append(line) or True, self.fixed_size, start=start,
+                             kill=self.kill, open=self.open, sleep=self.slept.append, now=lambda: self.now)
+
+    def request(self, **more):
+        coord_save.write_json(coord_run.path_of(self.proj, self.rule, "restart"),
+                              {"confirmed_utc": STAMP, "record": str(self.where), "retries": 0, **more})
+
+    def read(self, kind):
+        return coord_save.read_json(coord_run.path_of(self.proj, self.rule, kind))
+
+    def restart(self):
+        return coord_run.run(self.proj, self.rule, self.env())
+
+
+class HandoffAndRunTests(RunCase):
+
+    def test_the_hooks_handoff_starts_the_run_outside_the_tree_once_per_save_and_only_on_a_save_that_holds(self):
+        self.assertEqual(coord_run.handoff(self.proj, self.rule, self.where, self.save, self.env()), 555)
+        argv, env = self.started[0]
+        self.assertEqual(argv[1:], ["-m", "agent_tools", "coord", "restart", "--run", "--project", "demo"])
+        self.assertNotIn(coord_save.RECORD_ENV, env)
+        self.assertEqual((self.read("restart")["run_pid"], self.read("restart")["run_start"]), (555, "t555"))
+        self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, self.save, self.env()))
+        coord_run.path_of(self.proj, self.rule, "restart").unlink()
+        self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, {**self.save, "notes_hash": "n9"}, self.env()))
+        self.assertEqual((len(self.started), self.read("restart")), (1, {}))
+
+    def test_the_run_waits_since_the_confirm_then_stops_only_the_recorded_pid_and_opens_once_it_no_longer_runs(self):
+        """The run is outside the client's tree: the stop ends pid 100's tree and the run still opens the fresh session."""
+        self.now = T0 + timedelta(seconds=100)
+        self.request()
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            lines = self.restart()
+        self.assertEqual((self.slept[0], self.killed, len(self.opened)), (500.0, [100], 1), lines)
+        self.assertIn("q1: may the release go out? context: tag v2 waits", self.opened[0])
+        self.assertIn("job j1: dispatch status", self.opened[0])
+        self.assertTrue(self.opened[0].startswith("You are coord1."))
+        self.assertEqual((self.read("restart"), len(self.read("done")["utc"])), ({}, 1))
+        for name, record, killed in (("another start time", {"start": "tOLD"}, []), ("pid gone", {"pid": 999}, [])):
+            with self.subTest(name), mock.patch.object(coord_checks, "never_while", return_value=None):
+                self.killed, self.opened, self.alive = [], [], {100, 101}
+                coord_save.write_json(self.where, {**self.record, **record})
+                self.request()
+                self.restart()
+                self.assertEqual((self.killed, len(self.opened)), (killed, 1))
+
+    def test_a_stop_that_does_not_take_holds_and_opens_nothing(self):
+        self.stops = False
+        self.request()
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            self.restart()
+        self.assertEqual((self.killed, self.opened), ([100], []))
+        self.assertIn("still runs 60 s after the stop", self.read("hold")["why"])
+        self.assertIn("restart held", self.told[0])
+
+    def test_a_failed_start_holds_with_the_resume_line_and_clear_hold_lifts_it(self):
+        for name, fresh, why in (("launcher fails", lane_open.LaneOpenError("no wt.exe"), "did not start: no wt.exe"),
+                                 ("no pid", 0, "no pid in"), ("exits at once", 201, "exited within 120 s")):
+            with self.subTest(name), mock.patch.object(coord_checks, "never_while", return_value=None):
+                self.fresh, self.alive = fresh, {100, 101}
+                coord_save.write_json(self.where, self.record)
+                self.request()
+                if name == "exits at once":
+                    self.open = lambda *a, **k: lane_open.write_record(self.where, {"pid": 201, "start": "t201"})
+                self.restart()
+                held = self.read("hold")
+                self.assertIn(why, held["why"])
+                self.assertEqual((held["session_id"], held["resume"].endswith("--model m --effort e --resume s1")),
+                                 ("s1", True))
+                self.assertIn("--resume s1", self.told[-1])
+                self.assertIn("--resume s1", coord_save.read_json(coord_save.save_path("demo", "coord1"))["resume"])
+                self.request()
+                self.assertIn("held", self.restart()[0])
+                coord_run.path_of(self.proj, self.rule, "hold").unlink()
+                self.__dict__.pop("open", None)
+
+    def test_each_cap_and_a_stale_save_refuse_and_mark_the_request(self):
+        def recent(n, age):
+            coord_save.write_json(coord_run.path_of(self.proj, self.rule, "done"),
+                                  {"utc": [coord_run._utc(self.now - timedelta(hours=age))] * n})
+
+        for name, change, want in (
+                ("hold", lambda: coord_save.write_json(coord_run.path_of(self.proj, self.rule, "hold"), {"why": "x"}),
+                 "held (x)"),
+                ("max_per_day", lambda: recent(3, 2), "max_per_day"),
+                ("min_turns", lambda: setattr(self, "rule", SimpleNamespace(coordinator="coord1", restart=RestartConfig(
+                    start_file=str(self.start), min_turns=50))), "under min_turns 50"),
+                ("fixed context past the size", lambda: setattr(self, "fixed", 150_000), "already pass 150,000"),
+                ("fixed context unread", lambda: setattr(self, "fixed", coord_checks.Unread("no role")), "no role"),
+                ("a message after the confirm", lambda: self.write([*saved(), person("u9", "wait")]), "does not hold"),
+                ("a condition", lambda: setattr(self, "idle", 5.0), "a person is typing")):
+            with self.subTest(name):
+                change()
+                self.request()
+                self.assertIn(want, self.restart()[0])
+                self.assertIn(want, self.read("restart")["refused"])
+                self.assertEqual((self.killed, self.opened), ([], []))
+                for kind in ("hold", "done"):
+                    coord_run.path_of(self.proj, self.rule, kind).unlink(missing_ok=True)
+                self.rule = SimpleNamespace(coordinator="coord1", restart=RestartConfig(start_file=str(self.start), min_turns=1))
+                self.fixed, self.idle = 1_000, 10_000.0
+                self.write(saved())
+        recent(3, 25)
+        self.request()
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            self.assertIn("restarted", self.restart()[0])
+
+
+class SweepTests(RunCase):
+
+    def sweep(self):
+        with mock.patch.object(coord_run, "record_path", return_value=self.where):
+            return coord_run.sweep(self.proj, self.rule, self.env())
+
+    def test_the_sweep_carries_out_a_save_whose_handoff_died_or_never_ran_and_leaves_a_live_run(self):
+        self.request(run_pid=555, run_start="t555")
+        self.alive.add(555)
+        self.assertIn("a restart run is on", self.sweep()[0])
+        self.alive.discard(555)
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            self.assertIn("restarted;", self.sweep()[0])
+            self.assertEqual(self.read("done")["confirmed_utc"], STAMP)
+            self.alive, self.opened = {100, 101}, []
+            coord_save.write_json(self.where, self.record)
+            self.assertIn("restarted already", self.sweep()[0], "the session file still names s1: no second restart")
+            self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, self.save, self.env()))
+            self.assertEqual((self.read("restart"), self.opened, self.started), ({}, [], []))
+            coord_run.path_of(self.proj, self.rule, "done").unlink()
+            self.now = T0 + timedelta(seconds=60)
+            self.assertIn("waits for its handoff", self.sweep()[0])
+            self.now = T0 + timedelta(seconds=5_000)
+            self.assertIn("restarted;", self.sweep()[0])
+        self.assertEqual(len(self.opened), 1)
+
+    def test_a_refused_request_is_retried_at_most_max_retries_times_then_dropped_and_a_dead_run_counts_none(self):
+        self.idle = 5.0
+        self.request(run_pid=555, run_start="t555")
+        self.assertIn("a person is typing", self.sweep()[0])
+        self.assertEqual(self.read("restart")["retries"], 0)
+        for n in range(1, 7):
+            self.assertIn("a person is typing", self.sweep()[0])
+            self.assertEqual(self.read("restart")["retries"], n)
+        self.assertIn("dropped after 6 retries", self.sweep()[0])
+        self.assertEqual((self.read("restart"), self.killed, len(self.told)), ({}, [], 1))
+        self.assertIn("refused 7 times", self.told[0])
+
+    def test_past_the_size_with_no_save_the_sweep_tells_once_per_crossing_and_stops_nothing(self):
+        coord_save.write_json(coord_save.save_path("demo", "coord1"), {"session_id": "s1", "asks": 2})
+        for size, said_, told in ((200_000, "nothing stopped", 1), (200_000, "nothing stopped", 1),
+                                  (10, "under the size", 1), (200_000, "nothing stopped", 2)):
+            with mock.patch.object(coord_run.context_warn, "advance", return_value=(30, 0, {"size": size})):
+                self.assertIn(said_, self.sweep()[0])
+            self.assertEqual(len(self.told), told)
+        self.assertEqual((self.killed, self.opened), ([], []))
+
+
+class TriggerTests(CoordCase):
+
+    def test_the_stop_hook_hands_off_only_on_a_confirmed_save_and_the_command_line_reaches_restart(self):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "restart": {}})
+        records = self.tmp / "records"
+        self.enterContext(mock.patch.dict(os.environ, {"LLMORCH_RECORDS_DIR": str(records)}))
+        record = records / "lanes" / "demo-lane1.json"
+        coord_save.write_json(record, {"pid": 7})
+        coord_save.write_json(coord_save.session_path(record), {"session_id": "s1", "transcript_path": "t"})
+        ns = common.parse(self.argv())
+        for save, reason, calls in (({"confirmed_utc": STAMP}, None, 1), ({"confirmed_utc": STAMP}, "ask", 0),
+                                    ({}, None, 0)):
+            with self.subTest(save=save, reason=reason), \
+                    mock.patch.object(coord_save, "on_stop", return_value=(reason, None)), \
+                    mock.patch.object(coord_run, "handoff") as handoff:
+                coord_save.write_json(coord_save.save_path("demo", "lane1"), save)
+                hook.run(ns, {"hook_event_name": "Stop", "session_id": "s1"}, {coord_save.RECORD_ENV: str(record)},
+                         handoff_env=lambda *a: None)
+                self.assertEqual(handoff.call_count, calls)
+        load = lambda name: load_project(name, self.projects)  # noqa: E731
+        base = dict(action="restart", project="demo", run=False, clear_hold=False, install=False, apply=False, os=None)
+        hold = coord_run.path_of(load("demo"), load("demo").coordination, "hold")
+        coord_save.write_json(hold, {"why": "x"})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(coord.main(Namespace(**{**base, "clear_hold": True}), load=load), 0)
+            self.assertEqual(coord.main(Namespace(**{**base, "install": True, "os": "linux"}), load=load), 0)
+        self.assertFalse(hold.exists())
+        self.assertIn("coord restart --project demo", out.getvalue())
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state"})
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(coord.main(Namespace(**base), load=load), 2)
+        self.assertIn("sets no coordination.restart", err.getvalue())
+
+    def test_the_resume_line_takes_launch_resume_with_the_session_filled(self):
+        with mock.patch.object(coord_run.lane_config, "launch", return_value={"resume": ["cl", "-n", "{lane}", "-r", "{session}"]}):
+            self.assertEqual(coord_run.resume_line(None, {"lane": "c1"}, "s9"), "cl -n c1 -r s9")
 
 
 if __name__ == "__main__":

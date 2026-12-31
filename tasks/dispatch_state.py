@@ -199,6 +199,25 @@ def cap_skipped(records: List[dict]) -> set:
     return {r["pr"] for r in records if r.get("pr") and r.get("cap_skip") in CAP_SKIPS}
 
 
+def held_for_order(records: List[dict]) -> set:
+    """The pull requests a record of theirs marks `held` for merge order (`dispatch mark --as held`), which the overlap rule
+    (pr_ready.earlier_why) does not wait for; a `folded` mark is not read here. ValueError when the marks cannot be told: a
+    job record file that cannot be read (its pull request is unknown) or a mark that is neither folded nor held, so the caller
+    keeps the hold."""
+    found = set()
+    for rec in records:
+        if rec.get("state") == "unreadable":
+            raise ValueError(f"{rec.get('unreadable') or 'a job record file'} cannot be read, so the pull request it marks is unknown")
+        mark = rec.get("cap_skip")
+        if mark is None:
+            continue
+        if mark not in CAP_SKIPS or (mark == "held" and not isinstance(rec.get("pr"), int)):
+            raise ValueError(f"the record of {rec.get('item')} has a mark that cannot be read: {mark!r} on pull request {rec.get('pr')!r}")
+        if mark == "held":
+            found.add(rec["pr"])
+    return found
+
+
 def branch_for(item_id: str, records: List[dict]) -> str:
     """The branch a new job of the item works on: dispatch/<id>, or the first dispatch/<id>-<n> (n from 2) no record has used, so
     a requeued item never starts on the branch its superseded job left."""
@@ -216,10 +235,17 @@ def tree_stem(rec: dict) -> str:
     return tail if tail.startswith(f"{rec['item']}-") and tail[len(rec["item"]) + 1:].isdigit() else rec["item"]
 
 
-def carry(new: dict, rec: dict) -> dict:
+def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
-    head of the earlier members' commits."""
+    head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read and dispatch.job_lookup arms, or an
+    arm's absence, of `lineage` (the round before of the round's own item, `rec` unless a fold member's round names it; only
+    round 0 draws one, ADR-0216, ADR-0219, ADR-0220)."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    arm = rec if lineage is None else lineage
+    for field in ("light_start", "multi_read", "job_lookup"):
+        new.pop(field, None)
+        if field in arm:
+            new[field] = arm[field]
     if rec.get("urgent"):
         new["urgent"] = True
     if rec.get("release"):
@@ -367,11 +393,11 @@ def spent(rec: dict) -> bool:
 def fix_rounds_run(records: List[dict], item: str) -> int:
     """The fix rounds the item's lineage ran, whatever started them (an event, a hand check, a retry, a restart, a resume or a
     person): each spent fix record of the item id once, so a requeued item, whose old records take another id, starts at 0; a
-    round that only merged the trunk (`merge_main`) or went on from a fresh-context handover (`continued` is `fresh`) is not
-    counted."""
+    round that only merged the trunk (`merge_main`), went on from a fresh-context handover (`continued` is `fresh`) or stands
+    for the CI wait of a job that ended at its push (`ci_round`, dispatch.end_at_push) is not counted."""
     seen = {r["round"]: r for r in records if r["item"] == item}
     return sum(1 for r in seen.values() if r["kind"] == "fix" and not r.get("config") and not r.get("merge_main")
-               and r.get("continued") != "fresh" and spent(r))
+               and r.get("continued") != "fresh" and not r.get("ci_round") and spent(r))
 
 
 def resumes_run(records: List[dict], item: str) -> int:

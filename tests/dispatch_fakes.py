@@ -199,8 +199,13 @@ class FakeClient:
         self.killed = True
 
 
-def result(tokens_in: int = 100, tokens_out: int = 20, cost: float = 0.4) -> dict:
-    return {"type": "result", "total_cost_usd": cost, "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out}}
+ALL_MODELS = {f"m-{name}-5": {} for name in ("opus", "sonnet", "haiku", "fable")}
+
+
+def result(tokens_in: int = 100, tokens_out: int = 20, cost: float = 0.4, models: Optional[dict] = None) -> dict:
+    """A stream's result event; it lists every model a job may ask for unless `models` names what ran."""
+    return {"type": "result", "total_cost_usd": cost, "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out},
+            "modelUsage": ALL_MODELS if models is None else models}
 
 
 def assistant(msg_id: str, tokens: int = 10, tool=None, args=None, call_id=None) -> dict:

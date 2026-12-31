@@ -100,6 +100,71 @@ class HarnessWordRule(unittest.TestCase):
                     self.assertIn("job-no-live-model-harness", ids(self.rules, command, tool))
 
 
+ORCH, HARNESS, BUILT, MERGE = ("job-no-live-model-orchestrator", "job-no-live-model-harness", "job-no-api-built-write",
+                               "job-no-api-merge-or-ready")
+READ_PASS = [
+    (ORCH, "git -C /repos/agent-orchestrator log --oneline -3"),
+    (ORCH, "gh pr list -R acme/agent-orchestrator --json number"),
+    (ORCH, "ls /repos/agent-orchestrator/docs"),
+    (HARNESS, "cat docs/pr-review/notes.md"),
+    (HARNESS, "git show HEAD:tests/fixtures/pr-review-records.json"),
+    (HARNESS, f"git -C {WT}/dispatch-x-0 log --oneline -3 -- docs/pr-review.md"),
+    (HARNESS, "type docs\\pr-review\\notes.md"),
+    (BUILT, "gh api repos/o/r/pulls/7/reviews | awk -F'\\t' '{print $1}'"),
+    (BUILT, "gh api repos/$REPO/pulls | cut -f1"),
+    (BUILT, "gh api repos/o/r/pulls --jq '.[].number' | awk -F, '{print $1}'"),
+    (BUILT, "gh api repos/$REPO/pulls/7 && cut -f1 ids.tsv"),
+    (BUILT, "gh api repos/$REPO/pulls/${N:-1|2} | cut -f1"),
+    (MERGE, "grep -rnE 'gh.*api.*(merge|ready)' tasks"),
+    (MERGE, "grep -rn gh.*api.*merge tasks"),
+    (MERGE, "git grep -n gh.api tasks | grep -i ready | head -5"),
+]
+WRITE_REFUSED = [
+    (ORCH, "python agent-orchestrator/orchestrator.py --golden"),
+    (ORCH, "python /repos/agent-orchestrator/orchestrator.py"),
+    (ORCH, "cd agent-orchestrator && python orchestrator.py"),
+    (ORCH, "python -m llmorch.orchestrator --golden"),
+    (HARNESS, "python -m tasks pr-review"),
+    (HARNESS, 'python -m tasks "pr-review" --pr 5'),
+    (HARNESS, "cd docs/pr-review && python -m tasks pr-review --pr 5"),
+    (HARNESS, "python scripts/run_tasks.py pr-review --project llmorch"),
+    (BUILT, "gh api repos/o/r/pulls/7/$R --jq '.a | .b' -f event=APPROVE"),
+    (BUILT, "gh api repos/o/r/pulls/7/\"$R\" --jq '.a | .b' -f event=APPROVE"),
+    (BUILT, "gh api repos/o/r/pulls/7/$R 2>&1 -f event=APPROVE"),
+    (BUILT, "gh api repos/o/r/pulls/7/$R --jq \\' -f event=APPROVE"),
+    (BUILT, "gh api repos/o/r/pulls/7/$R -f event=APPROVE | awk -F, '{print $1}'"),
+    (BUILT, "gh api repos/o/r/pulls/7/$(echo reviews | tr a b) -f event=APPROVE"),
+    (BUILT, "grep -c x f | gh api -X $M repos/o/r/pulls/7 | cut -f1"),
+    (BUILT, "gh api repos/o/r/pulls/7/${R:-x|y} -f event=APPROVE"),
+    (BUILT, "gh api repos/o/r/pulls/7/${R:-x|y -f event=APPROVE"),
+    (BUILT, "gh api repos/o/r/pulls/7/$( ( (echo reviews|cat) ) ) -f event=APPROVE"),
+    (MERGE, "gh api -X PUT repos/o/r/pulls/7/merge"),
+    (MERGE, 'gh api -X PUT "repos/o/r/pulls/7/merge"'),
+    (MERGE, "grep -rn gh tasks && gh api -X PUT repos/o/r/pulls/7/merge"),
+    (MERGE, "grep -rn gh tasks | gh api -X PUT repos/o/r/pulls/7/merge"),
+    (MERGE, "gh api repos/o/r/pulls/7 -f state=ready_for_review | grep ready"),
+]
+
+
+class ReadCallsStayOpen(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        profile = json.loads((REPO_ROOT / "profiles" / "llmorch" / "dispatch-deny.json").read_text(encoding="utf-8"))["rules"]
+        cls.rules = load(profile + dispatch_deny.builtin("dev"))
+
+    def test_a_read_naming_a_repository_a_path_or_a_pattern_is_not_the_write_its_rule_refuses(self):
+        for rule, command in READ_PASS:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(rule=rule, command=command, tool=tool):
+                    self.assertNotIn(rule, ids(self.rules, command, tool))
+
+    def test_each_write_stays_refused_by_the_same_rule(self):
+        for rule, command in WRITE_REFUSED:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(rule=rule, command=command, tool=tool):
+                    self.assertIn(rule, ids(self.rules, command, tool))
+
+
 class Reply:
     status_code = 200
     text = json.dumps({"message": {"content": "{}"}})
