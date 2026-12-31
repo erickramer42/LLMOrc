@@ -106,6 +106,17 @@ class SettleHealthTests(unittest.TestCase):
                     self.assertIn(f"failed {stuck} passes in a row", found[0])
                     self.assertIn("names an unset variable", found[0])
 
+    def test_the_streak_survives_a_pass_that_failed_before_the_merged_step(self):
+        retry = f"{pr_service.SETTLE_RETRY} names an unset variable"
+        prior = {"settle_retries_in_a_row": 4, "settle_retry": retry}
+        for name, result, lines, count, line in (
+                ("retry adds one", pr_service.OK, [retry], 5, retry),
+                ("errored pass keeps it", pr_service.ERROR, ["error: token"], 4, retry),
+                ("clean pass resets it", pr_service.OK, [], 0, None)):
+            with self.subTest(name):
+                got = pr_service._settle_streak(prior, result, lines)
+                self.assertEqual((got["settle_retries_in_a_row"], got["settle_retry"]), (count, line))
+
 
 if __name__ == "__main__":
     unittest.main()
