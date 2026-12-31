@@ -295,3 +295,4 @@ The guardrails applied to findings that did not come from a debate (other review
 - A Pull Request's Design Intent Line Goes to the Readers as Data (0117)
 - Only a Pull Request's Own Workflow Runs Decide Its Head (0118)
 - A Full Read Carries the Last Read's Standing Blockers (0181)
+- A Usage Pace Reads the Weekly Window Against a Plan Line and Slows the Fill by Steps, Behind a Key That Is Off When Absent (0217)
