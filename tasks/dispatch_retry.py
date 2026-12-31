@@ -374,15 +374,32 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
     return base % f"drop {rec['item']} --why <reason>" if rec["state"] in ("blocked", "stopped") else ""
 
 
-RESUMABLE = ("unfinished", "stopped", "blocked", "waiting")
+RESUMABLE = ("unfinished", "stopped", "blocked", "waiting", "unverified")
 
 
-def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> Tuple[dict, str, dict]:
+def _reads(cfg: Config, rec: dict, hub: Optional[Hub]) -> None:
+    """JobError unless the unverified job's pull request (the record's, else the branch's first) reads now: a job that ended
+    because GitHub could not be read goes on only once it can."""
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
+    try:
+        numbers = [rec["pr"]] if rec.get("pr") else hub.for_branch(rec["branch"])
+        if numbers:
+            hub.view(numbers[0])
+    except HubError as exc:
+        raise JobError(f"{rec['item']}: unverified, and its pull request still cannot be read: {exc}") from None
+    if not numbers:
+        raise JobError(f"{rec['item']}: unverified, and no pull request for {rec['branch']} is open to read")
+
+
+def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable, hub: Optional[Hub] = None) -> Tuple[dict, str, dict]:
     """(the record, the note, the new round's fields) of a resume; a blocked job's round gets the block's note for its brief,
-    and a batch member whose batch branch on origin already stands at its head goes on from that head with no second push."""
+    and a batch member whose batch branch on origin already stands at its head goes on from that head with no second push.
+    An unverified job resumes once its pull request reads."""
     rec = dispatch_state.latest(records, item)
     if rec is None or rec["state"] not in RESUMABLE:
-        raise JobError(f"{item}: resume takes an unfinished, stopped or blocked job, not {rec['state'] if rec else 'none'}")
+        raise JobError(f"{item}: resume takes an unfinished, stopped, blocked or unverified job, not {rec['state'] if rec else 'none'}")
+    if rec["state"] == "unverified":
+        _reads(cfg, rec, hub)
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
@@ -425,11 +442,11 @@ def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, 
 
 
 def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
-           run: Callable = subprocess.run) -> str:
-    """A new round of an unfinished item, of a stopped one with unpushed commits, or of a blocked one (the block's note in its
-    brief), in its own worktree; refused for any other state. At a closed start gate the resume is kept on the record and
-    `fill` starts it first."""
-    rec, note, fields = _resume_args(cfg, item, records, run)
+           run: Callable = subprocess.run, hub: Optional[Hub] = None) -> str:
+    """A new round of an unfinished item, of a stopped one with unpushed commits, of a blocked one (the block's note in its
+    brief), or of an unverified one whose pull request reads now, in its own worktree; refused for any other state. At a
+    closed start gate the resume is kept on the record and `fill` starts it first."""
+    rec, note, fields = _resume_args(cfg, item, records, run, hub)
     return _new_round(cfg, rec, popen, note, "resume", **fields)
 
 
