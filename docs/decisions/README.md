@@ -182,6 +182,7 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - A Headless Job Loads Only the Tools, Skills and Servers It Uses (0198)
 - A Headless Hand-Check Read Is Kept Sealed Until the Coordinator's Own Findings Are Recorded (0202)
 - One in N New Jobs Starts Without the Client's Git Instructions and the User's Output Style (0216)
+- One `where` Call Runs Several Searches and File Ranges, and a Hook Names It After Four Single Reads (0219)
 
 ## [Agent Tools](agent-tools.md)
 

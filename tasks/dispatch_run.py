@@ -33,6 +33,7 @@ from tasks import (
     dispatch_leave,
     dispatch_list_check,
     dispatch_merge,
+    dispatch_multi_read,
     dispatch_one_list,
     dispatch_pause,
     dispatch_prepare,
@@ -294,7 +295,8 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
         return "" if rec.get("report") else RELAY_NOTE
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
-    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch) if x)
+    found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())
+    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch, found) if x)
 
 
 def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
