@@ -8,7 +8,7 @@ Status: Registered 2026-12-26, before any sample, and amended 2026-12-28, before
 whenever the GPU is free, at any hour (owner approval 2026-12-28), in place of the 23:00 to 04:00 window, after M-75, M-76, M-79,
 M-80 and M-81 have run and after this entry merges; the squash commit on origin/dev that lands this entry is cited on the Registered line below in
 a follow-up once this lands. The replay needs no GPU and ran first, on 2026-12-28 (below): pooled valid hedge-demoted items 0.020
-per labeled run, the 0.15 trigger not reached. The arms have no sample yet. Amendment 2026-12-29, before any sample of the arms (the no-model replay has run already; only the arms have no sample): a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 200; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported. The order of the 100 control-then-arm pairs is rounds: the 8 other fixtures one pair each in turn, 5 times over, with the 60 `loader_count` pairs spread evenly between.
+per labeled run, the 0.15 trigger not reached. The arms have no sample, and the 200 arm reads are withdrawn 2026-12-31 with no sample taken, because the combined prompt is off by default and the replay's 0.15 trigger was not reached; the replay's result stays. Amendment 2026-12-29, before any sample of the arms (the no-model replay has run already; only the arms have no sample): a slot whose read was retried or failed is read again until a first attempt, at most 4 takes a slot, so the number of reads may pass the 200; every extra take is kept and counted in the result, and a slot with no first attempt after 4 takes leaves its arm short and is reported. The order of the 100 control-then-arm pairs is rounds: the 8 other fixtures one pair each in turn, 5 times over, with the 60 `loader_count` pairs spread evenly between.
 Registered: 556f419a5f47b1c9ab660ec015fbfc830470f9bf
 Amended: 6badb08be0460f7c7d39b73a68d0ed71226b2bfa
 Amended: ff4b1a03d44839b7067e0be4ad51054992629921
@@ -152,7 +152,9 @@ store beside 55 false ones; 3 of the 9 are M-72's `count_under_error` items (b12
 `coalescing`, labeled `decode_length_8` and demoted for "may". The Noise paragraph's 3 in 45 counts M-72's `count_under_error` items
 only, as M-72's entry does, so the replay's 4 in 45 is that 3 plus this item, not a different count of the same items. Later sets are not reported beside it: M-76's rerun records and M-80's control have no labels yet, and this
 entry's arms have not run. The replay changes no record, `HEDGE_PATTERNS`, the j6 rule, the prediction and the ship rule are unchanged,
-and no exemption is drawn. The arms wait on their GPU window; the replay's numbers do not enter the arm's rule.
+and no exemption is drawn. The replay's numbers do not enter the arm's rule.
+
+Withdrawn 2026-12-31 (the arms): the 200 arm reads are withdrawn with no sample taken, because the combined prompt is off by default and the replay's 0.15 trigger was not reached. The replay's result above stays.
 
 ## M-83: The UI-Copy Note as Its Own Read on UI-Copy Diffs
 
@@ -252,7 +254,7 @@ Decision: Qwen4 is no candidate for a slow night reader, and ThinkingCap is the 
 
 ## M-92: Four Local Reviewer Models on Corpus v4, Held Out
 
-Status: Registered 2026-12-30, before any read and before any look at corpus v4's fixtures or known bugs. M-82's 200 reads and M-79's five-read stage wait for this result. The baseline's second run is registered by the commit that adds its paragraph below, df785ce687a623e39538e763f35c610bfd090036 (#572).
+Status: Registered 2026-12-30, before any read and before any look at corpus v4's fixtures or known bugs. M-79's five-read stage waits for this result; M-82's 200 reads are withdrawn. The baseline's second run is registered by the commit that adds its paragraph below, df785ce687a623e39538e763f35c610bfd090036 (#572).
 Registered: 7b1e6fd5afe1652deebab226b371bc3444b89194
 
 Question: does ThinkingCap, Qwen4 or Cascade-3 find bugs on diffs that nothing was fitted to, and more of them than laguna-xs-2.1, the reviewer in use? [M-91](#m-91-qwen4-35b-a3b-and-thinkingcap-qwen4-35b-with-a-higher-output-cap-on-corpus-v2) reads mean recall 0.606 for ThinkingCap and 0.545 for Qwen4 on corpus v2, which the reader's checklist was written from. [M-87](measurements-61-on.md#m-87-the-combined-local-reader-against-the-facts-on-default-on-corpus-v3-held-out) reads laguna at 0 of 10 bugs in 120 runs on held-out diffs, against 0.300 to 0.364 on v2, so no v2 recall carries over by itself.

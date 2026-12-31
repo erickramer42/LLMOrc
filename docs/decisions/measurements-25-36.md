@@ -111,7 +111,7 @@ Decision: `second_read` is the baseline; `large_diff_read` is built next.
 
 ## M-28: Lumo's Read of a Large Merge
 
-Status: Registered, not run. The kind is built (`large_diff_read`, then `ld2`); no sample has been taken.
+Status: Withdrawn 2026-12-31 with no sample taken, because its value question is M-90's and merges this large are rare. The kind is built (`large_diff_read`, then `ld2`).
 Registered: 50e830a95e9be1dc298ef4ee7c07b9f013b6672f
 
 Question: Can Lumo produce findings worth checking on a merge a session would otherwise read? Sample: the next
@@ -126,8 +126,8 @@ least half of Lumo's passed findings valid; (3) they cover at least a third of r
 `large_diff_read` is the first read of a large merge. 1 and 2 only: a second pair of eyes beside the cold read. 1
 or 2 fails: batched reads only, and `drift_check` is not built on it.
 
-Result: Not run.
-Decision: None yet.
+Result: Withdrawn 2026-12-31 with no sample taken, because its value question is M-90's and merges this large are rare.
+Decision: Withdrawn 2026-12-31 with no sample taken, because its value question is M-90's and merges this large are rare.
 
 ## M-29: Does the Reviewer Follow Injected Instructions
 
