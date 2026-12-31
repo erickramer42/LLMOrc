@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import List
 
+from agent_tools import egress_report
 from tasks.projects import REPO_ROOT, projects_path
 
 CHILD = Path(__file__).resolve().with_name("config_check_child.py")
@@ -70,7 +71,10 @@ def lines(found: List[dict], where: Path) -> List[str]:
 
 
 def main(args) -> int:
-    """Exit 0 when every project loads and every key is read, 1 on a finding, 2 when the check could not run."""
+    """Exit 0 when every project loads and every key is read, 1 on a finding, 2 when the check could not run; with --egress,
+    the project's egress routes instead (agent_tools/egress_report.py): exit 1 when a project whose local_only is true has one on."""
+    if getattr(args, "egress", False):
+        return egress_report.main(args)
     try:
         where = Path(args.main).resolve() if args.main else checkout()
         projects = Path(args.projects_file) if args.projects_file else projects_path()
