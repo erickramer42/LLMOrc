@@ -155,7 +155,6 @@ class Plan(unittest.TestCase):
 SCANNED = ("agent_tools", "eval_harness", "llmorch", "mcp_server", "plugin", "scripts", "tasks")
 CHECKS = {"allowed", "client_send", "client_refused", "refused"}
 ROUTES_NAMES = {"routes", "model_routes"}
-# every function that asks tasks/routes before it sends, beside the plan sources whose lines cover what it sends
 SITES = {
     ("eval_harness/m54_labeler.py", "run_cli"): ("m54 labeler",),
     ("llmorch/agent_client.py", "_post"): ("reader providers", "local shadow"),
@@ -194,6 +193,7 @@ class EveryCheckedSiteHasASource(unittest.TestCase):
         self.assertEqual(checked_sites(source, "x.py"), {("x.py", "a"), ("x.py", "c")})
 
     def test_each_checked_send_site_names_the_plan_sources_that_cover_it(self):
+        """SITES: each function that asks tasks/routes before it sends, beside the plan sources whose lines cover it."""
         found = set()
         for folder in SCANNED:
             for path in sorted((REPO_ROOT / folder).rglob("*.py")):
