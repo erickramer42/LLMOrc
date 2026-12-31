@@ -14,6 +14,7 @@ from agent_tools import (
     precheck,
     precheck_adr,
     precheck_caps,
+    precheck_clone,
     precheck_hook,
     precheck_known,
     precheck_pass,
@@ -41,6 +42,8 @@ def precheck_command(args) -> int:
             scope, _ = pre_push_check(proj, repo, args.compile_db)
             return _reuse(repo, scope, args.remote or "", section.get("passed_records", []), getattr(args, "kept", False),
                           getattr(args, "since", None) or 0)
+        clone = bool(_clone_trunk(proj))
+        section, absent = precheck_clone.trim(section) if clone else (section, [])
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         if args.parity_report:
@@ -72,6 +75,7 @@ def precheck_command(args) -> int:
             results += open_claims.precheck_results(
                 repo, spec, proj.github if proj else repo, host=proj.github_host if proj else github_host.DEFAULT_HOST)
             results += _blast_radius(repo, spec, proj)
+            results += precheck_clone.results(repo, spec, absent) if clone else []
             precheck_pass.settle(before, precheck_pass.ranged(repo, spec, checker=scope),
                                  1 if precheck.failed(results) else 0, precheck.describe(results))
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
@@ -150,10 +154,18 @@ def trunk_branch(proj, default: str = "main") -> str:
     precheck's ADR check, which then reads the range's left side."""
     if proj is None:
         return default
+    if _clone_trunk(proj):
+        return _clone_trunk(proj)
     try:
         return dispatch_config.load(proj.name).trunk
     except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
         return default
+
+
+def _clone_trunk(proj) -> str:
+    """The trunk a run_in clone's reduced projects file names, empty for any other project."""
+    trunk = getattr(proj, "clone_trunk", "")
+    return trunk if isinstance(trunk, str) else ""
 
 
 def _trunk_and_safety(proj):

@@ -9,7 +9,15 @@ import unittest
 from pathlib import Path
 
 from plugin.hooks import deny_rules
-from tasks import dispatch_ci_note, dispatch_deny, dispatch_job, dispatch_run, dispatch_state, scratch_run
+from tasks import (
+    dispatch_ci_note,
+    dispatch_clone_precheck,
+    dispatch_deny,
+    dispatch_job,
+    dispatch_run,
+    dispatch_state,
+    scratch_run,
+)
 from tests.coord_support import EXAMPLE_DENY
 from tests.dispatch_fakes import make_config
 
@@ -219,7 +227,7 @@ class Brief(unittest.TestCase):
             self.assertNotIn("gh pr create", dispatch_run.job_notes(cfg, {**rec, **changed}, self.tree))
         self.assertEqual(dispatch_run.job_notes(cfg, {**rec, "report": True}, self.tree), dispatch_ci_note.ci_note(cfg, {**rec, "report": True}))
         sandbox = dispatch_run.job_notes(cfg._replace(run_in="host"), rec, self.tree)
-        self.assertEqual(sandbox, dispatch_run.RELAY_NOTE)
+        self.assertEqual(sandbox, f"{dispatch_run.RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, self.tree)}")
         self.assertNotIn("ci-wait --project", sandbox)
         self.assertEqual(dispatch_run.job_notes(cfg._replace(run_in="host"), {**rec, "report": True}, self.tree), "")
 

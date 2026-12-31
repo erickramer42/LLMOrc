@@ -230,6 +230,7 @@ class Project:
     generated: Tuple[str, ...] = ()
     order_bound: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
+    clone_trunk: str = ""
 
     def clone_url(self) -> str:
         """The address git fetches the project's GitHub repository from (github_host)."""
@@ -614,7 +615,8 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    merge_main=_flag(entry.get("merge_main", False), "merge_main", name),
                    local_only=_flag(entry.get("local_only", False), "local_only", name),
                    run_in=isinstance(entry.get("dispatch"), dict) and entry["dispatch"].get("run_in") is not None,
-                   sweeps=_sweeps(entry.get("sweeps"), name))
+                   sweeps=_sweeps(entry.get("sweeps"), name),
+                   clone_trunk=str(entry.get("clone_trunk") or ""))
 
 
 def _review_followups(value, name: str) -> str:
