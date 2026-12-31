@@ -389,8 +389,13 @@ class Isolate:
         held = self.relay.unpushed() if self.refused and self.relay else ""
         return f"{held}: {self.refused}" if held else None
 
+    def secret_values(self) -> List[str]:
+        """The values of the job's secrets, read once the clone is started: the stream log scrubs them (ADR-0222)."""
+        env = self.job.env if self.job else {}
+        return [env.get(name, "") for name, _ in self.cfg.run_in.secrets]
+
     def client_args(self) -> dict:
-        return {"popen": self.popen, "kill": self.kill, "push": self.push}
+        return {"popen": self.popen, "kill": self.kill, "push": self.push, "secrets": self.secret_values}
 
 
 def killer(cfg, job: Job, kill: Callable, run: Callable = subprocess.run) -> Callable:
