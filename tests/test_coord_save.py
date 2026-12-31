@@ -365,7 +365,8 @@ class HookTests(CoordCase):
         readers = coord_checks.Readers(markers=markers, is_alive=lambda pid: True, start_of=lambda pid: f"t{pid}")
         self.restart_on({"restart": {}})
         proj = load_project("demo", self.projects)
-        for running, refused in ((["m92-gpu-run"], True), ([], True), (["bench M-92 gpu run"], False), (["pid 9 bench"], False)):
+        for running, refused in ((["m92-gpu-run"], True), ([], True), (["bench M-92 gpu run"], False), (["pid 9 bench"], False),
+                                (["bench M-92 gpu run-2"], True), (["bench XM-92 gpu run"], True)):
             with self.subTest(running=running), mock.patch.object(coord_save, "confirm", return_value={}):
                 try:
                     coord.saved(proj, [], running, environ=self.env, readers=readers, tree=lambda *a: [])

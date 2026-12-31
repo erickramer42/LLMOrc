@@ -139,8 +139,9 @@ def _pid_of(run: str) -> int:
 
 def _is_listed(run: str, running: list) -> bool:
     listed = " ".join(running or [])
-    # trap: the pid counts as a whole token: pid 9 is not named by "m92-gpu-run"
-    return bool(re.search(rf"(?<![\w-]){_pid_of(run)}(?![\w-])", listed)) or run.rsplit(" (pid", 1)[0] in listed
+    # trap: the pid and the label each count as a whole token: pid 9 is not named by "m92-gpu-run", nor M-9 by "M-92"
+    label = run.rsplit(" (pid", 1)[0]
+    return any(re.search(rf"(?<![\w-]){re.escape(str(w))}(?![\w-])", listed) for w in (_pid_of(run), label))
 
 
 def unlisted(running: list, readers: Readers = LIVE) -> Optional[str]:
