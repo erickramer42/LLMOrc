@@ -312,6 +312,18 @@ class CarriedList(Base):
         self.assertIsNone(self.post(rec), "the head's list went with the red round")
         self.assertEqual([], self.sent)
 
+    def test_a_round_that_takes_the_list_keeps_the_head_it_was_read_at(self):
+        rec = self.job()
+        cases = [
+            ("a carried list", self.cfg, {"read_list": "n"}, {}, {"read_list": "n", "list_head": HEAD}),
+            ("a round started by read-list", self.cfg, {}, {"started_by": dispatch_one_list.BY}, {"list_head": HEAD}),
+            ("a round on another note", self.cfg, {}, {"started_by": "pre-read"}, {}),
+            ("the key off", self.config(one_list=False), {}, {"started_by": dispatch_one_list.BY}, {}),
+        ]
+        for name, cfg, listed, scope, want in cases:
+            with self.subTest(name):
+                self.assertEqual(want, dispatch_one_list.taking(cfg, rec, listed, scope))
+
     def test_the_cause_of_a_list_round(self):
         self.assertEqual(dispatch_cause.LIST, dispatch_cause.BY_STARTER[dispatch_cause.LIST_BY])
         self.assertIn(dispatch_cause.LIST, dispatch_cause.CAUSES)

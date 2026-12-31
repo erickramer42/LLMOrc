@@ -282,6 +282,13 @@ def carried(cfg: Config, rec: dict, now: Optional[datetime] = None) -> dict:
     return {"read_list": note(listing, pr, head, pending(cfg, rec, pr, head, now))} if blockers(listing) else {}
 
 
+def taking(cfg: Config, rec: dict, listed: dict, scope: dict) -> dict:
+    """A new fix round's fields from the head's list: the carried note (`listed`), and `list_head`, the head the list was read
+    at, when the round takes it (carried, or started by `read-list`), which its second read checks the fix commits from."""
+    takes = cfg.one_list and rec.get("head") and (listed or scope.get("started_by") == BY)
+    return {**listed, "list_head": rec["head"]} if takes else dict(listed)
+
+
 def keep_carried(cfg: Config, rec: dict, by: str) -> None:
     """Marks the head's list as handed to the round that carried it, so no second round starts from it; once per head."""
     pr, head = rec.get("pr"), rec.get("head")
