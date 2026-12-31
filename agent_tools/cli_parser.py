@@ -505,6 +505,22 @@ def _add_gpu_command(sub) -> None:
     gs.add_argument("--reason", metavar="WHY", help="why, kept in mcp_records/recovery_log.jsonl with who and when")
 
 
+def _add_report_bug(sub) -> None:
+    rb = sub.add_parser("report-bug", help="Report a defect in these tools from a project that uses them: adds one open roadmap item "
+                                           "(tags bug, reported; never ready or ranked up) to the tools' own project, which the "
+                                           "reporting project's `report_bug` key in projects.json names; off with no key; a repeat "
+                                           "of an open item adds nothing; a secret shape, a control character or an oversized "
+                                           "field is refused")
+    rb.add_argument("--title", help="the defect in one line")
+    rb.add_argument("--command", dest="bug_command", help="the command that showed it")
+    rb.add_argument("--expected", help="what it should have given")
+    rb.add_argument("--actual", help="what it gave")
+    rb.add_argument("--record", help="a path to the job record or log that shows it (kept as text, never read)")
+    rb.add_argument("--sha", help="the commit of the tools the command ran against")
+    rb.add_argument("--project", help="the reporting project (default: the one whose folder this is)")
+    rb.add_argument("--dry-run", action="store_true", help="run every check and say what would be added; write and send nothing")
+
+
 def _add_project_commands(sub) -> None:
     """The roadmap to features: roadmap, measurements, docs and features."""
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
@@ -537,6 +553,7 @@ def _add_project_commands(sub) -> None:
     rp.add_argument("--detail", help="add, intake: the item's longer text")
     rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, ready, gate, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
+    _add_report_bug(sub)
     ms = sub.add_parser("measure", help="The measurement playbook: next names the next M-NN, the file with room for its "
                                          "entry and the index section to add to; check M-NN verifies the registration "
                                          "commit holds only that entry and its index bullet, that a sample file does "

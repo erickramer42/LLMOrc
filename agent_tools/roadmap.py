@@ -405,7 +405,11 @@ def done(cfg: Config, key: str, sha: str, clock=now_utc, run=None) -> dict:
             raise RoadmapError(f"{key} is {item['state']}: only a doing item is finished; run take first")
         item.update(state="done", sha=on_trunk(cfg, sha, run), done_utc=clock())
         return dict(item)
-    return _mutate(cfg, change, run=run)
+    finished = _mutate(cfg, change, run=run)
+    if "report" in finished:
+        from agent_tools import report_bug
+        report_bug.tell_done(finished)
+    return finished
 
 
 def release(cfg: Config, key: str, lanes: set, run=None) -> dict:
@@ -572,6 +576,24 @@ def add(cfg: Config, key: str, title: str, rank: int, tags: list, size: str, det
     def change(items):
         return _insert(items, key, title, rank, tags, size, detail, extra)
     _guard_candidate(guard, warn, key, title, rank, tags, size, detail, extra)
+    return _mutate(cfg, change, coordinator=True)
+
+
+def report(cfg: Config, key: str, title: str, tags: list, size: str, detail: str, extra: dict, guard=None,
+           warn: list[str] | None = None, vet=None, dry: bool = False) -> dict:
+    """The one write a reporting session may make (report_bug): a new open item at the last rank, which carries no ready tag, gate
+    or run, since `extra` may hold only a source and a report. `vet(items)` runs under the lock and refuses by raising, so a
+    duplicate or an over-limit report writes nothing. No other item is read for change: this adds, it never edits."""
+    if set(extra) - {"source", "report"}:
+        raise RoadmapError(f"a report item carries a source and a report, not {', '.join(sorted(set(extra) - {'source', 'report'}))}")
+
+    def change(items):
+        if vet is not None:
+            vet(items)
+        return _insert(items, key, title, 1 + max((i["rank"] for i in items), default=0), tags, size, detail, extra)
+    _guard_candidate(guard, warn, key, title, 1, tags, size, detail, extra)
+    if dry:
+        return change(read(cfg.file))
     return _mutate(cfg, change, coordinator=True)
 
 
