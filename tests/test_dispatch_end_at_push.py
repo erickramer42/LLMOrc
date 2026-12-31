@@ -15,10 +15,10 @@ if str(REPO_ROOT) not in sys.path:
 from agent_tools import outcome_calc  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch,
+    dispatch_ci_note,
     dispatch_config,
     dispatch_env,
     dispatch_event,
-    dispatch_job,
     dispatch_run,
     dispatch_state,
 )
@@ -68,13 +68,13 @@ class Brief(Base):
     def test_the_setting_off_keeps_the_ci_wait_note_and_on_the_job_ends_at_its_push(self):
         rec = job(branch="dispatch/x")
         off = make_config(self.root)
-        wait = dispatch_job.CI_NOTE.format(root=dispatch_env.REPO_ROOT.as_posix(), project="demo", branch="dispatch/x")
-        for name, cfg, want in (("off", off, wait), ("on", self.cfg, dispatch_job.PUSH_END)):
+        wait = dispatch_ci_note.CI_NOTE.format(root=dispatch_env.REPO_ROOT.as_posix(), project="demo", branch="dispatch/x")
+        for name, cfg, want in (("off", off, wait), ("on", self.cfg, dispatch_ci_note.PUSH_END)):
             with self.subTest(name):
-                self.assertEqual(dispatch_job.ci_note(cfg, rec), want)
+                self.assertEqual(dispatch_ci_note.ci_note(cfg, rec), want)
                 self.assertIn(want, dispatch_run.job_notes(cfg, rec, self.root))
-                self.assertEqual(dispatch_job.ci_note(cfg, {**rec, "report": True}), "")
-        self.assertNotIn("--block", dispatch_job.PUSH_END)
+                self.assertEqual(dispatch_ci_note.ci_note(cfg, {**rec, "report": True}), "")
+        self.assertNotIn("--block", dispatch_ci_note.PUSH_END)
         self.assertFalse(off.end_at_push)
         with self.assertRaises(dispatch_config.DispatchError):
             dispatch_config._end_at_push({"end_at_push": "yes"}, "demo")
