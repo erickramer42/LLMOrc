@@ -29,7 +29,7 @@ python orchestrator.py --index <repo> --no-llm   # build the context index of th
 python -m tasks profile-init <repo> --name <name>   # draft a profile, its index and its projects.json entry
 ```
 
-Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision (a person reviews it). A record goes to `coach_artifacts/`. Another codebase takes a profile ([portability_guide.md](portability_guide.md)). A reviewer reply takes a median of 83 s on a 12 GB GPU.
+Exit status: 0 approved, 1 blockers stand, 2 usage error, 3 no decision (a person reviews it). A run with no `--project` sends to a loopback model server only (`localhost` or a loopback address); `--project <name>` sends on the routes that project's `routes` block in projects.json lists ([model routes](usage-dispatch.md#model-routes)), and a reader on any other host is refused. A record goes to `coach_artifacts/`. Another codebase takes a profile ([portability_guide.md](portability_guide.md)). A reviewer reply takes a median of 83 s on a 12 GB GPU.
 
 A corpus run names the reviewer model with `LLMORCH_LOCAL_READER_COMBINED=1 python -m eval_harness.corpus
 --manifest docs/fixtures/corpus_v2.json run --fixture all --reviewer-model gpt-oss:20b`; each record stamps it

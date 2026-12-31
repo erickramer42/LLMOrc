@@ -170,9 +170,10 @@ class Sites(ThreeCases, unittest.TestCase):
                 pr_shadow.lumo_step(entry, [{"finding": 1, "blocker": "b"}], post, lambda: None)
             return entry["items"][0].get("error") or ""
 
-        for name, send, line in (("local", local, f"local:{MODEL}@gpu-box"), ("lumo", lumo, "worker:stdio")):
-            with self.subTest(name):
-                self.three(send, line)
+        with self.subTest("local"):
+            self.three(local, f"local:{MODEL}@gpu-box")
+        with self.subTest("lumo: worker:stdio, a local client's line, does not open it alone"):
+            self.three(lumo, "worker:lumo", other="worker:stdio", first="worker:stdio")
 
     def spec(self):
         return pool_budget.PoolSpec(command=("model-cli", "--print", "--model", pool_budget.MODEL_SLOT), strong=MODEL,
@@ -288,7 +289,7 @@ EXEMPT = {
     ("eval_harness/raw_call.py", "chat"): "raw_call posts only to OLLAMA, a loopback URL (checked below)",
     ("tasks/worker_pool.py", "pool_argv"): "builds the pool's command, which ask and route_refused check",
     ("tasks/verify_run.py", "_argv"): "builds the verifier's command, which cli_worker, its one caller, checks first",
-    ("tasks/routes_plan.py", "_pool_lines"): "names the pool's route for the plan and sends nothing",
+    ("tasks/routes_plan.py", "_pool_route"): "names the pool's route for the plan and sends nothing",
 }
 
 

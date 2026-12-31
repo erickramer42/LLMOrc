@@ -307,7 +307,8 @@ def _pool_parsers(sub) -> None:
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
     sub.add_parser("routes", help="Per project, the projects.json routes block that covers every model route it sends to "
-                   "now, the lines its block lacks and why it is refused; no model, nothing written")
+                   "now, the lines its block lacks, each source that could not be read (exit 1) and why it is refused; "
+                   "no model, nothing written")
 
 
 def _hand_off_parsers(sub) -> None:
@@ -705,8 +706,6 @@ def _board_command(board: Board, args) -> dict:
         out = pr_verify.replay(board, args.project, args.task_ids, args.caller)
     elif args.command == "rules":
         out = rules_for_paths(args.project, args.paths, board.projects_file)
-    elif args.command == "routes":
-        out = routes_plan.plan(board.projects_file, board)
     elif args.command == "pr-hold":
         held = pr_watch.hold(board, args.project, args.pr,
                              None if args.release else args.reason)
@@ -788,6 +787,8 @@ def main(argv=None) -> int:
         return _hand_off(board, args)
     if args.command in REPORTS:
         return _report(board, args)
+    if args.command == "routes":
+        return routes_plan.command(board)
     try:
         out = _board_command(board, args)
     except post_text.TextHeld as exc:

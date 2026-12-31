@@ -14,6 +14,7 @@ from tasks.projects import ProjectError
 SHADOW_VERSION = "sh1"
 LUMO, LOCAL = config.SHADOW_ROUTES
 LUMO_WORKERS = "stdio*"
+LUMO_FAMILIES = (model_routes.worker_family(LUMO_WORKERS), LUMO)
 PENDING = "pending"
 INPUT_LIMIT_CHARS = int((config.NUM_CTX - config.NUM_PREDICT) * config.CHARS_PER_TOKEN_FLOOR)
 SEND_BACK_CHARS = 2000
@@ -110,7 +111,8 @@ def lumo_step(entry: dict, blockers: List[dict], lumo: Lumo, save: Callable[[], 
         if due(prior):
             attempts = (prior or {}).get("attempts", 0) + 1
             try:
-                model_routes.allowed(model_routes.current(), model_routes.WORKER, model_routes.worker_family(LUMO_WORKERS))
+                for family in LUMO_FAMILIES:
+                    model_routes.allowed(model_routes.current(), model_routes.WORKER, family)
                 row = {"task_id": lumo.post(b), "verdict": PENDING}
             except MATERIAL as exc:
                 row = {"task_id": None, "verdict": hosted_check.SKIPPED, "error": f"post: {exc}"}
