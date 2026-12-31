@@ -49,6 +49,20 @@ class Scrubbing(unittest.TestCase):
         plain = b'{"type":"assistant","text":"ghp_ is a prefix, and sk-1 is short"}\n'
         self.assertEqual(dispatch_scrub.Scrubber().clean(plain), plain)
 
+    def test_a_password_url_stops_at_a_json_quote_in_the_scrub_and_in_the_leftover_check(self):
+        # trap: the user and password parts crossed `","email":"` and the scrub cut the JSON structure between a URL and an @
+        kept = b'{"url":"https://foo.com","email":"bob@x.com"}\n'
+        for label, line, scrubbed in (
+            ("a URL, then an email in the next field", kept, kept),
+            ("a colon in the next field's name", b'{"a":"http://h","b":"c:d@e"}\n', b'{"a":"http://h","b":"c:d@e"}\n'),
+            ("a real password URL in a JSON string", b'{"cmd":"git clone ' + PASSWORD_URL.encode() + b'","n":1}\n',
+             b'{"cmd":"git clone [scrubbed]example.com/repo.git","n":1}\n'),
+        ):
+            with self.subTest(label):
+                self.assertEqual(dispatch_scrub.Scrubber().clean(line), scrubbed)
+                self.assertEqual(json.loads(dispatch_scrub.Scrubber().clean(line)), json.loads(scrubbed))
+                self.assertEqual(state_scan.content_reason(line) is None, line == scrubbed)
+
     def test_a_known_value_is_replaced_as_written_and_as_json_writes_it(self):
         tricky = 'pa"ss\\word-with-quote'
         for value in (OWN_VALUE, tricky, "naïve-secret-value"):
