@@ -91,7 +91,8 @@ FAILING = re.compile(r"^FAILED\b|\b[1-9]\d* (?:\w+ )?(?:failed|errors?)\b|, FAIL
 NO_RUN = re.compile(r"denied|not allowed|permission|timed out|blocked", re.I)
 EDITS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 BACKGROUND = re.compile(r"(?<![&|])&\s*$|\bnohup\b|\bStart-Process\b")
-ELSEWHERE = re.compile(r"[/\\]\.scratch[/\\]|\bmktemp\b|\bworktree\s+add\b|\bgit\b[^;&|\n]*\barchive\b")
+SCRATCH = re.compile(r"(?:^|[/\\\s\"'])\.scratch[/\\]")
+AWAY = re.compile(r"\bmktemp\b|\bworktree\s+add\b|\bgit\b[^;&|\n]*\barchive\b")
 PLACE = re.compile(r"(?:\b(?:cd|pushd)\s+|--cwd[\s=]+|\s-[st]\s+)[\"']?([^\s\"';&|)]+)|([^\s\"';&|=]+)[/\\]scripts[/\\]test_run\.py\b")
 SET_VAR = re.compile(r"\b([A-Za-z_]\w*)=[\"']?([^\s\"';&|]+)")
 STASH = re.compile(r"\bgit(?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+--?[\w-]+(?:=\S+)?)*\s+stash\b(?:\s+([a-z]+)\b)?")
@@ -99,6 +100,7 @@ REDIRECT = re.compile(r"\d*>>?\s*[\"']?[^\s\"';&|]+")
 STASH_BACK = ("apply", "pop", "branch")
 STASH_NEUTRAL = ("list", "show", "drop", "clear", "create", "store")
 SEGMENT_END = re.compile(r"&&|\|\||;|\n")
+PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 
 
 def _passes(sentence: str) -> List[Tuple[int, int]]:
@@ -156,16 +158,25 @@ def _elsewhere(command: str, tree: Optional[str]) -> bool:
     """Whether a command runs in another tree than the job's: a scratch folder, a new worktree, a temporary folder or
     an archive, or a cd, --cwd, discover -s or -t or a test_run.py outside the tree, its shell variables read; only the
     command up to the end of its last test run counts, so a commit after it whose message file is in scratch does not,
-    nor does a file in scratch the run's output is redirected to."""
+    nor does a file in scratch the run's output is redirected or piped to. A scratch path counts only in the run's own
+    part of the command (after the `&&`, `;` or newline before it, so a `mkdir .scratch/x` before it does not) or as
+    the place it moves to; a new worktree, a temporary folder or an archive anywhere before it."""
+    own = command
     runs = list(TEST_RUN.finditer(command))
     if runs:
         last = runs[-1]
         end = SEGMENT_END.search(command, last.end())
-        command = command[:end.start()] if end else command
-    command = REDIRECT.sub(" ", command)
+        stop = end.start() if end else len(command)
+        starts = [m.end() for m in SEGMENT_END.finditer(command, 0, last.start())]
+        pipe = PIPE.search(command, last.end(), stop)
+        own = command[starts[-1] if starts else 0:pipe.start() if pipe else stop]
+        command = command[:stop]
+    command, own = REDIRECT.sub(" ", command), REDIRECT.sub(" ", own)
     for name, value in SET_VAR.findall(command):
-        command = re.sub(r"\$\{?" + name + r"\b\}?", value.replace("\\", "\\\\"), command)
-    return bool(ELSEWHERE.search(command)) or any(not _inside(a or b, tree) for a, b in PLACE.findall(command))
+        command, own = (re.sub(r"\$\{?" + name + r"\b\}?", value.replace("\\", "\\\\"), c) for c in (command, own))
+    places = [a or b for a, b in PLACE.findall(command)]
+    return bool(SCRATCH.search(own) or AWAY.search(command)) or any(SCRATCH.search(p + "/") or not _inside(p, tree)
+                                                                    for p in places)
 
 
 def _aside(command: str, before: bool) -> Tuple[bool, bool]:
