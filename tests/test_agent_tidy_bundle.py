@@ -167,6 +167,18 @@ class FailureTests(BundleCase):
         self.assertTrue(self.local_has("feat/ended"))
 
 
+    def test_a_worktree_opened_on_the_branch_after_the_plan_keeps_it(self):
+        self.ended("feat/ended")
+        self.bare("feat/bare")
+        answer = tidy_schedule.plan(self.proj, self.gh, LATER, self.pulls, self.client, NONE)
+        late = self.dir / "late-tree"
+        git(self.root, "worktree", "add", "-q", str(late), "feat/ended")
+        lines, failed = tidy_schedule.apply(self.proj, answer, self.gh, LATER, self.client, NONE, self.pulls)
+        self.assertEqual((failed, self.local_has("feat/ended"), self.local_has("feat/bare")), (0, True, False), lines)
+        self.assertEqual(git(late, "rev-parse", "--abbrev-ref", "HEAD"), "feat/ended")
+        self.assertIn("skipped branch feat/ended: a worktree has it checked out, kept", "\n".join(lines))
+
+
 class GuardTests(BundleCase):
     def test_each_present_guard_keeps_a_branch_the_bundle_would_take_and_the_pass_counts_them_by_reason(self):
         self.ended("feat/ok")

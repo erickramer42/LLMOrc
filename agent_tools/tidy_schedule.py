@@ -9,7 +9,17 @@ import tempfile
 import time
 from pathlib import Path
 
-from agent_tools import lane_cleanup, lane_config, lane_status, prune, prune_archive, reap_guards, tidy, tidy_copies
+from agent_tools import (
+    lane_cleanup,
+    lane_config,
+    lane_status,
+    owner,
+    prune,
+    prune_archive,
+    reap_guards,
+    tidy,
+    tidy_copies,
+)
 from tasks import (
     dispatch_config,
     dispatch_job,
@@ -352,6 +362,11 @@ def _tip(root, name: str, run) -> str:
     return prune._git(root, ["for-each-ref", "--format=%(objectname)", f"refs/heads/{name}"], run).strip()
 
 
+def _checked_out(root, run) -> set[str]:
+    """The branches a worktree has checked out right now; `update-ref -d` does not refuse these as `branch -D` does."""
+    return {t.branch for t in owner.parse_trees(prune._git(root, ["worktree", "list", "--porcelain"], run)) if t.branch}
+
+
 def bundle_apply(root, folder: Path, items: list[prune.Item], run) -> tuple[list[str], int]:
     """Writes the commits of the branches origin/dev lacks to one bundle, proves it restores into a bare repository holding only origin/dev, then deletes each branch whose tip is still the saved one; a bundle that fails to write or restore keeps every branch. Origin's copy is never touched."""
     lines: list[str] = []
@@ -372,6 +387,9 @@ def bundle_apply(root, folder: Path, items: list[prune.Item], run) -> tuple[list
     failed = 0
     for item in ready:
         where = f"saved in {target.name}" if item.branch in wanted else f"its tip is on {prune.REMOTE}/dev"
+        if item.branch in _checked_out(root, run):
+            lines.append(f"skipped branch {item.name}: a worktree has it checked out, kept ({where})")
+            continue
         try:
             prune._git(root, ["update-ref", "-d", f"refs/heads/{item.branch}", item.head], run)
         except prune.PruneError as exc:
