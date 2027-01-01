@@ -11,6 +11,7 @@ from pathlib import Path
 from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
+    change_record,
     ci_block,
     commit_freeze,
     dispatch,
@@ -69,6 +70,7 @@ def _parser() -> argparse.ArgumentParser:
     _watch_parsers(sub)
     _session_parsers(sub)
     dispatch.add_parser(sub)
+    change_record.add_parser(sub)
     commit_freeze.add_parser(sub)
     scratch_run.add_parser(sub)
     run_queue.add_parser(sub)
@@ -759,6 +761,8 @@ def main(argv=None) -> int:
         return job_install.command(key, args.project, args.apply, args.os)
 
     board = Board()
+    if args.command in change_record.COMMANDS:
+        return change_record.command(board, args)
     if args.command == "pr-watch":
         return _watch(board, args)
     if args.command == "pr-watch-service":
