@@ -96,11 +96,16 @@ class Block(unittest.TestCase):
             ("clean with no run yet keeps waiting", dict(mergeable=True), [], ci_block.OPEN_CODE, "no finished run in 2 min"),
             ("conflicted but the head is young", dict(mergeable=False, committed=0), [], ci_block.OPEN_CODE, "no finished run in 2 min"),
             ("conflicted, no open pull request", dict(mergeable=False, pull=False), [], ci_block.OPEN_CODE, "no finished run in 2 min"),
+            ("a dispatch wait on a conflicted, old head keeps waiting", dict(mergeable=False, dispatch=True), [], ci_block.OPEN_CODE,
+             "no finished run in 2 min"),
+            ("a wait on a given run on a conflicted, old head keeps waiting", dict(mergeable=False, run_id=9), [], ci_block.OPEN_CODE,
+             "no finished run in 2 min"),
         ]
         for name, kw, runs, want_code, want in cases:
             with self.subTest(name):
+                wait_kw = {k: kw.pop(k) for k in ("dispatch", "run_id") if k in kw}
                 gh = PullGh(runs, **kw)
-                (got, line), clock = self.wait(gh, timeout_min=2)
+                (got, line), clock = self.wait(gh, timeout_min=2, **wait_kw)
                 self.assertEqual(got, want_code)
                 self.assertIn(want, line)
                 self.assertEqual(clock.now, T0 + (timedelta(0) if want_code == ci_block.CONFLICT_CODE else timedelta(minutes=2)))

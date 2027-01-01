@@ -51,7 +51,7 @@ def block(github: Callable[[], GitHub], branch: str, sha: str, run_id: Optional[
                 failed = {r["id"]: [j["name"] for j in gh.red_jobs(r["id"])] for r in chosen
                           if verdict == pr_ci.RED and r.get("conclusion") not in pr_ci.PASSED_CHECKS}
                 return (GREEN_CODE if verdict == pr_ci.GREEN else RED_CODE), pr_ci.text(waiter, verdict, chosen, failed)
-            if not any(r.get("head_sha") == sha for r in runs or []):
+            if not dispatch and run_id is None and not any(r.get("head_sha") == sha for r in runs or []):
                 said = _conflict(gh, branch, sha, label, clock())
                 if said:
                     return CONFLICT_CODE, said
