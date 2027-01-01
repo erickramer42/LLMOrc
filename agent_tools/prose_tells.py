@@ -127,6 +127,10 @@ PUBLIC = [
      r"already|again)\s+)*(?:(?!need\b)\w+ed|" + IRREGULAR + r")\b", NARRATION),
     (r"^(?!\s*co-authored-by\s*:).*(?<![\w.+/-])(?!git@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", EMAIL),
 ]
+OLD_NAME = "old project name"
+OLD_NAME_RE = re.compile(r"(?-i:\bLLMOrc\b)")
+LINK_TARGET = re.compile(r"\]\([^)]*\)|<https?://[^>]*>|https?://[^\s)>\]]+")
+OLD_NAME_SKIP = ("plugin/",)
 SPAN_EXEMPT = {MODEL_NAME, OWNER_NAME, AI_VOICE, NARRATION}
 PATH_EXEMPT = {MODEL_NAME, LOCAL_PATH}
 NOT_PATH = r"[^\s`'\"()<>\[\],;]"
@@ -161,6 +165,7 @@ FIX: Dict[str, str] = {
     "non-keyboard character": "type the keyboard replacement the label names",
     SUBJECT_NAME: "start with type(scope): and a verb",
     NOUN_NAME: "start the text after the colon with a verb",
+    OLD_NAME: "the project is named Takkel: write Takkel, or put a command, path or package name in a code span",
 }
 FENCE = re.compile(r"^\s*(```|~~~)")
 FENCE_RUN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -355,8 +360,9 @@ def doc_rules(path: str, strict: bool = False) -> Optional[List[Tuple[str, str]]
 def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
                    lines: Optional[Set[int]] = None, refused: bool = False) -> List[Finding]:
     """The doc rules over a Markdown file's text, as the docs lint reads it: the rules on lines outside fences, quotes
-    and code spans, and only the numbered lines when `lines` is given. With `refused`, the message rules the project's
-    `refuse_docs` names are read too, and only the findings of the rules it names come back."""
+    and code spans, and only the numbered lines when `lines` is given. The old project name LLMOrc outside a code span
+    and a link target is a finding too, except in the plugin's model-facing Markdown. With `refused`, the message
+    rules the project's `refuse_docs` names are read too, and only the findings of the rules it names come back."""
     rules = doc_rules(path)
     if rules is None:
         return []
@@ -375,8 +381,11 @@ def check_markdown(text: str, path: str = "doc.md", extra: Extra = NO_EXTRA,
         if fence:
             fenced = not fenced
         elif not fenced and not raw.lstrip().startswith(">"):
-            found += line_checks(CODE_SPAN.sub("", raw), raw, chosen, skip_history="Amended" in raw,
+            prose = CODE_SPAN.sub("", raw)
+            found += line_checks(prose, raw, chosen, skip_history="Amended" in raw,
                                  dash_in="" if number in quoted else None, allow=extra.allow)
+            if not norm(path).startswith(OLD_NAME_SKIP) and OLD_NAME_RE.search(LINK_TARGET.sub("]", prose)):
+                found.append((OLD_NAME, raw))
         out += [_finding(extra, number, rule, text_) for rule, text_ in _unique(found)
                 if not refused or rule in extra.refuse_docs]
     return out
