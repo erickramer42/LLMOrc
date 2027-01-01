@@ -173,6 +173,7 @@ SITES = {
     ("tasks/escape_label.py", "run"): ("escape labeler",),
     ("tasks/pr_shadow.py", "lumo_step"): ("lumo shadow",),
     ("tasks/pr_shadow.py", "local_step"): ("local shadow",),
+    ("tasks/replay_pilot.py", "attempt"): ("dispatch client", "queue"),
     ("tasks/verify_run.py", "cli_worker"): ("verifier", "m63 repro"),
     ("tasks/worker_pool.py", "route_refused"): ("pool",),
     ("tasks/worker_pool.py", "ask"): ("pool", "pool side route"),
