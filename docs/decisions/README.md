@@ -117,11 +117,11 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 
 ## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
 
-The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs LLMOrc into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
+The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs Takkel into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
 
 - A Web API and Dashboard Beside the MCP Endpoint (0015)
 - Job Leases so Several Servers Share One Job Store (0073)
-- One Command Installs LLMOrc Into Another Repository (0119)
+- One Command Installs Takkel Into Another Repository (0119)
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 - A Lane Opens Only Through the Start Gate and Closes Only Idle With Nothing Unpushed, Stopping Only Its Own Session (0180)
@@ -267,7 +267,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, a UI flow's word budget, and a coordinator's pass of one of LLMOrc's own checks over a wrong refusal.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, a UI flow's word budget, and a coordinator's pass of one of Takkel's own checks over a wrong refusal.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
@@ -277,7 +277,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
 - A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
-- A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head (0204)
+- A Coordinator Passes One of Takkel's Own Checks Over a Wrong Refusal, at One Head (0204)
 - A Sweep's Pull Request Starts Held Until a Hand Check, and Every Road That Arms, Merges or Readies Reads the Hold (0207)
 - A Clean Headless Read Counts as the Hand Check of a Non-Safety Job Pull Request, Behind a Key That Is Off When Absent (0210)
 - One Review List per Head, and One Fix Round Started From It, Behind a Key That Is Off When Absent (0211)
