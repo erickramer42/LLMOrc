@@ -105,7 +105,7 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 
 ## [MCP Server](mcp-server.md)
 
-The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics, tenancy, and its image and probes, and the relay's checked writes (ADR-0225, placed here for want of room in dispatch.md).
+The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics, tenancy, and its image and probes, and the relay's checked writes and a project's code host (ADR-0225 and ADR-0229, placed here for want of room in dispatch.md).
 
 - MCP Server (0003)
 - MCP Server over HTTP: Tokens, Audit Log and Limits (0004)
@@ -114,6 +114,7 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 - Tenancy for the MCP Server (0012)
 - Containers, Probes and Example Deployment (0014)
 - The Relay Checks What a Job's Branch Changes Before It Pushes (0225)
+- A Project Names Its Code Host, and a Plain Git Project Is Dispatched Only Behind a Guard (0229)
 
 ## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
 

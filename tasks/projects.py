@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import github_host, profile_pin, route_rules, router, skills_config, sweeps_rule
+from tasks import code_host, github_host, profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks import lane_docs as lane_docs_rule
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
@@ -184,6 +184,7 @@ class Project:
     never: Tuple[str, ...] = ()
     github: Optional[str] = None
     github_host: str = github_host.DEFAULT_HOST
+    host: code_host.Host = code_host.GITHUB
     worktrees: Optional[Path] = None
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
@@ -550,6 +551,18 @@ def _github_host(value: object, name: str) -> str:
         raise ProjectError(str(exc)) from None
 
 
+def _host(entry: dict, name: str) -> code_host.Host:
+    """The project's host block (code_host); a gitlab or git project names no github repository or github_host, which
+    would send its writes to GitHub."""
+    try:
+        host = code_host.parse(entry.get("host"), f"project {name!r}")
+    except code_host.HostBlockError as exc:
+        raise ProjectError(str(exc)) from None
+    if host.kind != "github" and ("github" in entry or github_host.SETTING in entry):
+        raise ProjectError(f"project {name!r}: a {host.kind} host names no github repository or {github_host.SETTING}")
+    return host
+
+
 def load_project(name: str, path: Optional[Path] = None) -> Project:
     path = Path(path or projects_path())
     if not path.is_file():
@@ -565,7 +578,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    always=tuple(entry.get("always", [])),
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
                    github=entry.get("github"), github_host=_github_host(entry.get(github_host.SETTING), name),
-                   worktrees=Path(trees) if trees else None,
+                   host=_host(entry, name), worktrees=Path(trees) if trees else None,
                    workers=tuple(entry.get("workers", [])),
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
                    pair=_pair_rule(entry.get("pair"), name),

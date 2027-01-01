@@ -447,7 +447,7 @@ class ImportTests(CoordCase):
              "sys.argv = sys.argv[1:]\n"
              "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\n"
              "except SystemExit:\n    pass\n" + PRINT)
-    ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.github_host", "tasks.route_rules",
+    ALLOWED = {"__main__", "plugin", "plugin.hooks", "plugin.hooks.common", "tasks", "tasks.projects", "tasks.github_host", "tasks.code_host", "tasks.route_rules",
                "tasks.router", "tasks.pipe_inbox", "plugin.coord_text", "tasks.root_files", "plugin.hooks.lane_session",
                "tasks.skills_config", "tasks.sweeps_rule", "tasks.hidden_console", "tasks.lane_docs", "tasks.profile_pin",
                "tasks.projects_ask", "tasks.projects_coordination", "tasks.coord_restart_config", "plugin.hooks.self_serve", "plugin.hooks.prompt_alert", "plugin.hooks.shell_text", "plugin.hooks.shell_scan", "plugin.hooks.shell_code", "plugin.hooks.shell_commands", "plugin.hooks.last_good", "plugin.hooks.start_gate",
