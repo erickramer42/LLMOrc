@@ -211,6 +211,22 @@ class FromPs(NoProc):
             self.assertIsNone(gh_webhook_service.process_started(7, ps("not a time\n", seen=seen)))
         self.assertNotIn("env", seen[0][1])
 
+    def test_the_start_time_on_windows_is_win32_process_creation_date_in_one_call(self):
+        """Get-Process gives no StartTime for another session's process; Win32_Process gives its CreationDate."""
+        want = ["powershell", "-NoProfile", "-Command",
+                "(Get-CimInstance Win32_Process -Filter 'ProcessId=7').CreationDate.ToString('o')"]
+        rows = [("a round-trip date", "2026-12-28T00:34:33.7431610-06:00\n", 0, (2026, 12, 28, 0, 34, 33)),
+                ("a pid that does not exist", "", 1, None),
+                ("a date that does not parse", "not a time\n", 0, None)]
+        for label, stdout, code, when in rows:
+            with self.subTest(label), mock.patch.object(gh_webhook_service, "WINDOWS", True):
+                seen = []
+                got = gh_webhook_service.process_started(7, ps(stdout, code, seen=seen))
+                self.assertEqual([argv for argv, _ in seen], [want])
+                self.assertEqual(got and got.timetuple()[:6], when)
+                if got:
+                    self.assertEqual(got.utcoffset().total_seconds(), -6 * 3600)
+
 
 class OwnSession(unittest.TestCase):
     def test_a_start_off_windows_leads_its_own_session_and_a_start_on_windows_does_not(self):

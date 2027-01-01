@@ -496,10 +496,12 @@ def forwarder_flap(board: Board, project: str, now: datetime) -> Optional[str]:
 
 
 def process_started(pid: object, run: Callable = subprocess.run) -> Optional[datetime]:
-    """When the process began, from the system, else None."""
+    """When the process began, from the system, else None. On Windows from Win32_Process: Get-Process gives no StartTime
+    for a process of another session (a scheduled task's python in session 0), Win32_Process gives its CreationDate."""
     if type(pid) is not int or pid <= 0:
         return None
-    argv = (["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid}).StartTime.ToString('o')"]
+    argv = (["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate.ToString('o')"]
             if WINDOWS else ["ps", "-o", "lstart=", "-p", str(pid)])
     try:
         got = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
