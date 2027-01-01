@@ -58,37 +58,55 @@ def lines_with(text: str, needle: str) -> list:
 
 
 class MatchForms(unittest.TestCase):
-    def test_each_form_marks_its_line_and_only_that_line(self):
+    def test_a_ready_slug_among_the_merges_names_marks_its_line_and_only_that_line(self):
         table = [
             ("a slug in the ready tag", M(1, frozenset({"mobile-fixes"})), "Phone slice", "slug=mobile-fixes"),
-            ("a cite in a pair of brackets", M(448), "Clear-codes fix", "#448"),
-            ("a cite after a branch name", M(7, frozenset({"dispatch/side-menu", "side-menu"})), "Side menu redo", "slug=side-menu"),
-            ("a cite on a wrapped item's second line", M(77), "A wrapped item", "#77"),
-            ("a job record's item for the number", M(50, frozenset({"wrapped"})), "A wrapped item", "slug=wrapped"),
+            ("a branch name and its short form", M(7, frozenset({"dispatch/side-menu", "side-menu"})), "Side menu redo", "slug=side-menu"),
+            ("a job record's item on a wrapped item", M(50, frozenset({"wrapped"})), "A wrapped item", "slug=wrapped"),
+            ("a slug among others, the number cited elsewhere", M(448, frozenset({"panes"})), "Strip chart panes", "slug=panes"),
         ]
         for name, merge, start, how in table:
             with self.subTest(name):
                 got = md_roadmap.settle(ROADMAP, [merge], S)
                 self.assertEqual([(p.how, p.number) for p in got.marked], [(how, merge.number)])
-                self.assertEqual(got.unplaced, [])
                 changed = [b for a, b in zip(ROADMAP.splitlines(), got.text.splitlines()) if a != b]
                 self.assertEqual(len(changed), 1)
                 self.assertTrue(changed[-1].endswith(f"[done as #{merge.number}]"))
                 self.assertTrue(got.marked[0].text.startswith(start))
+                self.assertNotIn(f"line {got.marked[0].line} cites", md_roadmap.report(got))
+
+    def test_an_open_line_is_never_closed_on_a_number_it_mentions(self):
+        table = [
+            ("a cite in a pair of brackets", M(448), 5, "Clear-codes fix"),
+            ("a cite on a wrapped item's second line", M(77), 8, "A wrapped item"),
+            ("a cite on a line whose ready slug is another job's", M(77, frozenset({"other-job"})), 8, "A wrapped item"),
+        ]
+        for name, merge, line, start in table:
+            with self.subTest(name):
+                got = md_roadmap.settle(ROADMAP, [merge], S)
+                self.assertEqual((got.text, got.marked), (ROADMAP, []))
+                self.assertEqual([(p.line, p.number, p.how) for p in got.cited], [(line, merge.number, "cited")])
+                self.assertTrue(got.cited[0].text.startswith(start))
+                self.assertIn(f"roadmap: line {line} cites #{merge.number}, not marked: {start}", md_roadmap.report(got))
+                self.assertEqual(got.unplaced, [merge.number])
+
+    def test_a_line_marked_for_a_slug_is_not_also_listed_as_cited(self):
+        got = md_roadmap.settle(ROADMAP, [M(1, frozenset({"wrapped"})), M(77)], S)
+        self.assertEqual(([p.number for p in got.marked], got.cited), ([1], []))
 
     def test_a_wrapped_item_takes_the_mark_on_its_last_line_and_loses_its_ready_tag(self):
-        got = md_roadmap.settle(ROADMAP, [M(77)], S)
+        got = md_roadmap.settle(ROADMAP, [M(77, frozenset({"wrapped"}))], S)
         self.assertIn("- A wrapped item that starts here\n  and ends here with a cite of #77. (ready: sonnet low slug=wrapped) [done as #77]\n", got.text)
         self.assertNotIn("[ready: sonnet low slug=wrapped]", got.text)
 
     def test_a_number_a_line_waits_on_or_already_calls_landed_marks_nothing(self):
         got = md_roadmap.settle(ROADMAP, [M(419)], S)
-        self.assertEqual((got.marked, got.text, got.unplaced), ([], ROADMAP, [419]))
+        self.assertEqual((got.marked, got.cited, got.text, got.unplaced), ([], [], ROADMAP, [419]))
 
     def test_a_line_that_says_where_a_problem_came_from_is_still_open_work(self):
         text = "- Caused-codes clear (present since #72; found in #73): fix it.\n- Review follow-up of #7 at abc: tidy `a.cpp`.\n- Fix it (#8).\n"
         got = md_roadmap.settle(text, [M(72), M(73), M(7), M(8)], S)
-        self.assertEqual(([p.number for p in got.marked], got.unplaced), ([8], [72, 73, 7]))
+        self.assertEqual(([p.number for p in got.marked], [p.number for p in got.cited], got.unplaced), ([], [8], [72, 73, 7, 8]))
 
     def test_a_done_line_is_never_marked_again(self):
         got = md_roadmap.settle(ROADMAP, [M(5), M(9)], S)
@@ -97,21 +115,25 @@ class MatchForms(unittest.TestCase):
         self.assertEqual(got.unplaced, [5])
 
     def test_a_line_takes_the_first_merge_that_names_it_and_prose_outside_an_item_is_left(self):
-        got = md_roadmap.settle(ROADMAP, [M(448), M(1, frozenset({"mobile-fixes"})), M(77)], S)
-        self.assertEqual([p.number for p in got.marked], [1, 448, 77])
+        two = frozenset({"mobile-fixes", "side-menu"})
+        got = md_roadmap.settle(ROADMAP, [M(448), M(1, two), M(2, two)], S)
+        self.assertEqual([(p.line, p.number) for p in got.marked], [(4, 1), (6, 1)])
+        self.assertEqual([(p.line, p.number) for p in got.cited], [(5, 448)])
         self.assertIn("Plain prose that mentions #448 and is not an item.\n", got.text)
 
     def test_the_mark_and_the_line_pattern_come_from_the_config(self):
         cfg = {"done_mark": "(finished by #{n})", "settle_item": r"^\* "}
-        got = md_roadmap.settle("* fix it (#3)\n- not an item for this config (#3)\n", [M(3)], md_roadmap.settings(cfg))
-        self.assertEqual(got.text, "* fix it (#3) (finished by #3)\n- not an item for this config (#3)\n")
+        text = "* fix it [ready: sonnet slug=fix]\n- not an item for this config [ready: sonnet slug=fix]\n"
+        got = md_roadmap.settle(text, [M(3, frozenset({"fix"}))], md_roadmap.settings(cfg))
+        self.assertEqual(got.text, "* fix it (ready: sonnet slug=fix) (finished by #3)\n- not an item for this config [ready: sonnet slug=fix]\n")
         for bad in ({"done_mark": "done"}, {"done_mark": "{n}{n}"}, {"settle_item": "("}, {"pending_re": 5}):
             with self.subTest(bad), self.assertRaises(followups.FollowupsError):
                 md_roadmap.settings(bad)
 
     def test_crlf_text_keeps_its_line_ends(self):
-        text = "- fix it (#3)\r\n- other (#4)\r\n"
-        self.assertEqual(md_roadmap.settle(text, [M(3)], S).text, "- fix it (#3) [done as #3]\r\n- other (#4)\r\n")
+        text = "- fix it [ready: sonnet slug=fix]\r\n- other (#4)\r\n"
+        self.assertEqual(md_roadmap.settle(text, [M(3, frozenset({"fix"}))], S).text,
+                         "- fix it (ready: sonnet slug=fix) [done as #3]\r\n- other (#4)\r\n")
 
 
 class NoMatchAndSecondPass(unittest.TestCase):
@@ -120,10 +142,11 @@ class NoMatchAndSecondPass(unittest.TestCase):
         self.assertEqual((got.text, got.marked, got.unplaced), (ROADMAP, [], [4242]))
         self.assertEqual(md_roadmap.report(got), "roadmap: #4242 placed on no line")
 
-    def test_the_report_names_each_line_marked_and_each_merge_unplaced(self):
-        said = md_roadmap.report(md_roadmap.settle(ROADMAP, [M(448), M(4242)], S))
-        self.assertEqual(said, "roadmap: line 5 marked [done as #448]: Clear-codes fix: send the clear only when a code is left "
-                               "(#448).; #4242 placed on no line")
+    def test_the_report_names_each_line_marked_each_line_only_cited_and_each_merge_unplaced(self):
+        said = md_roadmap.report(md_roadmap.settle(ROADMAP, [M(1, frozenset({"mobile-fixes"})), M(448), M(4242)], S))
+        self.assertEqual(said, "roadmap: line 4 marked [done as #1]: Phone slice, queued in dispatch.; "
+                               "line 5 cites #448, not marked: Clear-codes fix: send the clear only when a code is left (#448).; "
+                               "#448 placed on no line; #4242 placed on no line")
 
     def test_a_second_pass_changes_nothing_and_says_the_same(self):
         merges = [M(448), M(1, frozenset({"mobile-fixes"})), M(77), M(4242)]
@@ -131,7 +154,7 @@ class NoMatchAndSecondPass(unittest.TestCase):
         second = md_roadmap.settle(first.text, merges, S)
         self.assertEqual((second.text, second.marked), (first.text, []))
         self.assertEqual(md_roadmap.report(second), md_roadmap.report(first))
-        self.assertEqual(second.unplaced, [4242])
+        self.assertEqual((second.unplaced, [p.number for p in second.cited]), ([448, 77, 4242], [448, 77]))
         self.assertEqual(md_roadmap.settle(second.text, merges, S).text, first.text)
 
 
@@ -143,12 +166,14 @@ class OnDisk(unittest.TestCase):
         self.path.write_text(ROADMAP, encoding="utf-8", newline="")
 
     def test_the_file_is_written_whole_under_the_lock_and_left_alone_when_nothing_is_marked(self):
-        got = md_roadmap.settle_file(self.path, [M(448)], S)
+        merge = M(1, frozenset({"mobile-fixes"}))
+        got = md_roadmap.settle_file(self.path, [merge], S)
         self.assertEqual(self.path.read_text(encoding="utf-8"), got.text)
+        self.assertNotEqual(got.text, ROADMAP)
         self.assertFalse(self.path.with_name("roadmap.md.lock").exists())
         self.assertEqual([p.name for p in self.path.parent.iterdir()], ["roadmap.md"])
         before = self.path.stat().st_mtime_ns
-        md_roadmap.settle_file(self.path, [M(448)], S)
+        md_roadmap.settle_file(self.path, [merge, M(448)], S)
         self.assertEqual(self.path.stat().st_mtime_ns, before)
 
     def test_a_held_lock_refuses_and_changes_nothing(self):
@@ -227,9 +252,9 @@ class Stale(unittest.TestCase):
         self.assertEqual(asked, [9])
         self.assertEqual(len(got), 1)
 
-    def test_a_merge_numbered_like_another_project_number_marks_no_line(self):
+    def test_a_merge_numbered_like_another_project_number_is_cited_by_no_line(self):
         got = md_roadmap.settle("- port the fix of Havne #425\n- fix #425 here\n", [M(425)], S, OTHER)
-        self.assertEqual([p.line for p in got.marked], [2])
+        self.assertEqual(([p.line for p in got.marked], [p.line for p in got.cited]), ([], [2]))
 
     def test_the_other_projects_are_read_from_the_projects_file(self):
         tmp = tempfile.TemporaryDirectory()
@@ -335,14 +360,15 @@ class Step(unittest.TestCase):
     def test_one_message_names_each_line_marked_and_each_merge_it_could_not_place(self):
         got = self.go([pr_md_settle.Merged(448, "abc", "feat/x"), pr_md_settle.Merged(4242, "def", "dispatch/none"),
                        pr_md_settle.Merged(1, "ghi", "dispatch/mobile-fixes")])
-        self.assertEqual(got, ["roadmap: 2 marked, 1 placed on no line"])
+        self.assertEqual(got, ["roadmap: 1 marked, 2 placed on no line, 1 cited, not marked"])
         self.assertEqual(len(self.sent), 1)
         key, text = self.sent[0]
         self.assertEqual(key, "settle #448 abc, #4242 def, #1 ghi")
         self.assertTrue(text.startswith("pr-watch demo: roadmap: line 4 marked [done as #1]: Phone slice, queued in dispatch."))
-        self.assertIn("line 5 marked [done as #448]: Clear-codes fix", text)
+        self.assertIn("line 5 cites #448, not marked: Clear-codes fix", text)
         self.assertTrue(text.endswith("#4242 placed on no line"))
-        self.assertEqual(len(lines_with(self.path.read_text(encoding="utf-8"), "[done as #")), 3)
+        self.assertEqual(len(lines_with(self.path.read_text(encoding="utf-8"), "[done as #")), 2)
+        self.assertIn("- Clear-codes fix: send the clear only when a code is left (#448).\n", self.path.read_text(encoding="utf-8"))
 
     def test_a_job_record_on_the_number_names_the_merge(self):
         got = self.go([pr_md_settle.Merged(5, "abc", "feat/other")])
@@ -352,7 +378,7 @@ class Step(unittest.TestCase):
                          frozenset({"dispatch/z", "z", "panes"}))
 
     def test_a_second_pass_marks_nothing_and_sends_the_same_words_under_the_same_key(self):
-        merges = [pr_md_settle.Merged(448, "abc", "feat/x")]
+        merges = [pr_md_settle.Merged(448, "abc", "feat/x"), pr_md_settle.Merged(1, "def", "dispatch/mobile-fixes")]
         self.go(merges)
         after_first = self.path.read_text(encoding="utf-8")
         self.go(merges)
@@ -361,8 +387,8 @@ class Step(unittest.TestCase):
 
     def test_an_unsent_message_keeps_the_pass_to_try_again(self):
         with self.assertRaises(pr_followups.Retry):
-            self.go([pr_md_settle.Merged(448, "abc", "feat/x")], note=lambda *a: "notify: the line for settle is unsent, no inbox")
-        self.assertIn("[done as #448]", self.path.read_text(encoding="utf-8"))
+            self.go([pr_md_settle.Merged(1, "abc", "dispatch/mobile-fixes")], note=lambda *a: "notify: the line for settle is unsent, no inbox")
+        self.assertIn("[done as #1]", self.path.read_text(encoding="utf-8"))
 
     def test_a_held_roadmap_lock_keeps_the_pass_to_try_again(self):
         self.path.with_name("roadmap.md.lock").write_text("", encoding="utf-8")
