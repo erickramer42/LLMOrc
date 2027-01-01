@@ -2,6 +2,8 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -213,12 +215,42 @@ class Runs(Repo):
         rec = rp.attempt(self.cfg, self.repo, self.out, self.task, "opus", "Double it.", self.client())
         self.assertEqual((rec["state"], rp.spent(self.out)), (rp.PASSED, 4.5))
 
+    def test_each_spelling_of_a_checkouts_path_is_read_and_a_longer_or_deeper_name_is_not(self):
+        named = re.compile(rp.spelled("Q:\\Work\\Source"), re.I)
+        for text, hit in (("git -C Q:\\Work\\Source log", True), ("cat q:/work/source/a.py", True), ("cd /q/Work/Source", True),
+                          ("ls /mnt/q/Work/Source/tasks", True), ('{"path": "Q:\\\\Work\\\\Source"}', True),
+                          ("cd Q:/Work/Source-wt", False), ("cd /srv/q/Work/Source", False)):
+            with self.subTest(text):
+                self.assertEqual(bool(named.search(text)), hit)
+
     def test_a_call_that_reaches_the_fix_voids_the_attempt_and_the_next_task_replaces_it(self):
-        for command in (f"git -C {self.repo} log", f"git show {self.task['merge'][:9]}", "cd x && gh pr view 7"):
-            with self.subTest(command):
+        other, link = self.root / "other", self.root / "link"
+        git(self.repo, "worktree", "add", "--quiet", "--detach", str(other))
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(self.root), str(link))
+            self.addCleanup(os.rmdir, link)
+        else:
+            link.symlink_to(self.root, target_is_directory=True)
+            self.addCleanup(link.unlink)
+        for tool, args, void in (("Bash", {"command": f"git -C {self.repo} log"}, True),
+                                 ("Read", {"file_path": str(other / "tasks" / "calc.py")}, True),
+                                 ("Bash", {"command": f"cat {link / 'repo' / 'tasks' / 'calc.py'}"}, True),
+                                 ("Bash", {"command": f"git show {self.task['merge'][:9]}"}, True),
+                                 ("Bash", {"command": "cd x && gh pr view 7"}, True),
+                                 ("Bash", {"command": 'grep -rn " gh pr view" tasks'}, False),
+                                 ("Edit", {"file_path": "tasks/a.py", "old_string": "x", "new_string": 'run(" gh pr view 7")'}, False)):
+            with self.subTest(tool=tool, args=args):
                 log = self.root / "log.jsonl"
-                log.write_text(json.dumps(assistant("a", tool="Bash", args={"command": command})), encoding="utf-8")
-                self.assertTrue(rp.reached_out(rp.client_adapter.of(self.cfg), log, self.repo, self.task))
+                log.write_text(json.dumps(assistant("a", tool=tool, args=args)), encoding="utf-8")
+                self.assertEqual(bool(rp.reached_out(rp.client_adapter.of(self.cfg), log, self.repo, self.task)), void)
+
+        def own_clone(argv, prompt, tree, log, *rest):
+            code = self.client()(argv, prompt, tree, log, *rest)
+            call = assistant("a", tool="Bash", args={"command": f"cd {tree} && python -m unittest tests.test_calc"})
+            log.write_text(json.dumps(call) + "\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
+            return code
+        self.assertEqual(rp.attempt(self.cfg, self.repo, self.root / "own", self.task, "opus", "Double it.", own_clone)["state"], rp.PASSED)
         other = {**self.task, "pr": 9}
         leak = assistant("a", tool="Bash", args={"command": "gh pr list"})
         plain, leaky = self.client(), self.client(events=[leak])

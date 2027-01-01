@@ -32,6 +32,11 @@ TEST = re.compile(r"^tests/(test_\w+)\.py$")
 TOOLS = ("Bash", "Read", "Edit", "Write", "Glob", "Grep")
 NO_TOOLS = ("WebFetch", "WebSearch", "Agent", "Task", "Bash(gh:*)", "Bash(git fetch:*)", "Bash(git pull:*)", "Bash(git clone:*)")
 NOT_CLIENT = ("GIT_", "LLMORC", "GH_", "GITHUB_", "PYTHONPATH")
+SEP, EDGE = r"[\\/]+", r"(?<![\w.-])"
+PATH_TOKEN = re.compile(EDGE + r"(?:[A-Za-z]:|[\\/])[^\s\"'`;|&<>]*")
+GH_RUN = re.compile(r"(?:^|[;&|(){}`\n]|\b(?:ba|da|z)?sh(?:\.exe)?\s+-\w*c\s+[\"'])\s*"
+                    r"(?:\w+=\S*\s+|(?:env|command|exec|time|nohup|xargs|sudo)\s+)*"
+                    r"(?:[^\s;&|]*[\\/])?gh(?:\.exe)?\s+(?:pr|api|repo)\b", re.I)
 RUNNING, PASSED, FAILED, VOID, OPEN = "running", "passed", "failed", "void", "open"
 OVER = (PASSED, FAILED, VOID)
 PROMPT = """Make the change below in this repository, whose root is your working folder. It is Python and its tests run with
@@ -307,15 +312,55 @@ def run_client(argv: List[str], prompt: str, tree: Path, log: Path, env: dict, w
             proc.wait()
 
 
+def checkouts(repo: Path) -> List[str]:
+    """The repository and each checkout of it that `git worktree list` holds, as listed and as resolved through links."""
+    listed = [str(repo), *(line[9:] for line in _lines(repo, "worktree", "list", "--porcelain") if line.startswith("worktree "))]
+    return list(dict.fromkeys([*listed, *map(os.path.realpath, listed)]))
+
+
+def spelled(path: str) -> str:
+    """A pattern of the path in any spelling: either separator, doubled or not, and a drive as X:, /x, /mnt/x or /cygdrive/x."""
+    drive = re.match(r"([A-Za-z]):", path)
+    head = rf"(?:{drive[1]}:|{SEP}(?:(?:mnt|cygdrive){SEP})?{drive[1]}(?=[\\/]))" if drive else ""
+    return EDGE + head + "".join(SEP + re.escape(p) for p in re.split(SEP, path[2:] if drive else path) if p) + r"(?![\w.-])"
+
+
+def resolved(token: str) -> str:
+    """An absolute path of a call as this system spells it (Git Bash's /x/ and WSL's /mnt/x/ as X:/ on Windows), resolved
+    through links and junctions; empty for one that is no absolute path here."""
+    token = re.sub(SEP, "/", token).rstrip(".,)]}")
+    if os.name == "nt":
+        drive = re.match(r"/(?:mnt/|cygdrive/)?([A-Za-z])(?=/|$)|([A-Za-z]):", token)
+        if not drive:
+            return ""
+        token = f"{drive[1] or drive[2]}:/{token[drive.end():].lstrip('/')}"
+    elif not token.startswith("/"):
+        return ""
+    try:
+        return os.path.normcase(os.path.realpath(token))
+    except (OSError, ValueError):
+        return ""
+
+
+def inside(path: str, roots: List[str]) -> bool:
+    """Whether a resolved path is one of the resolved checkouts or under one."""
+    return bool(path) and any(path == root or path.startswith(root + os.sep) for root in roots)
+
+
 def reached_out(adapter, log: Path, repo: Path, task: dict) -> str:
-    """The first tool call that names the source repository, the merge commit, the pull request or GitHub's client; empty when none."""
-    marks = [re.escape(str(repo)), re.escape(repo.as_posix()), task["merge"][:7], rf"/pull/{task['pr']}\b", r"(?:^|[\s;&|])gh\s+(?:pr|api|repo)\b"]
-    named = re.compile("|".join(marks), re.I)
+    """The first tool call that names the source repository or another checkout of it in any spelling of the path, the merge
+    commit or the pull request, or whose shell command runs GitHub's client; empty when none."""
+    places = checkouts(repo)
+    roots = [os.path.normcase(os.path.realpath(p)).rstrip("\\/") for p in places]
+    named = re.compile("|".join([*map(spelled, places), task["merge"][:7], rf"/pull/{task['pr']}\b"]), re.I)
     for call in adapter.tool_calls(adapter.events(log)):
-        for value in call.input.values():
-            found = named.search(str(value))
-            if found:
-                return f"{call.name} names {found.group().strip()}"
+        texts = [str(value) for value in call.input.values()]
+        hits = [m.group() for m in map(named.search, texts) if m]
+        hits += [t for text in texts for t in PATH_TOKEN.findall(text) if inside(resolved(t), roots)]
+        if call.name == "Bash":
+            hits += [m.group() for m in [GH_RUN.search(str(call.input.get("command", "")))] if m]
+        if hits:
+            return f"{call.name} names {hits[0].strip()}"
     return ""
 
 
