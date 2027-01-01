@@ -261,7 +261,7 @@ def fields(cfg: Config, rec: dict, changes: dict, tree: Optional[Path], run: Cal
     from tasks import dispatch_web
     web = dispatch_web.line(changes.get("web") or rec.get("web"))
     before = changes.get("push_read") or rec.get("push_read")
-    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client, web, before)}
+    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client, web, before=before)}
 
 
 def line(rec: dict) -> str:
