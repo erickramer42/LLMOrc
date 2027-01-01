@@ -43,6 +43,18 @@ def result(uuid, cid):
         {"type": "tool_result", "tool_use_id": cid, "content": "ok"}]}}
 
 
+def person(uuid, words, **more):
+    return {"type": "user", "uuid": uuid, "message": {"role": "user", "content": words}, **more}
+
+
+def background(out="Command running in background with ID: bx7"):
+    """A run_in_background call and its result, which names the id its completion notice carries."""
+    return [said("gb", "mgb", {"type": "tool_use", "id": "b1", "name": "Bash",
+                               "input": {"command": "make", "run_in_background": True}}, stop="tool_use"),
+            {"type": "user", "uuid": "rb", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "b1", "content": out}]}}]
+
+
 def talk(turns, size):
     return [said(f"a{i}", f"m{i}", text("x"), size=size) for i in range(turns)]
 
@@ -225,6 +237,63 @@ class AskTests(SaveCase):
                              "no confirmed save for this session")
         self.assertEqual([r.split(":")[0] for r in reasons if r], ["prepare to clear"] * rule.restart.max_asks)
         self.assertEqual(len(self.told), 1)
+
+    def test_the_owners_word_asks_once_per_message_at_any_size_outside_max_asks_and_max_per_day(self):
+        """A person's last message asking to prepare to clear or to restart asks once, marked owner, under
+        context_tokens, past max_asks and at max_per_day; an agent's line, a tag or meta row, the hook's own ask fed
+        back, a later message that does not ask, or a session under min_turns asks nothing."""
+        now = datetime.now(timezone.utc)
+        coord_save.write_json(self.tmp / "records" / "coord" / "demo-coord1-done.json", {"utc": [
+            (now - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ") for h in (1, 2, 3)]})
+        ask, seen = person("o1", "please prepare to restart now"), {"session_id": "s1", "asks": 0, "owner_uuid": "o1"}
+        for name, rows, save, knobs, uuid in (
+                ("the owner's word, under the size", [ask], {}, {}, "o1"),
+                ("as text blocks, past max_asks", [person("o2", [text("Prepare for a clear")])],
+                 {"session_id": "s1", "asks": 2}, {}, "o2"),
+                ("the same message again", [ask], seen, {}, None),
+                ("a newer message", [ask, person("o2", "prepare to clear")], seen, {}, "o2"),
+                ("a later message that does not ask", [ask, person("o2", "never mind")], {}, {}, None),
+                ("an agent's line", [person("o1", "prepare to restart", origin={"kind": "peer"})], {}, {}, None),
+                ("a tag row", [person("o1", "<command-name>prepare to restart</command-name>")], {}, {}, None),
+                ("a meta row", [person("o1", "prepare to restart", isMeta=True)], {}, {}, None),
+                ("the hook's ask fed back", [person("o1", coord_save.ask_reason("demo"))], {}, {}, None),
+                ("under min_turns", [ask], {}, {"min_turns": 30}, None)):
+            with self.subTest(name):
+                self.write([*talk(25, 10), *rows, said("z", "mz", text("ok"), size=10)])
+                reason, fresh = self.stop(self.rule(max_per_day=3, **knobs), save)
+                self.assertEqual(reason is not None, uuid is not None, reason)
+                if uuid:
+                    self.assertTrue(reason.startswith("prepare to clear: the owner asked for a restart"), reason)
+                    self.assertEqual((fresh["owner"], fresh["owner_uuid"], fresh["asks"]),
+                                     (True, uuid, save.get("asks", 0)))
+        self.assertEqual(self.told, [])
+
+    def test_no_ask_while_a_helper_or_a_background_command_runs_and_the_first_stop_after_it_asks(self):
+        """The ask, the ask again and the owner's ask each wait while a helper call has no result or a background
+        call no completion notice, and come at the next Stop once it has one; a background call whose result names no
+        id cannot be read, and holds every ask back."""
+        task = [said("gk", "mgk", {"type": "tool_use", "id": "k1", "name": "Task", "input": {}}, stop="tool_use")]
+        notice = person("nb", "<task-notification>bx7 completed</task-notification>", origin={"kind": "task-notification"})
+        confirmed = {"session_id": "s1", "asks": 1, "crossing_asked": True, "asked_utc": "T", "confirmed_utc": "U",
+                     "after_uuid": "a4", "notes_hash": "n1", "board_hash": "b1"}
+        kinds = (("ask", lambda run: [*talk(25, 200_000), *run], {}, "prepare to clear: this coordinator"),
+                 ("ask again", lambda run: saved_rows(result("r1", "t1"), said("z1", "mz", text("saved")),
+                                                      person("u9", "go", origin={"kind": "peer"}), *run),
+                  confirmed, "prepare to clear, again"),
+                 ("owner ask", lambda run: [*talk(25, 10), person("o1", "prepare to restart"), *run], {},
+                  "prepare to clear: the owner asked"))
+        for (kind, rows, save, asked), (what, run, end) in ((k, r) for k in kinds for r in (
+                ("an open Task", task, [result("rk", "k1")]), ("a background call", background(), [notice]),
+                ("a background call with no id", background("started"), None))):
+            with self.subTest(kind, runs=what):
+                tail = said("zz", "mzz", text("ok"), size=200_000 if kind != "owner ask" else 10)
+                self.write([*rows(run), tail])
+                reason, fresh = self.stop(self.rule(min_turns=1), save)
+                self.assertIsNone(reason)
+                self.assertEqual((fresh or save).get("confirmed_utc"), save.get("confirmed_utc"))
+                if end is not None:
+                    self.write([*rows([*run, *end]), tail])
+                    self.assertTrue((self.stop(self.rule(min_turns=1), save)[0] or "").startswith(asked), kind)
 
 
 class ConfirmTests(SaveCase):

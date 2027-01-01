@@ -305,6 +305,30 @@ class HandoffAndRunTests(RunCase):
         self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, {**self.save, "notes_hash": "n9"}, self.env()))
         self.assertEqual((len(self.started), self.read("restart")), (1, {}))
 
+    def test_on_the_owners_word_the_run_waits_out_the_hooks_chain_runs_at_the_cap_and_counts_no_restart(self):
+        """handoff lists the hook's chain under the recorded pid (me 300 and its parent 301); the run polls while one of
+        them runs with its start time in place of the idle wait, and at max_per_day it still restarts and adds no time
+        to the done file."""
+        self.table.update({301: (100, "bash"), 300: (301, "python")})
+        self.alive |= {300, 301}
+        owner = {**self.save, "owner": True}
+        coord_save.write_json(coord_save.save_path("demo", "coord1"), owner)
+        self.assertEqual(coord_run.handoff(self.proj, self.rule, self.where, owner, self.env(), me=300), 555)
+        self.assertEqual(self.read("restart")["wait_pids"], [[300, "t300"], [301, "t301"]])
+        day = [coord_run._utc(self.now - timedelta(hours=h)) for h in (1, 2, 3)]
+        coord_save.write_json(coord_run.path_of(self.proj, self.rule, "done"), {"utc": day})
+
+        def sleep(seconds):
+            self.slept.append((seconds, 300 in self.alive, bool(self.killed)))
+            self.alive -= {300, 301} if len(self.slept) == 2 else set()
+
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            lines = coord_run.run(self.proj, self.rule, self.env()._replace(sleep=sleep))
+        self.assertIn("restarted;", lines[0])
+        self.assertEqual(self.slept[:2], [(coord_run.POLL_S, True, False)] * 2)
+        self.assertEqual(self.slept[2][1:], (False, True), "the stop comes once the chain has exited")
+        self.assertEqual(self.read("done"), {"utc": day, "confirmed_utc": STAMP})
+
     def test_the_run_waits_since_the_confirm_then_stops_only_the_recorded_pid_and_opens_once_it_no_longer_runs(self):
         """The run is outside the client's tree: the stop ends pid 100's tree and the run still opens the fresh session."""
         self.now = T0 + timedelta(seconds=100)
