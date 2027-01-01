@@ -235,6 +235,12 @@ def tree_stem(rec: dict) -> str:
     return tail if tail.startswith(f"{rec['item']}-") and tail[len(rec["item"]) + 1:].isdigit() else rec["item"]
 
 
+def resumed(rec: dict) -> bool:
+    """Whether a person's resume started the round: a reused worktree, not an answer's, a continued round's or a lost
+    runner's resume."""
+    return rec.get("retry") == "reuse" and not (rec.get("answer") or rec.get("continued") or rec.get("resumes"))
+
+
 def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
     head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read, dispatch.job_lookup and

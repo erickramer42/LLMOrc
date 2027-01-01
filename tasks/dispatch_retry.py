@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from agent_tools import brief_pr
 from tasks import (
     dispatch_batch,
     dispatch_batch_run,
@@ -473,16 +474,34 @@ def _unmoved(rec: dict, disk: List[dict], verb: str) -> dict:
     return fresh
 
 
+def _kept_note(rec: dict, verb: str, note: str) -> Tuple[str, bool]:
+    """(the note of a resume, whether it joined one kept before): a note a resume kept at the start gate still holds comes
+    first, the new one after it; JobError when the two pass the note limit together, so neither is dropped in silence."""
+    kept = str((rec.get("queued") or {}).get("note") or "") if verb == "resume" else ""
+    if not kept or note in ("", kept):
+        return kept or note, False
+    both = f"{kept}\n\n{note}"
+    if len(both) > brief_pr.NOTE_LIMIT:
+        raise JobError(f"{rec['item']}: resume refused: its note and the one kept with the resume before are {len(both)} "
+                       f"characters together, over the limit of {brief_pr.NOTE_LIMIT}: resume with one note that holds both")
+    return both, True
+
+
 def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **fields) -> str:
-    """The next round of a task in the kept worktree, started under the start lock when the gate is open, else kept on the record."""
+    """The next round of a task in the kept worktree, started under the start lock when the gate is open, else kept on the
+    record; a resume's note joins the note of a resume kept before it."""
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
         rec = _unmoved(rec, disk, verb)
+        owner, joined = _kept_note(rec, verb, fields.pop("owner_note", ""))
+        if owner:
+            fields["owner_note"] = owner
         waits = dispatch_run.start_gate(cfg, disk, job=rec)
         if waits:
-            rec["queued"] = {"verb": verb, "text": fields.get("answer"), "note": fields.get("owner_note")}
+            rec["queued"] = {"verb": verb, "text": fields.get("answer"), **({"note": owner} if owner else {})}
             dispatch_state.write(cfg.state_dir, rec)
-            return f"{rec['item']}: {verb} kept, it waits: {waits}; fill starts it before any new item"
+            also = "; its note joins the note kept before" if joined else ""
+            return f"{rec['item']}: {verb} kept, it waits: {waits}; fill starts it before any new item{also}"
         return _round(cfg, rec, popen, note, verb, disk, **fields)
 
 
