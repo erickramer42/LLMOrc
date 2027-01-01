@@ -17,6 +17,7 @@ from tasks import (
     dispatch_runtime,
     dispatch_state,
     profile_pin,
+    replace_retry,
 )
 from tasks.dispatch_config import Config, DispatchError, live_prepare
 from tasks.dispatch_job import JobError
@@ -43,7 +44,7 @@ def _write(cfg: Config, state: dict) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, target)
+    replace_retry.replace(tmp, target)
 
 
 def _rev(run: Callable, where: Path, spec: str) -> Optional[str]:

@@ -36,8 +36,7 @@ class ReadyTests(RoadmapCase):
         self.assertEqual(status, 0)
         self.assertEqual(self.by_id()["one"]["ready"], "sonnet low area=ui")
         self.assertEqual(out.splitlines()[1],
-                         "suggestion applied (no model in the tag): sonnet low: 3 of 3 merged short jobs in area ui with no fault and at most 1 fix round, "
-                         "median $1.50 with fix rounds")
+                         "suggestion applied (no model in the tag): sonnet low: cheapest clean pair in short jobs in area ui: 3 clean merges, median $1.50")
 
     def fixes(self, rounds, cost=0.25):
         return [{"item": f"j{n}", "round": r, "state": "merged" if r == rounds else "ended", "kind": "fix", "area": "ui",
@@ -62,11 +61,12 @@ class ReadyTests(RoadmapCase):
         self.assertIn("at most 1 fix round, median $1.75 with fix rounds", out)
 
     def test_a_tag_with_no_model_is_refused_without_three_jobs_free_of_faults(self):
-        for name, records in {"two jobs": self.merged(2), "faulted": self.merged(3, fault="lost"), "none": []}.items():
+        for name, records in {"two jobs": self.merged(2), "faulted and no cost": [dict(r, cost=0.0) for r in self.merged(3, fault="lost")], "none": []}.items():
             with self.subTest(name), mock.patch.object(roadmap, "history", return_value=records):
                 status, _, err = self.run_cmd("ready", "one", "area=ui", "--coordinator")
                 self.assertEqual(status, 1)
                 self.assertIn("names no model", err)
+                self.assertIn("clean merges of one pair with a recorded cost", err)
                 self.assertNotIn("ready", self.by_id()["one"])
 
     def test_a_costlier_hand_tag_gets_the_suggestion_beside_it_and_stands(self):
@@ -75,10 +75,19 @@ class ReadyTests(RoadmapCase):
             self.assertEqual(status, 0)
             self.assertEqual(self.by_id()["one"]["ready"], "opus high area=ui")
             self.assertEqual(out.splitlines()[1],
-                             "suggestion (the tag stands): sonnet low: 3 of 3 merged short jobs in area ui with no fault and at most 1 fix round, "
-                             "median $1.50 with fix rounds")
+                             "suggestion (the tag stands): sonnet low: cheapest clean pair in short jobs in area ui: 3 clean merges, median $1.50")
             _, cheaper, _ = self.run_cmd("ready", "one", "haiku low area=ui", "--coordinator")
             self.assertEqual(len(cheaper.splitlines()), 1)
+
+    def test_a_safety_tag_keeps_the_most_used_pair_not_the_cheapest(self):
+        self.save([item("one", 1, detail="Design intent: the gate stays shut.")])
+        records = self.merged(4, model="opus", effort="high", cost=5) + [dict(r, item=f"c{r['item']}") for r in self.merged(3)]
+        for tag, want in (("area=ui", "sonnet low area=ui"), ("safety area=ui", "opus high safety area=ui")):
+            with self.subTest(tag), mock.patch.object(roadmap, "history", return_value=records):
+                self.assertEqual(self.run_cmd("ready", "one", tag, "--coordinator")[0], 0)
+                self.assertEqual(self.by_id()["one"]["ready"], want)
+        with mock.patch.object(roadmap, "history", return_value=records):
+            self.assertEqual(len(self.run_cmd("ready", "one", "opus high safety area=ui", "--coordinator")[1].splitlines()), 1)
 
     def test_ready_refusals_change_nothing(self):
         self.run_cmd("take", "two", "--lane", "L1")

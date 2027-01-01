@@ -13,6 +13,7 @@ from plugin import settings_hooks
 from tasks import (
     dispatch_client_env,
     dispatch_deny,
+    dispatch_fix_arm,
     dispatch_iso,
     dispatch_job_lookup,
     dispatch_light,
@@ -217,7 +218,8 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     on WebSearch and WebFetch too, to write the job's web-use mark (ADR-0196). Under dispatch.light_start the job's arm is
     drawn into `rec` and a light job's settings file gains dispatch_light.SETTINGS beside the same hooks (ADR-0216). Under dispatch.multi_read the job's arm is drawn into `rec` too, and an armed job's env gains
     dispatch_multi_read.ENV, the switch of the single-reads hint (ADR-0219). Under dispatch.job_lookup the job's arm is drawn
-    into `rec` as well; it changes nothing here, only the brief (ADR-0220)."""
+    into `rec` as well; it changes nothing here, only the brief (ADR-0220). Under dispatch.fix_model_arm a non-safety item's
+    arm is drawn into `rec` too, under run_in as well; it changes only its fix rounds' model."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
@@ -229,6 +231,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
                    **dispatch_multi_read.env(dispatch_multi_read.arm(cfg, rec))}
     data.update(dispatch_light.settings(dispatch_light.arm(cfg, rec)))
     dispatch_job_lookup.arm(cfg, rec)
+    dispatch_fix_arm.arm(cfg, rec)
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
     dispatch_deny.write(cfg, files.deny, rec["safety"], bool(rec.get("report")), bool(rec.get("batch")), rec.get("branch") or "")

@@ -17,6 +17,7 @@ from tasks import (
     dispatch_cap,
     dispatch_cause,
     dispatch_ci_note,
+    dispatch_clone_precheck,
     dispatch_denials,
     dispatch_deny,
     dispatch_detach,
@@ -24,6 +25,7 @@ from tasks import (
     dispatch_done,
     dispatch_end,
     dispatch_env,
+    dispatch_fix_arm,
     dispatch_gate,
     dispatch_hc,
     dispatch_hold,
@@ -286,7 +288,8 @@ RELAY_NOTE = (
     "answers; each prints its answer and exits 0 when it did the work. `llmorc-job ask \"$LLMORC_CLONE\" push` pushes your branch. "
     "Write the pull request body to .dispatch-body.md, then `llmorc-job ask \"$LLMORC_CLONE\" text \"<type(scope): verb ...>\"` pushes "
     "and opens the pull request as a draft or updates its text. `llmorc-job ask \"$LLMORC_CLONE\" wait` pushes and waits for CI on "
-    "your head (exit 1 when it is red, with what failed). A refusal names the rule it hit (the push guard, the text checks, the "
+    "your head (exit 1 when it is red, with what failed); give that call the shell tool's longest timeout (86400000 ms), so one "
+    "wait covers the whole CI run and is not cut off and asked again. A refusal names the rule it hit (the push guard, the text checks, the "
     "owner's name on every commit): fix that and ask again. Your commits on the branch are pushed when you end either way.")
 
 
@@ -296,7 +299,7 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     pushes nothing). An armed dispatch.job_lookup task round ends in the files and symbols its item names, looked up at the
     tree's HEAD, and its record gains the pack's counts (ADR-0220)."""
     if cfg.run_in:
-        return "" if rec.get("report") else RELAY_NOTE
+        return "" if rec.get("report") else f"{RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, tree)}"
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
     found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())
@@ -909,7 +912,8 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     rnd = len(fixes) + 1
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
     first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
-    model, effort = dispatch_saver.pick(cfg, who["safety"], cfg.stepped(who["model"]) if rnd >= cfg.fix_step_from else who["model"], _raised(first["effort"], rnd))
+    model, armed = dispatch_fix_arm.pick(cfg, who, rec, list(known), failed, lambda: _held_now(cfg, hub, rec, problem), first["model"], rnd)
+    model, effort = dispatch_saver.pick(cfg, who["safety"], model, _raised(first["effort"], rnd))
     refused = routes.client_refused(cfg, model)
     if refused:
         return f"no fix job for #{rec['pr']}: {refused}"
@@ -923,7 +927,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     why = dispatch_cause.fields(problem, scope, hand, extra, asked, resent, failed)
     new.update(pr=rec["pr"], head=rec["head"], lane=rec["lane"], note=problem, due=problem, prev_worktree=rec.get("worktree"),
                **scope, **hand, **dispatch_one_list.taking(cfg, rec, listed, scope), **({"fix_asked": True} if asked and not scope else {}),
-               **why, **({"ci_round": True} if ci else {}))
+               **why, **({"ci_round": True} if ci else {}), **armed)
     records.append(new)
     if not launch(cfg, new, popen):
         return f"no fix job for #{rec['pr']}: {new['note']}"
@@ -932,6 +936,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     on = f" on {model}" if model != rec["model"] else ""
     how = (" as the extra round" if new.get("extra_round") else "") + (" on a posted hand check" if hand else "")
     how += f" as {who['item']}, whose files hold what is held" if who is not rec else ""
+    how += f", moved off the fix model arm on {armed[dispatch_fix_arm.SIGN]}" if armed else ""
     return f"fix job {rnd} for #{rec['pr']} started{on}{how}: {problem}"
 
 
@@ -955,6 +960,17 @@ def _fold_member(cfg: Config, hub: Hub, rec: dict, known: List[dict], problem: s
         except (HubError, dispatch_end.ReviewUnread):
             return rec
     return dispatch_batch_areas.owner(rec, known, held)
+
+
+def _held_now(cfg: Config, hub: Hub, rec: dict, problem: str) -> List[str]:
+    """The pull request's held review items when the round is for a hold (dispatch_end.held_items), for the fix model arm's
+    serious-finding sign; none for any other problem or when the review cannot be read."""
+    if not problem.startswith("held"):
+        return []
+    try:
+        return dispatch_end.held_items(cfg, hub.view(rec["pr"]))
+    except (HubError, dispatch_end.ReviewUnread):
+        return []
 
 
 def _hand_held(cfg: Config, rec: dict, why: str) -> str:

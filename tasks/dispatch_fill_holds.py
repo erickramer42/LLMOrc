@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Callable, Iterator, List, Mapping, Optional
 
-from tasks import dispatch_state
+from tasks import dispatch_state, replace_retry
 from tasks.dispatch_config import Config
 
 FILE = "fill-holds.json"
@@ -38,7 +38,7 @@ def _write(cfg: Config, holds: dict) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(holds, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, target)
+    replace_retry.replace(tmp, target)
 
 
 @contextlib.contextmanager

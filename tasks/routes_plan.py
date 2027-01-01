@@ -33,12 +33,13 @@ def _dispatch(p: Project):
 
 
 def _client_lines(p: Project) -> List[str]:
-    """The headless client's lines for fix_models and the saver (a job's), and the reads that are on (a read's), each on
-    the host the client is sent to (routes.client_lines)."""
+    """The headless client's lines for fix_models, the saver and the fix model arm (a job's), and the reads that are on (a
+    read's), each on the host the client is sent to (routes.client_lines)."""
     cfg = _dispatch(p)
     if cfg is None:
         return []
-    jobs = [*cfg.fix_models, *([cfg.saver.model] if cfg.saver and cfg.saver.model else [])]
+    jobs = [*cfg.fix_models, *([cfg.saver.model] if cfg.saver and cfg.saver.model else []),
+            *([cfg.fix_model_arm.model] if getattr(cfg, "fix_model_arm", None) else [])]
     reads = [r.model for r in (cfg.pre_read, cfg.safety_read, cfg.hand_read, cfg.headless_check) if r is not None and getattr(r, "on", True)]
     return [*(x for m in jobs if m for x in routes.client_lines(cfg, m)),
             *(x for m in reads if m for x in routes.client_lines(cfg, m, read=True))]
