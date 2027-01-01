@@ -603,7 +603,7 @@ def _add_project_commands(sub) -> None:
 
 
 def _add_board_commands(sub) -> None:
-    """The board and precheck: the coordination table and local checks."""
+    """The board and precheck: the coordination table, then the local checks (_add_precheck_command)."""
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place and print "
@@ -643,6 +643,11 @@ def _add_board_commands(sub) -> None:
                                                           "roadmap settles says so: rerun to drop the line")
     for p in (bc, bs, br, ba, bp):
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
+    _add_precheck_command(sub)
+
+
+def _add_precheck_command(sub) -> None:
+    """precheck: the local checks, the pre-push hook run and its hook, the last kept verdict and the owner's skip."""
     pc = sub.add_parser("precheck", allow_abbrev=False, help="A project's cheap CI checks run locally on a git range, "
                                                              "and clang-tidy on its changed C++")
     pc.add_argument("range", nargs="?", default=None,
@@ -661,7 +666,13 @@ def _add_board_commands(sub) -> None:
     pc.add_argument("--reuse-only", action="store_true",
                     help="with --pre-push: exit 0 when a pass from the last 15 minutes holds these refs at this HEAD "
                          "and base, a push only of deletes, or a sha the project's passed_records name or --remote "
-                         "already holds, else 1; checks nothing")
+                         "already holds, else 1; checks nothing. It, --kept, --since and --remote without --pre-push "
+                         "exit 2 before any check, naming --last")
+    pc.add_argument("--last", action="store_true",
+                    help="print the kept verdict of the last finished precheck of this clean HEAD and base (the range's, "
+                         "else the pre-push run's), failures included, with its age, and exit as that run did; 2 and "
+                         "a none-kept line when there is none (an uncommitted change or another HEAD has none); runs "
+                         "no check")
     pc.add_argument("--remote", help="with --reuse-only: the remote git is pushing to; a branch whose remote-tracking "
                                      "ref already holds the pushed sha is not checked again")
     pc.add_argument("--kept", action="store_true",

@@ -229,7 +229,8 @@ class ServesThePush(Repo):
         """The standalone precheck, or with a `push_line` the hook's `--reuse-only` step (its full step with `reuse` off)."""
         args = SimpleNamespace(project="p", repo=self.repo, install_hook=False, owner_skip=None,
                                owner_skip_clear=False, why=None, compile_db=None, pre_push=push_line is not None,
-                               reuse_only=push_line is not None and reuse, remote="origin", parity_report=False,
+                               reuse_only=push_line is not None and reuse,
+                               remote="origin" if push_line is not None else None, parity_report=False,
                                fix_round_report=False, range=range_, json=False, kept=kept, since=since)
         with mock.patch.object(precheck_hook, "main_stdin", lambda: [push_line]), \
                 contextlib.redirect_stdout(io.StringIO()):
