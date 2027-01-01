@@ -4,7 +4,7 @@ The measurements from M-95: each prediction as registered, the result and the de
 
 ## M-95: Sonnet on M-89's Non-Safety Reference Heads and Ten Controls, One Read Each
 
-Status: Registered 2027-01-01, before any read. The run starts after this entry merges.
+Status: Registered 2027-01-01, before any read. The run starts after this entry merges. A squash merge drops this branch's commits, so the squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up once this lands, as M-92's was (#569, then #572).
 Registered: pending
 
 Question: does Sonnet, as the headless hand check, find the defects a person sent back on Havne's non-safety pull requests as well as M-89's ship line asks, at a lower cost than Opus? It changes one decision, the roadmap item read-model-by-risk: whether routine hand checks and pre-reads move to Sonnet while Opus keeps core and safety changes. [M-89](measurements-13-24.md#m-89-a-headless-hand-check-by-opus-and-by-fable-replayed-on-havnes-past-pull-requests) approved Opus for that check and read no Sonnet; [M-94](measurements-82-on.md#m-94-sonnet-against-opus-on-twelve-merged-fixes-of-this-repository-replayed) measured Sonnet on fixes, not reads.
