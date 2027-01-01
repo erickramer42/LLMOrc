@@ -291,6 +291,7 @@
         "fallback": "wsl",
         "src": "$HOME/src/havne",
         "jobs": 6,
+        "lock_env": "HAVNE_SYNC_LOCK",
         "env": {
           "HAVNE_LINUX_JOBS": "{jobs}",
           "HAVNE_SYNC_LOCK": "$HOME/havne-turn.lock"
