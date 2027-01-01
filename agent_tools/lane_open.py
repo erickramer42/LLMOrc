@@ -1,4 +1,4 @@
-"""lane open and lane close: a lane's session started in a terminal tab once the start gate passes, its row set and its pid recorded; closed only when its row reads idle and it holds nothing unpushed, stopping only the recorded pid (ADR-0180)."""
+"""lane open and lane close: a lane's session started in a terminal tab once the start gate passes, its row set and its pid recorded; closed only when its row reads idle and it holds nothing unpushed, stopping only the recorded pid, or for a lane with none the one live client process that names the lane (ADR-0180)."""
 
 import json
 import os
@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_tools import board_rows, lane_config, lane_gates, lane_status, owner, prune, review, schedule_os
+from agent_tools import board_rows, lane_config, lane_gates, lane_status, owner, prune, reap_table, review, schedule_os
 from tasks.board import records_dir
 from tasks.projects import projects_path
 
@@ -231,10 +231,49 @@ def stop(pid: int, run=subprocess.run) -> None:
         os.kill(pid, signal.SIGTERM)
 
 
+def _program(command: str) -> str:
+    first = re.match(r'\s*(?:"([^"]*)"|(\S+))', command)
+    base = ((first.group(1) or first.group(2)) if first else "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return base[:-4] if base.endswith(".exe") else base
+
+
+def find_session(proj, key: str, read=reap_table.read_table) -> int:
+    """The pid of the one live client process of a lane lane open did not start: its program is the launch client's and its
+    words name the lane (`-n <lane>` or `--name <lane>`, by the row's key or its name before ' [') ; a client under another
+    client of the same lane is the same session. Refuses when none or more than one matches, naming the pids."""
+    client = _program(lane_config.launch(proj).get("client", DEFAULTS["client"])[0])
+    names = {key, key.split(" [")[0]}
+    word = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    named = re.compile(rf"""(?:^|\s)(?:-n|--name)(?:\s+|=)["']?(?:{word})["']?(?=\s|$)""")
+    try:
+        table = read()
+    except reap_table.ReapError as exc:
+        raise LaneOpenError(f"denied: no session pid recorded for {key} and the process table cannot be read: {exc}") from None
+    def words(r) -> str:
+        return re.sub(r'"[^"]*\s[^"]*"|\'[^\']*\s[^\']*\'', " ", r.get("CommandLine") or "")
+
+    found = {int(r["ProcessId"]): r.get("ParentProcessId") for r in table
+             if _program(r.get("CommandLine") or "") == client and named.search(words(r)) and r["ProcessId"] != os.getpid()}
+    top = sorted(pid for pid, parent in found.items() if parent not in found)
+    mine, up = set(), os.getpid()
+    parents = {int(r["ProcessId"]): r.get("ParentProcessId") for r in table}
+    while isinstance(up, int) and up not in mine:
+        mine.add(up)
+        up = parents.get(up)
+    top = [pid for pid in top if pid not in mine]
+    if len(top) != 1:
+        why = (f"{len(top)} {client} processes name it ({', '.join(map(str, top))})" if top
+               else f"no live {client} process is named {key}")
+        raise LaneOpenError(f"denied: no session pid recorded for {key} ({why}): nothing stopped; end the session by hand, "
+                            "then mark the row cleared")
+    return top[0]
+
+
 def close_lane(proj, lane: str, dry_run: bool = False, run=None, kill=stop, is_alive=lane_status.alive,
-               start_of=lane_status.start_time) -> list[str]:
+               start_of=lane_status.start_time, read=reap_table.read_table) -> list[str]:
     """Refuses unless the row reads idle and the lane holds nothing unpushed or uncommitted; then stops only the recorded
-    pid (when it is still the session), marks the row cleared and drops the record; the lines to print."""
+    pid (when it is still the session), marks the row cleared and drops the record; the lines to print. A lane with no
+    recorded pid (lane open did not start it) is closed through its one live client process found by the lane's name."""
     key, row = lane_status.lane_row(proj, lane)
     status = status_text(proj, key, row)
     if BUSY.search(status) or not IDLE.search(status):
@@ -246,15 +285,16 @@ def close_lane(proj, lane: str, dry_run: bool = False, run=None, kill=stop, is_a
     path = record_path(proj, key)
     record = read_record(path)
     pid = record.get("pid")
-    if not isinstance(pid, int):
-        raise LaneOpenError(f"denied: no session pid recorded for {key} ({path}): close stops only a session lane open "
-                            "started and recorded; end this one by hand, then mark the row cleared")
+    found = not isinstance(pid, int)
+    if found:
+        pid = find_session(proj, key, read)
     live = is_alive(pid)
-    if live and not same_session(record, is_alive, start_of):
+    if live and not found and not same_session(record, is_alive, start_of):
         raise LaneOpenError(f"denied: pid {pid} is not the session {key} recorded (no start time, or another one): "
                             "nothing stopped; end the session by hand, then mark the row cleared")
     edit = cells_edit(proj, key, {"status": "cleared"})
     done = f"stopped pid {pid}" if live else f"pid {pid} had already ended"
+    done += " (found by the lane's name)" if found else ""
     if dry_run:
         return [f"{key}: would {'stop pid ' + str(pid) if live else 'stop nothing (pid ' + str(pid) + ' ended)'}",
                 *board_rows.diff(edit), "dry run: nothing stopped or written"]

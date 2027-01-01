@@ -1,4 +1,4 @@
-"""Sessions waiting on a permission prompt, read from each transcript's last unanswered tool_use; no model."""
+"""Sessions waiting on a permission prompt, read from each transcript's last unanswered tool_use that has no call-started row; no model."""
 
 import glob
 import json
@@ -46,11 +46,14 @@ def _command(block: dict) -> str:
 
 
 def pending(rows: list[dict]) -> tuple[dict, str] | None:
-    """(the last unanswered tool_use block, its timestamp) when nothing but tool results follows it, else None."""
+    """(the last unanswered tool_use block, its timestamp) when nothing but tool results follows it, else None. A call
+    with a call-started row has begun running, so a permission was given: it is a running command, not a prompt."""
     open_calls: dict = {}
     for row in rows:
         kind = row.get("type")
-        if kind == "assistant":
+        if kind == "call-started":
+            open_calls.pop(row.get("toolUseId"), None)
+        elif kind == "assistant":
             open_calls.update({b["id"]: (b, row.get("timestamp", "")) for b in _blocks(row)
                                if b.get("type") == "tool_use" and "id" in b})
         elif kind == "user":
