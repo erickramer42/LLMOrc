@@ -177,13 +177,39 @@ def allowed(project: Optional[str], route: str, model: str, path: Optional[Path]
     return want
 
 
-def _client_view(cfg, read: bool, environ: Optional[Mapping[str, str]], names: Sequence[str]) -> Tuple[dict, dict]:
+def settings_env(path: Path, which: str) -> dict:
+    """The env block of a client settings file, {} when the file is not there or sets none; RouteRefused when it is there
+    and cannot be read, is not a JSON object, or holds an env that is not an object."""
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RouteRefused(f"{which} {path} cannot be read ({type(exc).__name__}), so the host its env block may send the "
+                           "client to cannot be read") from None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    env = data.get("env", {}) if isinstance(data, dict) else None
+    if not isinstance(env, dict):
+        raise RouteRefused(f"{which} {path} is not a JSON object with an env object, so the host its env block may send "
+                           "the client to cannot be read")
+    return {str(k): "" if v is None else str(v).lower() if isinstance(v, bool) else str(v) for k, v in env.items()}
+
+
+def _client_view(cfg, read: bool, environ: Optional[Mapping[str, str]], names: Sequence[str],
+                 tree: Optional[Path] = None) -> Tuple[dict, dict]:
     """The variables of `names` a send by the config's client runs with, and where each was set. A read runs with the
     inherited environment alone; a job natively with the inherited environment under its dispatch.client_env file, and
-    under run_in with that file and run_in's secrets alone (tasks/dispatch_iso.py), which is all that crosses into the clone."""
-    from tasks import dispatch_client_env
+    under run_in with that file and run_in's secrets alone (tasks/dispatch_iso.py), which is all that crosses into the clone.
+    Over that the client lays the env block of each settings file the adapter gives (settings_files), in its order: the
+    user's and the managed ones on the host (none under run_in, whose client reads the image's), and the project's and
+    the local one of `tree`, the folder the client runs in, when it is known."""
+    from tasks import client_adapter
 
     inherited = os.environ if environ is None else environ
+    names = (*names, client_adapter.of(cfg).config_dir_env)
     upper = {n.upper(): n for n in names}
     values: dict = {}
     where: dict = {}
@@ -196,8 +222,18 @@ def _client_view(cfg, read: bool, environ: Optional[Mapping[str, str]], names: S
 
     if read or not getattr(cfg, "run_in", None):
         put(inherited, "the inherited environment")
-    if read:
-        return values, where
+    if not read:
+        _job_view(cfg, put, upper)
+    adapter = client_adapter.of(cfg)
+    host = read or not getattr(cfg, "run_in", None)
+    for which, path in adapter.settings_files(str(values.get(adapter.config_dir_env, "")), tree, host):
+        put(settings_env(path, which), f"the env block of {which} {path}")
+    return values, where
+
+
+def _job_view(cfg, put, upper: dict) -> None:
+    from tasks import dispatch_client_env
+
     if getattr(cfg, "client_env", None):
         try:
             put(dispatch_client_env.read(cfg.client_env), f"dispatch.client_env {cfg.client_env}")
@@ -210,18 +246,18 @@ def _client_view(cfg, read: bool, environ: Optional[Mapping[str, str]], names: S
             except (OSError, UnicodeDecodeError) as exc:
                 raise RouteRefused(f"run_in's {name} file {path} cannot be read ({type(exc).__name__}), so the host the job's "
                                    "client is sent to cannot be read") from None
-    return values, where
 
 
-def client_routes(cfg, read: bool = False, environ: Optional[Mapping[str, str]] = None) -> List[str]:
+def client_routes(cfg, read: bool = False, environ: Optional[Mapping[str, str]] = None, tree: Optional[Path] = None) -> List[str]:
     """The routes a send by the config's headless client goes on: its client's route when no variable the client adapter
-    names (address_env) sets an address, else <client>@<host> of each address set (_client_view says whose variables).
-    RouteRefused when the env file cannot be read, an address names no host that can be read, or a provider switch
-    (provider_env) is on with no address naming the provider's host: a redirect the check cannot read is refused."""
+    names (address_env) sets an address, else <client>@<host> of each address set (_client_view says whose variables;
+    `tree` is the folder the client runs in, when known, for its project and local settings files). RouteRefused when the
+    env file or a settings file that is there cannot be read, an address names no host that can be read, or a provider
+    switch (provider_env) is on with no address naming the provider's host: a redirect the check cannot read is refused."""
     from tasks import client_adapter
 
     adapter = client_adapter.of(cfg)
-    values, where = _client_view(cfg, read, environ, (*adapter.address_env, *adapter.provider_env))
+    values, where = _client_view(cfg, read, environ, (*adapter.address_env, *adapter.provider_env), tree)
     client = client_route(cfg.client)
     for switch, base in adapter.provider_env.items():
         if str(values.get(switch, "")).strip().lower() not in SWITCH_OFF and not str(values.get(base, "")).strip():
@@ -244,20 +280,21 @@ def client_lines(cfg, model: str, read: bool = False, environ: Optional[Mapping[
     return [entry(r, model) for r in client_routes(cfg, read, environ)]
 
 
-def client_send(cfg, model: str, read: bool = False, environ: Optional[Mapping[str, str]] = None) -> str:
+def client_send(cfg, model: str, read: bool = False, environ: Optional[Mapping[str, str]] = None, tree: Optional[Path] = None) -> str:
     """allowed for a send by a dispatch config's headless client, a job's or (`read`) a read's: the config's project, each
-    route client_routes gives and its projects file; the allow lines, comma-separated."""
+    route client_routes gives (`tree` the folder the client runs in, when known) and its projects file; the allow lines,
+    comma-separated."""
     try:
-        found = client_routes(cfg, read, environ)
+        found = client_routes(cfg, read, environ, tree)
     except RouteRefused as exc:
         raise RouteRefused(f"project {cfg.project!r}: {model} on the {client_route(cfg.client)} client is refused: {exc}") from None
     return ", ".join(allowed(cfg.project, r, model, getattr(cfg, "projects_file", None)) for r in found)
 
 
-def client_refused(cfg, model: str, read: bool = False, environ: Optional[Mapping[str, str]] = None) -> str:
+def client_refused(cfg, model: str, read: bool = False, environ: Optional[Mapping[str, str]] = None, tree: Optional[Path] = None) -> str:
     """Why client_send refuses the send, or "" when it allows it."""
     try:
-        client_send(cfg, model, read, environ)
+        client_send(cfg, model, read, environ, tree)
     except RouteRefused as exc:
         return str(exc)
     return ""

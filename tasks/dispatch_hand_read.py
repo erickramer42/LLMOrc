@@ -196,10 +196,11 @@ def default_packet(cfg: Config, pr: int) -> str:
         return f"the packet was not read: {' '.join(str(exc).split())[:200]}"
 
 
-def argv(cfg: Config, hand: HandRead, settings: Path) -> List[str]:
+def argv(cfg: Config, hand: HandRead, settings: Path, tree: Optional[Path] = None) -> List[str]:
     """The pre-read's command line (dispatch_preread.READ_TOOLS, the client adapter's read_argv) with the read's model,
-    effort and spend cap. RouteRefused when the project's routes block does not list the model on the client (tasks/routes.py)."""
-    routes.client_send(cfg, hand.model, read=True)
+    effort and spend cap. RouteRefused when the project's routes block does not list the model on the client (tasks/routes.py),
+    read with the settings files of `tree`, the read's tree, when given."""
+    routes.client_send(cfg, hand.model, read=True, tree=tree)
     return client_adapter.of(cfg).read_argv(cfg.client, hand.model, dispatch_preread.READ_TOOLS, dispatch_preread.NO_TOOLS,
                                             hand.max_cost_usd, (cfg.settings_flag, settings), hand.effort)
 
@@ -270,7 +271,7 @@ def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: P
                           trunk=cfg.trunk, diff=diff, packet=(packet or default_packet)(cfg, pr))
     started, cost, adapter = time.monotonic(), None, client_adapter.of(cfg)
     try:
-        obj = dispatch_preread.reader(cfg, client)(argv(cfg, hand, settings), prompt, tree, hand.timeout_min * 60.0)
+        obj = dispatch_preread.reader(cfg, client)(argv(cfg, hand, settings, tree), prompt, tree, hand.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             raise ValueError(f"the client said: {str(obj.get('result'))[:200]}")

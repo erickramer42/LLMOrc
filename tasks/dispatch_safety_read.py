@@ -265,12 +265,12 @@ def checklist_of(last: Optional[dict], given: Optional[Path]) -> Tuple[List[dict
     return items, render(items), f"the read at {str(last.get('head'))[:7]}"
 
 
-def argv(cfg: Config, sr: SafetyRead, settings: Path) -> List[str]:
+def argv(cfg: Config, sr: SafetyRead, settings: Path, tree: Optional[Path] = None) -> List[str]:
     """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
     denied, the read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
     folder, the worktree. RouteRefused when the project's routes block does not list the model on the client
-    (tasks/routes.py)."""
-    routes.client_send(cfg, sr.model, read=True)
+    (tasks/routes.py), read with the settings files of `tree`, the worktree, when given."""
+    routes.client_send(cfg, sr.model, read=True, tree=tree)
     return client_adapter.of(cfg).read_argv(cfg.client, sr.model, READ_TOOLS, NO_TOOLS, sr.max_cost_usd,
                                             (cfg.settings_flag, settings))
 
@@ -420,10 +420,10 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
     prompt = BRIEF.format(pr=pull["number"], branch=pull.get("branch"), head=head, kind=kind, base=base, source=source,
                           most=MAX_FINDINGS, checklist=text or "(none: this is the first read)", task=(rec or {}).get("text") or "",
                           diff=diff)
-    refused = routes.client_refused(cfg, sr.model, read=True)
+    refused = routes.client_refused(cfg, sr.model, read=True, tree=tree)
     if refused:
         return {**out, "state": FAILED, "note": f"failed: {refused}"}
-    cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run)), time.monotonic(), 0.0
+    cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run), tree), time.monotonic(), 0.0
     adapter = client_adapter.of(cfg)
     try:
         obj = (client or functools.partial(run_client, cfg))(cmd, prompt, tree, sr.timeout_min * 60.0)

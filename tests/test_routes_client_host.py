@@ -143,6 +143,118 @@ class ClientHost(unittest.TestCase):
                 routes.parse_block({"allow": [bad]}, "demo")
 
 
+SETTINGS_SENDS = {
+    "job": lambda cfg, s, tree: _job_in(cfg, tree),
+    "job run_in": lambda cfg, s, tree: _job_in(cfg, tree),
+    "pre_read": lambda cfg, s, tree: dispatch_preread.argv(cfg, PreRead(model="m"), s, "", tree),
+    "safety_read": lambda cfg, s, tree: dispatch_safety_read.argv(cfg, SafetyRead(on=True, model="m"), s, tree),
+    "hand_read": lambda cfg, s, tree: dispatch_hand_read.argv(cfg, HandRead(on=True, model="m"), s, tree),
+}
+
+
+def _job_in(cfg, tree):
+    try:
+        dispatch_job.route_check(cfg, {"model": "m"}, tree)
+    except dispatch_job.JobError as exc:
+        raise routes.RouteRefused(str(exc)) from None
+
+
+class SettingsEnvHost(unittest.TestCase):
+    """The env block of each client settings file (user, project, local, managed) is read for the host, in the client's
+    order, for a job (natively; under run_in the tree's files alone) and each read; a file there that cannot be read refuses."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.projects = self.root / "projects.json"
+        self.tree = self.root / "tree"
+        for name, value in (("home", staticmethod(lambda: self.root / "home")), ("managed_dirs", (self.root / "managed",))):
+            patch = mock.patch.object(client_adapter.PrintMode, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        live = route_default.live()
+        live.__enter__()
+        self.addCleanup(live.__exit__, None, None, None)
+
+    def place(self, files):
+        where = {"user": self.root / "home" / ".claude" / "settings.json",
+                 "config dir": self.root / "cfg" / "settings.json",
+                 "project": self.tree / ".claude" / "settings.json",
+                 "local": self.tree / ".claude" / "settings.local.json",
+                 "managed": self.root / "managed" / "managed-settings.json",
+                 "managed drop-in": self.root / "managed" / "managed-settings.d" / "10-gw.json"}
+        for name, body in files.items():
+            path = where[name]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if body is DIR:
+                path.mkdir()
+            else:
+                path.write_text(body if isinstance(body, str) else json.dumps({"env": body}), encoding="utf-8")
+
+    def test_each_settings_files_env_block_is_read_for_the_host(self):
+        """(case, files, inherited environment, allow lines, per kind: "" allowed or a part of the refusal); each case and
+        kind in a folder of its own, so none reads another's files."""
+        gw, other = {"ANTHROPIC_BASE_URL": "https://gw.example/v1"}, {"ANTHROPIC_BASE_URL": "https://other.example/v1"}
+        host_line, plain, unlisted = "agent:m@gw.example", "agent:m", 'add "agent:m@other.example"'
+        host_only = dict.fromkeys(KINDS, OK)
+        tree_only = {**dict.fromkeys(KINDS, OK), "job run_in": unlisted}
+        every = dict.fromkeys(KINDS, unlisted)
+        cases = [
+            ("a listed host in the project file", {"project": gw}, {}, [host_line], host_only),
+            ("an unlisted host in the user file", {"user": other}, {}, [plain], {**every, "job run_in": OK}),
+            ("an unlisted host in the project file", {"project": other}, {}, [plain], every),
+            ("an unlisted host in the local file", {"local": other}, {}, [plain], every),
+            ("an unlisted host in the managed file", {"managed": other}, {}, [plain], {**every, "job run_in": OK}),
+            ("an unlisted host in a managed drop-in file", {"managed drop-in": other}, {}, [plain], {**every, "job run_in": OK}),
+            ("CLAUDE_CONFIG_DIR's user file", {"config dir": other}, {"CLAUDE_CONFIG_DIR": "{root}/cfg"}, [plain],
+             {**every, "job run_in": OK}),
+            ("a settings file over the inherited host", {"user": other}, {"ANTHROPIC_BASE_URL": "https://gw.example"},
+             [host_line, plain], {**every, "job run_in": OK}),
+            ("local over project", {"project": gw, "local": other}, {}, [host_line], every),
+            ("managed over local", {"local": other, "managed": gw}, {}, [host_line], tree_only),
+            ("a provider switch in the project file", {"project": {"CLAUDE_CODE_USE_BEDROCK": True}}, {}, [plain],
+             dict.fromkeys(KINDS, "cloud provider's host")),
+            ("a project file that cannot be read", {"project": DIR}, {}, [plain], dict.fromkeys(KINDS, "cannot be read")),
+            ("a user file that is not JSON", {"user": "{not json"}, {}, [plain],
+             {**dict.fromkeys(KINDS, "is not a JSON object"), "job run_in": OK}),
+            ("a managed file whose env is no object", {"managed": '{"env": ["ANTHROPIC_BASE_URL"]}'}, {}, [plain],
+             {**dict.fromkeys(KINDS, "is not a JSON object"), "job run_in": OK}),
+        ]
+        for name, files, inherited, allow, want in cases:
+            for kind in KINDS:
+                with self.subTest(name, kind=kind), tempfile.TemporaryDirectory() as tmp, \
+                        mock.patch.object(client_adapter.PrintMode, "managed_dirs", (Path(tmp) / "managed",)), \
+                        mock.patch.dict(os.environ, {k: v.format(root=tmp) for k, v in inherited.items()}):
+                    self.root, self.projects, self.tree = Path(tmp), Path(tmp) / "projects.json", Path(tmp) / "tree"
+                    self.place(files)
+                    self.projects.write_text(json.dumps({"projects": {"demo": {"repo": "x", "routes": {"allow": allow}}}}),
+                                             encoding="utf-8")
+                    run_in = dispatch_iso.RunIn("docker", None, (), "/clones", image="img") if kind == "job run_in" else None
+                    cfg = make_config(self.root, client="C:/bin/agent.exe", run_in=run_in, projects_file=self.projects)
+                    args = (cfg, self.root / "s.json", self.tree)
+                    if want[kind] == OK:
+                        SETTINGS_SENDS[kind](*args)
+                        continue
+                    with self.assertRaises(routes.RouteRefused) as caught:
+                        SETTINGS_SENDS[kind](*args)
+                    self.assertIn(want[kind], str(caught.exception))
+                    self.assertIn("'demo'", str(caught.exception))
+                    self.assertNotIn("/v1", str(caught.exception), "the refusal names the host, never the rest of the address")
+
+    def test_a_check_with_no_tree_yet_reads_no_project_file(self):
+        """A job's early checks (the plan, a round before its worktree is made) know no tree: the start's own check reads it."""
+        self.place({"project": {"ANTHROPIC_BASE_URL": "https://other.example"}})
+        self.projects.write_text(json.dumps({"projects": {"demo": {"repo": "x", "routes": {"allow": ["agent:m"]}}}}), encoding="utf-8")
+        cfg = make_config(self.root, client="C:/bin/agent.exe", projects_file=self.projects)
+        dispatch_job.route_check(cfg, {"model": "m"})
+        with self.assertRaises(dispatch_job.JobError):
+            dispatch_job.route_check(cfg, {"model": "m"}, self.tree)
+
+
+DIR = object()
+
+
 class PlanPrintsTheHostLine(unittest.TestCase):
     def test_python_m_tasks_routes_prints_a_jobs_host_line_and_a_reads_own(self):
         with tempfile.TemporaryDirectory() as tmp:

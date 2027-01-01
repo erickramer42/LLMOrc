@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Union
@@ -31,6 +32,9 @@ WINDOW_KINDS = ("five_hour", "seven_day")
 EPOCH_TAIL = re.compile(r"\|\s*(\d{9,13})\b")
 TOOLS_OFF = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Read", "Glob", "Grep")
 WORDS_SAID = 200
+CLIENT_FOLDER = ".claude"
+MANAGED_DIRS = {"win32": (Path("C:/Program Files/ClaudeCode"), Path("C:/ProgramData/ClaudeCode")),
+                "darwin": (Path("/Library/Application Support/ClaudeCode"),), "linux": (Path("/etc") / f"{CLIENT_FOLDER[1:]}-code",)}
 
 
 class Window(NamedTuple):
@@ -80,7 +84,7 @@ class PrintMode:
     object for a read, a settings file that carries the hooks, an allowed and a disallowed tool list, and a spend cap.
     `address_env` are the variables that send its calls to another host (a gateway's address) and `provider_env` the
     switches that send them to a cloud provider's host, each by the address variable naming that host; the routes check
-    reads both (tasks/routes.py, ADR-0226)."""
+    reads both, from the environment and from the env block of each file settings_files gives (tasks/routes.py, ADR-0226)."""
 
     name = "print-mode"
     capabilities: FrozenSet[str] = frozenset((BUDGET_CAP, TOOL_LIST, HOOKS, SETTINGS_FILE, RATE_EVENTS))
@@ -93,6 +97,37 @@ class PrintMode:
                                     "CLAUDE_CODE_USE_MANTLE": "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
                                     "CLAUDE_CODE_USE_ANTHROPIC_AWS": "ANTHROPIC_AWS_BASE_URL",
                                     "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD": "ANTHROPIC_GOOGLE_CLOUD_BASE_URL"}
+
+    config_dir_env = "CLAUDE_CONFIG_DIR"
+    managed_dirs: Tuple[Path, ...] = MANAGED_DIRS.get(sys.platform, MANAGED_DIRS["linux"])
+
+    @staticmethod
+    def home() -> Path:
+        return Path.home()
+
+    def settings_files(self, config_dir: str, tree: Optional[Path], host: bool = True) -> List[Tuple[str, Path]]:
+        """The settings files whose env block the client lays over the environment it starts with, as (which, path), lowest
+        precedence first: the user's (`config_dir`, its config_dir_env, else CLIENT_FOLDER in the home folder), the project's and the local one of
+        `tree`, the folder it runs in (none when no tree is known yet), then each managed folder's managed-settings.json and
+        its managed-settings.d/*.json in name order. `host` False (the client runs in a clone under run_in) gives the
+        tree's alone: the user's and the managed ones there are the image's or the distro's. A drop-in folder that cannot
+        be listed is given as the folder itself, so reading it fails."""
+        out: List[Tuple[str, Path]] = []
+        if host:
+            out.append(("the user settings file", (Path(config_dir) if config_dir.strip() else self.home() / CLIENT_FOLDER) / "settings.json"))
+        if tree is not None:
+            out += [("the project settings file", Path(tree) / CLIENT_FOLDER / "settings.json"),
+                    ("the local settings file", Path(tree) / CLIENT_FOLDER / "settings.local.json")]
+        for folder in (self.managed_dirs if host else ()):
+            out.append(("the managed settings file", Path(folder) / "managed-settings.json"))
+            drops = Path(folder) / "managed-settings.d"
+            try:
+                out += [("a managed settings file", p) for p in sorted(drops.iterdir()) if p.suffix.lower() == ".json"]
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError:
+                out.append(("the managed settings folder", drops))
+        return out
 
     def require(self, needs: Sequence[str], what: str) -> None:
         """AdapterError naming what the client lacks of `needs`, so `what` never runs without its settings or its hooks."""

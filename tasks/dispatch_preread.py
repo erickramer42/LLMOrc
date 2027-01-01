@@ -51,12 +51,13 @@ def run_dir(cfg: Config, pr: int, head: str) -> Path:
     return cfg.state_dir / FOLDER / f"pr-{pr}" / f"{head[:12]}.run"
 
 
-def argv(cfg: Config, pre: PreRead, settings: Path, effort: str = "") -> List[str]:
+def argv(cfg: Config, pre: PreRead, settings: Path, effort: str = "", tree: Optional[Path] = None) -> List[str]:
     """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
     denied, pre_read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
     folder, the worktree. `effort` is the saver's, when it names one (no effort flag otherwise). RouteRefused when the
-    project's routes block does not list the model on the client (tasks/routes.py)."""
-    routes.client_send(cfg, pre.model, read=True)
+    project's routes block does not list the model on the client (tasks/routes.py), read with the settings files of
+    `tree`, the worktree, when given."""
+    routes.client_send(cfg, pre.model, read=True, tree=tree)
     return client_adapter.of(cfg).read_argv(cfg.client, pre.model, READ_TOOLS, NO_TOOLS, pre.max_cost_usd,
                                             (cfg.settings_flag, settings), effort)
 
@@ -174,7 +175,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
                           trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "",
                           severity=SEVERITY if cfg.one_list else "", severity_json=SEVERITY_JSON if cfg.one_list else "")
-    refused = routes.client_refused(cfg, pre.model, read=True)
+    refused = routes.client_refused(cfg, pre.model, read=True, tree=tree)
     if refused:
         return {**out, "state": FAILED, "note": f"failed: {refused}"}
     try:
@@ -183,7 +184,7 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
         return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
     started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
     try:
-        obj = reader(cfg, client)(argv(cfg, pre, settings, effort), prompt, tree, pre.timeout_min * 60.0)
+        obj = reader(cfg, client)(argv(cfg, pre, settings, effort, tree), prompt, tree, pre.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)

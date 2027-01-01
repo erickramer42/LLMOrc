@@ -207,19 +207,20 @@ def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
     return text if (now or datetime.now().astimezone()) < until else ""
 
 
-def route_check(cfg: Config, rec: dict) -> None:
+def route_check(cfg: Config, rec: dict, tree: Optional[Path] = None) -> None:
     """JobError, naming the line to add, when the project's routes block does not list the job's model on its client
-    (tasks/routes.py): a job's start and each fix round ask here before anything is sent."""
+    (tasks/routes.py): a job's start and each fix round ask here before anything is sent, and the start again with `tree`,
+    its worktree, whose project and local settings files the client reads."""
     try:
-        routes.client_send(cfg, rec.get("model") or "")
+        routes.client_send(cfg, rec.get("model") or "", tree=tree)
     except routes.RouteRefused as exc:
         raise JobError(str(exc)) from None
 
 
-def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
+def argv(cfg: Config, rec: dict, files: Files, tree: Optional[Path] = None) -> List[str]:
     """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in
-    on stdin. JobError when the project's routes block does not list the job's model (route_check)."""
-    route_check(cfg, rec)
+    on stdin. JobError when the project's routes block does not list the job's model (route_check, in `tree` when given)."""
+    route_check(cfg, rec, tree)
     denied = (*DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
               *(REPORT_DISALLOWED if rec.get("report") else ()))
     return client_adapter.of(cfg).job_argv(cfg.client, rec["model"], rec["effort"], (cfg.settings_flag, files.settings),
@@ -968,7 +969,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     `switch` is the stop-writes switch read each poll; `fresh` is the project's fresh_context while the item has handovers left
     (`dispatch_pause.fresh_for`), None when it is off or spent. Each stream line is scrubbed before the log gets it (dispatch_scrub, ADR-0222); `secrets` names a run_in job's secret values, known once its client has started."""
     log.parent.mkdir(parents=True, exist_ok=True)
-    command = argv(cfg, rec, files)
+    command = argv(cfg, rec, files, tree)
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]), cfg.cost_pause, fresh)
     scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec), tree=tree), [os.environ.get(TOKEN_VAR, ""), dispatch_env.host_token(cfg), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
