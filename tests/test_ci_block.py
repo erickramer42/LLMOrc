@@ -39,6 +39,21 @@ class Gh:
         return [{"name": "build (linux)"}]
 
 
+class PullGh(Gh):
+    """Gh that also answers for the branch's pull request: committed is the head's age in seconds, mergeable what GitHub says."""
+
+    def __init__(self, *passes, committed=600, mergeable=None, pull=True):
+        super().__init__(*passes)
+        self.committed, self.mergeable, self.pull, self.asked = committed, mergeable, pull, []
+
+    def commit_date(self, sha):
+        return (T0 - timedelta(seconds=self.committed)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def branch_pull(self, branch):
+        self.asked.append(branch)
+        return {"number": 7, "base_ref": "dev", "mergeable": self.mergeable} if self.pull else None
+
+
 class Clock:
     def __init__(self):
         self.now = T0
@@ -70,6 +85,36 @@ class Block(unittest.TestCase):
         self.assertEqual(got, ci_block.OPEN_CODE)
         self.assertIn("no finished run in 2 min", line)
         self.assertEqual(clock.now, T0 + timedelta(minutes=2))
+
+    def test_a_head_with_no_run_reads_its_pull_request_and_a_conflicted_one_ends_the_wait_at_once(self):
+        conflict = f"CI dispatch/x@{SHA[:12]}: no CI runs while the branch conflicts with dev; merge the base in, resolve, and push"
+        other = [run(1, "in_progress", sha=OTHER)]
+        cases = [
+            ("conflicted, head old", dict(mergeable=False), [], ci_block.CONFLICT_CODE, conflict),
+            ("conflicted, runs only at another commit", dict(mergeable=False), other, ci_block.CONFLICT_CODE, conflict),
+            ("mergeable unknown keeps waiting", dict(mergeable=None), [], ci_block.OPEN_CODE, "no finished run in 2 min"),
+            ("clean with no run yet keeps waiting", dict(mergeable=True), [], ci_block.OPEN_CODE, "no finished run in 2 min"),
+            ("conflicted but the head is young", dict(mergeable=False, committed=0), [], ci_block.OPEN_CODE, "no finished run in 2 min"),
+            ("conflicted, no open pull request", dict(mergeable=False, pull=False), [], ci_block.OPEN_CODE, "no finished run in 2 min"),
+            ("a dispatch wait on a conflicted, old head keeps waiting", dict(mergeable=False, dispatch=True), [], ci_block.OPEN_CODE,
+             "no finished run in 2 min"),
+            ("a wait on a given run on a conflicted, old head keeps waiting", dict(mergeable=False, run_id=9), [], ci_block.OPEN_CODE,
+             "no finished run in 2 min"),
+        ]
+        for name, kw, runs, want_code, want in cases:
+            with self.subTest(name):
+                wait_kw = {k: kw.pop(k) for k in ("dispatch", "run_id") if k in kw}
+                gh = PullGh(runs, **kw)
+                (got, line), clock = self.wait(gh, timeout_min=2, **wait_kw)
+                self.assertEqual(got, want_code)
+                self.assertIn(want, line)
+                self.assertEqual(clock.now, T0 + (timedelta(0) if want_code == ci_block.CONFLICT_CODE else timedelta(minutes=2)))
+
+    def test_a_run_at_the_head_is_waited_for_even_when_the_pull_request_is_conflicted(self):
+        gh = PullGh([run(1, "in_progress")], [run(1, conclusion="success")], mergeable=False)
+        (got, line), _ = self.wait(gh)
+        self.assertEqual((got, gh.asked), (0, []))
+        self.assertTrue(line.endswith("green"))
 
     def test_a_later_commits_run_ends_the_wait_and_an_unreadable_github_is_not_a_verdict(self):
         later = [run(1, "in_progress"), run(2, "in_progress", sha=OTHER, created="2026-12-23T01:00:30Z")]

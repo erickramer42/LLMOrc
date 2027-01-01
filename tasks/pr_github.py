@@ -166,6 +166,23 @@ class GitHub:
         return sorted((_pull(p) for p in self._api("pulls?state=open&per_page=100") or []),
                       key=lambda p: p["number"])
 
+    def branch_pull(self, branch: str) -> Optional[dict]:
+        """The open pull request whose head is the branch, as {number, base_ref, mergeable}, or None when there is none;
+        mergeable is True or False as GitHub says, and None while GitHub has not worked it out."""
+        owner = self.repo.partition("/")[0]
+        listed = self._api(f"pulls?state=open&head={quote(owner + ':' + branch, safe='')}&per_page=1") or []
+        if not listed:
+            return None
+        data = self._api(f"pulls/{int(listed[0]['number'])}") or {}
+        mergeable = data.get("mergeable")
+        return {"number": data.get("number"), "base_ref": (data.get("base") or {}).get("ref") or "the base",
+                "mergeable": mergeable if isinstance(mergeable, bool) else None}
+
+    def commit_date(self, sha: str) -> Optional[str]:
+        """When the commit was committed, as GitHub's UTC stamp such as "2026-12-31T10:00:00Z", or None when it names none."""
+        date = (((self._api(f"commits/{sha}") or {}).get("commit") or {}).get("committer") or {}).get("date")
+        return date if isinstance(date, str) and date else None
+
     def closed_labeled(self, label: str) -> List[int]:
         """The numbers of the closed pull requests that still carry the label."""
         out, page = [], 1
