@@ -280,7 +280,7 @@ Cost, derived here from the stored records' wall times (seconds a read times the
 
 ## M-94: Sonnet Against Opus on Twelve Merged Fixes of This Repository, Replayed
 
-Status: Registered 2026-12-31, before any attempt. No result yet.
+Status: Recorded 2026-12-31 on the registered 12 pairs; Sonnet passes 5 and Opus passes 4, and Sonnet costs 65% less, so fix rounds and small items may go to Sonnet at effort high. Registered 2026-12-31, before any attempt.
 Registered: ec6ec3bffa9662b5813695e06809f1ecd74a5d7f
 
 Question: given the item's text and the code as it was, does Sonnet at effort high make a merged fix of this repository that the fix's own tests accept as often as Opus at effort high, and at what cost? It changes one decision: whether fix rounds and small items may go to Sonnet by default. [M-85](measurements-80-on.md#m-85-sonnet-against-opus-on-mid-size-llmorchestrator-dispatcher-items) asks about live items of size S-M and M and keeps an item's fix rounds on its model, so it does not answer this. No stored row does either: no fix was made by both models, and a local or free reader makes none.
@@ -294,3 +294,15 @@ A gap of fewer than 4 of 12 means no difference this pilot can show, not that th
 Ship rule, on 12 whole pairs, the gap being Opus's passes less Sonnet's. A gap of 4 or more: fix rounds and small items stay on Opus. A smaller gap, or Sonnet ahead, and Sonnet's total cost at least 30% lower: they may go to Sonnet at effort high, and one the hand check or CI sends back twice goes to Opus. The same with a smaller saving: they stay on Opus. Both models under 4 passes, or fewer than 12 whole pairs: undecided, and they stay on Opus.
 Worth: this repository merged 241 fixes with a pull request from 2026-12-23 to 2026-12-31. Derived: a quarter of them moved to Sonnet at 1.27 USD each would save about 76 USD in nine days, against a cap of 50; the 1.27 is half the difference between the two medians above.
 Limits: a hidden test can pin a wording or a choice the item's text leaves open, so passes are a floor for both models. The job records say which model wrote each fix and its tests, and the result names it, since tests may favor their author. Only the fix's own test modules are run, so a break elsewhere is not seen, and the clone hides later history but not the rest of the machine's disk, which is why the tool calls are read.
+
+Result (2026-12-31): ran 19:48 to 23:34 local, 26 attempts, 18.80 USD in all, no outage and no attempt at a cap. Rows in `docs/fixtures/m94_attempts.jsonl`. Three tasks were replaced: #115 (the merged diff fails its control on this machine), #215 (no item text) and #328 (an Opus attempt voided, below), by #319, #328 and #317 in order. Scored by `python -m tasks.replay_pilot score --project llmorch`.
+
+| Model | Passed | Cost | Turns | Wall |
+|---|---|---|---|---|
+| Sonnet | 5 of 12 (#151, #459, #101, #104, #112) | 4.42 USD | 194 | 71 min |
+| Opus | 4 of 12 (#151, #459, #101, #112) | 12.56 USD | 380 | 125 min |
+
+Against the prediction: Sonnet's 5 is inside its range (4 to 9), Opus's 4 is under its range (5 to 10), and the gap of -1 is at the edge of its own (-1 to 3). An attempt cost 1.05 USD on Opus and 0.37 USD on Sonnet, under half of what was predicted.
+The voided attempt: #328's Opus attempt was voided for running GitHub's client, but the command was a script editing a test whose text holds `gh pr create`; nothing was run. Its work passes the hidden tests, and Sonnet's on #328 fails them. Counted in place of #317, which both models fail, the score is 5 to 5 and the rule reads the same.
+Who wrote the tests: in the job records Sonnet wrote eight of the twelve fixes and Opus four (#517, #103, #139, #317). Every pass of either model is on a fix Sonnet wrote, and both fail all four of Opus's. That fits tests that favor their author as well as harder items going to Opus, and this sample does not tell the two apart.
+Decision: the gap is under 4, Sonnet costs 65% less, both models reach 4 passes and the pairs are whole, so fix rounds and small items may go to Sonnet at effort high, and one the hand check or CI sends back twice goes to Opus. This entry changes no setting. Opus reaches the line of 4 exactly, seven of the twelve tasks are passed by neither model, and the pilot cannot show a gap of 20 points, so it does not say the models are equal or that either is enough for a hard item.
