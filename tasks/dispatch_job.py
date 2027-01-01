@@ -751,7 +751,7 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
-    text = "\n\n".join(x for x in (text, rec.get("block_note")) if x)
+    text = "\n\n".join(x for x in (text, rec.get("block_note"), rec.get("owner_note") and f"A person resumed this job with a note for this round:\n{rec['owner_note']}") if x)
     if rec.get("retry") == "reuse" and not rec.get("answer"):
         text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
     task.write_text(text, encoding="utf-8")

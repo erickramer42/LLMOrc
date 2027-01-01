@@ -391,10 +391,11 @@ def _reads(cfg: Config, rec: dict, hub: Optional[Hub]) -> None:
         raise JobError(f"{rec['item']}: unverified, and no pull request for {rec['branch']} is open to read")
 
 
-def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable, hub: Optional[Hub] = None) -> Tuple[dict, str, dict]:
+def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable, hub: Optional[Hub] = None,
+                 note: str = "") -> Tuple[dict, str, dict]:
     """(the record, the note, the new round's fields) of a resume; a blocked job's round gets the block's note for its brief,
     and a batch member whose batch branch on origin already stands at its head goes on from that head with no second push.
-    An unverified job resumes once its pull request reads."""
+    An unverified job resumes once its pull request reads. A person's `note` (resume --note) goes in the round's brief."""
     rec = dispatch_state.latest(records, item)
     if rec is None or rec["state"] not in RESUMABLE:
         raise JobError(f"{item}: resume takes an unfinished, stopped, blocked or unverified job, not {rec['state'] if rec else 'none'}")
@@ -406,6 +407,8 @@ def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable, hub
     if rec["state"] == "stopped" and not cost_paused(rec) and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
     fields = {"wip": rec.get("wip")}
+    if note:
+        fields["owner_note"] = note
     if cost_paused(rec):
         fields["block_note"] = dispatch_job.LEFT.format(left=rec["resume_note"])
     if rec["state"] == "blocked":
@@ -442,11 +445,12 @@ def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, 
 
 
 def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
-           run: Callable = subprocess.run, hub: Optional[Hub] = None) -> str:
+           run: Callable = subprocess.run, hub: Optional[Hub] = None, note: str = "") -> str:
     """A new round of an unfinished item, of a stopped one with unpushed commits, of a blocked one (the block's note in its
-    brief), or of an unverified one whose pull request reads now, in its own worktree; refused for any other state. At a
-    closed start gate the resume is kept on the record and `fill` starts it first."""
-    rec, note, fields = _resume_args(cfg, item, records, run, hub)
+    brief), or of an unverified one whose pull request reads now, in its own worktree, a person's `note` in its brief;
+    refused for any other state. At a closed start gate the resume and its note are kept on the record and `fill` starts
+    it first."""
+    rec, note, fields = _resume_args(cfg, item, records, run, hub, note)
     return _new_round(cfg, rec, popen, note, "resume", **fields)
 
 
@@ -476,7 +480,7 @@ def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **
         rec = _unmoved(rec, disk, verb)
         waits = dispatch_run.start_gate(cfg, disk, job=rec)
         if waits:
-            rec["queued"] = {"verb": verb, "text": fields.get("answer")}
+            rec["queued"] = {"verb": verb, "text": fields.get("answer"), "note": fields.get("owner_note")}
             dispatch_state.write(cfg.state_dir, rec)
             return f"{rec['item']}: {verb} kept, it waits: {waits}; fill starts it before any new item"
         return _round(cfg, rec, popen, note, verb, disk, **fields)
@@ -549,7 +553,7 @@ def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, ru
             continue
         try:
             note, fields = (_answer_args(rec["item"], text or "", records)[1:] if verb == "answer"
-                            else _resume_args(cfg, rec["item"], records, run)[1:])
+                            else _resume_args(cfg, rec["item"], records, run, note=rec["queued"].get("note") or "")[1:])
             if rec["queued"].get("by_lean"):
                 fields["by_lean"] = True
             say(_round(cfg, rec, popen, note, verb, records, **fields))

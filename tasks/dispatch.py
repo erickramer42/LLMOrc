@@ -96,8 +96,8 @@ def add_parser(sub) -> None:
     d.add_argument("--apply", action="store_true", help="prune: delete what the dry run lists as deletable; without it prune only reports")
     d.add_argument("--only", action="append", default=[], metavar="FILE:LINE",
                    help="fix --extra-round: fix only this held item (repeat for more)")
-    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole; on a running job it waits for its next round")
-    d.add_argument("--note-file", help="fix: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
+    d.add_argument("--note", help="fix: text added to the brief; it starts a round by itself, the one past fix_rounds included; at most 3000 characters, carried whole; on a running job it waits for its next round; resume: text added to the resumed round's brief")
+    d.add_argument("--note-file", help="fix, resume: the note read from this file (such as a safety read's draft once a person edited it and deleted its DRAFT line)")
     d.add_argument("--checklist", help="safety-read: the findings file the read checks (JSON from an earlier read, or any text); default the last read's")
     d.add_argument("--head", help="safety-read: the head the read was started for; it skips when the pull request moved on; hand-read-record: the full commit id the hand check read; hand-read-show: the head to show (default the newest); read-list: the head (a prefix of it) whose list is shown (default the job record's)")
     d.add_argument("--findings-file", help="hand-read-record: the coordinator's findings, JSON: a list of {file, line, claim, fix, severity}, [] for none")
@@ -815,7 +815,7 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
         elif args.action in ("safety-read", "read-list", *dispatch_hand_read.ACTIONS):
             return read_command(cfg, args, say)
         elif args.action == "resume":
-            say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir)))
+            say(dispatch_retry.resume(cfg, args.target or "", dispatch_state.read_all(cfg.state_dir), note=note_of(args.note, args.note_file)))
         elif args.action == "answer":
             say(dispatch_retry.answer(cfg, args.target or "", args.text or "", dispatch_state.read_all(cfg.state_dir)))
         elif args.action == "recheck":

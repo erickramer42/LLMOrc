@@ -99,6 +99,26 @@ class ResumeBlocked(Base):
         text = (self.cfg.state_dir / "tasks" / "x-4.txt").read_text(encoding="utf-8")
         self.assertIn("was blocked: build lock held by dispatch-y 3m", text)
 
+    def test_a_resume_with_a_note_puts_the_note_in_the_resumed_rounds_brief_also_when_the_gate_kept_it(self):
+        for name, gate in (("started at once", ""), ("kept by the start gate", "all job slots in use")):
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                rec = self.blocked(note="build lock held by dispatch-y 3m")
+                run = lambda cmd, **k: done()  # noqa: E731
+                with mock.patch("tasks.dispatch_retry.dispatch_run.start_gate", return_value=gate):
+                    dispatch_retry.resume(self.cfg, "x", [rec], self.popen, run=run, note="keep the old api")
+                if gate:
+                    records = dispatch_state.read_all(self.cfg.state_dir)
+                    with mock.patch("tasks.dispatch_retry.dispatch_run.start_gate", return_value=""):
+                        dispatch_retry.start_queued(self.cfg, records, lambda line: None, self.popen, run, None, None)
+                new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                with mock.patch("tasks.dispatch_job.brief.build", return_value="brief"), \
+                        mock.patch("tasks.dispatch_job._strays", return_value=""):
+                    dispatch_job.footer(mock.Mock(), self.cfg, new, "dispatch2", self.tree)
+                text = (self.cfg.state_dir / "tasks" / "x-4.txt").read_text(encoding="utf-8")
+                self.assertEqual(new["round"], 4)
+                self.assertIn("note for this round:\nkeep the old api", text)
+
     def test_the_restart_command_of_a_blocked_job_with_its_worktree_is_resume(self):
         rec = self.blocked(note="x")
         self.assertIn("dispatch resume x", dispatch_retry.restart_command(self.cfg, rec))
