@@ -5,7 +5,7 @@ from typing import List, Tuple
 
 CAP = 60000
 SKIPPED = ("Merge pull request", "Merge branch")
-HEAD = "Squash-merged pull requests on dev since main:"
+HEAD = "Takkel pull requests squash-merged on dev since main:"
 
 
 def omitted_line(count: int) -> str:

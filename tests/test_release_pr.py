@@ -11,6 +11,10 @@ class BuildBodyTests(unittest.TestCase):
         self.assertIn("- fix(a): x (#1)\n- feat(b): y (#2)\n", body)
         self.assertNotIn("left out", body)
 
+    def test_the_heading_names_the_project_as_takkel(self):
+        body, _ = release_pr.build_body(["fix(a): x (#1)"])
+        self.assertTrue(body.startswith("Takkel pull requests squash-merged on dev since main:\n\n- "))
+
     def test_merge_subjects_are_dropped(self):
         body, left_out = release_pr.build_body(
             ["Merge pull request #5 from x/session-1", "Merge branch 'dev'", "fix(a): x (#1)"]

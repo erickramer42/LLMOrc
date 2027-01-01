@@ -47,6 +47,7 @@ if step == "prepare" and (here / "refuse").exists():
     sys.stderr.write("llmorc-job: /work holds uncommitted work of an earlier job\\n")
     sys.exit(3)
 if step == "run":
+    print(json.dumps({"type": "assistant", "message": {"id": "m1", "model": "m-opus-5", "content": [], "usage": {"input_tokens": 7, "output_tokens": 3}}}))
     print(json.dumps({"type": "result", "total_cost_usd": 0.1, "usage": {"input_tokens": 7, "output_tokens": 3}}))
 '''
 
@@ -319,6 +320,9 @@ class Isolated(unittest.TestCase):
         self.assertNotIn("owner-token", json.dumps(calls))
         self.assertEqual((out.code, out.stop), (0, None))
         self.assertIn('"type": "result"', (self.root / "log" / "x.log").read_text(encoding="utf-8"))
+        ledger = [json.loads(line) for line in (self.root / "log" / "x.usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(m["id"], m["model"], m["usage"]["output_tokens"]) for m in ledger], [("m1", "m-opus-5", 3)])
+        self.assertEqual(out.ledger_error, "")
         (fake.parent / "refuse").touch()
         with mock.patch.object(dispatch_iso, "WSL", (sys.executable, str(fake))), \
                 self.assertRaisesRegex(IsoError, "exit 3.*uncommitted work"):

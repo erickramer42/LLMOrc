@@ -1,8 +1,10 @@
-# LLMOrc
+# Takkel
+
+_From Norwegian *takkel*, a ship's tackle: blocks and line that let a small crew lift what none of them could hold. The verb *takle* is to take a thing on._
 
 Reliable results from unreliable LLMs.
 
-LLMOrc is an orchestration layer for coding. It takes a queued roadmap
+Takkel is an orchestration layer for coding. It takes a queued roadmap
 item, runs a coding agent on it in its own worktree, and carries the pull
 request through checks, review and fix rounds to a merge. Models write and
 critique; Python enforces the checks, routes the work and decides, and a
