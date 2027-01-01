@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
+from agent_tools import brief, brief_deep, mutants, precheck_hook, test_lock, turn_route
 from tasks import (
     client_adapter,
     dispatch_budget,
@@ -236,7 +236,7 @@ def would_run(cfg: Config, rec: dict) -> str:
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "", tree: Optional[Path] = None) -> dict:
-    """The client's environment, with the scratch folder of the job's own worktree `tree` in job_guard.SCRATCH_ENV beside the deny file (empty without a tree; under dispatch.run_in the clone's own environment carries neither); a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
+    """The client's environment, with the scratch folder of the job's own worktree `tree` in job_guard.SCRATCH_ENV beside the deny file (empty without a tree; under dispatch.run_in the clone's own environment carries neither), and the runner's root, the one the brief's tools run from, in LLMORC_DIR, so the pre-push hook's precheck runs from it too and its key finds the pass the job's own precheck stored (precheck_pass.scope keys by tool root); a job of thecurrent release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
     out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg, client_adapter.of(cfg).job_env()), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)
@@ -246,7 +246,8 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases
         out[job_guard.BASES_ENV] = bases
     if cfg.role_env:
         out[cfg.role_env] = lane
-    out.update({DENY_ENV: str(files.deny), job_guard.SCRATCH_ENV: str(scratch_run.folder(tree)) if tree else ""})
+    out.update({DENY_ENV: str(files.deny), job_guard.SCRATCH_ENV: str(scratch_run.folder(tree)) if tree else "",
+                precheck_hook.ROOT_ENV: dispatch_env.REPO_ROOT.as_posix()})
     if dispatch_env.wait_dir(files.deny):
         out[test_lock.WAIT_DIR] = str(dispatch_env.wait_dir(files.deny))
     out.setdefault(turn_route.ENV, "1")

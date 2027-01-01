@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple, Optional
 
-from agent_tools import schedule_os, test_lock
+from agent_tools import precheck_hook, schedule_os, test_lock
 from plugin import settings_hooks
 from tasks import (
     dispatch_client_env,
@@ -134,11 +134,12 @@ def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], s
 def client_vars(cfg: Config, adapter_env: Iterable[str] = ()) -> dict:
     """The variables of the project's dispatch.client_env file, read now; empty when it names none, EnvError when the file
     cannot be read or sets a name the dispatcher sets for the job itself (KEEP_ENV, the review token, the job-guard, deny-file and
-    wait variables, the state and role variables, and the adapter's own `adapter_env`). The values go to the client's environment
+    wait variables, the hook's LLMORC_DIR,the state and role variables, and the adapter's own `adapter_env`). The values go to the client's environment
     alone (tasks/dispatch_client_env.py)."""
     if not cfg.client_env:
         return {}
     reserved = (*dispatch_iso.KEEP_ENV, *GH_TOKEN_VARS, JOB_VAR, test_lock.WAIT_DIR, test_lock.RELEASE_ENV, job_guard.BASES_ENV,
+                precheck_hook.ROOT_ENV,
                 job_guard.SCRATCH_ENV, *(k for k, _ in cfg.state_env), *filter(None, [cfg.role_env]), *adapter_env)
     try:
         return dispatch_client_env.read(cfg.client_env, reserved)
