@@ -232,8 +232,6 @@ def step_env(cfg: Config, places: Dict[str, str]) -> Dict[str, str]:
 def _on_host(host, s: Step, places: Dict[str, str], left: int):
     """(exit, output) of the step run on the ssh slot's host; None, with one line on stderr, when it goes to the build
     slot on this machine instead."""
-    if host is None or not s.host:
-        return None
     ran = host.run(s.name, preland.expand([s.host], places)[0], left)
     if ran is None:
         build_lock.say_stderr(f"ready check: {host.off}: {s.name} runs on this machine's build slot instead")
@@ -259,16 +257,17 @@ def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, st
         if left < 1:
             unrun.append(s.name)
             continue
-        ran = _on_host(host, s, places, left) if s.build else None
-        if ran is not None:
-            code, why = preland.judge(*ran, cfg)
-            if code:
-                failed.append((s.name, why))
-            continue
-        left = int(end - clock())
-        if left < 1:
-            unrun.append(s.name)
-            continue
+        if s.build and s.host and host is not None:
+            ran = _on_host(host, s, places, left)
+            if ran is not None:
+                code, why = preland.judge(*ran, cfg)
+                if code:
+                    failed.append((s.name, why))
+                continue
+            left = int(end - clock())
+            if left < 1:
+                unrun.append(s.name)
+                continue
         if slot is not None and not slot.take_now(False, " ".join(argv)[:100], build_lock.say_stderr):
             raise _busy(slot)
         try:
@@ -343,7 +342,7 @@ def _build(proj: Project, where: Path, cfg: Config):
         raise ReadyCheckError(str(exc)) from None
 
 
-def _host(proj: Project, where: Path, cfg: Config, trunk: str, head: str):
+def _ssh_host(proj: Project, where: Path, cfg: Config, trunk: str, head: str):
     from tasks import pr_ready_host
     places = places_of(proj, where, trunk, head)
     try:
@@ -365,7 +364,7 @@ def _judge(proj: Project, cfg: Config, number: int, head: str, base: str, trunk:
             return (CONFLICT, note(number, head, base, trunk, [], conflicts),
                     f"{head[:7]} conflicts with {base} at {trunk[:7]} in {', '.join(conflicts[:3])}")
         build = (build_of or _build)(proj, where, cfg)
-        host = (host_of or _host)(proj, where, cfg, trunk, head) if build is not None else None
+        host = (host_of or _ssh_host)(proj, where, cfg, trunk, head) if build is not None else None
         try:
             if build is not None and not build.free_now() and not (host is not None and host.free_now()):
                 raise _busy(build)

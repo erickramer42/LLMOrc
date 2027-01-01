@@ -380,7 +380,7 @@ class HostSteps(MergedCase):
         self.synced.append((argv, cwd, env))
         return self.sync_code, "copied\n"
 
-    def run(self):
+    def checked(self):
         """check(), with what it said on stderr."""
         err = io.StringIO()
         with mock.patch.object(pr_ready_host.remote_slot, "run_ssh", self.ssh), \
@@ -409,7 +409,7 @@ class HostSteps(MergedCase):
                 pr_ready_merge.state_path(self.board, "demo").unlink(missing_ok=True)
                 self.ran, self.fixes, self.synced, self.slot = [], [], [], Slot(free=False)
                 self.ssh = FakeHost(said, step=code)
-                got, err = self.run()
+                got, err = self.checked()
                 self.assertEqual(got is None, why is None, got)
                 if why:
                     self.assertIn(why, got)
@@ -426,14 +426,15 @@ class HostSteps(MergedCase):
                 self.assertEqual(shlex.split(step)[-1], f'cd "$HOME/src/havne" && ( abi-check --jobs 6 {self.head} )')
                 self.assertEqual(self.ssh.calls[1][1], "bash -lc 'test -x ~/venv'")
                 self.assertEqual((err, self.remote_held()), ("", []))
-        self.run()
+        self.checked()
         self.assertEqual(len(self.ran), 1)
 
     def test_a_busy_host_or_one_lost_leaves_the_step_to_the_build_slot_here_at_once(self):
         asked = ["probe", "check", "tree"]
         cases = [("the host unset", {}, {}, [], "HAVNE_LINUX_HOST is not set"),
-                 ("the place busy", {}, {"hold": True}, [], "the remote build lock is busy with another run"),
-                 ("no answer", {"probe": 124}, {}, ["probe"], f"{HOST} did not answer over ssh within 10 s"),
+                 ("the place busy", {}, {"hold": True}, ["probe"], "the remote build lock is busy with another run"),
+                 ("no answer", {"probe": 124}, {}, ["probe"],
+                  f"{HOST} did not answer over ssh within 10 s, so it is taken as off"),
                  ("the host check fails", {"check": 1}, {}, asked[:2], f"the ready check's host check failed on {HOST}"),
                  ("a run on the host holds its tree", {"tree": 75}, {}, asked,
                   f"a run on {HOST} still holds {LOCK}, the lock on its copy of the tree"),
@@ -449,7 +450,7 @@ class HostSteps(MergedCase):
                 self.ssh = FakeHost(**codes)
                 self.environ = {} if label == "the host unset" else {"HAVNE_LINUX_HOST": HOST}
                 other = self.hold_remote() if how.get("hold") else None
-                got, err = self.run()
+                got, err = self.checked()
                 if other is not None:
                     other.drop()
                 self.assertIsNone(got)
@@ -463,7 +464,7 @@ class HostSteps(MergedCase):
     def test_with_both_slots_busy_the_check_waits_for_neither_and_is_left_to_a_later_pass(self):
         self.slot = Slot(free=False)
         self.hold_remote()
-        got, _ = self.run()
+        got, _ = self.checked()
         self.assertEqual(got, "the ready check waits for the build slot (slot wsl, held by another build); it runs "
                               "at a later pass")
         self.assertEqual((self.ran, self.ssh.calls, self.fixes), ([], [], []))
@@ -477,7 +478,7 @@ class HostSteps(MergedCase):
                 pr_ready_merge.state_path(self.board, "demo").unlink(missing_ok=True)
                 self.turn, self.ran, self.slot = turn, [], Slot()
                 self.setting(section)
-                self.assertEqual(self.run(), (None, ""))
+                self.assertEqual(self.checked(), (None, ""))
                 self.assertEqual(self.ssh.calls + self.synced, [])
                 self.assertEqual([(argv[0], slot) for argv, _, slot in self.ran], [("check-reg", None),
                                                                                   ("abi-check", "held")])
