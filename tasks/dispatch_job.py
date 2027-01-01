@@ -246,8 +246,7 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases
         out[job_guard.BASES_ENV] = bases
     if cfg.role_env:
         out[cfg.role_env] = lane
-    out.update({DENY_ENV: str(files.deny), job_guard.SCRATCH_ENV: str(scratch_run.folder(tree)) if tree else "",
-                precheck_hook.ROOT_ENV: dispatch_env.REPO_ROOT.as_posix()})
+    out.update({DENY_ENV: str(files.deny), job_guard.SCRATCH_ENV: str(scratch_run.folder(tree)) if tree else "", precheck_hook.ROOT_ENV: dispatch_env.REPO_ROOT.as_posix()})
     if dispatch_env.wait_dir(files.deny):
         out[test_lock.WAIT_DIR] = str(dispatch_env.wait_dir(files.deny))
     out.setdefault(turn_route.ENV, "1")
