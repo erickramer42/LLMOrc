@@ -138,7 +138,7 @@ class Weekly(Case):
         monday = NOW + timedelta(hours=10)
         self.assertEqual(self.run_week(monday), [], "nothing new: nothing sent")
         self.assertEqual(cc.read_kept(self.cfg.state_dir)["week"], "2027-W01")
-        self.put(note(20, "Make `retry_all` keep a paused job.", at="2027-01-10T01:00:00-06:00"))
+        self.put(*(note(pr, "Make `retry_all` keep a paused job.", at="2027-01-08T01:00:00-06:00") for pr in range(20, 24)))
         sent = self.run_week(monday + timedelta(days=7))
         self.assertIn("1 new or growing", sent[0])
         self.assertIn("4x any file: retry_all", sent[0])

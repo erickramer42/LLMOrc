@@ -1,4 +1,4 @@
-"""Causes a week's findings and fix notes repeat in 3+ pull requests, from the dispatcher's job records, no model (ADR-0223)."""
+"""Causes a week's findings and fix notes repeat in 3+ pull requests, from the dispatcher's job records, no model (ADR-0240)."""
 
 import json
 import os
@@ -268,7 +268,7 @@ def _label(it: Item, many: bool) -> str:
 
 def as_group(key: str, members: List[Item], check: Optional[str] = None) -> Group:
     projects = sorted({it.project for it in members})
-    newest = sorted(members, key=lambda it: it.at)
+    newest = sorted(members, key=lambda it: (it.at, it.pr if it.pr is not None else -1))
     prs = list(dict.fromkeys(_label(it, len(projects) > 1) for it in newest))
     quote = newest[-1].text
     quote = quote if len(quote) <= QUOTE else quote[:QUOTE - 3].rstrip() + "..."
