@@ -269,7 +269,7 @@ def _state(top: str) -> str:
 
 def _on_host(cfg: Config, root: Path, tplan, top: str, where: dict, env: dict, plan: Path, out: Path, log: Path,
              planned: str) -> bool:
-    """Whether the ssh slot that falls back to the queue's slot ran the plan (ADR-0234), its verdicts in `out`; False,
+    """Whether the ssh slot that falls back to the queue's slot ran the plan (ADR-0168), its verdicts in `out`; False,
     with one line on stderr when the project has such a slot, so WSL runs it as before."""
     rule = build_slots.plan_remote(tplan)
     if rule is None:

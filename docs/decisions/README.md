@@ -241,12 +241,6 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - A Pull Request's CI Cost on One Read (0148)
 - One Command Lands a Lane's Branch on dev (0164)
 
-## [Agent Tools: Mutation Runs](agent-tools-mutation.md)
-
-Where a branch's pre-push mutation run goes: the Linux host's ssh slot when its place is free, else WSL, and what a run holds on this machine meanwhile.
-
-- A Mutation Run Goes to the Linux Host When Its Place Is Free, and Holds No Build Slot Here There (0234)
-
 ## [Agent Tools: Merges, Fixes and Releases](agent-tools-fixes.md)
 
 The `agent_tools` commands that dry-run a merge, plan and apply a pull request's fix, restack a branch, plan a release, share a machine's test run, check a range's added lines for generated-text tells, check a measurement's registration and gather a project's weekly cleanup.

@@ -1,4 +1,4 @@
-"""A mutation run on the Linux host's ssh slot when its one place is free at that moment: the tree copied there, the plan sent over ssh's stdin, mut_lines run there and its verdicts copied back, holding no build slot and no test lock on this machine; any answer short of verdicts for the same commit and plan leaves the run to WSL (ADR-0234); no model."""
+"""A mutation run on the Linux host's ssh slot when its one place is free at that moment: the tree copied there, the plan sent over ssh's stdin, mut_lines run there and its verdicts copied back, holding no build slot and no test lock on this machine; any answer short of verdicts for the same commit and plan leaves the run to WSL (ADR-0168); no model."""
 
 import hashlib
 import re
