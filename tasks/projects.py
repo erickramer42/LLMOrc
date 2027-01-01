@@ -202,6 +202,7 @@ class Project:
     worktrees: Optional[Path] = None
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
+    advisory_checks: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
     split: Optional[SplitRule] = None
     moves: Optional[MovesRule] = MovesRule()
@@ -596,6 +597,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    host=_host(entry, name), worktrees=Path(trees) if trees else None,
                    workers=tuple(entry.get("workers", [])),
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
+                   advisory_checks=_texts(entry.get("advisory_checks", []), "advisory_checks", name),
                    pair=_pair_rule(entry.get("pair"), name),
                    split=_split_rule(entry.get("split"), name),
                    moves=_moves_rule(entry.get("moves", {}), name),

@@ -158,7 +158,8 @@ follow-up rows the last review already listed. The author learns nothing from th
 
 - **The checks line names only what did not pass.** An approval, and a re-approval, says every check at the head passed
   and how many; it names only checks that did not pass and are excused: those canceled before a runner took them under
-  the project's `unrun_cancels`. A failed or pending check never reaches a posted review.
+  the project's `unrun_cancels`, and `advisory_checks` ones the branch rules do not require, each with its conclusion
+  (ADR-0231). A failed or pending check never reaches a posted review otherwise.
 - **Follow-ups list only what is new.** A review lists the follow-up rows that the pull request's last posted review of
   a read did not keep; a row is the same when its file and quote are. Rows that review kept are counted in one line
   with a link to it. A first review lists every row.
@@ -255,8 +256,7 @@ The kind moves to `ld11` (the board keeps `ld10`); `review_rules` `r14`.
 Status: Accepted
 Date: 2026-12-15
 
-A pull request comment approves a head only when its signature verifies against ADR-0063's pinned key; a login alone
-approves nothing.
+A pull request comment approves a head only when its signature verifies against ADR-0063's pinned key, never by login.
 
 - **The comment.** `python scripts/sign_approval.py` prints the body: the line `approve <repo>#<n> <head>` and its
   `ssh-keygen -Y sign -n orchestrator-approve` signature. The key's text lives in `tasks/pr_owner_approval.py`.
@@ -272,9 +272,9 @@ approves nothing.
   `via` set to `auto-merge`, when all four hold: GitHub's `auto_merge.enabled_by` is the project's `owner`; no blocker
   stands (no REQUEST_CHANGES, escalation, refused-text hold or blocker among the record's standing items, and the read
   is done); every check at the head passed; and the pull request's head, read again just before the post, is still
-  that head and still armed by the owner. Otherwise nothing posts and the pass line names the condition. A post whose record then failed to save is found among the account's reviews at the head on
-  the next pass and recorded, never posted twice. A pass says
-  nothing with no `owner`, no arming or no review at the head yet. An arming never reads a model's label.
+  that head and still armed by the owner. Otherwise nothing posts and the pass line names the condition. A post whose
+  record then failed to save is found among the account's reviews at the head on the next pass and recorded, never
+  posted twice. A pass says nothing with no `owner`, no arming or no review at the head yet; nor reads a model's label.
 - **Nothing else moves.** The standing rule, the hand check and `approve_at_green.py` read no record yet (ADR-0063).
 
 The tests sign with a throwaway keypair, and each refusal, signed or armed, is seen to fail with its check removed.

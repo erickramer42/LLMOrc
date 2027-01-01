@@ -91,6 +91,12 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - A Signed Comment Approves One Head (0108)
 - Only Must-Fix Review Items Hold an APPROVE; Concerns Are Listed (0175)
 
+## [Pull Request Review Checks](pr-reviews-checks.md)
+
+Which of a head's checks hold the pool read and the approvals: advisory checks the project names, never one the branch rules require.
+
+- A Project Names Its Advisory Checks, and a Required Check Is Never Excused (0231)
+
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
 How `scripts/approve_at_green.py` approves a hand-checked head once its checks finish, the standing rule that permits it, how a red main is told apart from the author's red, how a settled comment settles a held blocker, and when an approval carries across a merge of main.

@@ -3,7 +3,7 @@
 import json
 import os
 import subprocess
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 from urllib.parse import quote
 
 from tasks import github_host, host_cli, stop_writes
@@ -231,22 +231,69 @@ class GitHub:
                 page += 1
         return sorted(out, key=lambda r: (r["created_utc"], r["id"]))
 
-    def checks(self, commit: str, unrun_cancels: Iterable[str] = ()) -> Checks:
+    def checks(self, commit: str, unrun_cancels: Iterable[str] = (), advisory: Iterable[str] = (),
+               required: Optional[FrozenSet[str]] = None) -> Checks:
         """The commit's statuses and check runs, each "name=state". A canceled
         Actions run whose name starts with one of unrun_cancels is excused when
-        its job had no runner and ran no step."""
-        out = Checks([], [], [], [])
+        its job had no runner and ran no step. A failed, canceled or pending
+        check whose name starts with one of advisory is excused into
+        Checks.advisory, counted neither failed nor pending, only when required
+        (the names the base branch's rules require, required_checks) was read
+        and does not name it: with required None nothing is excused so."""
+        out = Checks([], [], [], [], [])
+        prefixes = tuple(advisory) if required is not None else ()
+
+        def put(kind: List[str], name: str, state: str) -> None:
+            if kind is not out.passed and prefixes and name.startswith(prefixes) and name not in required:
+                out.advisory.append(f"{name}={state}")
+            else:
+                kind.append(f"{name}={state}")
         for st in self._listed(f"commits/{commit}/status?", "statuses", f"statuses of {commit[:12]}"):
-            kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
-            kind.append(f"{st['context']}={st['state']}")
+            put({"success": out.passed, "pending": out.pending}.get(st["state"], out.failed), st["context"], st["state"])
         for run in self._check_runs(commit):
             kind = (out.pending if run["status"] != "completed" else
                     out.passed if run["conclusion"] in PASSED_CHECKS else out.failed)
             if kind is out.failed and self._never_ran(run, tuple(unrun_cancels)):
                 out.excused.append(run["name"])
                 continue
-            kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
+            put(kind, run["name"], run["conclusion"] or run["status"])
         return out
+
+    def required_checks(self, branch: Optional[str]) -> Optional[FrozenSet[str]]:
+        """The check names the branch's rules require before a merge: its rulesets' required status checks and its
+        classic protection's. None when the branch is unnamed or any of it cannot be read, so the caller excuses
+        nothing (checks)."""
+        if not branch:
+            return None
+        names = set()
+        try:
+            page = 1
+            while True:
+                got = self._api(f"rules/branches/{quote(branch, safe='')}?per_page=100&page={page}")
+                if not isinstance(got, list):
+                    return None
+                for rule in got:
+                    if rule.get("type") == "required_status_checks":
+                        listed = (rule.get("parameters") or {}).get("required_status_checks")
+                        if not isinstance(listed, list):
+                            return None
+                        names.update(c.get("context") for c in listed if isinstance(c, dict))
+                if len(got) < 100:
+                    break
+                page += 1
+            data = self._api(f"branches/{quote(branch, safe='')}")
+        except TaskError:
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("protected"), bool):
+            return None
+        if data["protected"]:
+            status = (data.get("protection") or {}).get("required_status_checks")
+            if not isinstance(status, dict) or not isinstance(status.get("contexts", []), list):
+                return None
+            names.update(status.get("contexts") or [])
+            names.update(c.get("context") for c in status.get("checks") or [] if isinstance(c, dict))
+        names.discard(None)
+        return frozenset(names)
 
     def _listed(self, path: str, key: str, what: str) -> List[dict]:
         """Every item of a paged listing, path ending in "?" or "&"; raises

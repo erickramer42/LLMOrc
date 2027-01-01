@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List
 
-from tasks import dispatch_config, dispatch_state, pr_hand_check, pr_sweep_hold
+from tasks import dispatch_config, dispatch_state, pr_hand_check, pr_head_checks, pr_sweep_hold
 from tasks.board import Board
 from tasks.pr_github import GitHub
 from tasks.projects import Project
@@ -40,7 +40,8 @@ def confirmed(board: Board, proj: Project, number: int, head: str) -> int:
 
 def reason(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     """Why a pool read of the pull request waits, or "" when it may go. Files are read before GitHub is asked; a head with
-    no check at all (none ran) is not held, a head with a failed or a pending one is."""
+    no check at all (none ran) is not held, a head with a failed or a pending one is, one the project's advisory_checks
+    excuses apart (pr_head_checks)."""
     number, head = pull["number"], pull["head"]
     held = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull)
     if held:
@@ -53,7 +54,7 @@ def reason(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     count = confirmed(board, proj, number, head)
     if count:
         return f"{PREFIX}: {count} confirmed blocker(s) open at {head[:12]}; the read waits for the push that fixes them"
-    checks = gh.checks(head, proj.unrun_cancels)
+    checks = pr_head_checks.read(gh, proj, head, pull.get("base_ref"))
     if checks.failed:
         return f"{PREFIX}: checks failed at {head[:12]} ({', '.join(checks.failed)}); the read waits for the push that fixes them"
     if checks.pending:
