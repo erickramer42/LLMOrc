@@ -32,12 +32,13 @@ class Merge(unittest.TestCase):
         elsewhere = hit("app/qt.cpp", 4)
         old_test = hit("tests/test_calc.cpp", 5, scope="TEST")
         got = where_clangd.merge(answer([kept, field, elsewhere], [old_test]),
-                                 {("src/use.cpp", 7), ("src/calc.cpp", 3), ("src/calc.cpp", 8), ("tests/test_calc.cpp", 6)},
+                                 {("src/use.cpp", 7), ("src/calc.cpp", 3), ("src/calc.cpp", 8), ("tests/test_calc.cpp", 6),
+                                  ("app/qt.cpp", 4)},
                                  {"src/use.cpp", "src/calc.cpp", "tests/test_calc.cpp"},
                                  lambda p: "\n" * 7 + "    return twice(x);\n" if p == "src/calc.cpp" else "a\n" * 5 + "  twice(2);\n")
         self.assertEqual(got.callers, [elsewhere, where.Hit("src/calc.cpp", 8, "use", None, "return twice(x);"), kept],
-                         "an unopened file keeps the index's hit; a line both found keeps the index's scope; the "
-                         "definition's own line is no reference")
+                         "an unopened file keeps the index's hit, once though clangd also gave its line; a line both "
+                         "found keeps the index's scope; the definition's own line is no reference")
         self.assertEqual(got.tests, [where.Hit("tests/test_calc.cpp", 6, "use", None, "twice(2);")])
         self.assertEqual(got.left_out, Counter({where_clangd.UNCONFIRMED: 2, where_clangd.ADDED: 2}))
 

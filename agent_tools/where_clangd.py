@@ -204,13 +204,15 @@ def merge(answer: where.Answer, refs: Set[Tuple[str, int]], opened: Set[str],
           text_of: Callable[[str], Optional[str]]) -> where.Answer:
     """The answer with the callers and tests in the files clangd opened taken from clangd's references; the index's
     scope is kept for a line both found, and the counts of index uses clangd dropped and references it added go under
-    left_out."""
+    left_out. A reference in a file clangd did not open (a header, a file past MAX_FILES) on a line the index kept is
+    that kept hit, not a second one."""
     index = {(h.path, h.line): h for h in answer.callers + answer.tests if h.path in opened}
     own = {(h.path, h.line) for h in answer.definitions}
     callers = [h for h in answer.callers if h.path not in opened]
     tests = [h for h in answer.tests if h.path not in opened]
+    kept = {(h.path, h.line) for h in callers + tests}
     added = 0
-    for path, line in sorted(refs - own):
+    for path, line in sorted(refs - own - kept):
         hit = index.get((path, line))
         if hit is None:
             added += 1
