@@ -37,6 +37,35 @@ class MarkdownTest(unittest.TestCase):
         ("non-keyboard character", f"A {ARROW} B\n", [(1, "non-keyboard character")]),
     ]
 
+    OLD_NAME = "old project name"
+    OLD_NAME_CASES = [
+        ("the project's old name", "LLMOrc is a tool.\n", "docs/usage.md", [(1, OLD_NAME)]),
+        ("a possessive", "See LLMOrc's map.\n", "README.md", [(1, OLD_NAME)]),
+        ("a link's text", "See [LLMOrc](https://example.com/x).\n", "README.md", [(1, OLD_NAME)]),
+        ("in a record", "LLMOrc decided it.\n", "docs/decisions/a.md", [(1, OLD_NAME)]),
+        ("the new name", "Takkel is a tool.\n", "README.md", []),
+        ("the package and the directory", "LLMOrchestrator and llmorch and LLMORC_X.\n", "README.md", []),
+        ("a lowercase word", "The llmorc inbox.\n", "README.md", []),
+        ("a code span", "The `LLMOrc` login.\n", "README.md", []),
+        ("a link target", "See [it](https://g.com/o/LLMOrc/x) and <https://g.com/LLMOrc>.\n", "README.md", []),
+        ("a bare URL", "Clone https://github.com/o/LLMOrc.git first.\n", "README.md", []),
+        ("a quote", "> LLMOrc said it.\n", "README.md", []),
+        ("a fence", "```\nLLMOrc\n```\n", "README.md", []),
+        ("a fixture", "LLMOrc\n", "docs/fixtures/a.md", []),
+        ("the plugin's skills", "LLMOrc\n", "plugin/skills/docs/SKILL.md", []),
+    ]
+
+    def test_the_old_project_name_is_a_finding_with_the_new_name_in_its_fix(self):
+        for name, text, path, want in self.OLD_NAME_CASES:
+            with self.subTest(name):
+                found = prose_tells.check_markdown(text, path)
+                self.assertEqual(rules(found), want)
+                self.assertTrue(all("Takkel" in f.fix for f in found))
+
+    def test_only_an_added_line_with_the_old_name_is_read(self):
+        text = "LLMOrc one.\nTakkel two.\nLLMOrc three.\n"
+        self.assertEqual(rules(prose_tells.check_markdown(text, "docs/usage.md", lines={2, 3})), [(3, self.OLD_NAME)])
+
     def test_each_rule_hits_and_its_near_miss_does_not(self):
         for name, text, want in self.CASES:
             with self.subTest(name):

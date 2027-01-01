@@ -1,6 +1,6 @@
 # Web API, Installs and Sessions
 
-The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs LLMOrc into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
+The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs Takkel into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
 
 ## ADR-0015: A Web API and Dashboard Beside the MCP Endpoint
 
@@ -184,7 +184,7 @@ its last round.
   running servers run each job once; a cancel reaches another server's job
   and does not end a job another server claimed.
 
-## ADR-0119: One Command Installs LLMOrc Into Another Repository
+## ADR-0119: One Command Installs Takkel Into Another Repository
 
 Status: Accepted
 Date: 2026-12-16
