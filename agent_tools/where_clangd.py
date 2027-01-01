@@ -75,6 +75,7 @@ class Lsp:
             while True:
                 line = out.readline()
                 if not line:
+                    out.close()
                     self.inbox.put(None)
                     return
                 if not line.strip():
@@ -145,6 +146,10 @@ class Lsp:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
 
 
 def uri(path: Path) -> str:
@@ -252,8 +257,11 @@ def refine(repo: str, answer: where.Answer, given: str = "", exe: Optional[str] 
     if any(h.path not in texts for h in definitions):
         return answer, ["clangd: a definition's file is not in the working tree: the index's answer"]
     until = time.monotonic() + timeout
-    lsp = Lsp([exe, f"--compile-commands-dir={db.parent}", "--background-index=false", "--log=error",
-               "--pch-storage=memory"], str(root), popen)
+    try:
+        lsp = Lsp([exe, f"--compile-commands-dir={db.parent}", "--background-index=false", "--log=error",
+                   "--pch-storage=memory"], str(root), popen)
+    except ClangdError as exc:
+        return answer, [f"clangd: {exc}: the index's answer"]
     try:
         lsp.request("initialize", {"processId": os.getpid(), "rootUri": uri(root), "capabilities": {}}, until)
         lsp.send("initialized", {})

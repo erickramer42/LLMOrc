@@ -22,15 +22,7 @@ INSTALL = "pip install .[dev]"
 CONFIG = "pyrightconfig.json"
 MARK = "pyright_check"
 SHOWN = 12
-REFUSE = frozenset({
-    "reportAttributeAccessIssue",
-    "reportCallIssue",
-    "reportIndexIssue",
-    "reportMissingImports",
-    "reportPossiblyUnbound",
-    "reportRedeclaration",
-    "reportUndefinedVariable",
-})
+REFUSE: frozenset = frozenset()
 
 Git = Callable[[List[str]], bytes]
 

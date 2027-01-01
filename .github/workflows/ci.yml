@@ -237,8 +237,30 @@ jobs:
           npm ci
           npm run build
 
+  types:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install deps, pyright at its pin among them
+        run: pip install ".[dev,otel,web]"
+      - name: Pyright's new errors in the changed Python against the base (a rule in REFUSE of scripts/pyright_check.py fails; the rest warn)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case "$BASE" in ""|0000000000000000000000000000000000000000) BASE=HEAD~1 ;; esac
+          python scripts/pyright_check.py check "$BASE" HEAD --require
+
   ci-ok:
-    needs: [changes, core, macos, docs, comments, mcp-server, plugin, image, dashboard]
+    needs: [changes, core, macos, docs, comments, mcp-server, plugin, image, dashboard, types]
     if: always()
     runs-on: ubuntu-latest
     steps:

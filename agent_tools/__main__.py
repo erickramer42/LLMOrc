@@ -75,6 +75,7 @@ from agent_tools import (  # noqa: E402
     unittest_log,
     usage_log,
     where,
+    where_clangd,
     where_multi,
     why,
 )
@@ -353,7 +354,8 @@ def mutants_command(args) -> int:
 
 def where_multi_command(args) -> int:
     try:
-        shown, sections = where_multi.run(args.repo, args.commit, args.symbol, args.grep, args.read, args.paths, args.cap)
+        shown, sections = where_multi.run(args.repo, args.commit, args.symbol, args.grep, args.read, args.paths, args.cap,
+                                          args.clangd)
     except where.WhereError as exc:
         print(f"cannot answer where: {exc}", file=sys.stderr)
         return 2
@@ -378,9 +380,12 @@ def where_command(args) -> int:
     if not (answer.definitions or answer.callers or answer.tests or answer.left_out):
         print(f"no {args.symbol[0]} in the code files at {answer.commit[:12]}", file=sys.stderr)
         return 1
+    notes = []
+    if args.clangd is not None:
+        answer, notes = where_clangd.refine(args.repo, answer, args.clangd)
     if args.json:
-        return _json(where.as_json(answer) | {"digest": where.describe(answer)}, status)
-    print("\n".join(where.describe(answer)))
+        return _json(where.as_json(answer) | {"digest": where.describe(answer) + notes, "clangd": notes}, status)
+    print("\n".join(where.describe(answer) + notes))
     return status
 
 

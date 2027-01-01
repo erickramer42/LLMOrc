@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 from typing import List, NamedTuple, Optional, Tuple
 
-from agent_tools import where
+from agent_tools import where, where_clangd
 
 DEFAULT_CAP = 150
 HEAD = 1
@@ -92,11 +92,16 @@ def read(repo: str, sha: Optional[str], spec: str) -> Section:
     return Section(f"read {path}:{first}-{end} (of {len(lines)} lines)", rows, [path] * len(rows), "read", True)
 
 
-def symbol(repo: str, sha: str, name: str) -> Section:
+def symbol(repo: str, sha: str, name: str, clangd: Optional[str] = None) -> Section:
+    """The symbol's digest; with `clangd` (a database path, or "" for the checkout's own) its C and C++ callers and
+    tests are clangd's references, and its notes end the digest."""
     answer = where.find(repo, name, sha)
     if not (answer.definitions or answer.callers or answer.tests or answer.left_out):
         return Section(f"where {name}: nothing in the code files at {answer.commit[:12]}", [], [], "lines", False)
-    digest = where.describe(answer)
+    notes: List[str] = []
+    if clangd is not None:
+        answer, notes = where_clangd.refine(repo, answer, clangd)
+    digest = where.describe(answer) + [f"  {n}" for n in notes]
     return Section(digest[0], digest[1:], [""] * (len(digest) - 1), "lines", bool(answer.definitions))
 
 
@@ -145,10 +150,10 @@ def fit(sections: List[Section], cap: int, where_from: str) -> Shown:
 
 
 def run(repo: str, commit: Optional[str], symbols: List[str], greps: List[str], reads: List[str], paths: List[str],
-        cap: int = DEFAULT_CAP) -> Tuple[Shown, List[Section]]:
+        cap: int = DEFAULT_CAP, clangd: Optional[str] = None) -> Tuple[Shown, List[Section]]:
     """Every symbol, search and read answered, in that order, as one capped listing; raises where.WhereError."""
     sha = where.resolve(repo, commit) if commit else None
-    sections = ([symbol(repo, sha or where.resolve(repo, "HEAD"), s) for s in symbols] + [search(repo, sha, g, paths) for g in greps]
+    sections = ([symbol(repo, sha or where.resolve(repo, "HEAD"), s, clangd) for s in symbols] + [search(repo, sha, g, paths) for g in greps]
                 + [read(repo, sha, r) for r in reads])
     return fit(sections, cap, source(sha, bool(symbols), bool(greps or reads))), sections
 
