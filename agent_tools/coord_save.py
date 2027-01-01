@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -87,6 +87,41 @@ def digest(path: Optional[Path]) -> Optional[str]:
 
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+DAY = timedelta(days=1)
+NEVER = datetime.max.replace(tzinfo=timezone.utc)
+
+
+def done_path(project: str, coordinator: str) -> Path:
+    """The restarts' times (coord_run writes it after each restart) and the confirm of the save the last one carried."""
+    return records_dir() / "coord" / f"{schedule_os.slug(project)}-{schedule_os.slug(coordinator)}-done.json"
+
+
+def _when(text) -> Optional[datetime]:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def cap_free_at(stamps, now: datetime, cap: int) -> Optional[datetime]:
+    """None while fewer than cap (max_per_day) restarts fall in the day before now; else the time enough of them have
+    left the day for one more to run (NEVER when cap is 0)."""
+    recent = sorted(t for t in (_when(s) for s in stamps or []) if t and now - t < DAY)
+    if len(recent) < cap:
+        return None
+    return NEVER if cap <= 0 else recent[len(recent) - cap] + DAY
+
+
+def cap_line(rule, free: datetime) -> str:
+    """The one line at the cap: no save is asked and the restart waits for the local time the oldest restart leaves
+    the day, or for a clear by hand."""
+    cfg = rule.restart
+    until = ("until a person raises max_per_day" if free == NEVER else
+             f"until {free.astimezone().strftime('%m-%d %H:%M')} local time, when the oldest leaves the day,")
+    return (f"{rule.coordinator} is past {cfg.context_tokens:,} tokens and had {cfg.max_per_day} restarts in the last "
+            f"day (max_per_day): no save is asked and no line is held; the restart waits {until} or for a /clear by hand")
 
 
 def session_of(record: dict) -> Path:
@@ -244,7 +279,7 @@ def context_size(record: dict) -> Optional[int]:
 
 def log(project: str, coordinator: str, event: str, trigger: str, reason: str = "", confirmed_utc: Optional[str] = None,
         tokens: Optional[int] = None, when: Callable = now_utc, **fields) -> None:
-    """One JSON line per event of a coordinator's restart: asked, saved, stale, refused, held, dropped and restarted (and
+    """One JSON line per event of a coordinator's restart: asked, capped, saved, stale, refused, held, dropped and restarted (and
     a refused request's retry, and a notifier hold that failed to open), as {utc, confirmed_utc (the save's confirm,
     null before one), trigger (hook, run or sweep), event, reason, tokens (the session's context at the event)} and the
     event's own fields, so a trial counts them. A line that cannot be written is left out: it never stops a restart or
@@ -269,14 +304,16 @@ def closing_reply(cfg) -> str:
 
 
 def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable, pause: Callable,
-            when: Callable = now_utc) -> tuple:
+            when: Callable = now_utc, now: Callable = lambda: datetime.now(timezone.utc)) -> tuple:
     """(the block reason or None, the save record to write or None) for one Stop: one ask per crossing of
     context_tokens, none under min_turns, while stop_hook_active or while the session's confirmed save holds (one that
     no longer holds is dropped, so the next Stop asks again), and past max_asks a person is told once instead: tell
     returns whether the line went out, and one that did not is tried again on the next Stop. A save that holds but for
     an agent's line after it (AGAIN) is asked for again at once, outside max_asks, at most max_reasks times; past that
-    it is dropped as a stale one is. No size or ask count confirms a save: only `coord saved` does, and the restart
-    runs only on a confirmed save that holds."""
+    it is dropped as a stale one is. At max_per_day (cap_free_at) nothing is asked, a confirmed save is dropped, as
+    no restart could carry it out, and a person is told once per free time (cap_line); the next Stop after that time
+    asks as before. No size or ask count confirms a save: only `coord saved` does, and the restart runs only on a
+    confirmed save that holds."""
     cfg = rule.restart
     if cfg is None or data.get("stop_hook_active"):
         return None, None
@@ -293,6 +330,16 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     def note(event: str, reason: str, stamp=None, **more) -> None:
         log(proj.name, rule.coordinator, event, "hook", reason, stamp, read["size"], when, **more)
 
+    free = cap_free_at(read_json(done_path(proj.name, rule.coordinator)).get("utc"), now(), cfg.max_per_day)
+    if free is not None:
+        out = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", "again")}
+        out["crossing_asked"] = False
+        until = "never" if free == NEVER else free.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if out.get("cap_told") != until and tell(f"coord-cap-{sid}-{until}", cap_line(rule, free)):
+            out["cap_told"] = until
+            note("capped", f"{cfg.max_per_day} restarts in the last day, max_per_day", fresh.get("confirmed_utc"),
+                 free_utc=until)
+        return None, None if out == save else out
     if fresh.get("confirmed_utc"):
         why = holds(fresh, record, digests, pause)
         if why is None:

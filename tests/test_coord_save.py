@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 from argparse import Namespace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -89,7 +90,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(parse({"context_tokens": 90_000}, "demo").context_tokens, 90_000)
         for bad, named in (({"context_tokens": 0}, "context_tokens"), ({"max_asks": True}, "max_asks"),
                            ({"start_file": ""}, "start_file"), ({"other": 1}, "takes an object"), ([], "takes an object"),
-                           ({"quiet": ["01:00-07:00"]}, "takes an object")):
+                           ({"quiet": ["01:00-07:00"]}, "takes an object"),
+                           ({"batch_now_hold_min": 0}, "batch_now_hold_min takes a whole number, 1 or more (default 10)")):
             with self.subTest(bad=bad), self.assertRaises(ProjectError) as why:
                 parse(bad, "demo")
             self.assertIn(named, str(why.exception))
@@ -112,6 +114,39 @@ class AskTests(SaveCase):
             self.assertIn(part, reason)
         self.assertEqual(fresh, {"session_id": "s1", "asks": 1, "crossing_asked": True, "asked_utc": "T",
                                  "notes_at_ask": "n1", "board_at_ask": "b1"})
+
+    def test_at_max_per_day_nothing_is_asked_a_save_is_dropped_and_a_person_is_told_once_until_the_cap_frees(self):
+        """The cap is read before the ask: at it no ask and no ask again, a confirmed save goes (no restart could carry
+        it out) and one line names the local time the oldest restart leaves the day; once that time passes, the ask."""
+        now = datetime(2027, 1, 15, 12, 0, tzinfo=timezone.utc)
+        free = (now + timedelta(hours=21)).astimezone().strftime("%m-%d %H:%M")
+        told = {"session_id": "s1", "asks": 0, "crossing_asked": False, "cap_told": "2027-01-16T09:00:00Z"}
+        self.write(talk(25, 200_000))
+        for name, ages, save, cap, asks, lines in (
+                ("cap reached", (1, 2, 3), {}, 3, False, [free]),
+                ("cap reached, a confirmed save", (1, 2, 3), {"session_id": "s1", "asks": 1, "confirmed_utc": "C",
+                                                              "again": True, "crossing_asked": True}, 3, False, [free]),
+                ("cap reached, told already", (1, 2, 3), told, 3, False, []),
+                ("four in the day: the second oldest frees it", (1, 2, 3, 4), {}, 3, False, [free]),
+                ("cap 0", (), {}, 0, False, ["until a person raises max_per_day"]),
+                ("cap freed by time", (1, 2, 25), {}, 3, True, []),
+                ("cap freed by time after the line", (1, 2, 25), told, 3, True, [])):
+            with self.subTest(name):
+                self.told = []
+                coord_save.write_json(coord_save.done_path("demo", "coord1"), {"utc": [
+                    (now - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ") for h in ages]})
+                reason, fresh = coord_save.on_stop(SimpleNamespace(name="demo"), self.rule(max_per_day=cap),
+                                                   {"session_id": "s1"}, self.record, save, lambda: self.hashes,
+                                                   self.tell, lambda: [], when=lambda: "T", now=lambda: now)
+                self.assertEqual(reason is not None, asks, reason)
+                self.assertEqual(len(self.told), len(lines), self.told)
+                for said_line, part in zip(self.told, lines):
+                    self.assertIn(part, said_line)
+                    self.assertIn("no save is asked", said_line)
+                    self.assertIn("or for a /clear by hand", said_line)
+                if not asks:
+                    fresh = fresh or save
+                    self.assertEqual(("confirmed_utc" in fresh, fresh["crossing_asked"]), (False, False))
 
     def test_no_ask_while_a_row_holds_it_back(self):
         self.write(talk(25, 200_000))

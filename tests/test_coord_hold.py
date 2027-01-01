@@ -3,7 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -176,6 +176,24 @@ class HeldLineTests(HoldCase):
                 coord_run.path_of(self.proj, self.rule, "hold").unlink(missing_ok=True)
 
 
+    def test_lines_held_when_the_run_finds_the_cap_go_to_the_old_session_at_once_and_the_request_is_dropped(self):
+        """No retry could run before the cap frees, so the lines do not wait for max_retries sweeps."""
+        done = {"utc": [coord_run._utc(self.now - timedelta(hours=1))] * 3}
+        for name, step in (("run", self.restart),
+                           ("sweep retry", lambda: (self.request(refused="a person is typing", run_pid=None),
+                                                    self.sweep())[1])):
+            with self.subTest(name):
+                self.sent = []
+                coord_hold.open_window("demo", "coord1", self.box, "s1")
+                self.assertTrue(coord_hold.gate(self.box, ["l1", "l2"]))
+                coord_save.write_json(coord_run.path_of(self.proj, self.rule, "done"), done)
+                self.request()
+                self.assertIn("max_per_day", step()[0])
+                self.assertEqual((self.sent, self.held(), coord_hold.window("demo", "coord1"), self.read("restart")),
+                                 ([(self.box, ["l1", "l2"])], [], {}, {}))
+                self.assertEqual((self.killed, self.opened), ([], []))
+
+
 class HookHoldTests(CoordCase):
 
     def setUp(self):
@@ -230,6 +248,65 @@ class HookHoldTests(CoordCase):
                 self.assertIn("prepare to clear", json.loads(self.run_hook("Stop"))["reason"])
                 self.assertEqual([(r["event"], r["reason"]) for r in log_events("demo", "lane1")],
                                  [("asked", "context 200,000 tokens, past 150,000"), ("hold failed", str(exc))])
+
+    def test_at_max_per_day_the_stop_asks_nothing_holds_nothing_and_sends_the_held_lines_at_once(self):
+        told = []
+        self.run_hook("SessionStart")
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        coord_save.write_json(coord_save.done_path("demo", "lane1"), {"utc": [stamp] * 3})
+        for name, save in (("past the size, no save", {}),
+                           ("a new crossing after an ask", {"session_id": "s1", "asks": 1, "crossing_asked": False})):
+            with self.subTest(name), mock.patch.object(coord, "pause_for", return_value=lambda: []), \
+                    mock.patch.object(coord, "tell_for", return_value=lambda key, text: told.append(text) or True), \
+                    mock.patch.object(pipe_inbox, "send_raw", return_value="") as raw:
+                told.clear()
+                coord_save.write_json(coord_save.save_path("demo", "lane1"), save)
+                coord_hold.open_window("demo", "lane1", self.box, "s1")
+                self.assertTrue(coord_hold.gate(self.box, ["l1"]))
+                self.assertEqual(self.run_hook("Stop"), "")
+                self.assertEqual(self.run_hook("Stop"), "", "nor on the next Stop")
+                self.assertEqual([c.args for c in raw.call_args_list], [(self.box, ["l1"])])
+                self.assertEqual(coord_hold.window("demo", "lane1"), {})
+                self.assertEqual(len(told), 1, told)
+                self.assertIn("the restart waits until", told[0])
+                self.assertEqual([r["event"] for r in log_events("demo", "lane1")][-1], "capped")
+
+    def test_a_batch_now_line_waits_at_most_batch_now_hold_min_then_goes_to_the_old_session(self):
+        self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state",
+                        "restart": {"batch_now_hold_min": 5}}, notify={"inbox_file": str(self.box), "batch_now": ["merged"]})
+        proj, rule = load_project("demo", self.projects), common.load(common.parse(self.argv()))
+        self.run_hook("SessionStart")
+        sent = []
+        env = coord_run.Env(None, lambda: ("n1", "b1"), lambda: [], lambda key, line: True, lambda words: 0,
+                            deliver=lambda to, lines: sent.append((Path(to), list(lines))) or "")
+
+        def sweep():
+            with mock.patch.object(coord_run, "record_path", return_value=self.record):
+                coord_run.sweep(proj, rule, env)
+
+        def gate():
+            with mock.patch.object(pipe_inbox, "send_raw", side_effect=lambda to, lines: sent.append(
+                    (Path(to), list(lines))) or ""):
+                self.assertTrue(coord_hold.gate(self.box, ["l3"]))
+
+        opened = datetime(2027, 1, 15, 9, 20, tzinfo=timezone.utc)
+        merged, draft = "#5 merged into dev", "#6 draft"
+        for minutes, name, step, out in ((4, "gate", gate, []), (4, "sweep", sweep, []),
+                                         (5, "gate", gate, [merged]), (5, "sweep", sweep, [merged])):
+            with self.subTest(name, minutes=minutes):
+                sent.clear()
+                coord_hold.notice_hold.write(coord_hold.path_of("demo", "lane1", "held.json"), [])
+                coord_hold.path_of("demo", "lane1", "window.json").unlink(missing_ok=True)
+                with mock.patch.object(coord_hold.notice_hold, "now", return_value=opened):
+                    self.assertEqual(coord.hold_lines(proj, rule, "s1", self.projects), "")
+                    self.assertTrue(coord_hold.gate(self.box, [merged, draft]))
+                with mock.patch.object(coord_hold.notice_hold, "now", return_value=opened + timedelta(minutes=minutes)):
+                    step()
+                self.assertEqual(sent, [(self.box, out)] if out else [])
+                left = [merged] * (not out) + [draft] + ["l3"] * (name == "gate")
+                self.assertEqual([e["text"] for e in coord_hold.notice_hold.read(
+                    coord_hold.path_of("demo", "lane1", "held.json"))], left)
+                self.assertEqual(coord_hold.window("demo", "lane1").get("session_id"), "s1", "the rest stays held")
 
     def test_after_a_clear_the_stop_and_the_sweep_send_the_held_lines_once_the_inbox_was_written_again(self):
         """A /clear gives a new session id in the same process, whose inbox keeps its socket: the lines go to it once

@@ -4,12 +4,14 @@ from typing import NamedTuple, Optional
 
 RECORD_ENV = "LLMORCH_COORD_RECORD"
 COUNTS = (("context_tokens", 150_000, 1), ("idle_s", 300, 0), ("input_idle_s", 600, 0), ("max_retries", 6, 0),
-          ("max_asks", 2, 1), ("max_per_day", 3, 0), ("min_turns", 20, 0), ("max_reasks", 3, 0))
+          ("max_asks", 2, 1), ("max_per_day", 3, 0), ("min_turns", 20, 0), ("max_reasks", 3, 0),
+          ("batch_now_hold_min", 10, 1))
 
 
 class RestartConfig(NamedTuple):
     """The size a coordinator restarts past (context_tokens, a token count, not a share of the window), the start file
-    the fresh session opens with, and the waits and caps of ADR-0206; the restart runs at any hour."""
+    the fresh session opens with, and the waits and caps of ADR-0206; the restart runs at any hour. batch_now_hold_min
+    is the minutes a held notifier line of a kind in notify.batch_now waits before it goes to the old session."""
     context_tokens: int = 150_000
     start_file: Optional[str] = None
     idle_s: int = 300
@@ -19,6 +21,7 @@ class RestartConfig(NamedTuple):
     max_per_day: int = 3
     min_turns: int = 20
     max_reasks: int = 3
+    batch_now_hold_min: int = 10
 
 
 def _error(text: str) -> Exception:

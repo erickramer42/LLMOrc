@@ -53,14 +53,18 @@ def tell_for(proj, projects_file=None):
 
 def hold_lines(proj, rule, session_id: str, projects_file=None) -> str:
     """From the ask on, and again from a confirmed save on (a Stop between them may have sent the held lines to the
-    session), the notifier's lines for the coordinator's inbox are held (tasks/coord_hold.py). "" when held or the
-    project has no inbox, else why the hold did not open, which goes into the log and stops nothing."""
-    from tasks import coord_hold, projects
+    session), the notifier's lines for the coordinator's inbox are held (tasks/coord_hold.py), a line of a kind in
+    notify.batch_now at most coordination.restart.batch_now_hold_min minutes. "" when held or the project has no inbox,
+    else why the hold did not open, which goes into the log and stops nothing."""
+    from tasks import coord_hold, notice_level, projects
 
     try:
-        inbox = pr_notify.inbox_file(Board(projects_file=projects_file), proj.name)
+        board = Board(projects_file=projects_file)
+        inbox = pr_notify.inbox_file(board, proj.name)
         if inbox is not None:
-            coord_hold.open_window(proj.name, rule.coordinator, inbox, session_id)
+            coord_hold.open_window(proj.name, rule.coordinator, inbox, session_id,
+                                   notice_level.batch_now(pr_notify._entry(board, proj.name)),
+                                   rule.restart.batch_now_hold_min)
         return ""
     except (projects.ProjectError, TimeoutError, OSError) as exc:
         why = str(exc) or type(exc).__name__
