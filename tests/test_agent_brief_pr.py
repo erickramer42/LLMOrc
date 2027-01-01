@@ -232,10 +232,27 @@ class ExclusiveTest(Case):
         self.assertEqual(out, f"lane havne3\ntask fix/x: leftovers\ntools {REPO_ROOT.as_posix()}\n")
 
 
+class ProfileBriefTest(Case):
+    GROWTH = ("Extend an existing case or table first: kill a mutant with an assertion in an existing case, "
+              "and add a new case only where none fits.")
+
+    def test_each_profiles_job_brief_and_fix_brief_carry_the_test_growth_line_last(self):
+        task = self.dir / "t.txt"
+        task.write_text("fix/x: leftovers\n", encoding="utf-8")
+        for profile in ("llmorch", "havne"):
+            self.write_template(json.loads((REPO_ROOT / "profiles" / profile / "lanes.json").read_text(encoding="utf-8"))["template"])
+            for kind, argv in (("job", ("--task-file", str(task))), ("fix", ())):
+                with self.subTest(profile=profile, kind=kind):
+                    status, out, err, _ = self.brief(*argv)
+                    self.assertEqual((status, err), (0, ""))
+                    self.assertEqual(out.splitlines()[-1], self.GROWTH)
+                    self.assertIn("SILENT TERMINAL", out.splitlines()[0])
+
+
 class ProfileTest(unittest.TestCase):
     def test_the_havne_template_prechecks_before_landing_and_keeps_the_silent_terminal_text(self):
         config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))
-        head, read, tools = config["template"]
+        head, read, tools, _growth = config["template"]
         self.assertEqual(head, SILENT)
         self.assertIn("do this one task: {task}", read)
         self.assertLess(tools.index("precheck (bare = origin/main..HEAD)"), tools.index("land.sh pr"))

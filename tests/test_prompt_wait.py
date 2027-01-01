@@ -35,6 +35,10 @@ def said(minutes: float) -> dict:
     return {"type": "user", "timestamp": stamp(minutes), "message": {"content": "go on"}}
 
 
+def started(tool_id: str, minutes: float) -> dict:
+    return {"type": "call-started", "timestamp": stamp(minutes), "toolUseId": tool_id, "name": "Bash"}
+
+
 class WaitingTests(unittest.TestCase):
     def read(self, *rows: dict) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -53,6 +57,15 @@ class WaitingTests(unittest.TestCase):
         for name, rows in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.read(*rows), [])
+
+    def test_a_call_that_has_started_is_running_not_a_prompt_and_another_unstarted_call_still_is(self):
+        self.assertEqual(self.read(use("a", 9, "git push origin HEAD"), started("a", 9)), [])
+        self.assertEqual(self.read(use("a", 9, "git push origin HEAD"), started("other", 9)),
+                         ["lane7 waits 9m: Bash git push origin HEAD"])
+        both = {"type": "assistant", "timestamp": stamp(7), "message": {"content": [
+            {"type": "tool_use", "id": "p", "name": "Bash", "input": {"command": "git push origin HEAD"}},
+            {"type": "tool_use", "id": "q", "name": "Bash", "input": {"command": "rm -rf build"}}]}}
+        self.assertEqual(self.read(both, started("p", 7)), ["lane7 waits 7m: Bash rm -rf build"])
 
 
 if __name__ == "__main__":

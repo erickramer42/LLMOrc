@@ -90,7 +90,8 @@ class HandRead(NamedTuple):
     """The dispatch block's hand_read: a headless read beside the coordinator's hand check, sealed until the coordinator's
     findings are recorded (tasks/dispatch_hand_read.py, M-86). The stop numbers are the entry's: 20 pull requests, 21 days,
     60 USD in all. `after_sample` (off by default) reads each non-safety draft once the stop has closed the sample, one
-    read per head, marked outside the sample, under `max_cost_usd` and `weekly_cap_usd` in the last 7 days."""
+    read per head, marked outside the sample, under `max_cost_usd` and `weekly_cap_usd` in the last 7 days. `repro_tests`:
+    reader tests (ADR-0202, tasks/reader_repro.py), off by default."""
     on: bool = False
     model: str = "opus"
     effort: str = "high"
@@ -101,6 +102,7 @@ class HandRead(NamedTuple):
     timeout_min: int = 20
     after_sample: bool = False
     weekly_cap_usd: float = 20.0
+    repro_tests: bool = False
 
 
 APPROVED_READERS = ("opus",)
@@ -739,7 +741,7 @@ def _hand_read(value, name: str) -> Optional[HandRead]:
                "\"total_cap_usd\": <a number over 0 all reads may spend, default 60>, \"max_pulls\": <whole number over 0, default 20>, "
                "\"days\": <whole number over 0, default 21>, \"timeout_min\": <whole minutes, default 20>, \"after_sample\": <true or "
                "false (default false): read each non-safety draft past the sample, outside it>, \"weekly_cap_usd\": <a number "
-               "over 0 the reads past the sample may spend in 7 days, default 20>}")
+               "over 0 the reads past the sample may spend in 7 days, default 20>, \"repro_tests\": <true or false, default false>}")
     if value is None:
         return None
     if not isinstance(value, dict) or set(value) - set(HandRead._fields):
@@ -750,7 +752,7 @@ def _hand_read(value, name: str) -> Optional[HandRead]:
     word = (lambda v: isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9.-]*", v))
     if (not isinstance(got.on, bool) or not word(got.model) or not word(got.effort) or not number(got.max_cost_usd)
             or not number(got.total_cap_usd) or not whole(got.max_pulls) or not whole(got.days) or not whole(got.timeout_min)
-            or not isinstance(got.after_sample, bool) or not number(got.weekly_cap_usd)):
+            or not isinstance(got.after_sample, bool) or not number(got.weekly_cap_usd) or not isinstance(got.repro_tests, bool)):
         raise DispatchError(problem)
     if got.weekly_cap_usd < got.max_cost_usd:
         raise DispatchError(f"project {name!r}: dispatch.hand_read.weekly_cap_usd ({got.weekly_cap_usd}) is under max_cost_usd "
