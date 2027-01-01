@@ -16,6 +16,7 @@ from agent_tools import (
     precheck_caps,
     precheck_checks,
     precheck_syntax,
+    precheck_types,
     proc_tree,
     stale_pins,
     ui_screens,
@@ -594,6 +595,9 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     if screens:
         results += ui_screens.check(repo, head, screens, changed_files(run, repo, base, head), Result)
     results += generated_check(repo, base, head, run, generated or {})
+    types = precheck_types.check(repo, base, head, run, Result)
+    if types:
+        results.append(types)
     if tidy and _read(repo, TIDY_SCRIPT):
         results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
     if tidy:

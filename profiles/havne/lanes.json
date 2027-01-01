@@ -22,7 +22,8 @@
   "template": [
     "You are {lane}. SILENT TERMINAL from your first turn (owner): print nothing in your terminal: no plans, no progress, no \"waiting\" lines, no CI results, no recap, no reply to callbacks or harness nudges (end such turns with no text at all). Status goes to havne1 by SendMessage only (one line when waiting >15 min on CI or blocked). Your only terminal text ever is the last line: `Reported to havne1: <branch>@<sha>.`",
     "Read havne-state/coordination.md \"Now\", then do this one task: {task}",
-    "Tools (from {tools_dir}): agent_tools where <Symbol> before grep chains; build|ctest|tests <log> for failures; owner <PR> for the lane and worktree holding a branch; round for one digest of the coordination file, open pull requests and main CI; affected origin/main..HEAD for what to run. Verify with bash scripts/verify-turn.sh --changed plus the affected suites (it runs verify.sh in the build slot; a bare verify.sh is denied); changelog.d fragment if <cond>; no attribution lines. precheck (bare = origin/main..HEAD) before land.sh (a UI or consent change lists its screens: ui-run --build --cmake-option -DHAVNE_APP_GRAB=ON once, then ui-run --screen <name> grabs each PNG under the scratch dir and prints its path); land.sh pr on green, then gh pr merge N --auto --squash. Report to havne1 by SendMessage, 6 lines max."
+    "Tools (from {tools_dir}): agent_tools where <Symbol> before grep chains; build|ctest|tests <log> for failures; owner <PR> for the lane and worktree holding a branch; round for one digest of the coordination file, open pull requests and main CI; affected origin/main..HEAD for what to run. Verify with bash scripts/verify-turn.sh --changed plus the affected suites (it runs verify.sh in the build slot; a bare verify.sh is denied); changelog.d fragment if <cond>; no attribution lines. precheck (bare = origin/main..HEAD) before land.sh (a UI or consent change lists its screens: ui-run --build --cmake-option -DHAVNE_APP_GRAB=ON once, then ui-run --screen <name> grabs each PNG under the scratch dir and prints its path); land.sh pr on green, then gh pr merge N --auto --squash. Report to havne1 by SendMessage, 6 lines max.",
+    "Extend an existing case or table first: kill a mutant with an assertion in an existing case, and add a new case only where none fits."
   ],
   "context_size_warn": [100000, 160000],
   "board": {
@@ -63,7 +64,7 @@
     "caps_files": "scripts/filelength_check.py",
     "caps_functions": "scripts/tidy-size-baseline.txt",
     "passed_records": ["Testing/land/merged/{sha}"],
-    "checks_off": ["doc-links", "amendment-cites", "script-modes"],
+    "checks_off": ["script-modes"],
     "fix_rounds": "quick",
     "first_pushes": "quick",
     "fix_round_suites": ["bash", "scripts/verify-turn.sh", "--no-cross", "-R", "{ctest}"],
@@ -291,6 +292,7 @@
         "fallback": "wsl",
         "src": "$HOME/src/havne",
         "jobs": 6,
+        "lock_env": "HAVNE_SYNC_LOCK",
         "env": {
           "HAVNE_LINUX_JOBS": "{jobs}",
           "HAVNE_SYNC_LOCK": "$HOME/havne-turn.lock"
@@ -476,9 +478,19 @@
           "bash",
           "-c",
           "set -e; l={main}/.claude/skills/linux/linux.sh; bash $l sync; git -c core.quotepath=off ls-files --cached --others --exclude-standard | MSYS_NO_PATHCONV=1 wsl.exe -e bash -lc 'set -eo pipefail; cd '\"${HAVNE_WSL_SRC:?}\"'; w=$(mktemp); trap \"rm -f $w\" EXIT; LC_ALL=C sort > $w; find . -type f -not -path \"./build*\" -not -path \"./dist/*\" -not -regex \"\\./[^/]*\\.log\" | sed \"s#^\\./##\" | LC_ALL=C sort | LC_ALL=C comm -23 - $w | tr \"\\n\" \"\\0\" | xargs -0 -r rm -fv; p=$HOME/havne-pytest/bin/python3; [ -x $p ] || { echo \"ready check: no $p (python3 -m venv ~/havne-pytest; ~/havne-pytest/bin/pip install pytest)\"; exit 1; }; grep -qx \"Python3_EXECUTABLE:[A-Z]*=$p\" build-core/CMakeCache.txt 2>/dev/null || cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON -DPython3_EXECUTABLE=$p > /dev/null'; bash $l build core; bash $l test core -R \"'^(CliWriteTest\\.EveryModeIsInOneCase|PythonTest\\.test_operation_every_test_in_one_case)\\$'\""
-        ]
+        ],
+        "host": "set -eo pipefail; p=$HOME/havne-pytest/bin/python3; grep -qx \"Python3_EXECUTABLE:[A-Z]*=$p\" build-core/CMakeCache.txt 2>/dev/null || cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON -DPython3_EXECUTABLE=$p > /dev/null; cmake --build build-core -j {jobs} 2>&1 | tail -n 5; ctest --test-dir build-core --output-on-failure -R '^(CliWriteTest\\.EveryModeIsInOneCase|PythonTest\\.test_operation_every_test_in_one_case)$' 2>&1 | tail -n 15"
       }
     ],
+    "host": {
+      "sync": [
+        "bash",
+        "{main}/.claude/skills/linux/linux.sh",
+        "sync"
+      ],
+      "src_env": "HAVNE_WSL_SRC",
+      "check": "test -x $HOME/havne-pytest/bin/python3 && command -v cmake ninja ctest > /dev/null"
+    },
     "env": {
       "HAVNE_WSL_SRC": "$HOME/src/havne-ready-check",
       "HAVNE_LINUX_HOST": ""

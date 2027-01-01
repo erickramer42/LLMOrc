@@ -318,6 +318,14 @@ class CoordTextTests(unittest.TestCase):
                 self.assertLessEqual(set(re.findall(r"\{([a-z_]+)\}", text)), known | set(SKILL_CONFIG.get(item.get("config"), {})))
                 self.assertNotRegex(text, NAMES_OF_ONE_PROJECT)
 
+    def test_the_three_cleanup_skills_share_one_sweep_rules_section(self):
+        sections = {}
+        for name in ("prune-tests", "dead-code", "dedupe"):
+            text = (coord_text.PLUGIN_DIR / "skills" / name / "SKILL.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+            sections[name] = text.split("\n## Sweep rules\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(len(set(sections.values())), 1)
+        for rule in ("up to three areas", "No area is off limits by kind", "every mutant it kills still dies", "Script first"):
+            self.assertIn(rule, sections["dedupe"])
 
     def config_files(self):
         return [p for p in self.placed() if not p.endswith(("coordinator/SKILL.md", "lane/SKILL.md", "silent-terminal.md"))]

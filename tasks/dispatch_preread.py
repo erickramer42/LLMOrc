@@ -10,7 +10,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_env, dispatch_saver, dispatch_state, dispatch_usage, routes
+from tasks import (
+    client_adapter,
+    dispatch_env,
+    dispatch_push_read,
+    dispatch_saver,
+    dispatch_state,
+    dispatch_usage,
+    routes,
+)
 from tasks.dispatch_config import Config, DispatchError, PreRead
 from tasks.dispatch_hub import HubError
 
@@ -43,12 +51,14 @@ SEVERITY = """
 Give each finding its severity: "blocker" when it holds against the code and, shipped, gives a wrong result, loses data,
 breaks a build or a test, or is a changed doc claim the code contradicts; else "concern"."""
 SEVERITY_JSON = ', "severity": "blocker"'
+PUSH_LEAD = "You read the committed diff of branch {branch} at {head} before its first push, before a person's hand check."
 Client = Callable[[List[str], str, Path, float], dict]
 
 
 def run_dir(cfg: Config, pr: int, head: str) -> Path:
-    """The read's run folder, which holds its settings and deny files: one per pull request and head."""
-    return cfg.state_dir / FOLDER / f"pr-{pr}" / f"{head[:12]}.run"
+    """The read's run folder, which holds its settings and deny files: one per pull request and head (a before-push read,
+    with no pull request yet, under `before-push`)."""
+    return cfg.state_dir / FOLDER / (f"pr-{pr}" if pr else "before-push") / f"{head[:12]}.run"
 
 
 def argv(cfg: Config, pre: PreRead, settings: Path, effort: str = "", tree: Optional[Path] = None) -> List[str]:
@@ -156,10 +166,16 @@ def _git(run: Callable, tree: Path, *args: str) -> Optional[str]:
     return (out.stdout or "") if out.returncode == 0 else None
 
 
-def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable = subprocess.run,
-         client: Optional[Client] = None, web: str = "") -> dict:
+def read(cfg: Config, rec: dict, pr: Optional[int], head: str, tree: Path, run: Callable = subprocess.run,
+         client: Optional[Client] = None, web: str = "", before: Optional[dict] = None, before_push: bool = False,
+         limit_s: Optional[float] = None) -> dict:
     """One read of the pull request at `head` in the job's worktree: the record kept under the job record's `pre_read`;
-    `web` is the round's web-use line (dispatch_web.line), said in the brief before the task when the job used the web."""
+    `web` is the round's web-use line (dispatch_web.line), said in the brief before the task when the job used the web.
+    `before` is the round's before-push read (dispatch_push_read): when it ran (clean or with findings) on a diff
+    byte-identical to this head's, no client runs: the read is skipped, or, when that read named blockers, which the job
+    then pushed unchanged, they are this head's findings. With `before_push` it is that read, of the committed diff before
+    the first push (no pull request yet, PUSH_LEAD its first line), the diff's hash kept in `diff_sha`. `limit_s` caps the
+    client's time below pre_read's timeout_min."""
     pre = cfg.pre_read or PreRead()
     saved_model, effort = dispatch_saver.step(cfg, bool(rec.get("safety")))
     pre = pre._replace(model=saved_model or pre.model)
@@ -170,11 +186,26 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     diff = _git(run, tree, "diff", "--no-color", f"origin/{cfg.trunk}...HEAD")
     if not (diff or "").strip():
         return {**out, "state": SKIPPED, "note": f"skipped: no diff against origin/{cfg.trunk} could be read"}
+    sha = dispatch_push_read.diff_sha(diff)
+    if (before and before.get("state") in (CLEAN, FINDINGS) and before.get("diff_sha") == sha
+            and not before_push):
+        same = (f"the diff at {head[:7]} is byte-identical to the one read before the first push at "
+                f"{str(before.get('head'))[:7]}")
+        held = [f for f in before.get("findings") or [] if f.get("severity") != CONCERN]
+        out = {**out, "before_push": before.get("head")}
+        if held:
+            return {**out, "model": before.get("model") or pre.model, "state": FINDINGS, "findings": held,
+                    "note": f"{len(held)} blocker(s) carried, for a fix note: {same}"}
+        return {**out, "state": SKIPPED, "note": f"skipped: {same}"}
+    if before_push:
+        out["diff_sha"] = sha
     if len(diff) > DIFF_CHARS:
         diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
                           trunk=cfg.trunk, diff=diff, web=f"\n{web}\n" if web else "",
                           severity=SEVERITY if cfg.one_list else "", severity_json=SEVERITY_JSON if cfg.one_list else "")
+    if before_push:
+        prompt = PUSH_LEAD.format(branch=rec.get("branch"), head=head) + prompt[prompt.index("\n"):]
     refused = routes.client_refused(cfg, pre.model, read=True, tree=tree)
     if refused:
         return {**out, "state": FAILED, "note": f"failed: {refused}"}
@@ -183,8 +214,9 @@ def read(cfg: Config, rec: dict, pr: int, head: str, tree: Path, run: Callable =
     except (DispatchError, OSError) as exc:
         return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
     started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
+    timeout_s = pre.timeout_min * 60.0 if limit_s is None else min(pre.timeout_min * 60.0, limit_s)
     try:
-        obj = reader(cfg, client)(argv(cfg, pre, settings, effort, tree), prompt, tree, pre.timeout_min * 60.0)
+        obj = reader(cfg, client)(argv(cfg, pre, settings, effort, tree), prompt, tree, timeout_s)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)
@@ -229,23 +261,27 @@ def unavailable(rec: dict) -> Optional[str]:
 def fields(cfg: Config, rec: dict, changes: dict, tree: Optional[Path], run: Callable = subprocess.run,
            client: Optional[Client] = None) -> dict:
     """The round's `pre_read` change when one is due, the read made before the record leaves running, its brief saying the
-    round used the web when its `web` change says so (dispatch_web); else nothing."""
+    round used the web when its `web` change says so (dispatch_web), and skipped when the round's before-push read
+    (`push_read`, dispatch_push_read) read a byte-identical diff; else nothing."""
     head = changes.get("head") or rec.get("head")
     if (tree is None or not head or not (cfg.pre_read and cfg.pre_read.on)
             or not due(cfg, rec, changes, dispatch_state.read_all(cfg.state_dir))):
         return {}
     from tasks import dispatch_web
     web = dispatch_web.line(changes.get("web") or rec.get("web"))
-    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client, web)}
+    before = changes.get("push_read") or rec.get("push_read")
+    return {"pre_read": read(cfg, rec, changes.get("pr") or rec["pr"], head, Path(tree), run, client, web, before=before)}
 
 
 def line(rec: dict) -> str:
-    """The report's words on the round's read, with its cost; empty when there was none."""
-    got = rec.get("pre_read")
-    if not got:
-        return ""
-    count = f" {len(got['findings'])}" if got["state"] == FINDINGS else ""
-    return f", pre-read {got['state']}{count} ${got['cost']:.2f}"
+    """The report's words on the round's read and its before-push read, each with its cost; empty when there was none."""
+    out = []
+    for name, key in (("read before push", "push_read"), ("pre-read", "pre_read")):
+        got = rec.get(key)
+        if got:
+            count = f" {len(got.get('findings') or [])}" if got.get("state") == FINDINGS else ""
+            out.append(f", {name} {got.get('state')}{count} ${float(got.get('cost') or 0):.2f}")
+    return "".join(out)
 
 
 def _live(got: dict) -> dict:

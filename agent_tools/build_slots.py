@@ -11,7 +11,7 @@ FOLDER = re.compile(r"^build(?:-([a-z][a-z0-9]*))?(?:\.(\d+))?\.(lock|queue)$")
 KEYS = ("count", "until", "jobs", "env", "counts_in", "gpu_idle")
 GPU_IDLE = "gpu_idle"
 SSH = "ssh"
-SSH_KEYS = ("kind", "host_env", "fallback", "src", "connect_timeout_s")
+SSH_KEYS = ("kind", "host_env", "fallback", "src", "connect_timeout_s", "lock_env")
 VARIABLE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 CONNECT_S = 10
 JOBS = "{jobs}"
@@ -26,7 +26,8 @@ class Rule:
     """One slot: `count` builds at once and `env` on each build until `until` (always, without one); one build and no env after.
     With `counts_in`, each of its builds also takes a place in that slot, the pool, or waits for one. A `kind` of ssh
     runs its builds on the Linux host the `host_env` variable names, in its `src` copy of the tree, and serves only the
-    parity build of the slot named `fallback`, which takes the build whenever the host does not answer (ADR-0168).
+    parity build and the mutation run of the slot named `fallback`, which takes them whenever the host cannot
+    (ADR-0168). `lock_env` names the `env` variable whose value is the host's flock file on that copy (`host_lock`).
     With `idle_count` (lanes.json's `gpu_idle.count`), that count replaces `count` while no GPU run is on."""
     name: str = DEFAULT
     count: int = 1
@@ -40,10 +41,17 @@ class Rule:
     src: str = ""
     connect_timeout_s: int = CONNECT_S
     idle_count: int | None = None
+    lock_env: str = ""
 
     @property
     def remote(self) -> bool:
         return self.kind == SSH
+
+    @property
+    def host_lock(self) -> str:
+        """The flock file on the host that the slot's copy step takes while it writes the tree, expanded there; empty
+        without `lock_env`. Past `until` too, since it guards the tree, not the build's width."""
+        return self.env.get(self.lock_env, "") if self.lock_env else ""
 
     @property
     def leveled(self) -> bool:
@@ -158,7 +166,7 @@ def parse(section, queues: dict) -> dict:
         if remote and entry["kind"] != SSH:
             _rule(name, entry)
         if remote and name in named:
-            raise SlotError(f"turn.slots.{name} is an ssh slot, which takes only the parity build and never a queue's "
+            raise SlotError(f"turn.slots.{name} is an ssh slot, which takes only the parity build and the mutation run and never a queue's "
                             f"build or a whole lane: name it in no turn.queues.<q>.slot")
         if not remote and name not in named:
             raise SlotError(f"turn.slots.{name} is no slot a queue names: the slots are {', '.join(sorted(named))}")
@@ -291,4 +299,10 @@ def _ssh_rule(name: str, entry: dict, base: Rule) -> Rule:
     if isinstance(wait, bool) or not isinstance(wait, int) or not 1 <= wait <= 60:
         raise SlotError(f"{at}.connect_timeout_s is a whole number of seconds from 1 to 60: how long ssh waits for "
                         f"the host before the build falls back")
-    return Rule(name, base.count, base.until, base.jobs, base.env, None, SSH, host, entry["fallback"], entry["src"], wait)
+    lock = entry.get("lock_env", "")
+    if lock != "" and not (isinstance(lock, str) and lock in base.env and base.env[lock].strip()
+                           and '"' not in base.env[lock]):
+        raise SlotError(f"{at}.lock_env names a variable of {at}.env whose value is the host's flock file on its copy "
+                        f"of the tree, like HAVNE_SYNC_LOCK: the one its sync takes while it writes the tree")
+    return Rule(name, base.count, base.until, base.jobs, base.env, None, SSH, host, entry["fallback"], entry["src"], wait,
+                lock_env=lock)

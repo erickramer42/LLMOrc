@@ -297,14 +297,16 @@ class BuildLock:
         note = self.rule.note(self.q.clock(), self.gpu() if self.rule.leveled else None)
         return self.rule.label() + (f", {note}" if note else "")
 
-    def take(self, priority: bool, command: str, say=print) -> None:
+    def take(self, priority: bool, command: str, say=print, until: Callable[[], bool] | None = None) -> bool:
         """Waits in line for a place in the slot, then for the floor of free memory; a nested run and a run that
         already holds its place take nothing. Inside a command that holds the test lock, a run that would wait at
         all, for a place, the build ahead or the floor, gives that lock back to the test line before it waits and
         takes it again with the place (ADR-0170). A slot that counts in a pool takes the pool's place first, the same
-        way, then its own (ADR-0168)."""
+        way, then its own (ADR-0168). With `until`, read after each try at the slot's own place: False, with nothing
+        held and no ticket in line, once it holds (inside a command that holds the test lock, read once, before that
+        lock is lent); True once the place is taken."""
         if self.q.held is not None:
-            return
+            return True
         outer = test_lock.lent(self.environ, self.q)
         if outer is None and self.quiet is not None and not self.passes_through():
             self.quiet.wait(say, self.environ)
@@ -314,15 +316,21 @@ class BuildLock:
         if self.passes_through():
             self.nested = True
             self.marker = self.environ[MARKER]
-            return
+            return True
         self.nested = False
         prio = priority or self.priority
         if outer is None:
-            self.q.take_lock(prio, "", say, self.what(), command)
+            if not self.q.take_lock(prio, "", say, self.what(), command, until):
+                self.drop()
+                return False
             self.claim(say, command)
         elif not (self.ready_now() and self._at_once(prio, command, say)):
+            if until is not None and until():
+                self.drop()
+                return False
             from agent_tools import turn_locks
             turn_locks.lend(self, outer, prio, command, say)
+        return True
 
     def take_now(self, priority: bool, command: str, say=print) -> bool:
         """A place taken only when taking it waits for nothing: not for a place, the build ahead, the memory floor or a

@@ -201,10 +201,11 @@ class CloseTests(OpenCase):
         lane_open.write_record(self.record, {"pid": 4321, "start": 7, "start_file": str(self.dir / "s.txt")})
         return folder
 
-    def close(self, alive=True, start=7, dry_run=False):
+    def close(self, alive=True, start=7, dry_run=False, table=()):
         self.killed = []
-        return lane_open.close_lane(self.proj, "lane3", dry_run=dry_run, kill=self.killed.append,
-                                    is_alive=lambda pid: alive, start_of=lambda pid: start)
+        with mock.patch.object(lane_open.lane_config, "launch", return_value={"client": ["aclient", "-n", "{lane}"]}):
+            return lane_open.close_lane(self.proj, "lane3", dry_run=dry_run, kill=self.killed.append,
+                                        is_alive=lambda pid: alive, start_of=lambda pid: start, read=lambda: list(table))
 
     def refused(self, **kw):
         with self.assertRaises(lane_open.LaneOpenError) as caught:
@@ -240,6 +241,48 @@ class CloseTests(OpenCase):
         self.assertEqual(self.killed, [])
         self.record.unlink()
         self.assertIn("no session pid recorded", self.refused())
+
+    def test_a_lane_with_no_recorded_pid_is_closed_through_its_one_live_client_named_for_it(self):
+        def proc(pid, parent, command):
+            return {"ProcessId": pid, "ParentProcessId": parent, "CommandLine": command}
+
+        client = 'C:\\tools\\aclient.exe -n lane3 --model opus --effort high "You are lane3. Read it"'
+        cases = {
+            "one client": ([proc(10, 1, client)], "lane3: stopped pid 10 (found by the lane's name), row cleared", [10]),
+            "a wrapper and its client are one session": (
+                [proc(10, 1, "aclient -n lane3 --model x"), proc(11, 10, "aclient --name=lane3")],
+                "lane3: stopped pid 10 (found by the lane's name), row cleared", [10]),
+            "another lane, another program, a name only in the text": (
+                [proc(10, 1, "aclient -n lane30"), proc(11, 1, "python lane_session.py -- aclient -n lane3"),
+                 proc(12, 1, 'aclient -n lane2 "You are lane3 -n lane3"')], None, []),
+            "two clients": ([proc(10, 1, "aclient -n lane3"), proc(11, 1, "aclient -n lane3")], "2 aclient processes", []),
+            "none": ([], "no live aclient process is named lane3", []),
+        }
+        self.opened()
+        for name, (table, expect, stopped) in cases.items():
+            with self.subTest(name):
+                self.rows(("lane3", "opus high | feat/c | done"))
+                lane_open.write_record(self.record, {"start_file": str(self.dir / "s.txt")})
+                if expect and expect.startswith("lane3:"):
+                    self.assertEqual(self.close(table=table), [expect])
+                else:
+                    self.assertIn(expect or "no live aclient process", self.refused(table=table))
+                self.assertEqual(self.killed, stopped)
+                self.assertIn("| lane3 | opus high | feat/c | cleared |" if stopped else "| done |", self.board)
+
+    def test_a_lane_found_by_name_keeps_every_refusal_and_never_stops_this_session(self):
+        folder = self.opened()
+        self.record.unlink()
+        table = [{"ProcessId": 10, "ParentProcessId": 1, "CommandLine": "aclient -n lane3"},
+                 {"ProcessId": os.getpid(), "ParentProcessId": 10, "CommandLine": "python"}]
+        self.assertIn("no live aclient process", self.refused(table=table))
+        table = [{"ProcessId": 10, "ParentProcessId": 1, "CommandLine": "aclient -n lane3"}]
+        self.rows(("lane3", "opus high | feat/c | running"))
+        self.assertIn("is not idle", self.refused(table=table))
+        self.rows(("lane3", "opus high | feat/c | done"))
+        (folder / "scratch.txt").write_text("x", encoding="utf-8")
+        self.assertIn("1 uncommitted file", self.refused(table=table))
+        self.assertEqual(self.killed, [])
 
     def test_a_session_that_already_ended_is_cleared_without_a_stop_and_the_dry_run_changes_nothing(self):
         self.opened()

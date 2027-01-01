@@ -1,7 +1,7 @@
 {"entries": [
  {"paths": ["llmorch/orchestrator.py"], "docs": ["docs/usage.md#reviews"]},
  {"paths": ["agent_tools/cli_parser.py"], "docs": ["docs/usage.md#agent-tools"]},
- {"paths": ["tasks/__main__.py", "tasks/dispatch.py", "tasks/commit_freeze.py", "tasks/scratch_run.py", "tasks/run_queue.py", "tasks/dispatch_hand_replay.py", "tasks/dispatch_plant.py", "tasks/dispatch_plant_read.py", "tasks/lumo_dev_read.py", "tasks/lumo_dev_score.py", "tasks/replay_pilot.py", "tasks/change_record.py", "tasks/change_land.py", "tasks/hook_probe.py", "tasks/local_ci.py", "tasks/trunk_watch.py"], "docs": ["docs/usage.md#task-board", "docs/usage-dispatch.md"]},
+ {"paths": ["tasks/__main__.py", "tasks/dispatch.py", "tasks/commit_freeze.py", "tasks/scratch_run.py", "tasks/run_queue.py", "tasks/dispatch_hand_replay.py", "tasks/dispatch_plant.py", "tasks/dispatch_plant_read.py", "tasks/lumo_dev_read.py", "tasks/lumo_dev_score.py", "tasks/replay_pilot.py", "tasks/change_record.py", "tasks/change_land.py", "tasks/hook_probe.py", "tasks/local_ci.py", "tasks/trunk_watch.py", "tasks/dispatch_push_read.py"], "docs": ["docs/usage.md#task-board", "docs/usage-dispatch.md"]},
  {"paths": ["mcp_server/__main__.py", "mcp_server/tracing_prs.py"], "docs": ["docs/usage.md#mcp-server"]}
 ],
 "readme": [

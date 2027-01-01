@@ -5,7 +5,7 @@ import re
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from agent_tools import (
     VERSION,
@@ -16,6 +16,7 @@ from agent_tools import (
     lane_config,
     precheck,
     prose_check,
+    py_scope,
     stale_pins,
     unslop,
 )
@@ -87,6 +88,7 @@ class Result(NamedTuple):
     changes: Tuple[Change, ...] = ()
     kind: str = "prose"
     docfix: Tuple[int, int] = (0, 0)
+    refused: Tuple[str, ...] = ()
 
 
 def config(proj: Project, days: int = 0) -> Config:
@@ -193,8 +195,16 @@ def apply_fixes(wt: Path, hits: List[prose_check.Hit]) -> Dict[str, int]:
     return changed
 
 
-def apply_pins(wt: Path, stale: stale_pins.Stale, allowed: List[str]) -> Dict[str, int]:
-    """Replaces an old string literal with its one new form on each listed test line of the allowed files; lines changed per file."""
+def _refusal(hit: stale_pins.Hit, new: str, names: Optional[List[str]]) -> str:
+    why = ("the file would no longer parse" if names is None
+           else f"it would read {', '.join(names)}, which the scope it lands in does not bind")
+    return f"`{hit.path}:{hit.line}` {_shown(hit.literal)!r} to {_shown(new)!r} left alone: {why}"
+
+
+def apply_pins(wt: Path, stale: stale_pins.Stale, allowed: List[str], refused: Optional[List[str]] = None) -> Dict[str, int]:
+    """Replaces an old string literal with its one new form on each listed test line of the allowed files; lines changed per file.
+    In a Python file a replacement that makes the line read a name its scope does not bind, or that breaks the parse, is
+    refused (py_scope.unbound) and named in refused."""
     changed: Dict[str, int] = {}
     for hit in stale.hits:
         new = stale.renames.get(hit.literal)
@@ -205,7 +215,13 @@ def apply_pins(wt: Path, stale: stale_pins.Stale, allowed: List[str]) -> Dict[st
         quoted = '"' + hit.literal + '"'
         if len(lines) < hit.line or quoted not in lines[hit.line - 1]:
             continue
+        before = "".join(lines)
         lines[hit.line - 1] = lines[hit.line - 1].replace(quoted, '"' + new + '"')
+        names = py_scope.unbound(before, "".join(lines), hit.line) if hit.path.endswith(".py") else []
+        if names != []:
+            if refused is not None:
+                refused.append(_refusal(hit, new, names))
+            continue
         with open(wt / hit.path, "w", encoding="utf-8", newline="") as handle:
             handle.write("".join(lines))
         changed[hit.path] = changed.get(hit.path, 0) + 1
@@ -311,6 +327,7 @@ def run(proj: Project, cfg: Config, apply: bool, today: str, kind: str = "prose"
         dropped: Dict[str, str] = {}
         message = MESSAGE
         by_pins: Dict[str, int] = {}
+        refused: List[str] = []
         docfix = (0, 0)
         dead: List[dead_code.Dead] = []
         if kind == "dead-code":
@@ -326,7 +343,7 @@ def run(proj: Project, cfg: Config, apply: bool, today: str, kind: str = "prose"
             pins = {h.path for h in report.pins.hits if h.literal in report.pins.renames}
             kept, dropped = screen(sorted(chars | pins), cfg)
             by_chars = apply_fixes(wt, [h for h in report.prose if h.path in kept])
-            by_pins = apply_pins(wt, report.pins, kept)
+            by_pins = apply_pins(wt, report.pins, kept, refused)
             fixed = {path: by_chars.get(path, 0) + by_pins.get(path, 0) for path in sorted(by_chars.keys() | by_pins.keys())}
             message = BOTH_MESSAGE if by_chars and by_pins else PIN_MESSAGE if by_pins else MESSAGE
         branch = sha = ""
@@ -337,7 +354,7 @@ def run(proj: Project, cfg: Config, apply: bool, today: str, kind: str = "prose"
             changes = diff_changes(proj.git("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", "HEAD~", "HEAD", cwd=wt))
             report = gather(wt, proj.name, cfg, base, "HEAD")
         return Result(cfg, proj.name, report._replace(dead=dead), fixed, branch, sha, str(wt) if keep else "", dropped,
-                      changes, kind, docfix)
+                      changes, kind, docfix, tuple(refused))
     finally:
         if not keep:
             proj.git("worktree", "remove", "--force", str(wt), ok=(0, 128))
@@ -402,6 +419,8 @@ def body(result: Result, apply: bool) -> str:
     unread = stale_pins.NOT_READ[:1].upper() + stale_pins.NOT_READ[1:] + "." if rep.pins.unread else ""
     out += (_section("Prose rules", prose) + _section("Stale pins", [] if unread else pins, unread)
             + _section("Doc check", docs, skipped))
+    if result.refused:
+        out += _section("Refused replacements", list(result.refused))
     if result.kind == "dead-code":
         out += _section("Dead code", [f"`{d.path}:{d.line}` {d.kind} {d.name}: {d.why}" for d in rep.dead if not d.fixed])
     return "\n".join(out).rstrip("\n") + "\n"
@@ -463,7 +482,7 @@ def main(args) -> int:
         payload = {"version": VERSION, "project": result.name, "branch": result.branch, "sha": result.sha,
                    "worktree": result.worktree, "fixed": result.fixed, "dropped": result.dropped, "digest": lines, "body": text,
                    "prose": rows(result.report)[0], "pins": rows(result.report)[1], "pins_unread": result.report.pins.unread,
-                   "docs": rows(result.report)[2], "kind": result.kind,
+                   "docs": rows(result.report)[2], "kind": result.kind, "refused": list(result.refused),
                    "dead": [d._asdict() for d in result.report.dead]}
         print(json.dumps(payload, indent=1))
         return 0

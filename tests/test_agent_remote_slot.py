@@ -61,6 +61,7 @@ class Config(unittest.TestCase):
             ("a local slot counting in it", {"wsl": {"counts_in": "remote"}, "remote": REMOTE}, QUEUES, "an ssh slot: name a slot on this machine"),
             ("two on one fallback", {"remote": REMOTE, "skynet": REMOTE}, QUEUES, "both fall back to wsl"),
             ("an ssh key on a local slot", {"wsl": {"host_env": "HAVNE_LINUX_HOST"}}, QUEUES, "wsl has host_env"),
+            ("a lock its env does not hold", {"remote": {**REMOTE, "lock_env": "HAVNE_LOCK"}}, QUEUES, "lock_env names a variable of"),
         ]
         for label, slots, queues, says in cases:
             with self.subTest(label):
@@ -87,19 +88,22 @@ class Routing(unittest.TestCase):
         self.assertIsNone(build_slots.remote_for(rules, "build"))
         self.assertEqual((rules["remote"].host_env, rules["remote"].src, rules["remote"].build_env(0)["HAVNE_LINUX_JOBS"]),
                          ("HAVNE_LINUX_HOST", "$HOME/src/havne", "6"))
+        self.assertEqual(rules["remote"].host_lock, "$HOME/havne-turn.lock")
         self.assertNotIn("remote", capacity.places(rules, 0))
         self.assertEqual(build_slots.local_env(SimpleNamespace(rules=rules, rule=rules["wsl"])), {"HAVNE_LINUX_HOST": ""})
         self.assertEqual(build_slots.local_env(SimpleNamespace(rules=rules, rule=rules["build"])), {})
 
-    def test_a_mutation_run_stays_in_wsl_and_its_copy_never_goes_to_the_host(self):
+    def test_a_mutation_run_the_host_does_not_take_runs_in_wsl_and_its_copy_never_goes_to_the_host(self):
         rules = build_slots.parse(SLOTS, QUEUES)
         plan = SimpleNamespace(env={"HAVNE_WSL_SRC": "$HOME/src/{tree}"}, rules=rules, rule=rules["wsl"], queue="linux")
         cfg = SimpleNamespace(base="origin/main", queue="linux", src_env="HAVNE_WSL_SRC", vcan_fix="fix", python="python3",
-                              scripts="scripts", timeout=60, jobs=2, stop_after=10, wsl=["wsl.exe", "-e", "bash", "-lc"])
+                              scripts="scripts", timeout=60, jobs=2, stop_after=10, wsl=["wsl.exe", "-e", "bash", "-lc"],
+                              sync=["bash", "linux.sh", "sync"])
         seen = {}
         with mock.patch.dict(os.environ, {"HAVNE_LINUX_HOST": HOST}), \
                 mock.patch.object(mutate_changed, "_plan", return_value=(1, [])), \
                 mock.patch.object(mutate_changed, "_range", return_value="b"), \
+                mock.patch.object(mutate_changed.mutate_host, "serve", return_value="busy"), \
                 mock.patch.object(mutate_changed.turn, "load", return_value=(Path("/state"), plan)), \
                 mock.patch.object(mutate_changed.turn, "main_tree", return_value="/main"), \
                 mock.patch.object(mutate_changed, "_vcan", return_value=True), \
@@ -113,12 +117,14 @@ class Routing(unittest.TestCase):
 class FakeSsh:
     """ssh answering from a table by what it runs: the probe, the build, the report's copy."""
 
-    def __init__(self, probe=0, build=0, fetch=0):
-        self.codes, self.calls = {"true": probe, "bash": build, "cat": fetch}, []
+    def __init__(self, probe=0, build=0, fetch=0, tree=0):
+        self.codes, self.calls = {"true": probe, "bash": build, "cat": fetch, "tree": tree}, []
 
     def __call__(self, argv, out=None, timeout=None):
         self.calls.append((argv, timeout))
         what = argv[-1].split()[0]
+        if what == "flock":
+            what = "tree" if argv[-1].endswith(" true") else "bash"
         if out is not None and self.codes[what] != remote_slot.LOST:
             out.write(b"{}" if what == "cat" else b"built\nFAILED: core\n")
         return self.codes[what]
@@ -209,6 +215,26 @@ class Parity(unittest.TestCase):
                 self.wsl.clear()
                 got = self.build(ssh, host, section)
                 self.assertEqual((got.status, len(ssh.calls), len(self.wsl)), ("pass", calls, 1))
+                self.assertIn(says, self.err)
+
+    def test_with_a_host_lock_the_build_runs_under_it_and_a_run_that_holds_it_sends_the_build_to_wsl(self):
+        rules = build_slots.parse({**SLOTS, "remote": {**REMOTE, "lock_env": "HAVNE_SYNC_LOCK"}}, QUEUES)
+        self.plan.rules, self.plan.rule = rules, rules["wsl"]
+        ssh = FakeSsh()
+        self.assertEqual(self.build(ssh).status, "pass")
+        self.assertEqual(self.wsl, [])
+        under = 'flock -n -E 75 "$HOME/havne-turn.lock" '
+        self.assertEqual([c[0][-1].split(" bash -lc ")[0] for c in ssh.calls],
+                         ["true", under + "true", under.rstrip(), 'cat "$HOME/src/havne/.llmorch-parity-report.json"'])
+        for label, ssh, synced, says in (
+                ("held before the copy", FakeSsh(tree=75), [""], f"a run on {HOST} still holds $HOME/havne-turn.lock"),
+                ("taken before the build", FakeSsh(build=75), [HOST, ""],
+                 f"a run on {HOST} took $HOME/havne-turn.lock before the build")):
+            with self.subTest(label):
+                self.wsl.clear()
+                self.synced.clear()
+                self.assertEqual(self.build(ssh).status, "pass")
+                self.assertEqual((len(self.wsl), [e["HAVNE_LINUX_HOST"] for e in self.synced]), (1, synced))
                 self.assertIn(says, self.err)
 
     def test_a_build_that_fails_on_the_host_fails_the_suites_and_is_not_run_again_in_wsl(self):

@@ -19,6 +19,7 @@ from tasks import (
     dispatch_light,
     dispatch_multi_read,
     dispatch_push_guard,
+    dispatch_push_read,
     dispatch_rerun,
     dispatch_state_table,
     github_host,
@@ -257,13 +258,14 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(str(exc)) from None
     dispatch_push_guard.write(files.hooks, "" if rec.get("report") else rec.get("branch") or "", hooks,
-                              (records_dir().resolve(), cfg.project), sandboxed=bool(cfg.run_in))
+                              (records_dir().resolve(), cfg.project), sandboxed=bool(cfg.run_in),
+                              pre_read=dispatch_push_read.due(cfg, rec))
     gate = dispatch_rerun.write(cfg, rec, files.hooks, local=RUN_IN_OS if cfg.run_in else None, clone=bool(cfg.run_in))
     if gate:
         print(f"dispatch: {gate}", file=sys.stderr)
-    table = dispatch_state_table.write(cfg, rec, files.hooks)
-    if table:
-        print(f"dispatch: {table}", file=sys.stderr)
+    for said in (dispatch_state_table.write(cfg, rec, files.hooks), dispatch_push_read.write(cfg, rec, files.hooks)):
+        if said:
+            print(f"dispatch: {said}", file=sys.stderr)
     return files
 
 

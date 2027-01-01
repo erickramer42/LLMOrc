@@ -22,6 +22,7 @@ from tasks import (
 )
 from tasks.board import records_dir
 from tasks.dispatch_config_arms import FixModelArm, JobLookup, LightStart, MultiRead
+from tasks.dispatch_config_reads import PreRead
 from tasks.dispatch_config_spend import Pace, Saver
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
@@ -77,19 +78,12 @@ class Pool(NamedTuple):
     key_command: Tuple[str, ...] = ()
 
 
-class PreRead(NamedTuple):
-    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread)."""
-    on: bool = True
-    model: str = "fable"
-    max_cost_usd: float = 2.0
-    timeout_min: int = 15
-
-
 class HandRead(NamedTuple):
     """The dispatch block's hand_read: a headless read beside the coordinator's hand check, sealed until the coordinator's
     findings are recorded (tasks/dispatch_hand_read.py, M-86). The stop numbers are the entry's: 20 pull requests, 21 days,
     60 USD in all. `after_sample` (off by default) reads each non-safety draft once the stop has closed the sample, one
-    read per head, marked outside the sample, under `max_cost_usd` and `weekly_cap_usd` in the last 7 days."""
+    read per head, marked outside the sample, under `max_cost_usd` and `weekly_cap_usd` in the last 7 days. `repro_tests`:
+    reader tests (ADR-0202, tasks/reader_repro.py), off by default."""
     on: bool = False
     model: str = "opus"
     effort: str = "high"
@@ -100,6 +94,7 @@ class HandRead(NamedTuple):
     timeout_min: int = 20
     after_sample: bool = False
     weekly_cap_usd: float = 20.0
+    repro_tests: bool = False
 
 
 APPROVED_READERS = ("opus",)
@@ -669,14 +664,15 @@ def _models(value, name: str) -> Tuple[str, ...]:
 
 def _pre_read(value, name: str) -> Optional[PreRead]:
     problem = (f"project {name!r}: dispatch.pre_read takes {{\"on\": true or false, \"model\": <the client's model name, default "
-               "fable>, \"max_cost_usd\": <a number over 0 a read may spend, default 2>, \"timeout_min\": <whole minutes, default 15>}}")
+               "fable>, \"max_cost_usd\": <a number over 0 a read may spend, default 2>, \"timeout_min\": <whole minutes, default 15>, "
+               "\"before_push\": true or false (read a job's committed diff before its first push too), default false}}")
     if value is None:
         return None
     if not isinstance(value, dict) or set(value) - set(PreRead._fields):
         raise DispatchError(problem)
     got = PreRead(**value)
     cost, minutes = got.max_cost_usd, got.timeout_min
-    if (not isinstance(got.on, bool) or not isinstance(got.model, str) or not re.fullmatch(r"[a-z][a-z0-9.-]*", got.model)
+    if (not isinstance(got.on, bool) or not isinstance(got.before_push, bool) or not isinstance(got.model, str) or not re.fullmatch(r"[a-z][a-z0-9.-]*", got.model)
             or isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost <= 0
             or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1):
         raise DispatchError(problem)
@@ -737,7 +733,7 @@ def _hand_read(value, name: str) -> Optional[HandRead]:
                "\"total_cap_usd\": <a number over 0 all reads may spend, default 60>, \"max_pulls\": <whole number over 0, default 20>, "
                "\"days\": <whole number over 0, default 21>, \"timeout_min\": <whole minutes, default 20>, \"after_sample\": <true or "
                "false (default false): read each non-safety draft past the sample, outside it>, \"weekly_cap_usd\": <a number "
-               "over 0 the reads past the sample may spend in 7 days, default 20>}")
+               "over 0 the reads past the sample may spend in 7 days, default 20>, \"repro_tests\": <true or false, default false>}")
     if value is None:
         return None
     if not isinstance(value, dict) or set(value) - set(HandRead._fields):
@@ -748,7 +744,7 @@ def _hand_read(value, name: str) -> Optional[HandRead]:
     word = (lambda v: isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9.-]*", v))
     if (not isinstance(got.on, bool) or not word(got.model) or not word(got.effort) or not number(got.max_cost_usd)
             or not number(got.total_cap_usd) or not whole(got.max_pulls) or not whole(got.days) or not whole(got.timeout_min)
-            or not isinstance(got.after_sample, bool) or not number(got.weekly_cap_usd)):
+            or not isinstance(got.after_sample, bool) or not number(got.weekly_cap_usd) or not isinstance(got.repro_tests, bool)):
         raise DispatchError(problem)
     if got.weekly_cap_usd < got.max_cost_usd:
         raise DispatchError(f"project {name!r}: dispatch.hand_read.weekly_cap_usd ({got.weekly_cap_usd}) is under max_cost_usd "
