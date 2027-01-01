@@ -778,7 +778,8 @@ def fix_command(cfg: Config, args: argparse.Namespace, say: Say) -> int:
 
 
 def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
-    """`dispatch nightly`: with --send, each merge or end left unsettled on the roadmap settled again first; then the report."""
+    """`dispatch nightly`: with --send, each merge or end left unsettled on the roadmap settled again first; then the report,
+    and in a new ISO week the project's check candidates when its check_candidates.weekly is on."""
     stamp = datetime.now().astimezone()
     hub = Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     if args.send:
@@ -787,6 +788,9 @@ def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
     dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
                             stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
     dispatch_nightly.sweep_notes(cfg.project, stamp, say)
+    from agent_tools import check_candidates
+
+    check_candidates.weekly(cfg, notifier(cfg) if args.send else None, stamp, say)
 
 
 def command(args: argparse.Namespace, say: Say = print) -> int:
