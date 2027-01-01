@@ -1,4 +1,4 @@
-"""Arm on approval: pr-watch arms auto-merge on a non-safety pull request once the reviewer account's APPROVE stands at the head, every check passed and nothing holds it, so it waits for no sweep. The arm is the user's own login, as the dispatcher arms its own job pull requests, and is on the dispatcher's action record first and confirmed after, so ADR-0108 does not read it as a person's. When GitHub refuses the arm because the pull request is already clean, it merges now at the checked head instead, on the same record."""
+"""Arm on approval: pr-watch arms auto-merge on a non-safety pull request once the reviewer account's APPROVE stands at the head, every check passed and nothing holds it, so it waits for no sweep; where the project asks for a hand check (coordination.coordinator_hand_check) nothing holds it only once one stands at that head. The arm is the user's own login, as the dispatcher arms its own job pull requests, and is on the dispatcher's action record first and confirmed after, so ADR-0108 does not read it as a person's. When GitHub refuses the arm because the pull request is already clean, it merges now at the checked head instead, on the same record."""
 
 import contextlib
 import json
@@ -7,7 +7,9 @@ from typing import Callable
 from tasks import (
     dispatch_acts,
     dispatch_config,
+    dispatch_hand_read,
     dispatch_hold,
+    pr_hand_check,
     pr_open_items,
     pr_review,
     pr_sweep_hold,
@@ -21,6 +23,7 @@ from tasks.projects import Project, _glob
 
 SAFETY_LABELS = ("safety", "abi")
 CLEAN = "is in clean status"
+HAND_CHECK = "the project asks for a hand check (coordination.coordinator_hand_check) and none is recorded at"
 
 
 class MergeUnread(TaskError):
@@ -44,6 +47,24 @@ def _safety(cfg: Config, gh: GitHub, pull: dict) -> str:
     return ""
 
 
+def unchecked(board: Board, proj: Project, cfg: Config, pull: dict) -> str:
+    """Why a non-safety pull request is held for its hand check, or "" when none is asked for or one stands: with
+    coordination.coordinator_hand_check on, an approval alone never arms or merges, so it holds until pr_hand_check.recorded
+    finds a hand check at the head it has now, or the hosted hand read there counts as one (dispatch_hand_read.hand_check);
+    a check at an older head does not count, so a new head holds again. Off, or with no coordination block, nothing holds."""
+    rule = proj.coordination
+    if not (rule and rule.coordinator_hand_check):
+        return ""
+    number, head = pull["number"], pull["head"]
+    if pr_hand_check.recorded(board.dir.parent, proj.github, number, head):
+        return ""
+    read = dispatch_hand_read.hand_check(cfg, number, head)
+    if read.kind == dispatch_hand_read.PASS:
+        return ""
+    told = f"; headless hand check: {read.why}" if read.kind == dispatch_hand_read.HOLD else ""
+    return f"held: {HAND_CHECK} {head[:12]} (pr-hand-check){told}"
+
+
 def _why_not(board: Board, proj: Project, gh: GitHub, cfg: Config, pull: dict, record: dict) -> str:
     """Why this approved head is not armed, or "" when it is to be."""
     number, head = pull["number"], pull["head"]
@@ -58,6 +79,9 @@ def _why_not(board: Board, proj: Project, gh: GitHub, cfg: Config, pull: dict, r
     why = _safety(cfg, gh, pull)
     if why:
         return why
+    held = unchecked(board, proj, cfg, pull)
+    if held:
+        return held
     checks = gh.checks(head, proj.unrun_cancels)
     if not checks.green:
         return checks.why(head)
@@ -89,15 +113,16 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     dispatcher whose arm is not held, the pull request is no draft and no safety one, every check passed and no review
     item is open, recorded on the dispatcher's action record and on the head's review record so it is never armed twice;
     merges it now instead when GitHub refuses the arm as clean (_merge_now); says nothing for a project with no dispatcher, an armed pull request or a head the reviewer account does not
-    approve. The hold of pr_sweep_hold (a person's, or a sweep's pull request with no hand check at its head) is read
-    again from the files just before the arm and before the merge, on the pull request GitHub shows then, so a hold set
+    approve. The hold of pr_sweep_hold (a person's, or a sweep's pull request with no hand check at its head) and, with
+    coordination.coordinator_hand_check on, the hold of every pull request with no hand check at its head (unchecked) are
+    read again from the files just before the arm and before the merge, on the pull request GitHub shows then, so a hold set
     since the pass began stops them."""
     if pull.get("auto_merge"):
         return ""
     number, head = pull["number"], pull["head"]
 
     def still(now: dict) -> str:
-        return pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, now)
+        return pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, now) or unchecked(board, proj, cfg, now)
     path = pr_review.record_path(board, proj.github, number, head)
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get("attribution_hold") \
