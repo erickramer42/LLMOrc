@@ -30,7 +30,7 @@ from agent_tools import (
     turn_locks,
 )
 
-KEYS = ("build", "test", "whole", "before_test")
+KEYS = ("build", "test", "whole", "before_test", "list")
 PLACE = re.compile(r"\{(\w+)\}")
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 KNOWN = ("main", "tree", "tmp")
@@ -546,6 +546,11 @@ def command(args, proj, route=None) -> int:
     run = Run(mode)
     skip = build_paths.skip_line(top, plan.build_paths) \
         if mode in SKIPPABLE and "build" in plan.commands and os.environ.get(ALWAYS_BUILD) != "1" else ""
+    if skip and mode == "split" and "list" in plan.commands:
+        again = build_paths.holds(top, plan.commands["list"], extra)
+        if again:
+            build_lock.say_stderr(again)
+            skip = ""
     try:
         found = batch() if batch else {}
         if found:

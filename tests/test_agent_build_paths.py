@@ -91,6 +91,40 @@ class CommandTests(ProjectCase):
         self.assertIn("mode=split", result)
         self.assertFalse(any(p.name.startswith("build") for p in self.state.iterdir()))
 
+    def listing(self, total):
+        """A `list` command that prints ctest -N's total (and the -R it was given) after marking that it ran."""
+        code = MARK + "; print('Total Tests: ' + sys.argv[3]); sys.exit(int(sys.argv[4]))"
+        return [sys.executable, "-c", code, str(self.marks), "l", str(total[0]), str(total[1])]
+
+    def test_a_docs_only_diff_builds_first_when_the_tree_holds_no_case_for_the_tests(self):
+        cases = [("a built tree holding the case", (1, 0), "lt", 0),
+                 ("a tree with no build", (0, 1), "lbt", 0),
+                 ("a build without the named case yet", (0, 0), "lbt", 0),
+                 ("a case that exists nowhere", (0, 0), "lbt", 1)]
+        for label, total, want, status in cases:
+            with self.subTest(label):
+                self.setUp()
+                test = [sys.executable, "-c", MARK + "; sys.exit(int(sys.argv[3]))", str(self.marks), "t", str(status)]
+                self.lanes(CPP, list=self.listing(total), test=test)
+                self.branch()
+                got, ran, err, result = self.turn("--", "-R", "^Case$")
+                self.assertEqual((got, ran), (status, want))
+                self.assertEqual("build runs after all" in err, "b" in want)
+                self.assertEqual(f"step={build_paths.STEP}" in result, "b" not in want)
+
+    def test_a_named_case_reaches_the_list_command_and_the_no_case_line_names_it(self):
+        cases = [(["-R", "^A$", "--no-cross"], "-R ^A$"), ([], "holds no test")]
+        for extra, want in cases:
+            with self.subTest(extra=extra):
+                run = mock.Mock(return_value=(0, "Total Tests: 0\n"))
+                line = build_paths.holds("/w/a", ["ctest", "-N"], extra, run=run)
+                self.assertEqual(run.call_args.args[0], ["ctest", "-N"] + extra[:2])
+                self.assertIn(want.replace("-R ", ""), line)
+        for out, code in (("Total Tests: 3\n", 1), ("no such dir\n", 0), ("", 0)):
+            with self.subTest(out=out, code=code):
+                run = mock.Mock(return_value=(code, out))
+                self.assertTrue(build_paths.holds("/w/a", ["ctest", "-N"], [], run=run))
+
     def test_a_build_only_turn_on_a_docs_only_diff_runs_nothing_and_passes(self):
         self.lanes(CPP)
         self.branch()
