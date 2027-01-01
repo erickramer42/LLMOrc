@@ -16,9 +16,7 @@ python scripts/adr_check.py [--staged] [--trunk REF]   # ADR numbers, Status lin
 python scripts/docs_size.py check|count           # Markdown file and line caps and ratchet, and the BUDGETS table: STATUS.md at most 13,000 bytes, each In progress bullet at most 300 characters and never "recorded" (ADR-0066); count prints files, lines, files over 300
 python scripts/docs_map.py lint|check <base> <head>|gaps [write]   # a changed command-line file touches its doc (`Docs: none (<why>)` in the pull request body waives), and each command and script is named in a doc or listed in the baseline (ADR-0153); CI runs lint and gaps; the PR text workflow runs check and reruns on a body edit
 python scripts/docs_ref.py                      # prints every command's and subcommand's help from the parsers (ADR-0153)
-pip install ".[dev]" && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it
-python scripts/pyright_check.py check <base> <head> [--require] [--json]|replay <range> [--out FILE]   # pinned pyright ([tool.pyright] in pyproject.toml) on the changed Python, against the same files at the base: only new errors count, a new one under a rule in REFUSE fails and any other warns; no pyright skips, or fails under --require; replay counts what the check says on each past commit of a range
-```
+pip install ".[dev]" && ruff check .   # lint, pinned ruff, rules in pyproject.toml (ADR-0099); CI runs it```
 
 ## Reviews
 
