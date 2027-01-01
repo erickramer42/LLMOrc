@@ -163,12 +163,7 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
 
 - **The listener** is `python -m tasks gh-webhook --project <name> [--port 8775] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
   server on 127.0.0.1 only (the MCP server takes 8765); a port in use stops it with a message naming `--port`. It answers
-  at once and works the hooks in one thread, one delivery at a time. A precheck of main (below) runs in a thread of
-  its own, one at a time, so the deliveries behind it (merge and CI lines) are worked meanwhile; one asked for while
-  another runs waits, a newer one asked for before it starts takes its place (logged `precheck of main <old> dropped for
-  the newer <new>`), so the next run checks the newest main, and a run that raises is one error line and the thread goes
-  on. The delivery that asked stays pending (the busy file stands, its id is unkept) until its precheck has run or been
-  replaced. It writes nothing to GitHub.
+  at once and works the hooks in one thread, one delivery at a time. It writes nothing to GitHub.
 - **The signature** (`X-Hub-Signature-256`, HMAC-SHA256 of the raw body) is checked with a constant-time compare when the
   secret variable is set, and a missing or wrong one is a 401; with no secret the listener takes unsigned bodies and says
   so (`signed: false`) when it starts. A body over 5 MiB is a 413, one with no JSON object or no `X-GitHub-Event` or
@@ -177,23 +172,20 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
   is answered 200 and not run, unless a line it sent was unsent (`pr_notify.unsent`): that delivery's id is not kept, so
   a redelivery runs its hooks again. A hook that failed is logged, not retried; the poll covers it.
 - **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
-  `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
-  dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
-  lock); `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed
-  `#<number> <merge commit> merged`, the key of pr-watch's own merged line, so a second delivery or that pass sends
-  nothing more; the lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else
-  the project's `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload
-  whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
-  commit, which runs `main_precheck.run` under the precheck lock `<name>.main_precheck.lock` with `main_conflicts.handle`
-  as its conflict hook (ADR-0078, ADR-0084). The `ci-watch` pass takes that lock too for its own precheck, inside the
-  main lock (`skipped: main precheck, ...` while another precheck holds it, tried again next pass); the listener's
-  `main_ci.poll` hands main's new commit to the precheck thread instead. A precheck that ran keeps its main as the one
-  prechecked in the main pass's state, unless a pass holds the main lock then. A `push` to a branch other than `main` (not a delete or a tag) asks for a CI registration: when an open
-  pull request has that branch at the pushed commit, the hook adds the inbox of the lane whose worktree holds the branch
-  (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the branch and commit, so a lane gets
-  its CI result with no `ci-wait` call; each head has one registration whichever of hook and poll comes first. A push with
-  no open pull request at that commit, to `main`, of a tag or a delete is ignored; a project with no inbox is one error
-  line. Any other event is ignored.
+  `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or dismissed
+  into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch lock);
+  `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed `#<number>
+  <merge commit> merged`, the key of pr-watch's own merged line, so a second delivery or that pass sends nothing more; the
+  lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else the project's
+  `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload whose `mergeable_state` is `dirty`, on
+  an open pull request based on main into `main_ci.precheck` with the payload's base commit. It, or `main_ci.poll`'s for a
+  new main, runs `main_precheck.run` with `main_conflicts.handle` (ADR-0078, ADR-0084) in a thread under
+  `<name>.main_precheck.lock`, one at a time, newest only. A `push` to a branch other than `main` (not a delete or a tag)
+  asks for a CI registration: when an open pull request has that branch at the pushed commit, the hook adds the inbox of the
+  lane whose worktree holds the branch (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the
+  branch and commit, so a lane gets its CI result with no `ci-wait` call; each head has one registration whichever of hook
+  and poll comes first. A push with no open pull request at that commit, to `main`, of a tag or a delete is ignored; a
+  project with no inbox is one error line. Any other event is ignored.
 - **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state and decides from that state,
   so an event then a `ci-watch` pass, or the reverse, tells the inbox one line; a hook another pass holds is logged
   `skipped: <hook>, another pass holds <file>`.
