@@ -165,4 +165,6 @@ python -m tasks dispatch stop --all --why drill --dry-run          # the jobs a 
 python -m tasks stop-writes status                                 # still "no switch is set"
 ```
 
+`dispatch --dry-run` goes with `fill`, `fix`, `drop`, `requeue`, `pre-read`, `safety-read` and `stop --all` only; every other dispatch command (`resume`, `recheck`, `stop <item>` and the rest) refuses it with exit 2 and runs nothing.
+
 For a real stop drop `--dry-run`: `on --disarm` sets the switch, each runner ends its job within a poll and keeps the work, and each pull request still armed is named. `stop-writes off` lists the stopped jobs and the command that resumes each. `commit-freeze` stays the planned hold of scheduled commits and pull requests.
