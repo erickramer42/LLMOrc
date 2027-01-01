@@ -96,6 +96,16 @@ class Run(unittest.TestCase):
         self.assertIn("How it keeps the intent.", pull["body"])
         self.assertFalse((self.tree / dispatch_job.BODY_FILE).exists())
 
+    def test_a_record_written_with_model_and_effort_words_after_its_intent_opens_a_draft_with_the_intent_alone(self):
+        hub = FakeHub()
+        old = job(pr=None, state="running")
+        old["intent"] = f"{INTENT} opus high"
+        out = self.finish(hub, old)
+        pull = hub.view(out["pr"])
+        self.assertEqual(out["state"], "draft")
+        self.assertTrue(pull["body"].startswith(f"Design intent: {INTENT}\n"))
+        self.assertNotIn("opus high", pull["body"])
+
     def test_a_safety_job_told_on_cost_that_ends_on_its_resume_line_has_its_draft_opened_from_its_body_file(self):
         left = "write the test for b"
         cases = (("cost, body file", "cost", {}, False, "stopped", True), ("wall, body file: told to open none", "wall", {}, False, "stopped", False),
