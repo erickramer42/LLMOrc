@@ -354,7 +354,10 @@ class HandoffAndRunTests(RunCase):
                 change()
                 self.request()
                 self.assertIn(want, self.restart()[0])
-                self.assertIn(want, self.read("restart")["refused"])
+                if name == "max_per_day":
+                    self.assertEqual(self.read("restart"), {}, "no retry runs before the cap frees")
+                else:
+                    self.assertIn(want, self.read("restart")["refused"])
                 self.assertEqual((self.killed, self.opened), ([], []))
                 for kind in ("hold", "done"):
                     coord_run.path_of(self.proj, self.rule, kind).unlink(missing_ok=True)
