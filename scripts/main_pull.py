@@ -41,7 +41,7 @@ RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/anch
                  "tasks/code_host.py", "tasks/coord_restart_config.py", "tasks/cost_view.py", "tasks/dispatch_ledger.py", "tasks/github_host.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/pool_live.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py", "tasks/router.py", "tasks/routes.py",
                  "tasks/skills_config.py", "tasks/stop_writes.py", "tasks/sweeps_rule.py",
                  "llmorch/local_reader.py", "llmorch/thread_roles.py", "llmorch/transcript_text.py",
-                 "llmorch/ui_copy_prompt.py", "llmorch/diff_input.py", "tasks/profile_pin.py", "llmorch/job_guard.py")
+                 "llmorch/ui_copy_prompt.py", "llmorch/ui_copy_read.py", "llmorch/diff_input.py", "tasks/profile_pin.py", "llmorch/job_guard.py")
 Run = Callable[[List[str], Optional[dict]], subprocess.CompletedProcess]
 Hold = Callable[[], ContextManager[None]]
 Runners = Callable[[], List[str]]
