@@ -464,14 +464,12 @@ class Relay:
         """dispatch.pre_read.before_push for a run_in job, on the host in the host tree, which holds the taken head: the
         read the push guard makes for a job on the host (dispatch_push_read.read_first), before the first push of a read
         round (dispatch_push_read.relayed) that the job asked for, its blockers refusing that push once as a Blocked, whose
-        answer tells the job. A push that is not the first (origin holds the branch) is not read, nor is the runner's wall or
-        end push, as on the host; but no push goes while the item's read gave blockers the job has not been told of
-        (dispatch_push_read.untold): the job's next request is answered with them, and any other push is refused. The read's
+        answer tells the job. No push goes, first or not, while the item's read gave blockers the job has not been told of
+        (dispatch_push_read.untold): the job's next request is answered with them, and any other push is refused. Else a
+        push that is not the first (origin holds the branch) is not read, nor is the runner's wall or end push, as on the host. The read's
         time is what the job's ask has left of ASK_WAIT_S since the relay took the request, under the client's ceiling."""
         cfg, item = self.cfg, self.rec["item"]
         if not dispatch_push_read.relayed(cfg, self.rec):
-            return
-        if change_record.remote_head(self.tree, self.rec["branch"], self.run):
             return
         untold = dispatch_push_read.untold(cfg, item)
         if untold:
@@ -479,7 +477,7 @@ class Relay:
                 raise Blocked(untold)
             raise Refused(f"the read before the first push gave blockers the job has not been told of, so {head[:7]} is not "
                           f"pushed: {' '.join(untold.split())[:600]}")
-        if not asked:
+        if not asked or change_record.remote_head(self.tree, self.rec["branch"], self.run):
             return
         elapsed = time.monotonic() - self._asked if self._asked is not None else 0.0
         left_of = lambda: min(ASK_WAIT_S - elapsed - dispatch_push_read.SPARE_S,  # noqa: E731

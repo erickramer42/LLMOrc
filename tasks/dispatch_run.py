@@ -303,7 +303,7 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     tree's HEAD, and its record gains the pack's counts (ADR-0220). An armed dispatch.multi_read job's line names the
     command where the job runs it: the runner's checkout, or under run_in the copy in its clone (dispatch_clone_aids)."""
     if cfg.run_in:
-        found = dispatch_multi_read.note(rec, dispatch_clone_aids.tools(cfg, tree))
+        found = dispatch_multi_read.note(rec, dispatch_clone_aids.tools(cfg, tree)) if rec.get(dispatch_multi_read.FIELD) else ""
         relay = "" if rec.get("report") else f"{RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, tree)}"
         return "\n\n".join(x for x in (relay, found, dispatch_job_lookup.note(rec, tree)) if x)
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
