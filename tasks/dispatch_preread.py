@@ -167,12 +167,15 @@ def _git(run: Callable, tree: Path, *args: str) -> Optional[str]:
 
 
 def read(cfg: Config, rec: dict, pr: Optional[int], head: str, tree: Path, run: Callable = subprocess.run,
-         client: Optional[Client] = None, web: str = "", before: Optional[dict] = None, before_push: bool = False) -> dict:
+         client: Optional[Client] = None, web: str = "", before: Optional[dict] = None, before_push: bool = False,
+         limit_s: Optional[float] = None) -> dict:
     """One read of the pull request at `head` in the job's worktree: the record kept under the job record's `pre_read`;
     `web` is the round's web-use line (dispatch_web.line), said in the brief before the task when the job used the web.
     `before` is the round's before-push read (dispatch_push_read): when it ran (clean or with findings) on a diff
-    byte-identical to this head's, this read is skipped. With `before_push` it is that read, of the committed diff before
-    the first push (no pull request yet, PUSH_LEAD its first line), the diff's hash kept in `diff_sha`."""
+    byte-identical to this head's, no client runs: the read is skipped, or, when that read named blockers, which the job
+    then pushed unchanged, they are this head's findings. With `before_push` it is that read, of the committed diff before
+    the first push (no pull request yet, PUSH_LEAD its first line), the diff's hash kept in `diff_sha`. `limit_s` caps the
+    client's time below pre_read's timeout_min."""
     pre = cfg.pre_read or PreRead()
     saved_model, effort = dispatch_saver.step(cfg, bool(rec.get("safety")))
     pre = pre._replace(model=saved_model or pre.model)
@@ -186,9 +189,14 @@ def read(cfg: Config, rec: dict, pr: Optional[int], head: str, tree: Path, run: 
     sha = dispatch_push_read.diff_sha(diff)
     if (before and before.get("state") in (CLEAN, FINDINGS) and before.get("diff_sha") == sha
             and not before_push):
-        return {**out, "state": SKIPPED, "before_push": before.get("head"),
-                "note": f"skipped: the diff at {head[:7]} is byte-identical to the one read before the first push at "
-                        f"{str(before.get('head'))[:7]}"}
+        same = (f"the diff at {head[:7]} is byte-identical to the one read before the first push at "
+                f"{str(before.get('head'))[:7]}")
+        held = [f for f in before.get("findings") or [] if f.get("severity") != CONCERN]
+        out = {**out, "before_push": before.get("head")}
+        if held:
+            return {**out, "model": before.get("model") or pre.model, "state": FINDINGS, "findings": held,
+                    "note": f"{len(held)} blocker(s) carried, for a fix note: {same}"}
+        return {**out, "state": SKIPPED, "note": f"skipped: {same}"}
     if before_push:
         out["diff_sha"] = sha
     if len(diff) > DIFF_CHARS:
@@ -206,8 +214,9 @@ def read(cfg: Config, rec: dict, pr: Optional[int], head: str, tree: Path, run: 
     except (DispatchError, OSError) as exc:
         return {**out, "state": FAILED, "note": f"failed: {' '.join(str(exc).split())[:200]}"}
     started, cost, adapter = time.monotonic(), 0.0, client_adapter.of(cfg)
+    timeout_s = pre.timeout_min * 60.0 if limit_s is None else min(pre.timeout_min * 60.0, limit_s)
     try:
-        obj = reader(cfg, client)(argv(cfg, pre, settings, effort, tree), prompt, tree, pre.timeout_min * 60.0)
+        obj = reader(cfg, client)(argv(cfg, pre, settings, effort, tree), prompt, tree, timeout_s)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)
