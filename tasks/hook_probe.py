@@ -50,7 +50,7 @@ def require(records: Optional[Path], remote: str, project: str, at: Optional[dat
 
     def refused(why: str) -> ProbeError:
         return ProbeError(f"server_guard hook counts as a guard only once the remote was seen to refuse: {why}; run "
-                          f"`{fix(project)}` (deploy/git-server/README.md)")
+                          f"`{fix(project)}` (docs/usage-dispatch.md, \"The server hook for a plain git remote\")")
 
     if records is None:
         raise refused("no records folder is set, so no probe record can be read")
@@ -238,7 +238,8 @@ def report(rec: dict, file: Path) -> str:
         lines.append("left on the remote (a push may not delete them; on the server run "
                      "`git update-ref -d <ref>` in the bare repository): " + ", ".join(rec["left"]))
     if not rec["passed"]:
-        lines.append("dispatch refuses this remote until a probe passes; see deploy/git-server/README.md")
+        lines.append("dispatch refuses this remote until a probe passes; see docs/usage-dispatch.md, "
+                     "\"The server hook for a plain git remote\"")
     return "\n".join(lines)
 
 

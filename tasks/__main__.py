@@ -775,10 +775,9 @@ def main(argv=None) -> int:
         return job_install.command(key, args.project, args.apply, args.os)
 
     board = Board()
-    if args.command in change_record.COMMANDS:
-        return change_record.command(board, args)
-    if args.command in hook_probe.COMMANDS:
-        return hook_probe.command(board, args)
+    for mod in (change_record, hook_probe):
+        if args.command in mod.COMMANDS:
+            return mod.command(board, args)
     if args.command == "pr-watch":
         return _watch(board, args)
     if args.command == "pr-watch-service":

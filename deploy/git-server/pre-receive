@@ -1,5 +1,6 @@
 #!/bin/sh
-# llmorc pre-receive: the server hook behind a plain git project's `server_guard: hook` (deploy/git-server/README.md).
+# llmorc pre-receive: the server hook behind a plain git project's `server_guard: hook`.
+# Install and probe: docs/usage-dispatch.md, "The server hook for a plain git remote".
 # The owner installs it as hooks/pre-receive of the bare repository; the llmorc repository ships it and installs nothing.
 #
 # A push without the owner's good push certificate may only create or fast-forward refs/heads/dispatch/<name>: no tag,
