@@ -18,6 +18,7 @@ from tasks import (
     dispatch_pause,
     dispatch_push_guard,
     dispatch_state,
+    dispatch_unfinished,
     dispatch_unpushed,
     dispatch_wip,
     stop_writes,
@@ -256,7 +257,9 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
     """No model: each item's latest record that ended with its process dead (not running, no live record of the item) and a
     worktree whose commits origin lacks is pushed as a job's end pushes; a lost job's tree with changes is committed first.
     Each rescue is recorded on the record and said; a worktree seen at the same head is not read again, and a head whose
-    hook-on push at the round's end failed (`round_push_failed`, dispatch_round_push) is never pushed past its hook."""
+    hook-on push at the round's end failed (`round_push_failed`, dispatch_round_push) is never pushed past its hook. A task
+    stopped, lost or blocked whose branch origin holds at the worktree's head and that has no pull request gets its draft
+    first (dispatch_unfinished.open_draft), said too."""
     saved = []
     for rec in dispatch_state.latest_per_item(records):
         tree = Path(rec["worktree"]) if rec.get("worktree") else None
@@ -267,7 +270,9 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
         head = _out(tree, run, "rev-parse", "HEAD")
         if not head or rec.get("rescue_seen") == head or rec.get("round_push_failed") == head:
             continue
-        changes = {}
+        changes = dispatch_unfinished.open_draft(cfg, hub, rec, rec["state"], tree, rec.get("note"), run)
+        if changes.get("unfinished_pr"):
+            say(f"{rec['item']}: draft #{changes['pr']} opened at {head[:7]} (the job was {rec['state']} and did not finish)")
         if rec["state"] == "lost":
             changes.update(dispatch_wip.save(cfg, rec, {"state": "lost", "stop": rec.get("stop")}, tree, run))
         changes.update(push(cfg, hub, rec, tree, run))

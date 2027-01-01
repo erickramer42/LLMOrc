@@ -395,7 +395,7 @@ class Finish(Base):
             with self.subTest(name), mock.patch.object(dispatch_run, "_pushed", return_value=HEAD):
                 out = self.finish(push=push, held=held)
             self.assertEqual((out["state"], out.get("transient")), (state, dispatch_push.BLOCK if state == "blocked" else None))
-            self.assertEqual(len(self.pushes()), dispatch_push.TRIES if state == "blocked" else 1)
+            self.assertEqual(len(self.pushes()), 1)
 
     def test_recheck_finishes_a_member_blocked_on_a_push_that_did_not_finish_without_a_new_push_or_agent(self):
         tree = self.root / "tree"

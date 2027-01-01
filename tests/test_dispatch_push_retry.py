@@ -43,7 +43,7 @@ class Pushes(Base):
         self.tree.mkdir()
         self.pushes, self.timeouts, self.held = [], [], ""
         self.answers, self.reads, self.lock_free = [], [], []
-        self.passed, self.checked_out = False, ""
+        self.passed, self.checked_out, self.checks, self.check_s = False, "", [], HOOK_S
         pushed = mock.patch.object(dispatch_run, "_pushed", return_value=HEAD)
         pushed.start()
         self.addCleanup(pushed.stop)
@@ -54,10 +54,17 @@ class Pushes(Base):
     def git(self, cmd, **kw):
         """git as the tests need it: the hook's precheck takes HOOK_S unless it holds a pass of the head (`passed`, what
         its `--reuse-only` step answers), so a push under a shorter limit times out; each entry of `answers` says how one
-        push ends ("timeout" or "ok"), and pushes past them work. The tree has `checked_out` at HEAD."""
+        push ends ("timeout" or "ok"), and pushes past them work. The runner's own run of the checks takes `check_s`
+        seconds, timing out past its limit, and a run that ends holds a pass. The tree has `checked_out` at HEAD."""
         if "--reuse-only" in cmd:
             self.reads.append((cmd, kw))
             return completed(code=0 if self.passed else 1)
+        if "precheck" in cmd:
+            self.checks.append((cmd, kw))
+            if self.check_s > kw["timeout"]:
+                raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+            self.passed = True
+            return completed("")
         if cmd[-2:] == ["rev-parse", "HEAD"]:
             return completed(self.checked_out)
         if "push" in cmd:
@@ -127,15 +134,47 @@ class Pushes(Base):
         self.assertEqual((got["state"], got["round"], len(self.pushes)), ("batched", 0, 1))
         self.launch.assert_not_called()
 
-    def test_a_hook_slower_than_the_old_limit_still_pushes(self):
-        out = self.finish()
-        self.assertEqual((out["state"], len(self.pushes)), ("batched", 1))
-        self.assertGreater(self.timeouts[0], HOOK_S)
+    def test_the_runner_s_push_starts_its_limit_when_its_checks_end_and_stops_after_one_timeout(self):
+        """The 12-31 batch push that timed out three times at 3720 s inside its pre-push checks: the checks now run first
+        under their own limit, the push's short limit starts when they end, and one timeout of either ends it, said in the
+        note, with no retry."""
+        late = dispatch_push.CHECKS_LATE.format(limit=dispatch_push.CHECK_S)
+        rows = [("a check slower than the push's limit, then a quick push", HOOK_S, [], "batched", 1, None),
+                ("checks past their own limit", dispatch_push.CHECK_S + 1, [], "blocked", 0, late),
+                ("a push past its limit after its checks", HOOK_S, ["timeout"] * 20, "blocked", 1,
+                 f"1 try of {dispatch_push.PUSH_S:g} s")]
+        for name, check_s, answers, state, pushed, said in rows:
+            with self.subTest(name):
+                self.pushes, self.timeouts, self.checks, self.passed, self.held = [], [], [], False, ""
+                self.check_s, self.answers = check_s, answers
+                out = self.finish()
+                self.assertEqual((out["state"], len(self.pushes), len(self.checks)), (state, pushed, 1))
+                self.assertEqual(self.timeouts, [dispatch_push.PUSH_S] * pushed)
+                self.assertEqual(self.checks[0][1]["timeout"], dispatch_push.CHECK_S)
+                self.assertEqual(self.checks[0][1]["input"], f"{HEAD} {HEAD} refs/heads/{BRANCH} {precheck_hook.ZERO}\n")
+                self.assertNotIn("--reuse-only", self.checks[0][0])
+                if said:
+                    self.assertEqual(out["note"].count(dispatch_push.NOT_DONE), 1)
+                    self.assertIn(said, out["note"])
+                    self.assertEqual(out["transient"], dispatch_push.BLOCK)
 
-    def test_a_push_that_times_out_once_and_works_the_second_time_ends_batched_with_no_new_round(self):
+    def test_checks_that_refuse_the_head_push_nothing(self):
+        def git(cmd, **kw):
+            if "precheck" in cmd and "--reuse-only" not in cmd:
+                self.checks.append((cmd, kw))
+                return completed("docs-size: fail", code=1)
+            return self.git(cmd, **kw)
+
+        rec = member("b", "running", worktree=str(self.tree), base=BRANCH)
+        out = dispatch_batch_run.finish(self.cfg, rec, HEAD, git, dispatch_run._pushed)
+        self.assertEqual((out["state"], self.pushes, len(self.checks)), ("blocked", [], 1))
+        self.assertIn("the pre-push checks refused aaaaaaa, so nothing was pushed: docs-size: fail", out["note"])
+        self.assertTrue(out["transient"])
+
+    def test_a_push_that_times_out_once_is_not_tried_again_and_a_fill_s_quick_push_finishes_it(self):
         self.answers = ["timeout"]
         out = self.finish()
-        self.assertEqual((out["state"], out["head"], len(self.pushes)), ("batched", HEAD, 2))
+        self.assertEqual((out["state"], out["head"], len(self.pushes)), ("blocked", HEAD, 1))
         blocked = member("c", "blocked", worktree=str(self.tree), base=BRANCH, note=NOTE, transient=True, body="fix(x): c")
         dispatch_state.write(self.cfg.state_dir, blocked)
         self.pushes.clear()
@@ -152,7 +191,7 @@ class Pushes(Base):
         out = self.finish()
         self.assertEqual(out["state"], "blocked")
         self.assertIn("git push did not finish", out["note"])
-        self.assertGreater(len(self.pushes), 1)
+        self.assertEqual(len(self.pushes), 1)
         rec = member("b", "running", worktree=str(self.tree), base=BRANCH)
         rec.update(out)
         dispatch_state.write(self.cfg.state_dir, rec)
@@ -207,17 +246,19 @@ class Pushes(Base):
         self.assertEqual(self.pushes, [])
         line = dispatch_batch_run.by_hand(self.cfg, "b", self.git, dispatch_run._pushed)
         self.assertIn("batched at", line)
-        self.assertEqual((self.disk()["b"]["state"], self.timeouts, self.lock_free), ("batched", [dispatch_push.HOOK_PUSH_S], [True]))
+        self.assertEqual((self.disk()["b"]["state"], self.timeouts, self.lock_free), ("batched", [dispatch_push.PUSH_S], [True]))
+        self.assertEqual(self.checks[0][1]["timeout"], dispatch_push.CHECK_S)
 
     def test_each_caller_pushes_with_its_own_tries_and_limit(self):
         """Every dispatcher push (dispatch_push's caller list), each try timing out: its tries and each try's limit, with and
         without a pass of the head that precheck holds, and for a push made outside a fill whether start.lock was free."""
         hook, short, tries = dispatch_push.HOOK_PUSH_S, dispatch_push.PUSH_S, dispatch_push.TRIES
         rows = [
-            ("the member's end, in its own runner", lambda: self.finish("end"), False, [hook] * tries, True),
+            ("the member's end, in its own runner", lambda: self.finish("end"), False, [short], True),
+            ("the member's end, a pass held", lambda: self.finish("end2"), True, [short], True),
             ("the leave rebase, in the job's own runner", self.leave, False, [hook] * tries, True),
             ("a person's dispatch recheck", lambda: dispatch_batch_run.by_hand(
-                self.cfg, self.blocked("hand", transient=None)["item"], self.git, dispatch_run._pushed), False, [hook], True),
+                self.cfg, self.blocked("hand", transient=None)["item"], self.git, dispatch_run._pushed), False, [short], True),
             ("a push-only block's automatic retry, in a fill", lambda: self.retry_all([self.blocked("rp", transient="push")]),
              True, [short], None),
             ("a push-only block's automatic retry, no pass held", lambda: self.retry_all([self.blocked("rp2", transient="push")]),
@@ -250,7 +291,7 @@ class Pushes(Base):
 
         line = dispatch_batch_run.by_hand(self.cfg, "b", git, dispatch_run._pushed)
         self.assertIn("its record changed while the push ran", line)
-        self.assertEqual((self.disk()["b"]["state"], self.timeouts), ("blocked", [dispatch_push.HOOK_PUSH_S]))
+        self.assertEqual((self.disk()["b"]["state"], self.timeouts), ("blocked", [dispatch_push.PUSH_S]))
         self.assertIsNone(dispatch_batch_run.by_hand(self.cfg, "none", git, dispatch_run._pushed))
 
     def test_the_batch_rebuild_push_is_one_try_under_the_short_limit(self):

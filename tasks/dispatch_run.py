@@ -50,6 +50,7 @@ from tasks import (
     dispatch_source,
     dispatch_state,
     dispatch_strand,
+    dispatch_unfinished,
     dispatch_unpushed,
     dispatch_usage,
     dispatch_web,
@@ -439,11 +440,14 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     disarmed and no continued round is opened (ADR-0201). A round whose hook-on push of its own commit failed
     (`round_push_failed`, dispatch_round_push), whatever its end, keeps its worktree locked and gets no rescue push: the
     rescue's --no-verify would put the commit the hook refused on origin's branch. The untracked `.dispatch-*` files a job left
-    at the worktree's root, its commit message file, are removed first, none of them work (dispatch_unpushed.clear)."""
+    at the worktree's root, its commit message file, are removed first, none of them work (dispatch_unpushed.clear); before
+    that, a task that ended stopped or blocked with its branch on origin at the worktree's own head and no pull request
+    gets its draft opened from its body file, saying the job did not finish (dispatch_unfinished.open_draft)."""
     if changes.get("wait"):
         dispatch_job.keep_worktree(cfg, tree, run)
         return {}
     out: dict = {}
+    changes.update(dispatch_unfinished.open_draft(cfg, hub, {**rec, **changes}, changes["state"], tree, changes.get("note"), run))
     dispatch_unpushed.clear(tree, run)
     wip = dispatch_wip.save(cfg, rec, changes, tree, run)
     changes.update(wip)
