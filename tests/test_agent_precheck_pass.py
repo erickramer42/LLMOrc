@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import cli_precheck, precheck, precheck_hook, precheck_pass  # noqa: E402
+from agent_tools import cli_precheck, precheck, precheck_hook, precheck_pass, precheck_quick  # noqa: E402
+from tasks import dispatch_env, dispatch_job  # noqa: E402
+from tests.dispatch_fakes import make_config  # noqa: E402
 
 NOW = 1_800_000_000.0
 ZERO = precheck_hook.ZERO
@@ -222,10 +225,11 @@ class ServesThePush(Repo):
         self.calls += 1
         return [precheck.Result("nobad", "fail" if self.fail else "pass", [])]
 
-    def command(self, range_=None, push_line=None, kept=False, since=0):
+    def command(self, range_=None, push_line=None, kept=False, since=0, reuse=True):
+        """The standalone precheck, or with a `push_line` the hook's `--reuse-only` step (its full step with `reuse` off)."""
         args = SimpleNamespace(project="p", repo=self.repo, install_hook=False, owner_skip=None,
                                owner_skip_clear=False, why=None, compile_db=None, pre_push=push_line is not None,
-                               reuse_only=push_line is not None, remote="origin", parity_report=False,
+                               reuse_only=push_line is not None and reuse, remote="origin", parity_report=False,
                                fix_round_report=False, range=range_, json=False, kept=kept, since=since)
         with mock.patch.object(precheck_hook, "main_stdin", lambda: [push_line]), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -263,6 +267,64 @@ class ServesThePush(Repo):
                 between()
                 self.assertEqual(self.command(push_line=line), want)
                 (Path(self.repo) / "untracked").unlink(missing_ok=True)
+
+    @unittest.skipUnless(shutil.which("sh"), "needs sh to run the hook's root line")
+    def test_a_resumed_jobs_push_reuses_its_own_precheck_and_a_quick_pass_a_moved_head_or_base_runs_again(self):
+        """The job's precheck runs from the runner's root (the brief's tools_dir); its push runs the hook installed in the
+        project's checkout, whose root line reads LLMORC_DIR from the job's environment, else the checkout it names."""
+        installed = (Path(self.dir.name) / "main-checkout").as_posix()
+        line = precheck_hook.ROOT_LINE.search(precheck_hook.hook_text("p", installed)).group(0)
+        base = {k: v for k, v in os.environ.items() if k != "LLMORC_DIR"}
+        files = dispatch_env.Files(Path(self.dir.name) / "s.json", None, Path(self.dir.name) / "d.json")
+        job = dispatch_job.env(make_config(Path(self.dir.name)), "dispatch1", files, base)
+        hook_root = subprocess.run([shutil.which("sh"), "-c", f'{line}\nprintf %s "$LLMORC_DIR"'], env=job,
+                                   capture_output=True, text=True, check=True).stdout
+        job_root = dispatch_env.REPO_ROOT.as_posix()
+        start = git(self.repo, "rev-parse", "refs/remotes/origin/main")
+        self.head = self.commit("b2")
+        quick = {"checks": self.SECTION["checks"], "first_pushes": "quick", "fix_round_suites": ["python", "-m", "pytest"]}
+        folder = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) / precheck_pass.FOLDER
+
+        def decide(section, repo, *args, **kwargs):
+            if self.quick:
+                return precheck_quick.Quick(None, start, "feat", (), precheck_quick.FIRST), ""
+            return None, "no runner's mode file (a push the runner kept full, or no dispatcher job)"
+
+        def head():
+            return self.commit("c")
+
+        def moved_base():
+            git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+            return self.head
+
+        def pre_push(*args, **kwargs):
+            self.calls += 1
+            return 0, ["nobad: pass"]
+
+        cases = [("a resumed job's push at the same head", dict(self.SECTION), lambda: self.head, 1),
+                 ("a quick pass before a full push", quick, lambda: self.head, 2),
+                 ("a moved head", dict(self.SECTION), head, 2),
+                 ("a moved base", dict(self.SECTION), moved_base, 2)]
+        for name, section, between, want in cases:
+            with self.subTest(name), \
+                    mock.patch.object(cli_precheck.precheck_quick, "decide", decide), \
+                    mock.patch.object(cli_precheck.precheck_quick, "suites",
+                                      lambda *a, **k: precheck.Result(precheck_quick.SUITES, "pass", [])), \
+                    mock.patch.object(precheck_hook, "pre_push", pre_push), \
+                    mock.patch.object(cli_precheck.push_notice, "client_pid", lambda: 0), \
+                    mock.patch.object(cli_precheck.push_notice, "after", lambda *a, **k: None):
+                shutil.rmtree(folder, ignore_errors=True)
+                git(self.repo, "reset", "-q", "--hard", self.head)
+                git(self.repo, "update-ref", "refs/remotes/origin/main", start)
+                self.calls, self.section, self.quick = 0, section, True
+                with mock.patch.object(precheck_hook, "own_root", lambda: job_root):
+                    self.assertEqual(self.command(), 0)
+                self.assertEqual(self.calls, 1)
+                pushed, self.quick = between(), False
+                push = f"HEAD {pushed} refs/heads/feat {ZERO}"
+                with mock.patch.object(precheck_hook, "own_root", lambda: hook_root):
+                    self.assertEqual(self.command(push_line=push) and self.command(push_line=push, reuse=False), 0)
+                self.assertEqual(self.calls, want)
 
     def test_kept_reads_a_pass_past_the_window_while_it_is_kept_and_since_one_stamped_at_or_after_it(self):
         """The last column reads with --since 30 seconds ago: a lost round's start, which an older pass never serves."""

@@ -236,7 +236,7 @@ def would_run(cfg: Config, rec: dict) -> str:
 
 
 def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "", tree: Optional[Path] = None) -> dict:
-    """The client's environment, with the scratch folder of the job's own worktree `tree` in job_guard.SCRATCH_ENV beside the deny file (empty without a tree; under dispatch.run_in the clone's own environment carries neither), and the runner's root, the one the brief's tools run from, in LLMORC_DIR, so the pre-push hook's precheck runs from it too and its key finds the pass the job's own precheck stored (precheck_pass.scope keys by tool root); a job of thecurrent release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
+    """The client's environment, with the scratch folder of the job's own worktree `tree` in job_guard.SCRATCH_ENV beside the deny file (empty without a tree; under dispatch.run_in the clone's own environment carries neither), and the runner's root, the one the brief's tools run from, in LLMORC_DIR, so the pre-push hook's precheck runs from it too and its key finds the pass the job's own precheck stored (precheck_pass.scope keys by tool root); a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
     out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg, client_adapter.of(cfg).job_env()), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)

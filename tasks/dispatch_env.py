@@ -134,7 +134,7 @@ def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], s
 def client_vars(cfg: Config, adapter_env: Iterable[str] = ()) -> dict:
     """The variables of the project's dispatch.client_env file, read now; empty when it names none, EnvError when the file
     cannot be read or sets a name the dispatcher sets for the job itself (KEEP_ENV, the review token, the job-guard, deny-file and
-    wait variables, the hook's LLMORC_DIR,the state and role variables, and the adapter's own `adapter_env`). The values go to the client's environment
+    wait variables, the hook's LLMORC_DIR, the state and role variables, and the adapter's own `adapter_env`). The values go to the client's environment
     alone (tasks/dispatch_client_env.py)."""
     if not cfg.client_env:
         return {}
