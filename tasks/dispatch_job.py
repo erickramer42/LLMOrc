@@ -111,6 +111,7 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
 WIP_NOTE = "The last commit on this branch is a WIP stop commit the runner made when the last round stopped: continue from it."
+RESUME_NOTE, ROUND_NOTE = "A person resumed this job with a note for this round:", "A note for this round:"
 KEPT_STOP = "uncommitted"
 KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
         "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
@@ -751,9 +752,8 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
-    text = "\n\n".join(x for x in (text, rec.get("block_note")) if x)
-    if rec.get("retry") == "reuse" and not rec.get("answer"):
-        text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
+    strays = rec.get("retry") == "reuse" and not rec.get("answer") and _strays(cfg, rec, tree, run)
+    text = "\n\n".join(x for x in (text, rec.get("block_note"), rec.get("owner_note") and f"{RESUME_NOTE if dispatch_state.resumed(rec) else ROUND_NOTE}\n{rec['owner_note']}", strays) if x)
     task.write_text(text, encoding="utf-8")
     return brief.build(proj, lane, task_file=str(task))
 
