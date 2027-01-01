@@ -253,7 +253,7 @@ class HookHoldTests(CoordCase):
         told = []
         self.run_hook("SessionStart")
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        coord_save.write_json(coord_save.done_path("demo", "lane1"), {"utc": [stamp] * 3})
+        coord_save.write_json(self.tmp / "records" / "coord" / "demo-lane1-done.json", {"utc": [stamp] * 3})
         for name, save in (("past the size, no save", {}),
                            ("a new crossing after an ask", {"session_id": "s1", "asks": 1, "crossing_asked": False})):
             with self.subTest(name), mock.patch.object(coord, "pause_for", return_value=lambda: []), \
@@ -273,7 +273,7 @@ class HookHoldTests(CoordCase):
 
     def test_a_batch_now_line_waits_at_most_batch_now_hold_min_then_goes_to_the_old_session(self):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state",
-                        "restart": {"batch_now_hold_min": 5}}, notify={"inbox_file": str(self.box), "batch_now": ["merged"]})
+                        "restart": {}}, notify={"inbox_file": str(self.box), "batch_now": ["merged"]})
         proj, rule = load_project("demo", self.projects), common.load(common.parse(self.argv()))
         self.run_hook("SessionStart")
         sent = []
@@ -291,8 +291,8 @@ class HookHoldTests(CoordCase):
 
         opened = datetime(2027, 1, 15, 9, 20, tzinfo=timezone.utc)
         merged, draft = "#5 merged into dev", "#6 draft"
-        for minutes, name, step, out in ((4, "gate", gate, []), (4, "sweep", sweep, []),
-                                         (5, "gate", gate, [merged]), (5, "sweep", sweep, [merged])):
+        for minutes, name, step, out in ((9, "gate", gate, []), (9, "sweep", sweep, []),
+                                         (10, "gate", gate, [merged]), (10, "sweep", sweep, [merged])):
             with self.subTest(name, minutes=minutes):
                 sent.clear()
                 coord_hold.notice_hold.write(coord_hold.path_of("demo", "lane1", "held.json"), [])

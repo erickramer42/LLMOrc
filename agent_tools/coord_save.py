@@ -304,7 +304,7 @@ def closing_reply(cfg) -> str:
 
 
 def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable, pause: Callable,
-            when: Callable = now_utc, now: Callable = lambda: datetime.now(timezone.utc)) -> tuple:
+            when: Callable = now_utc) -> tuple:
     """(the block reason or None, the save record to write or None) for one Stop: one ask per crossing of
     context_tokens, none under min_turns, while stop_hook_active or while the session's confirmed save holds (one that
     no longer holds is dropped, so the next Stop asks again), and past max_asks a person is told once instead: tell
@@ -330,7 +330,8 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     def note(event: str, reason: str, stamp=None, **more) -> None:
         log(proj.name, rule.coordinator, event, "hook", reason, stamp, read["size"], when, **more)
 
-    free = cap_free_at(read_json(done_path(proj.name, rule.coordinator)).get("utc"), now(), cfg.max_per_day)
+    free = cap_free_at(read_json(done_path(proj.name, rule.coordinator)).get("utc"), datetime.now(timezone.utc),
+                       cfg.max_per_day)
     if free is not None:
         out = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", "again")}
         out["crossing_asked"] = False

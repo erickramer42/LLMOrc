@@ -118,9 +118,10 @@ class AskTests(SaveCase):
     def test_at_max_per_day_nothing_is_asked_a_save_is_dropped_and_a_person_is_told_once_until_the_cap_frees(self):
         """The cap is read before the ask: at it no ask and no ask again, a confirmed save goes (no restart could carry
         it out) and one line names the local time the oldest restart leaves the day; once that time passes, the ask."""
-        now = datetime(2027, 1, 15, 12, 0, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc).replace(microsecond=0)
         free = (now + timedelta(hours=21)).astimezone().strftime("%m-%d %H:%M")
-        told = {"session_id": "s1", "asks": 0, "crossing_asked": False, "cap_told": "2027-01-16T09:00:00Z"}
+        told = {"session_id": "s1", "asks": 0, "crossing_asked": False,
+                "cap_told": (now + timedelta(hours=21)).strftime("%Y-%m-%dT%H:%M:%SZ")}
         self.write(talk(25, 200_000))
         for name, ages, save, cap, asks, lines in (
                 ("cap reached", (1, 2, 3), {}, 3, False, [free]),
@@ -133,11 +134,9 @@ class AskTests(SaveCase):
                 ("cap freed by time after the line", (1, 2, 25), told, 3, True, [])):
             with self.subTest(name):
                 self.told = []
-                coord_save.write_json(coord_save.done_path("demo", "coord1"), {"utc": [
+                coord_save.write_json(self.tmp / "records" / "coord" / "demo-coord1-done.json", {"utc": [
                     (now - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ") for h in ages]})
-                reason, fresh = coord_save.on_stop(SimpleNamespace(name="demo"), self.rule(max_per_day=cap),
-                                                   {"session_id": "s1"}, self.record, save, lambda: self.hashes,
-                                                   self.tell, lambda: [], when=lambda: "T", now=lambda: now)
+                reason, fresh = self.stop(self.rule(max_per_day=cap), save)
                 self.assertEqual(reason is not None, asks, reason)
                 self.assertEqual(len(self.told), len(lines), self.told)
                 for said_line, part in zip(self.told, lines):
