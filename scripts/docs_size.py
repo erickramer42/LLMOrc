@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-FILES = 40
+FILES = 41
 LINES = 300
 EXEMPT = ("docs/fixtures/", "plugin/skills/", "plugin/output-styles/", "third_party/", "vendor/")
 RATCHET = {}

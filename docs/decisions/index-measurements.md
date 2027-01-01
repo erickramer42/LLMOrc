@@ -174,6 +174,12 @@ The measurements from M-82: each prediction as registered, the result and the de
 - Four Local Reviewer Models on Corpus v4, Held Out (M-92)
 - Sonnet Against Opus on Twelve Merged Fixes of This Repository, Replayed (M-94)
 
+## [Measurements 95 and after](measurements-95-on.md)
+
+The measurements from M-95: each prediction as registered, the result and the decision.
+
+- Sonnet on M-89's Non-Safety Reference Heads and Ten Controls, One Read Each (M-95)
+
 ## Measurements
 
 The eval harness runs ADR-0002's measurements; each module's `--help` lists its subcommands.

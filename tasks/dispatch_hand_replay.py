@@ -210,10 +210,11 @@ def delta_of(cfg: Config, h: dict, priors: List[str], run: Callable) -> str:
 
 
 def read_one(cfg: Config, out: Path, h: dict, model: str, jobs: List[dict], priors: List[str], run: Callable = subprocess.run,
-             client: Optional[hr.Client] = None) -> dict:
+             client: Optional[hr.Client] = None, before: Optional[Callable[[], None]] = None) -> dict:
     """The model's read of the head, made or resumed: one attempt, and a second when the first failed; the record kept after
     each step, so a run that stops resumes at the first read not over. A try that ends before the client is called (the
-    settings, the tree, the commit time, the diff) is dropped and stops the run with its reason: the read stays open."""
+    settings, the tree, the commit time, the diff) is dropped and stops the run with its reason: the read stays open.
+    `before` runs ahead of each attempt and raises to stop the run with the read left as it is (M-95's total cap)."""
     path = path_of(out, h, model)
     rec = _settle(hr._load(path) or {"pr": h["pr"], "head": h["head"], "kind": h["kind"], "model": model, "effort": EFFORT,
                                      "attempts": []})
@@ -223,6 +224,8 @@ def read_one(cfg: Config, out: Path, h: dict, model: str, jobs: List[dict], prio
     hand = HandRead(on=False, model=model, effort=EFFORT, max_cost_usd=READ_CAP)
     reading = cfg._replace(hand_read=hand, state_dir=out)
     while not final(rec):
+        if before is not None:
+            before()
         start = {"pr": h["pr"], "head": h["head"], "item": h.get("item"), "model": model, "effort": EFFORT,
                  "at": dispatch_state.stamp(), "findings": [], "dropped": 0, "cost": 0.0, "secs": 0.0}
         rec["attempts"] = rec["attempts"] + [{**start, "state": hr.RUNNING, "pid": os.getpid()}]
