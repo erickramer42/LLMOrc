@@ -262,6 +262,9 @@ def at_head(cfg: Config, rec: dict, pr: int, head: str, out: dict, run: Callable
 def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: Path, out: dict, run: Callable,
              client: Optional[Client], packet: Optional[Packet]) -> dict:
     hand = cfg.hand_read or HandRead()
+    refused = routes.client_refused(cfg, hand.model, read=True, tree=tree)
+    if refused:
+        return {**out, "state": FAILED, "note": f"failed: {refused}"}
     diff = dispatch_preread._git(run, tree, "diff", "--no-color", f"origin/{cfg.trunk}...HEAD")
     if not (diff or "").strip():
         return {**out, "state": SKIPPED, "note": f"skipped: no diff against origin/{cfg.trunk} could be read"}

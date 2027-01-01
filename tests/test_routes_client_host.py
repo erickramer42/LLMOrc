@@ -251,6 +251,28 @@ class SettingsEnvHost(unittest.TestCase):
         with self.assertRaises(dispatch_job.JobError):
             dispatch_job.route_check(cfg, {"model": "m"}, self.tree)
 
+    def test_a_hand_read_in_a_tree_whose_project_file_names_an_unlisted_host_fails_at_no_cost(self):
+        """The check before the tree is made reads no project file; the read's own check in the tree refuses before the client."""
+        from tests.test_dispatch_hand_read import FakeClient, answer, git_run
+        self.projects.write_text(json.dumps({"projects": {"demo": {"repo": "x", "routes": {"allow": ["agent:opus"]}}}}),
+                                 encoding="utf-8")
+        cfg = make_config(self.root, client="C:/bin/agent.exe", trunk="dev", projects_file=self.projects,
+                          hand_read=HandRead(on=True, max_cost_usd=2.0))
+        git = git_run()
+
+        def run(argv, **kw):
+            done = git(argv, **kw)
+            if argv[3:5] == ["worktree", "add"]:
+                self.tree = Path(argv[-2])
+                self.place({"project": {"ANTHROPIC_BASE_URL": "https://other.example/v1"}})
+            return done
+
+        client = FakeClient(answer([]))
+        got = dispatch_hand_read.at_head(cfg, {"branch": "dispatch/x"}, 7, "b" * 40, {"cost": 0.0}, run, client,
+                                         lambda c, pr: "")
+        self.assertEqual((got["state"], got["cost"], client.calls), (dispatch_hand_read.FAILED, 0.0, []))
+        self.assertIn('add "agent:opus@other.example"', got["note"])
+
 
 DIR = object()
 
