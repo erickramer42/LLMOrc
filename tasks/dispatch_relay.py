@@ -47,6 +47,7 @@ INCOMING = "refs/incoming/head"
 OUT_MAX = 4000
 INSIDE_SPARE_S = 20
 PYTHON = "python3"
+PUSHED = "relay_pushed"
 
 
 class Refused(Exception):
@@ -145,7 +146,6 @@ class Relay:
         self._lock = threading.Lock()
         self._inside_lock = threading.Lock()
         self._skipped = ""
-        self._pushed: set = set()
 
     def _step(self, step: str, *args: str, data: Optional[bytes] = None, timeout: float = STEP_S):
         argv = dispatch_iso.entry(self.cfg.run_in, self.job.clone, f"{self.job.name}-{step}", step, *args, interactive=data is not None)
@@ -248,12 +248,21 @@ class Relay:
         except change_record.RecordError as exc:
             raise Refused(str(exc)) from None
 
+    def _tried(self, head: str) -> None:
+        """head kept in the job record's PUSHED before the runner's push of it is tried, so a relay built later for the same
+        record, or a push reported failed that still reached origin, finds it there (_own_head)."""
+        kept = list(self.rec.get(PUSHED) or [])
+        if head not in kept:
+            self.rec[PUSHED] = [*kept, head]
+
     def _own_head(self) -> str:
-        """The host tree's head when this relay pushed it and origin's branch is still there: the one head a plain git
-        project's change record is written or tested at, read from the runner's own push and never from the job's words.
-        A Refused otherwise, so a head the runner did not check and push gets no record and no result."""
+        """The host tree's head when the runner took it and tried to push it (the job record's PUSHED, kept by this relay
+        or an earlier one on the record) and origin's branch reads as it: the one head a plain git project's change record
+        is written or tested at, read from the runner's own take and push and never from the job's words. A Refused
+        otherwise, so a head the runner did not check and push, one on origin pushed by another hand included, gets no
+        record and no result."""
         head, branch = dispatch_readback.head_of(self.tree, self.run), self.rec["branch"]
-        if not head or head not in self._pushed:
+        if not head or head not in (self.rec.get(PUSHED) or []):
             raise Refused(f"the runner has pushed no commit of this job at {head[:7] or 'the head'}, so no change record is "
                           f"written or tested there: commit on {branch} in the clone and ask again")
         remote = change_record.remote_head(self.tree, branch, self.run)
@@ -409,12 +418,12 @@ class Relay:
             except stop_writes.WritesStopped as exc:
                 raise Refused(f"writes are stopped ({exc}): nothing is pushed while the switch is on") from None
             limit = dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
+            self._tried(head)
             with _hooks_or_none(self.hooks) as hooks:
                 argv = host_git(tree, hooks, "push", "--no-recurse-submodules", "origin", f"HEAD:refs/heads/{branch}")
                 _, failed = dispatch_push.push(tree, argv, branch, head, limit, self.run, tries=1)
             if failed:
                 raise Refused(f"the push of {head[:7]} was refused: {failed[:600]}")
-            self._pushed.add(head)
             return f"pushed {head[:7]} to {branch}"
         finally:
             self._lock.release()
