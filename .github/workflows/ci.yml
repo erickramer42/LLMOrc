@@ -167,6 +167,8 @@ jobs:
         run: python -m py_compile $(ls mcp_server/*.py) $(ls tests_mcp/*.py)
       - name: MCP server tests
         run: python -m unittest discover -s tests_mcp -v
+      - name: main_pull's restart list matches the files the server imports (skipped in core, which has no MCP SDK)
+        run: python -m unittest discover -s tests -p test_main_pull.py -v
   plugin:
     needs: changes
     if: needs.changes.outputs.code == 'true'
