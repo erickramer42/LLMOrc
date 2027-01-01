@@ -21,6 +21,7 @@ from tasks import (
     dispatch_docs,
     dispatch_env,
     dispatch_git,
+    dispatch_ledger,
     dispatch_pool,
     dispatch_push,
     dispatch_readback,
@@ -164,6 +165,7 @@ class Client(NamedTuple):
     cache_read: int = 0
     cost_est: Optional[float] = None
     waited: Optional[dict] = None
+    ledger_error: str = ""
 
 
 def lane_of(cfg: Config, number: int) -> str:
@@ -844,7 +846,8 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
 def _watch(cfg: Config, proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
            waiting: Callable[[], Optional[str]] = lambda: None, pause=None,
-           switch: Callable[[], Optional[str]] = lambda: None, scrubber: dispatch_scrub.Scrubber = dispatch_scrub.PLAIN) -> Optional[dispatch_budget.Trip]:
+           switch: Callable[[], Optional[str]] = lambda: None, scrubber: dispatch_scrub.Scrubber = dispatch_scrub.PLAIN,
+           ledger: Optional[dispatch_ledger.Ledger] = None) -> Optional[dispatch_budget.Trip]:
     """Each stream line, scrubbed of secrets (dispatch_scrub; a line that still holds one ends the client's tree and raises SecretLeft, the line unwritten), into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch). The log's beat is the runner's (Beat), not this loop's."""
     gone = 0
     checked = None
@@ -866,6 +869,8 @@ def _watch(cfg: Config, proc, lines: "queue.Queue", out: BinaryIO, monitor: disp
             out.flush()
             event = client.event(line)
             monitor.feed(event, clock())
+            if ledger:
+                ledger.feed(event, clock())
             if pause:
                 pause.feed(event)
         now = clock()
@@ -975,13 +980,16 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
             _end(proc, kill)
             raise JobError(f"the client could not be put under the job object and was ended: {exc}") from exc
         on_start(proc.pid)
+        ledger = dispatch_ledger.Ledger(dispatch_ledger.path_of(log), clock(), monitor.idle)
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         try:
-            trip = _watch(cfg, proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)), dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
+            trip = _watch(cfg, proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)), dispatch_env.reported(files.deny, waiting), pause, switch, scrubber, ledger)
         except dispatch_scrub.SecretLeft as exc:
             trip = exc
+        finally:
+            ledger.close()
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)
@@ -989,4 +997,4 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         _end(proc, kill)
     if isinstance(trip, dispatch_scrub.SecretLeft):
         raise trip
-    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
+    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()), ledger.error)

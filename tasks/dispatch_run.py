@@ -701,6 +701,8 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
     changes.update(dispatch_denials.denial_record(cfg, log), context_warn=_context_warn(proj, log))
     changes.update(dispatch_done.test_claim(cfg, log, tree))
     changes.update(waits=client.waited or {}, wait_min=round(sum((client.waited or {}).values()), 1))
+    if client.ledger_error:
+        changes["ledger_error"] = client.ledger_error
     if not done and client.cost_est is not None:
         changes.update(cost=round(client.cost_est, 4), cost_est=True)
     left = _left(cfg, hub, rec, iso, client, tree, run)
