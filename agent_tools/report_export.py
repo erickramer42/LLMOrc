@@ -14,6 +14,7 @@ from typing import Callable, Dict, FrozenSet, List, Optional, Pattern, Tuple
 
 from agent_tools import VERSION
 from agent_tools.report_fields import DEST, LIMITS, ReportError, check_fields, short_key
+from tasks import github_host
 
 TOOLS_ROOT = Path(__file__).resolve().parent.parent
 PYPROJECT = TOOLS_ROOT / "pyproject.toml"
@@ -67,8 +68,16 @@ def _projects(remotes: List[str]) -> List[Tuple[str, str]]:
         out.append((str(name), str((path.parent / root).resolve()) if isinstance(root, str) and root else ""))
         github = entry.get("github") if isinstance(entry, dict) else None
         if isinstance(github, str) and "/" in github:
-            remotes += [f"https://github.com/{github}", github]
+            remotes += [github_host.page_url(github, host=_host(entry)), github]
     return out
+
+
+def _host(entry: dict) -> str:
+    """The project's github_host, or the default one when it names none or a bad one: the export reads, never checks."""
+    try:
+        return github_host.parse(entry.get(github_host.SETTING))
+    except github_host.HostError:
+        return github_host.DEFAULT_HOST
 
 
 def machine(cwd: Optional[Path] = None) -> Machine:

@@ -84,7 +84,9 @@ class Redaction(unittest.TestCase):
     def test_the_machine_values_come_from_the_environment_and_the_projects_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             projects = Path(tmp) / "projects.json"
-            projects.write_text('{"projects": {"havne": {"root": "havne-src", "github": "o/havne"}, "x": {}}}', encoding="utf-8")
+            projects.write_text('{"projects": {"havne": {"root": "havne-src", "github": "o/havne"}, "x": {}, '
+                                '"ent": {"github": "o/ent", "github_host": "Git.Corp.Example"}, '
+                                '"bad": {"github": "o/bad", "github_host": "https://x"}}}', encoding="utf-8")
             env = {"USERPROFILE": r"D:\Profiles\zed", "USERNAME": "zed", "COMPUTERNAME": "ZEDBOX.corp.lan",
                    "LLMORCH_PROJECTS_FILE": str(projects)}
             with mock.patch.dict(os.environ, env):
@@ -92,8 +94,9 @@ class Redaction(unittest.TestCase):
             self.assertIn(r"D:\Profiles\zed", got.homes)
             self.assertIn("zed", got.users)
             self.assertTrue({"ZEDBOX.corp.lan", "ZEDBOX"} <= set(got.hosts))
-            self.assertEqual(got.projects, (("havne", str((Path(tmp) / "havne-src").resolve())), ("x", "")))
-            self.assertIn("https://github.com/o/havne", got.remotes)
+            self.assertEqual(got.projects, (("havne", str((Path(tmp) / "havne-src").resolve())), ("x", ""), ("ent", ""), ("bad", "")))
+            self.assertTrue({"https://github.com/o/havne", "https://git.corp.example/o/ent", "https://github.com/o/bad"}
+                            <= set(got.remotes))
             with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(Path(tmp) / "absent.json")}):
                 self.assertEqual(machine(Path(tmp)).projects, ())
 
