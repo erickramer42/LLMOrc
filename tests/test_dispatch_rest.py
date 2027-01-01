@@ -5,6 +5,7 @@ import io
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -72,6 +73,36 @@ class RecordWrite(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     dispatch_state.write(Path(tmp), rec, slept.append)
             self.assertEqual(swap.call_count, dispatch_state.REPLACE_TRIES)
+
+    def test_a_relay_threads_write_and_the_runners_write_of_one_record_neither_trips_the_other(self):
+        """The relay's thread is in its replace when the runner writes the record: the runner's write waits for it, and the
+        record on disk is the runner's later one, with no temp file left."""
+        with tempfile.TemporaryDirectory() as tmp:
+            real, inside, go, errors = os.replace, threading.Event(), threading.Event(), []
+
+            def replace(src, dst):
+                if not inside.is_set():
+                    inside.set()
+                    go.wait(5)
+                real(src, dst)
+
+            def relay():
+                try:
+                    dispatch_state.write(Path(tmp), record(relay_pushed=["a" * 40]))
+                except OSError as exc:
+                    errors.append(exc)
+            with mock.patch("tasks.dispatch_state.os.replace", replace):
+                first = threading.Thread(target=relay)
+                first.start()
+                inside.wait(5)
+                second = threading.Thread(target=dispatch_state.write, args=(Path(tmp), record(relay_pushed=["a" * 40], state="done")))
+                second.start()
+                second.join(0.3)
+                go.set()
+                first.join(5)
+                second.join(5)
+            on_disk = dispatch_state.on_disk(Path(tmp), record())
+            self.assertEqual((errors, on_disk["state"], list(Path(tmp).glob("jobs/*.tmp"))), ([], "done", []))
 
 
 class Calls(unittest.TestCase):

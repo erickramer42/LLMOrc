@@ -23,6 +23,7 @@ from tasks import (
     dispatch_readback,
     dispatch_scrub,
     dispatch_secrets,
+    dispatch_state,
     dispatch_state_table,
     stop_writes,
 )
@@ -47,7 +48,7 @@ INCOMING = "refs/incoming/head"
 OUT_MAX = 4000
 INSIDE_SPARE_S = 20
 PYTHON = "python3"
-PUSHED = "relay_pushed"
+PUSHED = dispatch_state.PUSHED
 
 
 class Refused(Exception):
@@ -249,11 +250,26 @@ class Relay:
             raise Refused(str(exc)) from None
 
     def _tried(self, head: str) -> None:
-        """head kept in the job record's PUSHED before the runner's push of it is tried, so a relay built later for the same
-        record, or a push reported failed that still reached origin, finds it there (_own_head)."""
+        """head added to the job record's PUSHED and the record written to its file, the marks another process set there kept
+        (dispatch_state.keep_marks), before the runner's push of it is tried, so a push reported failed that still reached
+        origin, a runner that dies before its next write, and a later round's relay (its record carries the list,
+        dispatch_state.carry) find it there (_own_head). A Refused, the list as it was, when the write fails, so no head
+        reaches origin untracked. The record is the runner's own dict, so its writes keep the list, and dispatch_state.write
+        takes one write of the process at a time."""
         kept = list(self.rec.get(PUSHED) or [])
-        if head not in kept:
-            self.rec[PUSHED] = [*kept, head]
+        if head in kept:
+            return
+        self.rec[PUSHED] = [*kept, head]
+        try:
+            dispatch_state.keep_marks(self.cfg.state_dir, self.rec)
+            dispatch_state.write(self.cfg.state_dir, self.rec)
+        except OSError as exc:
+            if kept:
+                self.rec[PUSHED] = kept
+            else:
+                self.rec.pop(PUSHED, None)
+            raise Refused(f"the job record could not be written before the push of {head[:7]} ({type(exc).__name__}: {exc}): "
+                          "nothing is pushed") from None
 
     def _own_head(self) -> str:
         """The host tree's head when the runner took it and tried to push it (the job record's PUSHED, kept by this relay

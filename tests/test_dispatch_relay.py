@@ -26,6 +26,7 @@ from tasks import (  # noqa: E402
     dispatch_push_guard,
     dispatch_relay,
     dispatch_rerun,
+    dispatch_state,
     dispatch_state_table,
     local_ci,
 )
@@ -102,7 +103,8 @@ class Relaying(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        self.rec = {"item": "x", "round": 1, "branch": "dispatch/x", "model": "m", "effort": "low", "safety": False, "kind": "task"}
+        self.rec = {"item": "x", "round": 1, "branch": "dispatch/x", "model": "m", "effort": "low", "safety": False, "kind": "task",
+                    "state": "running"}
         self.seed = dict(self.rec)
         self.hub = Hub()
         self.make(1)
@@ -806,6 +808,7 @@ class GitMode(Relaying):
         subprocess.run(["git", "-C", str(self.origin), "update-ref", "-d", "refs/heads/dispatch/x"], check=False)
         self.git(self.host, "reset", "-q", "--hard", self.start)
         self.rec = dict(self.seed)
+        dispatch_state.record_path(self.cfg.state_dir, self.rec).unlink(missing_ok=True)
         self.records = Path(tempfile.mkdtemp(dir=self.root))
         self.make(host_kind="git", records=self.records, github="")
         (self.clone / BODY_FILE).write_bytes(b"The body.\n")
@@ -846,15 +849,26 @@ class GitMode(Relaying):
         return first, second, [(r["head"] == tip, r["title"], r["body"], r["state"]) for r in recs]
 
     def again(self):
-        """A second relay on the same job record, as for a resumed job: it holds none of the first one's memory."""
+        """The relay of a later round (a resume, a retry or a fix round), as a runner that died after the push leaves it: its
+        record is built through new_record and carry from the first round's record read back from its file."""
+        first = dispatch_state.read_file(dispatch_state.record_path(self.cfg.state_dir, self.rec))
+        self.rec = dispatch_state.carry(dispatch_state.new_record(first["item"], first["kind"], first.get("text", ""), first["model"],
+                                                                  first["effort"], first["safety"], first.get("area"),
+                                                                  first["round"] + 1), first)
         self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.host, self.relay.job, self.hub, self.relay.run)
 
-    def second_relay(self):
+    def later_round(self):
         tip = self.commit()
         pushed = self.relay.sync()
         self.again()
         said = self.said("text", "feat(x): add b")
         return pushed, "change 1 is written as a draft" in said, [r["head"] == tip for r in self.changes()]
+
+    def unwritten(self):
+        self.commit()
+        with mock.patch.object(dispatch_relay.dispatch_state, "write", side_effect=PermissionError("held")):
+            said = self.said("push")
+        return said, self.origin_head(), self.rec.get(dispatch_relay.PUSHED)
 
     def failed_after_origin(self):
         tip = self.commit()
@@ -923,7 +937,9 @@ class GitMode(Relaying):
             ("stop-writes on the project name", self.stopped, lambda got: got,
              (["refused: writes are stopped (STOP_WRITES.demo is set: owner)"] * 3, "", [], [])),
             ("an unreadable record", self.unreadable, lambda got: got, (True, True, True, True, "{not json", [], [])),
-            ("a second relay on the same record", self.second_relay, lambda got: got, ("", True, [True])),
+            ("a later round's relay", self.later_round, lambda got: got, ("", True, [True])),
+            ("a record write that fails", self.unwritten, lambda got: (got[0][:60], *got[1:]),
+             ("refused: the job record could not be written before the push", "", None)),
             ("a push that fails after reaching origin", self.failed_after_origin, lambda got: got, (True, True, True, [True])),
             ("a head another hand pushed", self.another_hand, lambda got: (got[0].startswith(pushed_none), *got[1:]), (True, [True], [], [])),
         )
