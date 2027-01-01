@@ -381,6 +381,7 @@ def attempt(cfg, repo: Path, out: Path, task: dict, model: str, text: str, clien
     tree = Path(tempfile.mkdtemp(prefix="replay-")) / "repo"
     try:
         make_clone(repo, task, tree)
+        routes.client_send(cfg, model, tree=tree)
         settings, gh = tree.parent / "settings.json", tree.parent / "gh"
         settings.write_text(json.dumps({"permissions": {"deny": list(NO_TOOLS)}}), encoding="utf-8")
         gh.mkdir()

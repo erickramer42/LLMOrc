@@ -163,6 +163,7 @@ SITES = {
     ("tasks/dispatch_admit.py", "route"): ("queue",),
     ("tasks/dispatch_hand_read.py", "argv"): ("dispatch client",),
     ("tasks/dispatch_hand_read.py", "at_head"): ("dispatch client",),
+    ("tasks/dispatch_hand_read.py", "_in_tree"): ("dispatch client",),
     ("tasks/dispatch_job.py", "route_check"): ("queue", "dispatch client"),
     ("tasks/dispatch_preread.py", "argv"): ("dispatch client",),
     ("tasks/dispatch_preread.py", "read"): ("dispatch client",),
