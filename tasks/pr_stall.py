@@ -113,11 +113,18 @@ def _recorded(board: Board, project: str) -> dict:
     return got if isinstance(got, dict) else {}
 
 
-def _record(board: Board, project: str, since: str, now: datetime, kept: Optional[int] = None) -> None:
+def _record(board: Board, project: str, since: str, now: datetime, kept: Optional[int] = None,
+            unread: Optional[int] = None) -> None:
     path = state_path(board, project)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"since": since, "at": now.isoformat(timespec="seconds"),
-                                **({"not_ended": kept} if kept else {})}), encoding="utf-8")
+                                **({"not_ended": kept} if kept else {}),
+                                **({"unread": unread} if unread else {})}), encoding="utf-8")
+
+
+def _unread_line(pid: object, name: str) -> str:
+    return (f"{SERVICE} pid {pid} may still run and hold the lock: scheduled task {name!r} was started again "
+            "without it being ended")
 
 
 def _probes() -> service_restart.Probes:
@@ -131,16 +138,18 @@ def _recover(board: Board, project: str, name: str, since: str, now: datetime,
              sleep: Callable[[float], None] = time.sleep) -> List[str]:
     """Ends the pass's old process tree, when the health file names one (service_restart.end_recorded: `schtasks /End`
     ends the task's run but leaves its python child, which keeps the lock a new run needs), then ends and runs the
-    scheduled task once for this stall; a process that could not be ended is named and its task is not run again.
-    Returns the log line and, when the project's session was told, that line too."""
-    ended, go = ("", True) if old is None else service_restart.end_recorded(
+    scheduled task once for this stall; a process that could not be ended is named and its task is not run again. A pid
+    Windows refuses whose process cannot be told from another is not ended, and the task is run again (the pid may be
+    another process's) without claiming the old one ended. Returns the log line and, when the project's session was
+    told, that line too."""
+    ended, go, unread = ("", True, False) if old is None else service_restart.end_recorded_unread(
         SERVICE, old, probes or _probes(), sleep)
-    _record(board, project, since, now, None if go else old.pid)
+    _record(board, project, since, now, None if go else old.pid, old.pid if unread else None)
     said = f"{head}; {ended}" + ("; " if ended and go else "")
     if go:
         started, why = _rerun(run, name)
-        said += (f"ended and reran scheduled task {name!r}" if started
-                 else f"could not run scheduled task {name!r}: {why}")
+        said += (f"could not run scheduled task {name!r}: {why}" if not started
+                 else _unread_line(old.pid, name) if unread else f"ended and reran scheduled task {name!r}")
     told = pr_notify.note(board, project, f"stall {since}", f"pr-watch {project}: {said}")
     return [f"stall: {said}"] + ([told] if told else [])
 
@@ -189,6 +198,8 @@ def _stalled(board: Board, project: str, since: str, now: datetime, run,
         if recorded.get("not_ended"):
             return [f"{head}; {SERVICE} pid {recorded['not_ended']} could not be ended for it, so scheduled task "
                     f"{name!r} was not rerun"]
+        if recorded.get("unread"):
+            return [f"{head}; {_unread_line(recorded['unread'], name)}, and no pass has finished"]
         return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
     lines = _recover(board, project, name, since, now, run, head, old, probes, sleep)
     stamp = now.isoformat(timespec="seconds")

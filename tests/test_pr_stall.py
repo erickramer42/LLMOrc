@@ -162,37 +162,40 @@ class StallTests(PullTestCase):
     def test_a_silent_pass_s_process_tree_is_ended_before_its_task_runs_and_one_that_will_not_end_is_named(self):
         silent = health(finished_ago=45, running_ago=30, step_ago=25)
         rerun = [["schtasks", "/End", "/TN", TASK], ["schtasks", "/Run", "/TN", TASK]]
+        reran, rerun_again = "; ended and reran scheduled task", "was rerun for it"
+        kept, kept_again = ("its task was not run again",
+                            f"pr-watch pid 4242 could not be ended for it, so scheduled task '{TASK}' was not rerun")
+        unread = (f"pr-watch pid 4242 may still run and hold the lock: scheduled task '{TASK}' was started again without "
+                  "it being ended")
         cases = [
             ("its python child outlives the task's end", Procs(), [4242], rerun,
-             "ended pr-watch pid 4242 (demo.health.json, began"),
+             "ended pr-watch pid 4242 (demo.health.json, began", reran, rerun_again),
             ("a child in another session Windows refuses this caller", Procs(denied={4242}), [4242], rerun,
-             "ended pr-watch pid 4242 (demo.health.json, began"),
+             "ended pr-watch pid 4242 (demo.health.json, began", reran, rerun_again),
             ("another session's child whose start time cannot be read", Procs({4242: None}, denied={4242}), [], rerun,
-             "Windows refuses this caller its process (another session's, such as a scheduled task's in session 0)"),
+             "Windows refuses this caller its process (another session's, such as a scheduled task's in session 0)",
+             unread, unread),
             ("a pid another process took since", Procs({4242: NOW - timedelta(minutes=2)}), [], rerun,
-             "another process took its pid since: nothing to end"),
+             "another process took its pid since: nothing to end", reran, rerun_again),
             ("a child that will not end", Procs(ends=False), [4242], [],
-             "could not end pr-watch pid 4242 (demo.health.json, began"),
+             "could not end pr-watch pid 4242 (demo.health.json, began", kept, kept_again),
             ("another session's child that will not end", Procs(denied={4242}, ends=False), [4242], [],
-             "could not end pr-watch pid 4242 (demo.health.json, began"),
+             "could not end pr-watch pid 4242 (demo.health.json, began", kept, kept_again),
         ]
-        for name, procs, ended, calls, text in cases:
+        for name, procs, ended, calls, text, first_words, again_words in cases:
             with self.subTest(name):
                 self.run_sched.calls.clear()
                 pr_stall.state_path(self.board, "demo").unlink(missing_ok=True)
                 said = self.check(silent, alive=True, procs=procs)["problems"][0]
                 self.assertEqual((procs.ended, self.run_sched.calls), (ended, calls))
                 self.assertIn(text, said)
+                self.assertIn(first_words, said)
                 again = self.check(silent, alive=True, procs=procs)["problems"][0]
                 self.assertEqual(self.run_sched.calls, calls)
-                if calls:
-                    self.assertIn("; ended and reran scheduled task", said)
-                    self.assertIn("was rerun for it", again)
-                else:
+                self.assertIn(again_words, again)
+                if first_words != reran:
                     self.assertNotIn("reran", said)
-                    self.assertIn("its task was not run again", said)
-                    self.assertIn(f"pr-watch pid 4242 could not be ended for it, so scheduled task '{TASK}' was not "
-                                  "rerun", again)
+                    self.assertNotIn(rerun_again, again)
 
     def test_a_task_that_will_not_run_is_reported_and_not_retried(self):
         self.run_sched = Scheduler(fail=("/Run",))

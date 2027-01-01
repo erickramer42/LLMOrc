@@ -217,25 +217,34 @@ def end_recorded(service: str, old: Own, p: Probes, sleep: Callable[[float], Non
     """(line, go) for the process tree a service recorded as its own (end_old, and the pr-watch stall watchdog): ended only
     when its pid's process began no later than the time it recorded, and said to have ended only once the pid is seen
     gone; `go` is False only when that process was found and could not be ended."""
+    line, go, _ = end_recorded_unread(service, old, p, sleep)
+    return line, go
+
+
+def end_recorded_unread(service: str, old: Own, p: Probes,
+                        sleep: Callable[[float], None] = time.sleep) -> Tuple[str, bool, bool]:
+    """end_recorded's (line, go) and whether the pid is one Windows refuses this caller whose process could not be told
+    from another, so it was not ended and may still run (and hold the lock a new run needs)."""
     who = f"{service} pid {old.pid} ({old.where.name}, began {_clock(old.began) if old.began else 'unrecorded'})"
     same = _same(old, p)
     if same is False:
-        return f"{who}: it has ended, or another process took its pid since: nothing to end", True
+        return f"{who}: it has ended, or another process took its pid since: nothing to end", True, False
     if same is None:
+        denied = p.is_denied(old.pid)
         why = ("Windows refuses this caller its process (another session's, such as a scheduled task's in session 0), and "
-               if p.is_denied(old.pid) else "")
+               if denied else "")
         return (f"{who}: {why}its start time cannot be matched, so a pid another process took cannot be told from it: not "
-                "ended, and the old process may still run"), True
+                "ended, and the old process may still run"), True, denied
     try:
         said = p.end(old.pid)
     except (OSError, subprocess.SubprocessError) as exc:
         said = type(exc).__name__
     for _ in range(int(END_WAIT_S / END_POLL_S)):
         if _same(old, p) is False:
-            return f"ended {who} and its tree", True
+            return f"ended {who} and its tree", True, False
         sleep(END_POLL_S)
     return (f"could not end {who}: still running" + (f", the OS said: {said}" if said else "") +
-            "; its task was not run again, since the new run would meet its lock or port"), False
+            "; its task was not run again, since the new run would meet its lock or port"), False, False
 
 
 def judge(service: str, project: str, row: Optional[Row], since: datetime, began: Optional[datetime] = None) -> Answer:
