@@ -4,9 +4,10 @@ import json
 import subprocess
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 
-from tasks import code_host, dispatch_config
+from tasks import code_host, dispatch_config, hook_probe
 from tasks.dispatch_config import DispatchError
 from tasks.projects import ProjectError, load_project
 
@@ -19,6 +20,11 @@ def git_host(**kw):
     return {"kind": "git", "remote": SSH, "server_guard": "hook", "land": "handoff", **kw}
 
 
+def probe_record(remote, **kw):
+    return {"format": hook_probe.FORMAT, "remote": remote, "at": hook_probe.now().isoformat(timespec="seconds"),
+            "passed": True, "checks": [], "left": [], **kw}
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -27,6 +33,8 @@ class Case(unittest.TestCase):
         self.root = self.dir / "repo"
         self.root.mkdir()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        for remote in (SSH, "/srv/widget.git"):
+            hook_probe.write(self.dir, probe_record(remote))
 
     def origin(self, url, pushurl=""):
         subprocess.run(["git", "-C", str(self.root), "remote", "add", "origin", url], check=True)
@@ -123,6 +131,30 @@ class DispatchRefusals(Case):
                 self.assertIn("project 'demo'", str(caught.exception))
                 self.assertIn(says, str(caught.exception))
                 self.assertNotIn("t0k", str(caught.exception))
+
+    def test_server_guard_hook_needs_a_passing_probe_of_its_own_remote(self):
+        old = (hook_probe.now() - hook_probe.MAX_AGE - timedelta(days=1)).isoformat(timespec="seconds")
+        rows = (
+            ("no record", None, "no probe record"),
+            ("a failed probe", probe_record(SSH, passed=False), "did not pass"),
+            ("another remote's record", probe_record("git@git.example.org:acme/other.git"), "acme/other.git"),
+            ("a stale probe", probe_record(SSH, at=old), "older than"),
+        )
+        self.origin(SSH)
+        file = hook_probe.path(self.dir, SSH)
+        for label, rec, says in rows:
+            with self.subTest(label):
+                file.unlink(missing_ok=True)
+                if rec is not None:
+                    file.write_text(json.dumps(rec), encoding="utf-8")
+                for host, dispatch in ((git_host(), {}), (git_host(land="squash"), {"run_in": RUN_IN})):
+                    with self.assertRaises(DispatchError) as caught:
+                        self.config({"host": host}, dispatch)
+                    self.assertIn(says, str(caught.exception))
+                    self.assertIn("python -m tasks git-hook-probe --project demo", str(caught.exception))
+        file.unlink()
+        self.assertEqual(self.config({"host": git_host(server_guard="none", land="squash")}, {"run_in": RUN_IN}).land,
+                         "squash", "server_guard none reads a probe record")
 
     def test_an_absent_arm_is_not_hold(self):
         self.origin(SSH)

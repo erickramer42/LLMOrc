@@ -19,6 +19,7 @@ from tasks import (
     gh_webhook,
     gh_webhook_service,
     github_host,
+    hook_probe,
     job_guard,
     job_install,
     keeper,
@@ -72,6 +73,7 @@ def _parser() -> argparse.ArgumentParser:
     _session_parsers(sub)
     dispatch.add_parser(sub)
     change_record.add_parser(sub)
+    hook_probe.add_parser(sub)
     commit_freeze.add_parser(sub)
     scratch_run.add_parser(sub)
     run_queue.add_parser(sub)
@@ -773,8 +775,9 @@ def main(argv=None) -> int:
         return job_install.command(key, args.project, args.apply, args.os)
 
     board = Board()
-    if args.command in change_record.COMMANDS:
-        return change_record.command(board, args)
+    for mod in (change_record, hook_probe):
+        if args.command in mod.COMMANDS:
+            return mod.command(board, args)
     if args.command == "pr-watch":
         return _watch(board, args)
     if args.command == "pr-watch-service":

@@ -5,3 +5,4 @@ docs/fixtures/agent_run_remote/** binary
 docs/fixtures/agent_stale_pins/** text eol=lf
 docs/fixtures/agent_stale_pins/*.diff -whitespace
 deploy/*.sh text eol=lf
+deploy/git-server/pre-receive text eol=lf

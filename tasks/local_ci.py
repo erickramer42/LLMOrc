@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import change_record, dispatch_iso, profile_pin, repro_runner
+from tasks import change_record, dispatch_iso, hook_probe, profile_pin, repro_runner
 from tasks.projects import Project, ProjectError, TestRule, load_project, projects_path
 
 PASSES, FAILS, ERROR = "passes", "fails", "error"
@@ -74,9 +74,9 @@ def _test(proj: Project) -> TestRule:
     return proj.test
 
 
-def check_mode(proj: Project, run_in: Optional[dispatch_iso.RunIn]) -> str:
+def check_mode(proj: Project, run_in: Optional[dispatch_iso.RunIn], records: Optional[Path]) -> str:
     """docker or host, the way the command runs; LocalCiError for a distro (no network is not proven there) and for no run_in
-    without a server hook."""
+    without a server hook that a passing probe record of the remote shows (hook_probe)."""
     if run_in is not None:
         if run_in.mode != DOCKER:
             raise LocalCiError(f"project {proj.name} runs jobs in a {run_in.mode}, where no network is not proven, so it "
@@ -85,6 +85,10 @@ def check_mode(proj: Project, run_in: Optional[dispatch_iso.RunIn]) -> str:
     if proj.host.server_guard != "hook":
         raise LocalCiError(f"project {proj.name} has no dispatch.run_in and server_guard {proj.host.server_guard!r}; local "
                            "CI runs on the host only behind a server hook")
+    try:
+        hook_probe.require(records, proj.host.remote, proj.name)
+    except hook_probe.ProbeError as exc:
+        raise LocalCiError(f"project {proj.name} has no dispatch.run_in and {exc}") from None
     return HOST
 
 
@@ -242,7 +246,7 @@ def run(cfg, head: str, *, run: Callable = subprocess.run, execute: Callable = r
     except (ProjectError, OSError, ValueError) as exc:
         raise LocalCiError(f"project {cfg.project} cannot be read: {exc}") from None
     test = _test(proj)
-    mode = check_mode(proj, cfg.run_in)
+    mode = check_mode(proj, cfg.run_in, cfg.records)
     try:
         recs = _records_at(cfg.records, proj.name, head)
     except change_record.RecordError as exc:
