@@ -545,7 +545,7 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
     after the rounds; its record entry is outputs.ui_copy_read, and a read
     that gave nits adds them as ui_copy_nits. They are nits: no blocker,
     verdict or round changes, and a failed read leaves the result as it
-    was (ADR-0239).
+    was (M-83's decision).
     """
     if debate_id is None:
         debate_id = new_debate_id()

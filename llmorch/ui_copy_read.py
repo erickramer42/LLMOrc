@@ -1,4 +1,4 @@
-"""M-83's separate UI-copy read (ui-copy-read1) and a review's run of it behind LLMORCH_UI_COPY_READ (ADR-0239)."""
+"""M-83's separate UI-copy read (ui-copy-read1) and a review's run of it behind LLMORCH_UI_COPY_READ."""
 
 import json
 import os

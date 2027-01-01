@@ -366,7 +366,7 @@ def review_view(result: dict, record: dict) -> dict:
 
 class ReviewReadTests(NoSleep):
     """A debate runs the read once after its rounds only with the setting on and a UI-copy file in the diff; its nits
-    never move the review (ADR-0239)."""
+    never move the review (M-83's decision)."""
 
     def setUp(self):
         super().setUp()
