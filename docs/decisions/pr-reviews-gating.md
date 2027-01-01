@@ -19,7 +19,7 @@ pull request must not approve it. The Thirty-Seventh Measurement (ADR-0002) regi
 - **Shadow reads.** A skipped head whose commit id, read as a hexadecimal number, is a multiple of `SHADOW_EVERY` (3)
   gets a `large_diff_read` of the pull request's change at that head, posted as `pr-shadow-<n>` for the pool's workers
   alone, on the light model, never reviewed or posted to GitHub. Its ledger entry has no `pr`, so it counts toward the
-  pool's day cap but not a pull request's.
+  pool's day cap but not a pull request's. They carry the labels the Thirty-Seventh Measurement needs.
 - **Full reads.** A later read is full when no earlier reviewed read left a standing list; when the last reviewed head
   is not an ancestor of the new head, a merge follows it, or nothing changed since it; or when the changed lines from
   the last reviewed full read's head to the new head pass `FULL_LINES` (400) or half the pull request's changed lines.
@@ -32,9 +32,7 @@ pull request must not approve it. The Thirty-Seventh Measurement (ADR-0002) regi
   (ADR-0013). A delta read held for files read in part takes the same full read.
 - **Read size.** The review cap sizes a delta read by its own change from the last reviewed head; a delta whose change
   cannot be diffed is sized as the whole pull request, as is a full read. A gate full read over the cap is recorded as
-  `full_read_error` with one COMMENT saying so, and not retried.
-
-No prompt, kind, board or judge version changes. The shadow rows carry the labels the Thirty-Seventh Measurement needs.
+  `full_read_error` with one COMMENT saying so, and not retried. No prompt, kind, board or judge version changes.
 
 ## ADR-0026: A Refutation Carries to Later Heads
 
@@ -75,9 +73,7 @@ blocker it raised outside the delta's lines was posted as a follow-up row.
   it whatever the check answers.
 - **What stays.** A concern of the full read keeps the delta rule: outside the delta's lines it is a follow-up row. A
   blocker refuted by hand at an earlier head on unchanged lines (ADR-0026) is still a follow-up row. A record with
-  `frozen_from` takes no delta rule, so there a gate blocker already held.
-
-`review_rules` `r7`.
+  `frozen_from` takes no delta rule, so there a gate blocker already held. `review_rules` `r7`.
 
 ## ADR-0034: Re-reviews Read the Author's Replies, Answered Concerns Rest, and a Third Round Goes to the Owner
 
@@ -143,9 +139,7 @@ supersedes ADR-0013's concern hold for labeled pull requests and its REQUEST_CHA
   full read merged in, or a changed file read in part gets its own COMMENT and full read before any concern reaches the
   owner. A full read by hand that leaves concerns standing is still refused. An author's reply to the owner's COMMENT
   gets a re-read of its concerns, and a re-read that refutes them all approves. Refutations by hand, the strong model
-  for these reads and the third-round escalation (ADR-0034) are unchanged.
-
-A COMMENT does not approve, so the merge still waits for an approval. `review_rules` `r9`.
+  for these reads and the third-round escalation (ADR-0034) stand. A COMMENT never approves. `review_rules` `r9`.
 
 ## ADR-0036: A Review Lists Only What Is New
 
@@ -153,8 +147,7 @@ Status: Accepted
 Date: 2026-12-05
 Supersedes: ADR-0013
 
-Each approval named every check though it posts only once every check passed, and later reviews posted again the
-follow-up rows the last review already listed. The author learns nothing from the repeats.
+Approvals named every check though they post only once all passed, and reviews repeated follow-ups already listed.
 
 - **The checks line names only what did not pass.** An approval, and a re-approval, says every check at the head passed
   and how many; it names only checks that did not pass and are excused: those canceled before a runner took them under
@@ -165,9 +158,7 @@ follow-up rows the last review already listed. The author learns nothing from th
   with a link to it. A first review lists every row.
 - **What stays.** The record and the follow-up rows file keep every follow-up row of the read, so the hand labels of the
   Thirty-Third Measurement (ADR-0002) see the same rows. Blockers, concerns, the blockers' checks and the earlier
-  findings dropped are listed in full.
-
-`review_rules` `r10`.
+  findings dropped are listed in full. `review_rules` `r10`.
 
 ## ADR-0054: A Full Read by Hand Lifts the COMMENT on Files a Note Left Unnamed
 
@@ -205,9 +196,7 @@ is not a directive or a one-line trap. A finding like that cannot be acted on an
   comment check holds as before, and so does every finding when the setting is off.
 - **The instructions.** A task posted for such a project ends its `second_read` and `large_diff_read` instructions with
   a line saying the project forbids comments and evidence goes in the pull request body or an ADR, never a code comment.
-  The kinds move to `sr4` and `ld10`; the board keeps `sr3` and `ld9` for reads in flight.
-
-`review_rules` `r12`; `second_read` `sr4`; `large_diff_read` `ld10`.
+  The kinds move to `sr4` and `ld10`; the board keeps `sr3` and `ld9` for reads in flight. `review_rules` `r12`.
 
 ## ADR-0092: No Concern Holds a Review; Every Concern Is a Follow-Up
 
@@ -247,9 +236,7 @@ the reason that names unread files. A finding in those files surfaced only at th
   read in full by either counts as read. A failed or refused follow-up read posts nothing more: the review posts from
   the first read.
 - **The body.** A review whose read still has changed files not named as read says so, listing them (at most 20), unless
-  its reason already does; a read with a blocker or an escalated COMMENT included.
-
-The kind moves to `ld11` (the board keeps `ld10`); `review_rules` `r14`.
+  its reason already does, a blocker's or escalated COMMENT's included. `ld11` (board `ld10`), `review_rules` `r14`.
 
 ## ADR-0108: A Signed Comment Approves One Head
 
@@ -298,3 +285,16 @@ Date: 2026-12-25
 - **Closing.** Once no must-fix item is open and every check passed, the APPROVE posts from the same read. An item
   closes when a later read drops it, its quote leaves the file, a re-read, hand check, `pr-decide` or `pr-hold-clear`
   settles it. From review rules r13 a later read silent on a concern leaves it open (ADR-0092). No version changes.
+
+## ADR-0231: A Project Names Its Advisory Checks, and a Required Check Is Never Excused
+
+Status: Accepted
+Date: 2027-01-01
+
+- **The list.** `advisory_checks` in `projects.json` lists check name prefixes (default empty; `""` refused). A failed,
+  canceled or pending check so named counts as neither failed nor pending for the pool read and each approval
+  (`tasks/pr_head_checks.py`), so a dead warn-mode mutation shard no longer holds a pull request.
+- **Fail closed.** A check the base branch's rulesets (`rules/branches/<base>`) or protection (`branches/<base>`)
+  require, read each time, is never excused; a failed or unclear read, or no base, excuses nothing; an empty list
+  asks nothing. The checks line names each excused check and its conclusion (ADR-0036). `unrun_cancels`, the armed
+  approval, `approve_at_green.py` and the ready and settle steps are unchanged. No version changes.
