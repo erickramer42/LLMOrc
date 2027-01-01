@@ -1,4 +1,4 @@
-"""A plain git project's change record, the local stand-in for a pull request (plain-git design item 2): one JSON file per change under <records>/changes/<project>/, written under the land queue's lock, numbered by a local counter, with an approval and a test result bound to a head and an append-only event list. LocalHub reads and writes it in the shape the dispatcher reads from dispatch_hub.Hub; change-show, change-approve and change-handoff are a person's commands. No job path uses it yet, and nothing lands: LocalHub.arm always refuses."""
+"""A plain git project's change record, the local stand-in for a pull request (plain-git design item 2): one JSON file per change under <records>/changes/<project>/, written under the land queue's lock, numbered by a local counter, with an approval and a test result bound to a head and an append-only event list. LocalHub reads and writes it in the shape the dispatcher reads from dispatch_hub.Hub; change-show, change-approve and change-handoff are a person's commands. A sandboxed job's relay writes it (tasks/dispatch_relay.py), and nothing lands: LocalHub.arm always refuses."""
 
 import contextlib
 import getpass
