@@ -123,7 +123,8 @@ def item_cost(recs: List[dict]) -> dict:
     and has no recorded cost or tokens), else is empty."""
     missing = next((f"a round with no recorded {name}" for r in recs if started_client(r) for name in ("cost", "tokens")
                     if r.get(name) is None), "")
-    return {"cost": sum(r.get("cost") or 0 for r in recs) + sum((r.get("pre_read") or {}).get("cost") or 0 for r in recs),
+    return {"cost": sum(r.get("cost") or 0 for r in recs)
+            + sum((r.get(key) or {}).get("cost") or 0 for r in recs for key in ("pre_read", "push_read")),
             "tokens": sum(r.get("tokens") or 0 for r in recs), "cache_read": sum(r.get("cache_read_tokens") or 0 for r in recs),
             "estimated": sum(1 for r in recs if r.get("cost_est")), "missing": missing}
 

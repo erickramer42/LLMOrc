@@ -78,11 +78,14 @@ class Pool(NamedTuple):
 
 
 class PreRead(NamedTuple):
-    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread)."""
+    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread);
+    with `before_push` (off by default) the same read of a job's committed diff before its first push too, its blockers
+    given to the job once (dispatch_push_read)."""
     on: bool = True
     model: str = "fable"
     max_cost_usd: float = 2.0
     timeout_min: int = 15
+    before_push: bool = False
 
 
 class HandRead(NamedTuple):
@@ -669,14 +672,15 @@ def _models(value, name: str) -> Tuple[str, ...]:
 
 def _pre_read(value, name: str) -> Optional[PreRead]:
     problem = (f"project {name!r}: dispatch.pre_read takes {{\"on\": true or false, \"model\": <the client's model name, default "
-               "fable>, \"max_cost_usd\": <a number over 0 a read may spend, default 2>, \"timeout_min\": <whole minutes, default 15>}}")
+               "fable>, \"max_cost_usd\": <a number over 0 a read may spend, default 2>, \"timeout_min\": <whole minutes, default 15>, "
+               "\"before_push\": true or false (read a job's committed diff before its first push too), default false}}")
     if value is None:
         return None
     if not isinstance(value, dict) or set(value) - set(PreRead._fields):
         raise DispatchError(problem)
     got = PreRead(**value)
     cost, minutes = got.max_cost_usd, got.timeout_min
-    if (not isinstance(got.on, bool) or not isinstance(got.model, str) or not re.fullmatch(r"[a-z][a-z0-9.-]*", got.model)
+    if (not isinstance(got.on, bool) or not isinstance(got.before_push, bool) or not isinstance(got.model, str) or not re.fullmatch(r"[a-z][a-z0-9.-]*", got.model)
             or isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost <= 0
             or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1):
         raise DispatchError(problem)
