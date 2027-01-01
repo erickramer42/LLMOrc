@@ -27,9 +27,10 @@ def _flag(path: Path) -> Optional[str]:
 
 
 def _projects_of(repo: str) -> Optional[List[str]]:
+    """The projects whose key is repo: the github repository, or the project's name for one that names none (a git host)."""
     try:
         entries = json.loads(projects_path().read_text(encoding="utf-8")).get("projects", {})
-        return [n for n, e in entries.items() if isinstance(e, dict) and (e.get("github") or "").lower() == repo.lower()]
+        return [n for n, e in entries.items() if isinstance(e, dict) and (e.get("github") or n).lower() == repo.lower()]
     except (OSError, ValueError, AttributeError):
         return None
 
