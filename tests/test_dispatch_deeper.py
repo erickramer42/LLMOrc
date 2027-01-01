@@ -287,22 +287,26 @@ class FixModel(Base):
             with self.assertRaisesRegex(dispatch_config.DispatchError, "fix_models takes a list"):
                 dispatch_config._models(bad, "demo")
 
-    def fix(self, cfg, *earlier):
+    def fix(self, cfg, *earlier, safety=False, effort="high"):
         self.cfg = cfg
         self.popen.reset_mock()
-        task = job(state="held", pr=7, head=HEAD)
+        task = job(state="held", pr=7, head=HEAD, safety=safety, effort=effort)
         records = self.keep(task, *earlier)
         said = dispatch_run.start_fix(cfg, FakeHub(raw_pull()), records[-1], records, "red", self.notify, self.popen)
         return said, self.disk()[-1]
 
     def test_each_fix_round_after_the_first_raises_effort_one_level_from_the_first_round(self):
-        first = job(kind="fix", round=1, state="held", pr=7, head=HEAD)
-        second = job(kind="fix", round=2, state="held", pr=7, head=HEAD, effort="xhigh")
-        for name, earlier, want in (("second", (first,), "xhigh"), ("third", (first, second), "xhigh")):
+        rows = (("medium lifts to high", "medium", False, "high"), ("high stays at the cap", "high", False, "high"),
+                ("above high keeps its level", "xhigh", False, "xhigh"), ("max keeps its level", "max", False, "max"),
+                ("safety lifts past high", "high", True, "xhigh"), ("safety stops at max", "max", True, "max"))
+        for name, effort, safety, want in rows:
             with self.subTest(name):
-                cfg = make_config(self.root, state_dir=self.root / name, fix_rounds=3)
-                said, new = self.fix(cfg, *earlier)
-                self.assertEqual((new["round"], new["effort"]), (len(earlier) + 1, want))
+                first = job(kind="fix", round=1, state="held", pr=7, head=HEAD, effort=effort, safety=safety)
+                second = job(kind="fix", round=2, state="held", pr=7, head=HEAD, effort=want, safety=safety)
+                for label, earlier in (("second", (first,)), ("third", (first, second))):
+                    cfg = make_config(self.root, state_dir=self.root / f"{name}-{label}", fix_rounds=3)
+                    said, new = self.fix(cfg, *earlier, safety=safety, effort=effort)
+                    self.assertEqual((new["round"], new["effort"]), (len(earlier) + 1, want))
 
     def test_a_fix_round_the_start_gate_refused_is_kept_and_the_next_fill_starts_it(self):
         task = self.keep(job(state="held", pr=7, head=HEAD))[0]
@@ -327,7 +331,7 @@ class FixModel(Base):
         said, new = self.fix(ladder)
         self.assertEqual((new["kind"], new["model"], new["effort"], said), ("fix", "sonnet", "high", "fix job 1 for #7 started: red"))
         said, new = self.fix(make_config(self.root, state_dir=self.root / "second", fix_models=("sonnet", "opus")), first)
-        self.assertEqual((new["round"], new["model"], new["effort"], said), (2, "opus", "xhigh", "fix job 2 for #7 started on opus: red"))
+        self.assertEqual((new["round"], new["model"], new["effort"], said), (2, "opus", "high", "fix job 2 for #7 started on opus: red"))
         said, new = self.fix(make_config(self.root, state_dir=self.root / "none"), first)
         self.assertEqual((new["model"], said), ("sonnet", "fix job 2 for #7 started: red"))
 

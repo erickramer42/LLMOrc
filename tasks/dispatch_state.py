@@ -19,6 +19,9 @@ STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked"
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable", "waiting")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched", "waiting")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODELS = ("opus", "sonnet", "haiku", "fable")
+_TAG_WORDS = frozenset(("model", "effort", "and", "at", "with", *MODELS, *EFFORTS))
 LOCK_WAIT_S = 30.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
@@ -51,8 +54,28 @@ def record_path(state_dir: Path, rec: dict) -> Path:
     return jobs_dir(state_dir) / f"{rec['item']}-{rec['round']}.json"
 
 
+def cut_intent(intent: Optional[str]) -> Optional[str]:
+    """The intent sentence without the model and effort words that trail it (a roadmap line's 'opus high', 'model: sonnet, effort=low'):
+    cut only when the trailing run holds both a model and an effort word, so an intent ending 'keep the bar high' stays whole."""
+    if not intent:
+        return intent
+    words = intent.split()
+    cut = len(words)
+    names = set()
+    while cut:
+        parts = [p for p in re.split(r"[=:/,;]+", words[cut - 1].strip(".,;:()[]\"'").lower()) if p]
+        if not parts or not all(p in _TAG_WORDS for p in parts):
+            break
+        names.update(parts)
+        cut -= 1
+    if not names & set(MODELS) or not names & set(EFFORTS):
+        return intent
+    return " ".join(words[:cut]).rstrip(" ,;:(-[/") or intent
+
+
 def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safety: bool, area: Optional[str],
                rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False) -> dict:
+    intent = cut_intent(intent)
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,

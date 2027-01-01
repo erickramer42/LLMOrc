@@ -517,9 +517,9 @@ class FixRoute(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         hub = FakeHub(raw_pull())
         shutil.rmtree(self.cfg.state_dir)
-        self.start(hub, job(round=1), [job(round=1), first])
+        self.start(hub, job(round=1, effort="medium"), [job(round=1, effort="medium"), first])
         raised = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"][0]
-        self.assertEqual(raised["effort"], "xhigh")
+        self.assertEqual(raised["effort"], "high")
 
 
 class Runner(unittest.TestCase):

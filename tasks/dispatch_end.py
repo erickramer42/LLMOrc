@@ -75,7 +75,7 @@ def _plain(text: str) -> str:
 def wanted_body(body: str, rec: dict, line: Optional[str]) -> str:
     """The body with the record's Design intent line first and the handler's cold-read line last; any other Design intent or cold-read line is dropped."""
     rest = "\n".join(ln for ln in _plain(body).split("\n") if not DESIGN.match(ln) and not COLD.match(ln)).strip()
-    return "\n\n".join(p for p in (f"Design intent: {rec['intent']}", rest, line) if p)
+    return "\n\n".join(p for p in (f"Design intent: {dispatch_state.cut_intent(rec['intent'])}", rest, line) if p)
 
 
 def sync_body(hub: Hub, rec: dict, pull: Pull, line: Optional[str]) -> Tuple[Pull, Optional[str]]:
@@ -320,7 +320,7 @@ def open_safety(cfg: Config, hub: Hub, rec: dict, run: Callable = subprocess.run
         pull = hub.view(number)
     except (HubError, WritesStopped) as exc:
         return {"state": "blocked", "note": f"the safety pull request could not be opened: {exc}"}
-    if not pull["draft"] or (cfg.safety_label and cfg.safety_label not in pull["labels"]) or not _plain(pull["body"]).startswith(f"Design intent: {rec['intent']}"):
+    if not pull["draft"] or (cfg.safety_label and cfg.safety_label not in pull["labels"]) or not _plain(pull["body"]).startswith(f"Design intent: {dispatch_state.cut_intent(rec['intent'])}"):
         return {"state": "blocked", "pr": number, "note": f"#{number} did not read back as a labeled draft with the Design intent first"}
     path.unlink(missing_ok=True)
     return None

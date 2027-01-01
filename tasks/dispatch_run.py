@@ -783,10 +783,12 @@ def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path
                                    **dispatch_list_check.fields(cfg, rec, changes, tree, run)})}
 
 
-def _raised(effort: str, rnd: int) -> str:
-    """A fix round's effort from the item's first round: one level higher from the second fix round on, never more."""
+def _raised(effort: str, rnd: int, safety: bool = False) -> str:
+    """A fix round's effort from the item's first round: one level higher from the second fix round on, never more; the lift stops
+    at high unless the item is a safety one, and a first round already above high keeps its level."""
+    top = len(EFFORTS) - 1 if safety else EFFORTS.index("high")
     index = EFFORTS.index(effort) if effort in EFFORTS else len(EFFORTS) - 1
-    return EFFORTS[min(index + (rnd >= 2), len(EFFORTS) - 1)]
+    return EFFORTS[max(index, min(index + (rnd >= 2), top))]
 
 
 def recheck(cfg: Config, hub: Hub, rec: dict, records: List[dict], others: list, notify: Notify, popen: Callable) -> str:
@@ -915,7 +917,7 @@ def _fix_locked(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: 
     who = _fold_member(cfg, hub, rec, list(known), problem, scope)
     first = min((r for r in known if r["item"] == who["item"]), key=lambda r: r["round"], default=who)
     model, armed = dispatch_fix_arm.pick(cfg, who, rec, list(known), failed, lambda: _held_now(cfg, hub, rec, problem), first["model"], rnd)
-    model, effort = dispatch_saver.pick(cfg, who["safety"], model, _raised(first["effort"], rnd))
+    model, effort = dispatch_saver.pick(cfg, who["safety"], model, _raised(first["effort"], rnd, bool(who["safety"])))
     refused = routes.client_refused(cfg, model)
     if refused:
         return f"no fix job for #{rec['pr']}: {refused}"
