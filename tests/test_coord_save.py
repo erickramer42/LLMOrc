@@ -267,6 +267,18 @@ class AskTests(SaveCase):
                     self.assertEqual((fresh["owner"], fresh["owner_uuid"], fresh["asks"]),
                                      (True, uuid, save.get("asks", 0)))
         self.assertEqual(self.told, [])
+        confirmed = {**seen, "owner": True, "confirmed_utc": "U", "after_uuid": "a4", "notes_hash": "n1", "board_hash": "b1"}
+        acted = [person("u9", "go", origin={"kind": "peer"}), said("z2", "my", call("t2", "gh pr view 3")), result("r2", "t2"),
+                 said("z3", "m3", text("ok"), size=10)]
+        for name, tail, asked in (("a confirmed save under the size and at the cap holds", [], None),
+                                  ("an agent's line it acted on asks again", acted, "prepare to clear, again")):
+            with self.subTest(name):
+                self.write(saved_rows(result("r1", "t1"), said("z1", "mz", text("saved"), size=10), *tail))
+                reason, fresh = self.stop(self.rule(max_per_day=3), confirmed)
+                if asked:
+                    self.assertTrue((reason or "").startswith(asked), reason)
+                else:
+                    self.assertEqual((reason, fresh), (None, None), "the save is kept for the handoff")
 
     def test_no_ask_while_a_helper_or_a_background_command_runs_and_the_first_stop_after_it_asks(self):
         """The ask, the ask again and the owner's ask each wait while a helper call has no result or a background
