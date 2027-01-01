@@ -478,9 +478,19 @@
           "bash",
           "-c",
           "set -e; l={main}/.claude/skills/linux/linux.sh; bash $l sync; git -c core.quotepath=off ls-files --cached --others --exclude-standard | MSYS_NO_PATHCONV=1 wsl.exe -e bash -lc 'set -eo pipefail; cd '\"${HAVNE_WSL_SRC:?}\"'; w=$(mktemp); trap \"rm -f $w\" EXIT; LC_ALL=C sort > $w; find . -type f -not -path \"./build*\" -not -path \"./dist/*\" -not -regex \"\\./[^/]*\\.log\" | sed \"s#^\\./##\" | LC_ALL=C sort | LC_ALL=C comm -23 - $w | tr \"\\n\" \"\\0\" | xargs -0 -r rm -fv; p=$HOME/havne-pytest/bin/python3; [ -x $p ] || { echo \"ready check: no $p (python3 -m venv ~/havne-pytest; ~/havne-pytest/bin/pip install pytest)\"; exit 1; }; grep -qx \"Python3_EXECUTABLE:[A-Z]*=$p\" build-core/CMakeCache.txt 2>/dev/null || cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON -DPython3_EXECUTABLE=$p > /dev/null'; bash $l build core; bash $l test core -R \"'^(CliWriteTest\\.EveryModeIsInOneCase|PythonTest\\.test_operation_every_test_in_one_case)\\$'\""
-        ]
+        ],
+        "host": "set -eo pipefail; p=$HOME/havne-pytest/bin/python3; grep -qx \"Python3_EXECUTABLE:[A-Z]*=$p\" build-core/CMakeCache.txt 2>/dev/null || cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAVNE_BUILD_CORE_ONLY=ON -DPython3_EXECUTABLE=$p > /dev/null; cmake --build build-core -j {jobs} 2>&1 | tail -n 5; ctest --test-dir build-core --output-on-failure -R '^(CliWriteTest\\.EveryModeIsInOneCase|PythonTest\\.test_operation_every_test_in_one_case)$' 2>&1 | tail -n 15"
       }
     ],
+    "host": {
+      "sync": [
+        "bash",
+        "{main}/.claude/skills/linux/linux.sh",
+        "sync"
+      ],
+      "src_env": "HAVNE_WSL_SRC",
+      "check": "test -x $HOME/havne-pytest/bin/python3 && command -v cmake ninja ctest > /dev/null"
+    },
     "env": {
       "HAVNE_WSL_SRC": "$HOME/src/havne-ready-check",
       "HAVNE_LINUX_HOST": ""

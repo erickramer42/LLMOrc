@@ -16,6 +16,7 @@ from tasks.projects import Project, ProjectError
 BY = "ready-check"
 SECTION = "ready_check"
 KNOWN = ("main", "tree", "tmp", "trunk", "head")
+HOST_KNOWN = ("trunk", "head", "jobs")
 SILENT_MINUTES = 20
 PASS_REST_MINUTES = 5
 MAX_TIMEOUT = (SILENT_MINUTES - PASS_REST_MINUTES) * 60
@@ -33,6 +34,14 @@ class Step(NamedTuple):
     name: str
     argv: List[str]
     build: bool
+    host: str = ""
+
+
+class HostSetting(NamedTuple):
+    """`ready_check.host`: the copy of the merged tree to the ssh slot's host and the check run there first."""
+    sync: List[str]
+    src_env: str
+    check: str
 
 
 class Config(NamedTuple):
@@ -42,6 +51,7 @@ class Config(NamedTuple):
     fail_patterns: Tuple[re.Pattern, ...]
     slot: Optional[str]
     digest: str
+    host: Optional[HostSetting] = None
 
 
 def _bad(what: str) -> ReadyCheckError:
@@ -56,7 +66,32 @@ def _step(i: int, raw) -> Step:
     build = raw.get("build", False)
     if not isinstance(build, bool):
         raise _bad(f"steps[{i}].build is true or false: whether the step takes the build slot")
-    return Step(raw["name"], list(raw["run"]), build)
+    host = raw.get("host", "")
+    if not isinstance(host, str) or ("host" in raw and not (build and host.strip())):
+        raise _bad(f"steps[{i}].host is the step's command run by bash in the ssh slot's copy of the tree, on a step "
+                   f"marked build")
+    return Step(raw["name"], list(raw["run"]), build, host)
+
+
+def _host(section: dict, steps: List[Step]) -> Optional[HostSetting]:
+    raw = section.get("host")
+    if raw is None:
+        if any(s.host for s in steps):
+            raise _bad("host is needed by a step's host command: sync, the copy of the merged tree to the host, and "
+                       "src_env")
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"sync", "src_env", "check"}:
+        raise _bad("host is an object with sync, src_env and an optional check")
+    if not preland._argv(raw.get("sync")):
+        raise _bad("host.sync is a non-empty list of strings: the command that copies the merged tree to the host")
+    if not (isinstance(raw.get("src_env"), str) and raw["src_env"]):
+        raise _bad("host.src_env is the variable the sync reads the host's copy of the tree from")
+    check = raw.get("check", "")
+    if not isinstance(check, str):
+        raise _bad("host.check is a bash command run on the host before the copy; the host is left out when it fails")
+    if "sudo" in re.findall(r"[\w-]+", " ".join([check, *(s.host for s in steps)])):
+        raise _bad("host runs sudo in its check or a step's host command, which an ssh slot never does")
+    return HostSetting(list(raw["sync"]), raw["src_env"], check)
 
 
 def _patterns(section: dict) -> Tuple[re.Pattern, ...]:
@@ -93,12 +128,18 @@ def config(section) -> Optional[Config]:
     slot = section.get("slot")
     if slot is not None and not (isinstance(slot, str) and slot):
         raise _bad("slot is the name of the build slot a build step takes")
-    words = [w for s in steps for w in s.argv] + list(env.values())
+    host = _host(section, steps)
+    words = [w for s in steps for w in s.argv] + list(env.values()) + (host.sync if host else [])
     unknown = [p for w in words for p in preland.PLACE.findall(w) if p not in KNOWN]
     if unknown:
         raise _bad(f"names {{{unknown[0]}}}; the placeholders are {', '.join('{' + k + '}' for k in KNOWN)}")
+    there = [p for w in [s.host for s in steps] + [host.check if host else ""] for p in preland.PLACE.findall(w)
+             if p not in HOST_KNOWN]
+    if there:
+        raise _bad(f"names {{{there[0]}}} in a command run on the host; the placeholders there are "
+                   f"{', '.join('{' + k + '}' for k in HOST_KNOWN)}")
     digest = hashlib.sha256(json.dumps(section, sort_keys=True).encode("utf-8")).hexdigest()[:16]
-    return Config(steps, dict(env), timeout, _patterns(section), slot, digest)
+    return Config(steps, dict(env), timeout, _patterns(section), slot, digest, host)
 
 
 def read_config(profile: Optional[Path]) -> Optional[Config]:
@@ -195,16 +236,34 @@ def _busy(build) -> _Busy:
     return _Busy(f"the ready check waits for the build slot ({build.what()}); it runs at a later pass")
 
 
+def places_of(proj: Project, where: Path, trunk: str, head: str) -> Dict[str, str]:
+    return {"main": Path(proj.root).as_posix(), "tree": where.as_posix(), "tmp": tempfile.gettempdir(),
+            "trunk": trunk, "head": head}
+
+
+def step_env(cfg: Config, places: Dict[str, str]) -> Dict[str, str]:
+    return dict(zip(cfg.env, preland.expand(list(cfg.env.values()), places)))
+
+
+def _on_host(host, s: Step, places: Dict[str, str], left: int):
+    """(exit, output) of the step run on the ssh slot's host; None, with one line on stderr, when it goes to the build
+    slot on this machine instead."""
+    ran = host.run(s.name, preland.expand([s.host], places)[0], left)
+    if ran is None:
+        build_lock.say_stderr(f"ready check: {host.off}: {s.name} runs on this machine's build slot instead")
+    return ran
+
+
 def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, step=preland.run_step,
-              build=None, clock: Callable[[], float] = time.monotonic) -> List[Tuple[str, List[str]]]:
+              build=None, clock: Callable[[], float] = time.monotonic, host=None) -> List[Tuple[str, List[str]]]:
     """Each failing step's name and lines (its exit and last lines, as pre-land judges a step); empty when every step
-    passed. A step marked build runs holding the build slot, taken only when it is free at once (a place, the build
+    passed. A step marked build with a host command runs on the ssh slot's host (`host`, pr_ready_host.Host) when the
+    host takes it; else it runs holding the build slot, taken only when it is free at once (a place, the build
     ahead and the memory floor alike): _Busy when it is not, so a pr-watch pass never waits on another build. The steps
     share one deadline, timeout_s from the first, each given the time left. Only a step that ran fails: one left unrun
     when the time ran out is no failure, and with no step failed the check is _Busy too, undecided."""
-    places = {"main": Path(proj.root).as_posix(), "tree": where.as_posix(), "tmp": tempfile.gettempdir(),
-              "trunk": trunk, "head": head}
-    env = dict(zip(cfg.env, preland.expand(list(cfg.env.values()), places)))
+    places = places_of(proj, where, trunk, head)
+    env = step_env(cfg, places)
     failed, unrun = [], []
     end = clock() + cfg.timeout
     for s in cfg.steps:
@@ -214,6 +273,17 @@ def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, st
         if left < 1:
             unrun.append(s.name)
             continue
+        if s.build and s.host and host is not None:
+            ran = _on_host(host, s, places, left)
+            if ran is not None:
+                code, why = preland.judge(*ran, cfg)
+                if code:
+                    failed.append((s.name, why))
+                continue
+            left = int(end - clock())
+            if left < 1:
+                unrun.append(s.name)
+                continue
         if slot is not None and not slot.take_now(False, " ".join(argv)[:100], build_lock.say_stderr):
             raise _busy(slot)
         try:
@@ -288,9 +358,21 @@ def _build(proj: Project, where: Path, cfg: Config):
         raise ReadyCheckError(str(exc)) from None
 
 
+def _ssh_host(proj: Project, where: Path, cfg: Config, trunk: str, head: str):
+    from tasks import pr_ready_host
+    places = places_of(proj, where, trunk, head)
+    try:
+        return pr_ready_host.of(proj, where, cfg, step_env(cfg, places), places)
+    except (turn.TurnError, OSError) as exc:
+        build_lock.say_stderr(f"ready check: the ssh slot cannot be read ({exc}): the build steps run on this "
+                              f"machine's build slot")
+        return None
+
+
 def _judge(proj: Project, cfg: Config, number: int, head: str, base: str, trunk: str, step,
-           build_of) -> Tuple[str, str, str]:
-    """(result, fix note, why) of one check of the merged tree; ProjectError when the tree cannot be made."""
+           build_of, host_of=None) -> Tuple[str, str, str]:
+    """(result, fix note, why) of one check of the merged tree; ProjectError when the tree cannot be made. A build slot
+    that is not free now leaves the check to a later pass unless the ssh slot's host may take the build steps."""
     with tempfile.TemporaryDirectory(prefix="ready_check_", ignore_cleanup_errors=True) as tmp:
         where = Path(tmp)
         conflicts = merged_tree(proj, where, trunk, head)
@@ -298,9 +380,14 @@ def _judge(proj: Project, cfg: Config, number: int, head: str, base: str, trunk:
             return (CONFLICT, note(number, head, base, trunk, [], conflicts),
                     f"{head[:7]} conflicts with {base} at {trunk[:7]} in {', '.join(conflicts[:3])}")
         build = (build_of or _build)(proj, where, cfg)
-        if build is not None and not build.free_now():
-            raise _busy(build)
-        failed = run_steps(proj, where, cfg, trunk, head, step, build)
+        host = (host_of or _ssh_host)(proj, where, cfg, trunk, head) if build is not None else None
+        try:
+            if build is not None and not build.free_now() and not (host is not None and host.free_now()):
+                raise _busy(build)
+            failed = run_steps(proj, where, cfg, trunk, head, step, build, host=host)
+        finally:
+            if host is not None:
+                host.drop()
     if not failed:
         return PASS, "", ""
     return (FAIL, note(number, head, base, trunk, failed, []),
@@ -308,7 +395,7 @@ def _judge(proj: Project, cfg: Config, number: int, head: str, base: str, trunk:
 
 
 def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project, str], str] = trunk_sha,
-            step=preland.run_step, build_of=None, fix: Optional[Fix] = None) -> Optional[str]:
+            step=preland.run_step, build_of=None, fix: Optional[Fix] = None, host_of=None) -> Optional[str]:
     """None when the ready may go on: the setting is off, the project's jobs run under dispatch.run_in (nothing of their
     commits runs on the host, ADR-0184), or the head merged with the trunk's current head passed (kept
     by head, trunk and setting, so a pass is not run again). Else why the draft stays one, for after `not ready: `: a
@@ -316,7 +403,7 @@ def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project
     is reported and checked again at the next pass. A state file that cannot be read or written holds the ready with
     its own reason, not the caller's."""
     try:
-        return _refusal(board, proj, pull, trunk_of, step, build_of, fix)
+        return _refusal(board, proj, pull, trunk_of, step, build_of, fix, host_of)
     except OSError as exc:
         return f"the ready check's state {state_path(board, proj.name)} cannot be read or written: {exc}"
 
@@ -333,7 +420,8 @@ def _sandboxed(board: Board, proj: Project) -> Tuple[bool, str]:
         return False, str(exc)
 
 
-def _refusal(board: Board, proj: Project, pull: dict, trunk_of, step, build_of, fix: Optional[Fix]) -> Optional[str]:
+def _refusal(board: Board, proj: Project, pull: dict, trunk_of, step, build_of, fix: Optional[Fix],
+             host_of=None) -> Optional[str]:
     try:
         cfg = read_config(proj.profile)
     except ReadyCheckError as exc:
@@ -354,7 +442,7 @@ def _refusal(board: Board, proj: Project, pull: dict, trunk_of, step, build_of, 
     got = pr_ci.read_json(where).get(str(number)) or {}
     if not all(got.get(k) == v for k, v in key.items()):
         try:
-            result, text, why = _judge(proj, cfg, number, head, base, trunk, step, build_of)
+            result, text, why = _judge(proj, cfg, number, head, base, trunk, step, build_of, host_of)
         except _Busy as exc:
             return str(exc)
         except (ProjectError, ReadyCheckError, OSError) as exc:
