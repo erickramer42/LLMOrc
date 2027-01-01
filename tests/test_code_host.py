@@ -28,8 +28,10 @@ class Case(unittest.TestCase):
         self.root.mkdir()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
 
-    def origin(self, url):
+    def origin(self, url, pushurl=""):
         subprocess.run(["git", "-C", str(self.root), "remote", "add", "origin", url], check=True)
+        if pushurl:
+            subprocess.run(["git", "-C", str(self.root), "remote", "set-url", "--push", "origin", pushurl], check=True)
 
     def load(self, entry):
         path = self.dir / "projects.json"
@@ -87,6 +89,11 @@ class DispatchRefusals(Case):
             ("gitlab", "", {"host": {"kind": "gitlab"}}, {}, "no gitlab client"),
             ("no origin remote", "", {"host": git_host()}, {}, "origin remote cannot be read"),
             ("another origin", "git@git.example.org:acme/other.git", {"host": git_host()}, {}, "name the origin"),
+            ("a pushurl elsewhere", (SSH, "/srv/widget.git"), {"host": git_host()}, {}, "pushes to '/srv/widget.git'"),
+            ("an origin and a pushurl with a token",
+             ("https://u:t0k@git.example.org/acme/widget.git", "ssh://p:t0k@git.example.org/acme/widget.git"),
+             {"host": git_host()}, {}, "fetches from 'https://git.example.org/acme/widget.git' and pushes to "
+                                       "'ssh://git.example.org/acme/widget.git'"),
             ("server_guard none without run_in", SSH, {"host": git_host(server_guard="none")}, {}, "needs dispatch.run_in"),
             ("a path remote without run_in", "/srv/widget.git", {"host": git_host(remote="/srv/widget.git")}, {},
              "needs dispatch.run_in"),
@@ -104,11 +111,12 @@ class DispatchRefusals(Case):
             with self.subTest(label):
                 subprocess.run(["git", "-C", str(self.root), "remote", "remove", "origin"], capture_output=True)
                 if origin:
-                    self.origin(origin)
+                    self.origin(*((origin,) if isinstance(origin, str) else origin))
                 with self.assertRaises(DispatchError) as caught:
                     self.config(project, dispatch)
                 self.assertIn("project 'demo'", str(caught.exception))
                 self.assertIn(says, str(caught.exception))
+                self.assertNotIn("t0k", str(caught.exception))
 
     def test_an_absent_arm_is_not_hold(self):
         self.origin(SSH)
