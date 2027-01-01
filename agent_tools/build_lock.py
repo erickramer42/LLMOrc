@@ -323,6 +323,37 @@ class BuildLock:
             from agent_tools import turn_locks
             turn_locks.lend(self, outer, prio, command, say)
 
+    def take_now(self, priority: bool, command: str, say=print) -> bool:
+        """A place taken only when taking it waits for nothing: not for a place, the build ahead, the memory floor or a
+        quiet hold. False, with nothing held and no ticket left in line, when it would wait; `drop` gives back what a
+        True took. A nested run and a run that already holds its place take nothing and get True. A slot that counts in
+        a pool takes the pool's place the same way first."""
+        if self.q.held is not None:
+            return True
+        if self.pool is not None:
+            self.pool.environ = self.environ
+            if not self.pool.take_now(priority, command, say):
+                return False
+        if self.passes_through():
+            self.nested = True
+            self.marker = self.environ[MARKER]
+            return True
+        self.nested = False
+        prio = priority or self.priority
+        if not self.ready_now():
+            self.drop()
+            return False
+        self.q.enter(prio)
+        if not self.q.attempt(prio, "", command):
+            self.drop()
+            return False
+        try:
+            self.claim(say, command, _would_wait)
+        except WouldWait:
+            self.drop()
+            return False
+        return True
+
     def _at_once(self, priority: bool, command: str, say) -> bool:
         """A place taken and claimed with no wait at all; False, with the place given back and the ticket left at its
         place in line, as soon as taking it would wait."""
