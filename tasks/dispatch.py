@@ -71,6 +71,7 @@ from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
+from tasks.dispatch_scheduled import _run_queue
 from tasks.projects import ProjectError, load_project
 
 ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", "pace", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
@@ -263,17 +264,6 @@ def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable
                 say(f"fill starts nothing: {exc}")
                 return 0
             return _launch(cfg, ready, records, say, popen)
-
-
-def _run_queue(cfg: Config, say: Say, queue_step: Callable[[str], List[str]]) -> None:
-    """The run-queue pass, so a project with no pr-watch task still starts a queued local run that is due. It costs no usage, so
-    no fill hold stops it; an error is one line and never stops the fill. pr-watch's pass shares its lock, so a run starts once."""
-    try:
-        lines = queue_step(cfg.project)
-    except Exception as exc:  # noqa: BLE001 - nothing in the pass may stop the fill
-        lines = [f"run-queue {cfg.project}: {exc}"]
-    for line in lines:
-        say(line)
 
 
 def _ready(cfg: Config, entries: List[dispatch_queue.Entry], admission: dispatch_admit.Admission, notify: Optional[Callable]) -> List[dispatch_queue.Entry]:
