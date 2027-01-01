@@ -21,7 +21,7 @@ for p in (TESTS.parent, TESTS):
 
 from agent_tools import schedule_os  # noqa: E402
 from schedule_fakes import FakeOS  # noqa: E402
-from tasks import pr_notify, pr_service, pr_stall  # noqa: E402
+from tasks import pr_notify, pr_service, pr_stall, service_restart  # noqa: E402
 from tasks.__main__ import main  # noqa: E402
 from test_pr_review import TOKEN, PullTestCase  # noqa: E402
 
@@ -40,6 +40,28 @@ def health(finished_ago=5.0, running_ago=None, pid=4242, step_ago=1):
         out["running"] = {"pid": pid, "started": at(running_ago),
                           **({"step_at": at(step_ago)} if step_ago is not None else {})}
     return out
+
+
+BEGAN = NOW - timedelta(minutes=30, seconds=3)
+
+
+class Procs:
+    """Processes by pid with their start times, those Windows refuses this caller (alive reads them as gone), and the
+    ends of a tree in order; by default the silent pass's python child, still running after its task's end."""
+
+    def __init__(self, procs=None, denied=(), ends=True):
+        self.procs = dict({4242: BEGAN} if procs is None else procs)
+        self.denied, self.ends, self.ended = set(denied), ends, []
+
+    def end(self, pid):
+        self.ended.append(pid)
+        if self.ends:
+            self.procs.pop(pid, None)
+        return None if self.ends else "Access is denied."
+
+    def probes(self):
+        return service_restart.Probes(lambda pid: pid in self.procs and pid not in self.denied, self.procs.get,
+                                      self.end, None, lambda pid: pid in self.procs and pid in self.denied)
 
 
 class Scheduler:
@@ -74,9 +96,10 @@ class StallTests(PullTestCase):
         data["projects"]["demo"].update(fields)
         self.projects.write_text(json.dumps(data), encoding="utf-8")
 
-    def check(self, h, alive=False, **kw):
+    def check(self, h, alive=False, procs=None, **kw):
+        self.procs = procs or getattr(self, "procs", None) or Procs()
         return pr_stall.check(self.board, "demo", h, NOW, run=self.run_sched,
-                              alive=lambda pid: alive, **kw)
+                              alive=lambda pid: alive, probes=self.procs.probes(), sleep=lambda s: None, **kw)
 
     def test_each_state_and_whether_the_task_is_touched(self):
         cases = [
@@ -126,8 +149,8 @@ class StallTests(PullTestCase):
         first = self.check(silent, alive=True)
         self.assertEqual(self.run_sched.calls,
                          [["schtasks", "/End", "/TN", TASK], ["schtasks", "/Run", "/TN", TASK]])
-        self.assertIn("(pid 4242) has logged no step for 25 minutes; ended and reran scheduled "
-                      f"task '{TASK}'", first["problems"][0])
+        self.assertIn("(pid 4242) has logged no step for 25 minutes; ended pr-watch pid 4242", first["problems"][0])
+        self.assertIn(f"and its tree; ended and reran scheduled task '{TASK}'", first["problems"][0])
         self.assertEqual(len(self.sent), 1)
         again = self.check(silent, alive=True)
         self.assertEqual((len(self.run_sched.calls), len(self.sent)), (2, 1))
@@ -135,6 +158,44 @@ class StallTests(PullTestCase):
         patient = self.check(silent, alive=True, silent_minutes=30)
         self.assertEqual((patient["state"], patient["problems"]), ("running", []))
         self.assertEqual(len(self.run_sched.calls), 2)
+
+    def test_a_silent_pass_s_process_tree_is_ended_before_its_task_runs_and_one_that_will_not_end_is_named(self):
+        silent = health(finished_ago=45, running_ago=30, step_ago=25)
+        rerun = [["schtasks", "/End", "/TN", TASK], ["schtasks", "/Run", "/TN", TASK]]
+        reran, rerun_again = "; ended and reran scheduled task", "was rerun for it"
+        kept, kept_again = ("its task was not run again",
+                            f"pr-watch pid 4242 could not be ended for it, so scheduled task '{TASK}' was not rerun")
+        unread = (f"pr-watch pid 4242 may still run and hold the lock: scheduled task '{TASK}' was started again without "
+                  "it being ended")
+        cases = [
+            ("its python child outlives the task's end", Procs(), [4242], rerun,
+             "ended pr-watch pid 4242 (demo.health.json, began", reran, rerun_again),
+            ("a child in another session Windows refuses this caller", Procs(denied={4242}), [4242], rerun,
+             "ended pr-watch pid 4242 (demo.health.json, began", reran, rerun_again),
+            ("another session's child whose start time cannot be read", Procs({4242: None}, denied={4242}), [], rerun,
+             "Windows refuses this caller its process (another session's, such as a scheduled task's in session 0)",
+             unread, unread),
+            ("a pid another process took since", Procs({4242: NOW - timedelta(minutes=2)}), [], rerun,
+             "another process took its pid since: nothing to end", reran, rerun_again),
+            ("a child that will not end", Procs(ends=False), [4242], [],
+             "could not end pr-watch pid 4242 (demo.health.json, began", kept, kept_again),
+            ("another session's child that will not end", Procs(denied={4242}, ends=False), [4242], [],
+             "could not end pr-watch pid 4242 (demo.health.json, began", kept, kept_again),
+        ]
+        for name, procs, ended, calls, text, first_words, again_words in cases:
+            with self.subTest(name):
+                self.run_sched.calls.clear()
+                pr_stall.state_path(self.board, "demo").unlink(missing_ok=True)
+                said = self.check(silent, alive=True, procs=procs)["problems"][0]
+                self.assertEqual((procs.ended, self.run_sched.calls), (ended, calls))
+                self.assertIn(text, said)
+                self.assertIn(first_words, said)
+                again = self.check(silent, alive=True, procs=procs)["problems"][0]
+                self.assertEqual(self.run_sched.calls, calls)
+                self.assertIn(again_words, again)
+                if first_words != reran:
+                    self.assertNotIn("reran", said)
+                    self.assertNotIn(rerun_again, again)
 
     def test_a_task_that_will_not_run_is_reported_and_not_retried(self):
         self.run_sched = Scheduler(fail=("/Run",))
@@ -229,6 +290,7 @@ class StallTests(PullTestCase):
                 out = io.StringIO()
                 with mock.patch.object(pr_service, "read_health", return_value=h), \
                         mock.patch.object(pr_stall, "pid_alive", lambda pid, a=alive: a), \
+                        mock.patch.object(pr_stall, "_probes", lambda: Procs().probes()), \
                         mock.patch.object(pr_stall.subprocess, "run", self.run_sched), \
                         mock.patch("tasks.__main__.datetime") as clock, \
                         contextlib.redirect_stdout(out):

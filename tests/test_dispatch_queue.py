@@ -63,6 +63,23 @@ class TagGrammar(unittest.TestCase):
                                  (ident, model, effort, safety, area))
                 self.assertNotIn("[ready", item.text)
 
+    def test_the_stored_intent_leaves_out_the_model_and_effort_words_that_trail_it(self):
+        rows = (("bare words", "keep the gate closed. opus high", "keep the gate closed."),
+                ("labelled", "keep the gate closed, it guards data model: sonnet, effort=low", "keep the gate closed, it guards data"),
+                ("comma", "keep the gate closed, sonnet max", "keep the gate closed"),
+                ("effort first", "keep the gate closed, high effort, opus model", "keep the gate closed"),
+                ("effort word alone", "keep the bar high", "keep the bar high"),
+                ("model word alone", "keep the gate closed for opus", "keep the gate closed for opus"),
+                ("words inside", "an opus high run stays valid, keep it so", "an opus high run stays valid, keep it so"))
+        for name, intent, want in rows:
+            with self.subTest(name):
+                item, problem = dispatch_queue.parse_line(1, f"- Rework x. Design intent: {intent} [ready: opus high safety]")
+                self.assertIsNone(problem)
+                self.assertEqual(item.intent, want)
+                item, problem = dispatch_queue.tagged(1, "x", f"Rework x. Design intent: {intent}", "opus high safety")
+                self.assertEqual(item.intent, want)
+                self.assertEqual(dispatch_state.new_record("x", "task", "t", "opus", "high", True, None, intent=intent)["intent"], want)
+
     def test_a_report_tag_makes_a_report_item_and_no_other_item_is_one(self):
         item, problem = dispatch_queue.parse_line(1, "- Print the release commands [ready: sonnet high report area=rel]")
         self.assertIsNone(problem)

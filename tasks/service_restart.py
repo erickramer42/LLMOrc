@@ -123,11 +123,14 @@ class Own:
 @dataclass
 class Probes:
     """What the restart reads of the service's old process and does to it, each replaceable: whether a pid runs, when its
-    process began, the end of its tree, and mcp-http's stop by its pid file (mcp_server.lifecycle)."""
+    process began, the end of its tree, mcp-http's stop by its pid file (mcp_server.lifecycle), and whether Windows refuses
+    this caller the pid's process (another session's, such as a scheduled task's python in session 0), which `is_alive`
+    reads as gone though the process runs."""
     is_alive: Callable[[int], bool] = lane_status.alive
     began: Callable[[int], Optional[datetime]] = gh_webhook_service.process_started
     end: Callable[[int], Optional[str]] = gpu_stop.end_tree
     mcp_stop: Optional[Callable[[], Tuple[int, str]]] = None
+    is_denied: Callable[[int], bool] = lane_status.denied
 
 
 def _when(text) -> Optional[datetime]:
@@ -173,8 +176,9 @@ def began_of(service: str, project: str, records: Path) -> Optional[datetime]:
 
 def _same(old: Own, p: Probes) -> Optional[bool]:
     """True when the pid runs the process the record names (it began no later than the time that process wrote), False
-    when the pid does not run or runs a process that began after it, None when a start time cannot be read."""
-    if not p.is_alive(old.pid):
+    when the pid does not run or runs a process that began after it, None when a start time cannot be read. A pid whose
+    process Windows refuses this caller runs some process, so it is never read as gone."""
+    if not p.is_alive(old.pid) and not p.is_denied(old.pid):
         return False
     now = p.began(old.pid)
     if now is None or old.began is None:
@@ -206,23 +210,41 @@ def end_old(service: str, project: str, records: Optional[Path], p: Probes,
     old = own(service, project, records or records_dir())
     if old.pid is None:
         return f"{service}: {old.where.name} names no running process: nothing to end", True
+    return end_recorded(service, old, p, sleep)
+
+
+def end_recorded(service: str, old: Own, p: Probes, sleep: Callable[[float], None] = time.sleep) -> Tuple[str, bool]:
+    """(line, go) for the process tree a service recorded as its own (end_old, and the pr-watch stall watchdog): ended only
+    when its pid's process began no later than the time it recorded, and said to have ended only once the pid is seen
+    gone; `go` is False only when that process was found and could not be ended."""
+    line, go, _ = end_recorded_unread(service, old, p, sleep)
+    return line, go
+
+
+def end_recorded_unread(service: str, old: Own, p: Probes,
+                        sleep: Callable[[float], None] = time.sleep) -> Tuple[str, bool, bool]:
+    """end_recorded's (line, go) and whether the pid is one Windows refuses this caller whose process could not be told
+    from another, so it was not ended and may still run (and hold the lock a new run needs)."""
     who = f"{service} pid {old.pid} ({old.where.name}, began {_clock(old.began) if old.began else 'unrecorded'})"
     same = _same(old, p)
     if same is False:
-        return f"{who}: it has ended, or another process took its pid since: nothing to end", True
+        return f"{who}: it has ended, or another process took its pid since: nothing to end", True, False
     if same is None:
-        return (f"{who}: its start time cannot be matched, so a pid another process took cannot be told from it: not "
-                "ended, and the old process may still run"), True
+        denied = p.is_denied(old.pid)
+        why = ("Windows refuses this caller its process (another session's, such as a scheduled task's in session 0), and "
+               if denied else "")
+        return (f"{who}: {why}its start time cannot be matched, so a pid another process took cannot be told from it: not "
+                "ended, and the old process may still run"), True, denied
     try:
         said = p.end(old.pid)
     except (OSError, subprocess.SubprocessError) as exc:
         said = type(exc).__name__
     for _ in range(int(END_WAIT_S / END_POLL_S)):
         if _same(old, p) is False:
-            return f"ended {who} and its tree", True
+            return f"ended {who} and its tree", True, False
         sleep(END_POLL_S)
     return (f"could not end {who}: still running" + (f", the OS said: {said}" if said else "") +
-            "; its task was not run again, since the new run would meet its lock or port"), False
+            "; its task was not run again, since the new run would meet its lock or port"), False, False
 
 
 def judge(service: str, project: str, row: Optional[Row], since: datetime, began: Optional[datetime] = None) -> Answer:
