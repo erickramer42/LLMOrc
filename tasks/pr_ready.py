@@ -97,7 +97,8 @@ def earlier_why(pull: dict, mine: Optional[List[str]], others: List[dict],
     ADR-0143): why a lower-numbered pull request of others into pull's base holds pull back, or None. pull and each
     other are dicts with number, base_ref and head; mine is pull's changed files and files_of(other) the other's, None
     when they cannot be listed, which holds. A shared file holds when an order_bound glob names it, when the two
-    conflict on the base's current head or when that merge cannot be read, the project (proj_of, read once the first
+    conflict on the base's current head (a JSON file the two change in separate entries, by key path or by id in a list of
+    objects, is no conflict; one that does not parse is) or when that merge cannot be read, the project (proj_of, read once the first
     file is shared) included; either head the clone lacks is fetched from the remote first, since a job's head may be
     one a person pushed or one made in another clone. A clean overlap and one into another base hold nothing. A lower
     one the dispatcher records as held for merge order (held_of, read once at the first lower one into the base; `dispatch
