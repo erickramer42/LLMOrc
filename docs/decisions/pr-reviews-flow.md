@@ -231,8 +231,8 @@ operating-system lock; a pass that finds it held exits 0.
 - A pass writes `running` and `step_at` into the health file (ADR-0106); a crash leaves them. A pass is running (the
   process lives and logged a step, or started, within `--silent-minutes`, 20; a problem past `--running-minutes`, 90),
   silent (it lives and has not) or stalled (no live process, no pass finished within `--stale-minutes`). A stall or a
-  silent pass gets `schtasks /End`, then `/Run`, on the project's `watch_task` (reported only when unset or off
-  Windows) once, with a `stall: ` log line and one to `notify.inbox_file`. The process id is never signaled.
+  silent pass gets `schtasks /End` and `/Run` on `watch_task` once (reported when unset or off Windows), a silent pass's
+  tree ended first as by `service-restart` (no rerun when it will not end), logged `stall: ` and told `notify.inbox_file`.
 
 **The action list.** Each pass rewrites `<name>.actions.json`: one item per open pull request (head, whose move, what it
 needs, since when), then one per open pull request read (ADR-0021). Moves: `author` (answer a COMMENT
