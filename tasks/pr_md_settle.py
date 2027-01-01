@@ -1,4 +1,4 @@
-"""The pull requests a pass saw merged settle the project's markdown roadmap: each line one names is marked done in place, and the coordinator is told once what was marked and which merge no line names (ADR-0143)."""
+"""The pull requests a pass saw merged settle the project's markdown roadmap: each line whose ready slug is one of its names is marked done in place, and the coordinator is told once what was marked, which open lines only cite a number and which merge no line marked (ADR-0143)."""
 
 from typing import Callable, List, NamedTuple, Optional
 
@@ -50,4 +50,5 @@ def step(board: Board, project: str, merges: List[Merged], records: Optional[Cal
     got = pr_notify.note(board, project, key, f"pr-watch {project}: {text}")
     if pr_notify.unsent(got):
         raise pr_followups.Retry(got)
-    return [f"roadmap: {len(result.marked)} marked, {len(result.unplaced)} placed on no line"] if got else []
+    cited = f", {len(result.cited)} cited, not marked" if result.cited else ""
+    return [f"roadmap: {len(result.marked)} marked, {len(result.unplaced)} placed on no line{cited}"] if got else []
