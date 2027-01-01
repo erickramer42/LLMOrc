@@ -217,6 +217,37 @@ class MemoryAcrossSlots(SlotCase):
         self.assertEqual(polls, [test_lock.POLL_S])
 
 
+class TakeNow(SlotCase):
+    def test_a_take_at_once_takes_a_free_place_and_else_waits_for_nothing_and_leaves_nothing_in_line(self):
+        """A place held, a live ticket ahead, the memory floor or an earlier build not admitted yet: each is False at
+        once (the slot's sleep fails the test), with no place and no ticket of this run left."""
+        def ahead():
+            folder = self.place("build-x.lock", winpid=LIVE)
+            os.utime(folder / "tree", (time.time() - 60.0, time.time() - 60.0))
+
+        def ticket():
+            (self.root / "build-wsl.queue").mkdir()
+            (self.root / "build-wsl.queue" / f"{time.time_ns()}-w{LIVE}-{LIVE}").write_text("/w/x\n", encoding="utf-8")
+        for label, setup, free, taken in (
+                ("free", lambda: None, 9.0, True),
+                ("a place held", lambda: self.place("build-wsl.lock", winpid=LIVE), 9.0, False),
+                ("a live ticket ahead", ticket, 9.0, False),
+                ("under the memory floor", lambda: None, 1.0, False),
+                ("an earlier build not admitted yet", ahead, 9.0, False)):
+            with self.subTest(label):
+                shutil.rmtree(self.root, ignore_errors=True)
+                self.root.mkdir()
+                setup()
+                before = sorted(p.name for p in self.root.glob("*/*"))
+                slot = self.slot(WSL, floor=6.0, free_gb=lambda free=free: free)
+                self.assertEqual(slot.take_now(False, "c", self.said.append), taken)
+                if taken:
+                    self.assertTrue((slot.q.held / "started").is_file())
+                    slot.drop()
+                self.assertEqual(sorted(p.name for p in self.root.glob("*/*")), before)
+                self.assertEqual((slot.q.held, slot.q.ticket, self.said), (None, None, []))
+
+
 class StatusNamesEachHolder(SlotCase):
     def test_the_live_holders_are_named_by_slot_and_a_gone_one_is_left_out(self):
         alive = {"is_alive": lambda pid: pid != DEAD, "windows": False, "table": lambda: None}

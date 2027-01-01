@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import preland, turn
+from agent_tools import build_lock, preland, turn
 from tasks import main_precheck, pr_ci, pr_notify
 from tasks.board import Board, TaskError, _now
 from tasks.projects import Project, ProjectError
@@ -170,29 +170,47 @@ def pair_conflicts(proj: Project, trunk: str, earlier: str, head: str) -> List[s
         return [f for f in _merge(where, landed, head)[1] if f not in alone]
 
 
+class _Busy(Exception):
+    """The check cannot finish now: the build slot is taken, or timeout_s ran out before a step with none failed. It
+    runs at a later pass rather than hold the pass; nothing is kept and no fix note goes."""
+
+
+def _busy(build) -> _Busy:
+    return _Busy(f"the ready check waits for the build slot ({build.what()}); it runs at a later pass")
+
+
 def run_steps(proj: Project, where: Path, cfg: Config, trunk: str, head: str, step=preland.run_step,
               build=None, clock: Callable[[], float] = time.monotonic) -> List[Tuple[str, List[str]]]:
     """Each failing step's name and lines (its exit and last lines, as pre-land judges a step); empty when every step
-    passed. A step marked build runs holding the build slot. The steps share one deadline, timeout_s from the first:
-    each gets the time left, a wait for the slot counted in it, and a step with none left fails unrun."""
+    passed. A step marked build runs holding the build slot, taken only when it is free at once (a place, the build
+    ahead and the memory floor alike): _Busy when it is not, so a pr-watch pass never waits on another build. The steps
+    share one deadline, timeout_s from the first, each given the time left. Only a step that ran fails: one left unrun
+    when the time ran out is no failure, and with no step failed the check is _Busy too, undecided."""
     places = {"main": Path(proj.root).as_posix(), "tree": where.as_posix(), "tmp": tempfile.gettempdir(),
               "trunk": trunk, "head": head}
     env = dict(zip(cfg.env, preland.expand(list(cfg.env.values()), places)))
-    failed = []
+    failed, unrun = [], []
     end = clock() + cfg.timeout
-    late = [f"not run: the ready check's timeout_s of {cfg.timeout} s for every step together ran out before it"]
     for s in cfg.steps:
         argv = preland.expand(s.argv, places)
         slot = build if s.build else None
-        ran = None
-        if end - clock() >= 1:
-            with preland._slot(slot, argv):
-                left = int(end - clock())
-                if left >= 1:
-                    ran = step(argv, str(where), env if slot is None else slot.child_env(env), left)
-        code, why = (1, late) if ran is None else preland.judge(*ran, cfg)
+        left = int(end - clock())
+        if left < 1:
+            unrun.append(s.name)
+            continue
+        if slot is not None and not slot.take_now(False, " ".join(argv)[:100], build_lock.say_stderr):
+            raise _busy(slot)
+        try:
+            ran = step(argv, str(where), env if slot is None else slot.child_env(env), left)
+        finally:
+            if slot is not None:
+                slot.drop()
+        code, why = preland.judge(*ran, cfg)
         if code:
             failed.append((s.name, why))
+    if unrun and not failed:
+        raise _Busy(f"the ready check's timeout_s of {cfg.timeout} s for every step together ran out before "
+                    f"{', '.join(unrun)}; it runs at a later pass (raise timeout_s if it runs out each time)")
     return failed
 
 
@@ -265,16 +283,12 @@ def _judge(proj: Project, cfg: Config, number: int, head: str, base: str, trunk:
                     f"{head[:7]} conflicts with {base} at {trunk[:7]} in {', '.join(conflicts[:3])}")
         build = (build_of or _build)(proj, where, cfg)
         if build is not None and not build.free_now():
-            raise _Busy(f"the ready check waits for the build slot ({build.what()}); it runs at a later pass")
+            raise _busy(build)
         failed = run_steps(proj, where, cfg, trunk, head, step, build)
     if not failed:
         return PASS, "", ""
     return (FAIL, note(number, head, base, trunk, failed, []),
             f"the ready check of {head[:7]} on {base} at {trunk[:7]} failed: {', '.join(n for n, _ in failed)}")
-
-
-class _Busy(Exception):
-    """The build slot is taken now: the check waits for a later pass rather than hold the pass past its silent limit."""
 
 
 def refusal(board: Board, proj: Project, pull: dict, trunk_of: Callable[[Project, str], str] = trunk_sha,
