@@ -99,6 +99,64 @@ class ResumeBlocked(Base):
         text = (self.cfg.state_dir / "tasks" / "x-4.txt").read_text(encoding="utf-8")
         self.assertIn("was blocked: build lock held by dispatch-y 3m", text)
 
+    def test_a_resume_with_a_note_puts_the_note_in_the_resumed_rounds_brief_also_when_the_gate_kept_it(self):
+        for name, gate in (("started at once", ""), ("kept by the start gate", "all job slots in use")):
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                rec = self.blocked(note="build lock held by dispatch-y 3m")
+                run = lambda cmd, **k: done()  # noqa: E731
+                with mock.patch("tasks.dispatch_retry.dispatch_run.start_gate", return_value=gate):
+                    dispatch_retry.resume(self.cfg, "x", [rec], self.popen, run=run, note="keep the old api")
+                if gate:
+                    records = dispatch_state.read_all(self.cfg.state_dir)
+                    with mock.patch("tasks.dispatch_retry.dispatch_run.start_gate", return_value=""):
+                        dispatch_retry.start_queued(self.cfg, records, lambda line: None, self.popen, run, None, None)
+                new = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                with mock.patch("tasks.dispatch_job.brief.build", return_value="brief"), \
+                        mock.patch("tasks.dispatch_job._strays", return_value=""):
+                    dispatch_job.footer(mock.Mock(), self.cfg, new, "dispatch2", self.tree)
+                text = (self.cfg.state_dir / "tasks" / "x-4.txt").read_text(encoding="utf-8")
+                self.assertEqual(new["round"], 4)
+                self.assertIn(f"{dispatch_job.RESUME_NOTE}\nkeep the old api", text)
+
+    def test_a_second_resume_while_one_is_kept_joins_its_note_to_the_kept_one_or_refuses_and_says_so(self):
+        gate = "all job slots in use"
+        for name, second, want, said_want in (
+                ("a second note", "and the tests", "keep the old api\n\nand the tests", "its note joins the note kept before"),
+                ("the same note again", "keep the old api", "keep the old api", "fill starts it before any new item"),
+                ("no note", "", "keep the old api", "fill starts it before any new item"),
+                ("both over the limit", "y" * 3000, "keep the old api", "over the limit of 3000")):
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / name.replace(" ", "-"))
+                rec = self.blocked(note="build lock held by dispatch-y 3m")
+                run = lambda cmd, **k: done()  # noqa: E731
+                with mock.patch("tasks.dispatch_retry.dispatch_run.start_gate", return_value=gate):
+                    dispatch_retry.resume(self.cfg, "x", [rec], self.popen, run=run, note="keep the old api")
+                    try:
+                        said = dispatch_retry.resume(self.cfg, "x", dispatch_state.read_all(self.cfg.state_dir), self.popen,
+                                                     run=run, note=second)
+                    except dispatch_job.JobError as exc:
+                        said = str(exc)
+                kept = dispatch_state.latest(dispatch_state.read_all(self.cfg.state_dir), "x")
+                self.assertEqual(kept["queued"], {"verb": "resume", "text": None, "note": want})
+                self.assertIn(said_want, said)
+        self.popen.assert_not_called()
+
+    def test_the_note_heading_names_a_person_s_resume_only_for_a_round_a_resume_started(self):
+        for name, fields, want in (("a person's resume", {"retry": "reuse"}, dispatch_job.RESUME_NOTE),
+                                   ("a lost runner's resume", {"retry": "reuse", "resumes": 1}, dispatch_job.ROUND_NOTE),
+                                   ("a continued round", {"retry": "reuse", "continued": "tokens"}, dispatch_job.ROUND_NOTE),
+                                   ("the dispatcher's retry", {"retry": "resume"}, dispatch_job.ROUND_NOTE)):
+            with self.subTest(name):
+                rec = dispatch_state.new_record("x", "task", "do x", "opus", "high", False, "app", 4)
+                rec.update(lane="dispatch2", owner_note="keep the old api", **fields)
+                with mock.patch("tasks.dispatch_job.brief.build", return_value="brief"), \
+                        mock.patch("tasks.dispatch_job._strays", return_value=""):
+                    dispatch_job.footer(mock.Mock(), self.cfg, rec, "dispatch2", self.tree)
+                text = (self.cfg.state_dir / "tasks" / "x-4.txt").read_text(encoding="utf-8")
+                self.assertIn(f"\n\n{want}\nkeep the old api", text)
+                self.assertEqual(text.count("note for this round:"), 1)
+
     def test_the_restart_command_of_a_blocked_job_with_its_worktree_is_resume(self):
         rec = self.blocked(note="x")
         self.assertIn("dispatch resume x", dispatch_retry.restart_command(self.cfg, rec))
