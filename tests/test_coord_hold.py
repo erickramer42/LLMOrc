@@ -92,7 +92,7 @@ class OriginTests(HoldCase):
                     self.assertIn("reached the last session after its save, which it did nothing with: act on each "
                                   "as new.\n- a line\n", self.opened[0])
                     coord_run.path_of(self.proj, self.rule, "done").unlink()
-                    self.alive, self.killed = {100, 101}, []
+                    self.alive, self.killed, self.opened = {100, 101}, [], []
                     coord_save.write_json(self.where, {k: v for k, v in self.record.items()
                                                        if k not in ("session_id", "transcript_path")})
                     continue

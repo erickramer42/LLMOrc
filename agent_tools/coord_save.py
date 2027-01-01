@@ -375,6 +375,21 @@ def _running(transcript: Path) -> Optional[str]:
         return f"a helper or a background command cannot be read: {exc}"
 
 
+def _owner_ask(proj, transcript: Path, request: str, fresh: dict, save: dict, digests: Callable, when: Callable,
+               note: Callable) -> tuple:
+    """The ask on the owner's word, once per message (owner_uuid), outside max_asks and max_per_day: the save is marked
+    `owner`, whose restart runs as soon as the turn ends; none while a helper or a background command runs."""
+    if _running(transcript):
+        return None, None if fresh == save else fresh
+    notes, board = digests()
+    fresh = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", "again", "reasks")}
+    fresh.update(owner=True, owner_uuid=request, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,
+                 board_at_ask=board)
+    note("asked", "the owner asked for a restart", save.get("confirmed_utc"), again=False, owner=True,
+         asks=fresh.get("asks", 0), reasks=0)
+    return ask_reason(proj.name, owner=True), fresh
+
+
 def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable, pause: Callable,
             when: Callable = now_utc) -> tuple:
     """(the block reason or None, the save record to write or None) for one Stop: one ask per crossing of
@@ -385,11 +400,8 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     it is dropped as a stale one is. At max_per_day (cap_free_at) nothing is asked, a confirmed save is dropped, as
     no restart could carry it out, and a person is told once per free time (cap_line); the next Stop after that time
     asks as before. No size or ask count confirms a save: only `coord saved` does, and the restart runs only on a
-    confirmed save that holds.
-    The owner's message asking to prepare to clear or to restart (owner_request) is asked for once per message, at
-    any size, outside max_asks and max_per_day, and its save is marked `owner`, whose restart runs as soon as the
-    turn ends. No ask, nor ask again, goes out while a helper or a background command of the session still runs
-    (_running), nor when that cannot be read; the first Stop after they finish asks."""
+    confirmed save that holds. The owner's word (owner_request) asks once, at any size (_owner_ask); no ask goes out
+    while a helper or a background command runs (_running)."""
     cfg = rule.restart
     if cfg is None or data.get("stop_hook_active"):
         return None, None
@@ -406,15 +418,7 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
         log(proj.name, rule.coordinator, event, "hook", reason, stamp, read["size"], when, **more)
 
     if request and request != fresh.get("owner_uuid") and turns >= cfg.min_turns:
-        if _running(transcript):
-            return None, None if fresh == save else fresh
-        notes, board = digests()
-        fresh = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", "again", "reasks")}
-        fresh.update(owner=True, owner_uuid=request, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,
-                     board_at_ask=board)
-        note("asked", "the owner asked for a restart", save.get("confirmed_utc"), again=False, owner=True,
-             asks=fresh.get("asks", 0), reasks=0)
-        return ask_reason(proj.name, owner=True), fresh
+        return _owner_ask(proj, transcript, request, fresh, save, digests, when, note)
     owner = bool(fresh.get("owner") and fresh.get("confirmed_utc"))
     if read["size"] < cfg.context_tokens and not owner:
         return None, ({**fresh, "crossing_asked": False} if fresh.get("crossing_asked") else None)

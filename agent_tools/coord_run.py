@@ -257,10 +257,8 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     it start; a refusal marks the request (at max_per_day it drops the request and sends the held lines to the old
     session, as no retry could run before the cap frees), a stop that does not take or a failed start sets the hold.
     A live session other than the save's (a /clear by hand) drops the request at once: the held lines go out, one
-    "cleared" event is logged, nothing is refused and nobody is told. A save on the owner's word (`owner`) waits only
-    until the Stop hook's chain (`wait_pids`) has exited, reads no max_per_day, counts toward none, and its checks
-    leave out a person typing and the idle time (coord_checks); agents' lines the old session did nothing with after
-    its save go into the fresh session's start text (late_of)."""
+    "cleared" event is logged, nothing is refused and nobody is told. A save on the owner's word waits out only the
+    Stop hook's chain (_wait_out) and reads and counts no max_per_day."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     request = coord_save.read_json(path)
     if not request:
@@ -269,11 +267,8 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     save = coord_save.read_json(save_at)
     confirmed = _parse(save.get("confirmed_utc"))
     if confirmed:
-        if save.get("owner"):
-            _wait_out(request.get("wait_pids"), env)
-        else:
-            env.sleep(max(0.0, (confirmed + timedelta(seconds=max(cfg.idle_s, cfg.input_idle_s)) - env.now())
-                          .total_seconds()))
+        _wait_out(request.get("wait_pids"), env) if save.get("owner") else env.sleep(
+            max(0.0, (confirmed + timedelta(seconds=max(cfg.idle_s, cfg.input_idle_s)) - env.now()).total_seconds()))
         if coord_save.read_json(path).get("confirmed_utc") != request.get("confirmed_utc"):
             return [f"{rule.coordinator}: a newer save's request took this one's place"]
     where = Path(request.get("record") or record_path(proj, rule))

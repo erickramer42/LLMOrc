@@ -87,6 +87,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(parse({}, "demo"), RestartConfig())
         self.assertEqual((RestartConfig().context_tokens, RestartConfig().max_asks, RestartConfig().min_turns),
                          (150_000, 2, 20))
+        self.assertEqual((parse({}, "demo").idle_s, parse({}, "demo").input_idle_s), (60, 120))
         self.assertEqual(parse({"context_tokens": 90_000}, "demo").context_tokens, 90_000)
         for bad, named in (({"context_tokens": 0}, "context_tokens"), ({"max_asks": True}, "max_asks"),
                            ({"start_file": ""}, "start_file"), ({"other": 1}, "takes an object"), ([], "takes an object"),
@@ -383,14 +384,16 @@ class HookTests(CoordCase):
             self.assertIn(cause, err.getvalue())
 
     def test_the_confirm_gives_the_closing_reply_naming_the_wait_and_that_a_message_cancels_the_restart(self):
-        for block, wait in (({}, 600), ({"idle_s": 900}, 900)):
-            with self.subTest(block=block):
+        for block, owner, wait in (({}, False, "once it has been idle for 120 s"),
+                                   ({"idle_s": 900}, False, "once it has been idle for 900 s"),
+                                   ({"idle_s": 900}, True, "as soon as this turn ends, as the owner asked")):
+            with self.subTest(block=block, owner=owner):
                 self.restart_on({"restart": block})
-                with mock.patch.object(coord_save, "confirm", return_value={}):
+                with mock.patch.object(coord_save, "confirm", return_value={"owner": True} if owner else {}):
                     line = coord.saved(load_project("demo", self.projects), [], [], environ=self.env,
                                        readers=coord_checks.Readers(markers=self.tmp / "no-markers"))[0]
-                self.assertTrue(line.endswith(f"word for word: Saved. This session restarts once it has been idle for "
-                                              f"{wait} s; any message to it cancels this restart."), line)
+                self.assertTrue(line.endswith(f"word for word: Saved. This session restarts {wait}; any message to it "
+                                              "cancels this restart."), line)
 
     def test_a_save_that_leaves_out_a_running_measurement_is_refused_naming_the_text_to_add(self):
         markers = self.tmp / "gpu-run"

@@ -143,19 +143,12 @@ class NeverWhileTests(RestartCase):
             "markers unreadable": (saved(), {"markers": True}, "a measurement runs cannot be read"),
             "user entry lately": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:22:30Z"), saved()[-1]], {},
                                   "a user entry within 120 s"),
-            "user entry lately, the owner's word": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:22:30Z"),
-                                                     saved()[-1]], {"owner": True}, None),
             "user entry, no time": ([*saved()[:-1], person("p", "hi", at="later"), saved()[-1]], {},
                                     "a person is typing cannot be read"),
             "input idle under": (saved(), {"idle": 30.0}, "idle 30 s, under 120 s"),
-            "input idle under, the owner's word": (saved(), {"idle": 30.0, "owner": True}, None),
             "input idle unreadable": (saved(), {"idle": coord_checks.Unread("Wayland")}, "typing cannot be read: Wayland"),
             "last entry not a reply": (saved()[:-1], {}, "the session is busy"),
-            "last entry not a reply, the owner's word": (saved()[:-1], {"owner": True}, "the session is busy"),
             "changed lately": (saved(), {"mtime": 30}, "changed within 60 s"),
-            "changed lately, the owner's word": (saved(), {"mtime": 30, "owner": True}, None),
-            "background, no notice, the owner's word": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7")),
-                                                        {"owner": True}, "bx7 has no completion notice"),
         }
         for name, (rows_, how, want) in rows.items():
             with self.subTest(name), contextlib.ExitStack() as stack:
@@ -181,7 +174,7 @@ class NeverWhileTests(RestartCase):
                     self.markers.rmdir()
                     self.markers.write_text("", encoding="utf-8")
                 self.idle = how.get("idle", self.idle)
-                found = self.never({**self.save, "owner": True} if how.get("owner") else None)
+                found = self.never()
                 self.assertTrue(found is None if want is None else want in (found or ""), found)
                 self.table, self.idle = saved_table, saved_idle
                 for path in [*self.markers.glob("*.run")] if self.markers.is_dir() else [self.markers]:
@@ -197,6 +190,25 @@ class NeverWhileTests(RestartCase):
         self.assertIn("in the client's tree", coord_checks.measurement([], ctx))
         with self.assertRaises(coord_checks.Unread):
             coord_checks.busy(saved(), ctx._replace(transcript=self.tmp / "gone.jsonl"))
+
+    def test_on_the_owners_word_typing_and_the_idle_time_are_left_out_and_the_other_checks_stay(self):
+        owner = {**self.save, "owner": True}
+        bg = said("g", call("b1", command="make", run_in_background=True))
+        lately = [*saved()[:-1], person("p", "hi", at="2027-01-15T09:22:30Z"), saved()[-1]]
+        for name, rows, idle, mtime, want in (
+                ("a user entry within input_idle_s", lately, 10_000.0, 5_000, "a user entry within 120 s"),
+                ("input idle under input_idle_s", saved(), 30.0, 5_000, "idle 30 s, under 120 s"),
+                ("the transcript changed within idle_s", saved(), 10_000.0, 30, "changed within 60 s"),
+                ("the last entry is not a reply", saved()[:-1], 10_000.0, 5_000, "the session is busy"),
+                ("a background command runs", saved(bg, result("g1", "b1", "running with ID: bx7")), 10_000.0, 5_000,
+                 "bx7 has no completion notice")):
+            with self.subTest(name):
+                self.write(rows)
+                os.utime(self.transcript, (self.now.timestamp() - mtime,) * 2)
+                self.idle = idle
+                self.assertIn(want, self.never() or "")
+                found = self.never(owner)
+                self.assertTrue(want in (found or "") if "busy" in want or "bx7" in want else found is None, found)
 
     def test_the_tree_at_the_confirm_leaves_out_the_confirms_own_process(self):
         self.table.update({102: (101, "x"), 5: (102, "python")})
@@ -299,7 +311,7 @@ class HandoffAndRunTests(RunCase):
         self.request()
         with mock.patch.object(coord_checks, "never_while", return_value=None):
             lines = self.restart()
-        self.assertEqual((self.slept[0], self.killed, len(self.opened)), (500.0, [100], 1), lines)
+        self.assertEqual((self.slept[0], self.killed, len(self.opened)), (20.0, [100], 1), lines)
         self.assertIn("q1: may the release go out? context: tag v2 waits", self.opened[0])
         self.assertIn("job j1: dispatch status", self.opened[0])
         self.assertTrue(self.opened[0].startswith("You are coord1."))
