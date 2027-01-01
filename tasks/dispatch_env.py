@@ -269,10 +269,12 @@ def read_settings(cfg: Config, folder: Path, run: Callable = subprocess.run) -> 
 
 
 def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run) -> None:
-    """The job's worktree set to run the push guard build wrote; EnvError, which starts no client, when it cannot be."""
+    """The job's worktree set to run the push guard build wrote, with the trunk commit its branch was cut from kept for the
+    guard (dispatch_push_guard.keep_base); EnvError, which starts no client, when it cannot be."""
     if not isinstance(files.hooks, Path):
         raise EnvError("the push guard: the job has no guard folder, so it does not start")
     try:
         dispatch_push_guard.install(cfg.repo, tree, files.hooks, run, sandboxed=bool(cfg.run_in))
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(f"the push guard: {exc}") from None
+    dispatch_push_guard.keep_base(tree, files.hooks, cfg.trunk, run)
