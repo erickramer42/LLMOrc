@@ -153,12 +153,21 @@ def _git(run: Callable, cwd: Path, *args: str) -> Tuple[int, str]:
     return out.returncode, (out.stdout or "").strip() or (out.stderr or "").strip()
 
 
-def keep_base(tree: Path, folder: Path, trunk: str, run: Callable = subprocess.run) -> str:
-    """The trunk commit the worktree's branch was cut from (its merge base with origin/<trunk>) written to the guard
-    folder's `base` file, which the pre-push guard reads (base_lines); the commit, or an empty string, with no file
-    written, when git finds none."""
-    code, said = _git(run, tree, "merge-base", "HEAD", f"origin/{trunk}")
-    found = said if code == 0 and len(said) in (40, 64) and all(c in "0123456789abcdef" for c in said) else ""
+def _sha(code: int, said: str) -> str:
+    return said if code == 0 and len(said) in (40, 64) and all(c in "0123456789abcdef" for c in said) else ""
+
+
+def keep_base(tree: Path, folder: Path, trunk: str, run: Callable = subprocess.run, known: str = "", branch: str = "") -> str:
+    """The trunk commit the worktree's branch was cut from written to the guard folder's `base` file, which the pre-push
+    guard reads (base_lines): `known`, the one an earlier round of the job kept, when the tree has that commit, since a
+    later round's tree may hold the amended trunk commit an earlier push was refused for; else the merge base of
+    origin/<branch>, which only a guarded push moved, when `branch` is on the remote, or of HEAD, with origin/<trunk>.
+    The commit, or an empty string, with no file written, when git finds none."""
+    found = _sha(*_git(run, tree, "rev-parse", "--verify", "-q", f"{known}^{{commit}}")) if _sha(0, known) else ""
+    if not found:
+        tip = f"origin/{branch}" if branch and _sha(*_git(run, tree, "rev-parse", "--verify", "-q",
+                                                             f"refs/remotes/origin/{branch}")) else "HEAD"
+        found = _sha(*_git(run, tree, "merge-base", tip, f"origin/{trunk}"))
     (folder / BASE).unlink(missing_ok=True)
     if found:
         (folder / BASE).write_text(found + "\n", encoding="utf-8", newline="\n")
