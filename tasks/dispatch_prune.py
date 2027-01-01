@@ -101,10 +101,12 @@ def _aged(cfg: Config, branch: str, tips: List[str], remotes: List[str], stamp: 
 
 
 def plan(cfg: Config, records: List[dict], hub: Hub, run: Callable = subprocess.run, now: Optional[float] = None) -> List[Verdict]:
-    """A verdict for each remote dispatch/* branch after a fetch of origin and the backup remote; nothing is deleted."""
+    """A verdict for each remote dispatch/* branch after a fetch of origin and the backup remote; nothing is deleted. Origin's fetch also
+    prunes the tracking refs of dispatch/* branches gone from origin (GitHub deletes one at the merge), and no other tracking ref."""
     remotes = ["origin", *[m for m in (mirror(cfg, run),) if m]]
     for remote in remotes:
-        _git(cfg.repo, run, "fetch", "--quiet", remote)
+        _git(cfg.repo, run, "fetch", "--quiet", "--no-prune", remote)
+    _git(cfg.repo, run, "fetch", "--quiet", "--prune", "origin", f"+refs/heads/{PREFIX}*:refs/remotes/origin/{PREFIX}*")
     found = _lines(cfg.repo, run, "for-each-ref", "--format=%(refname:short)", f"refs/remotes/origin/{PREFIX}") or []
     stamp = int(now if now is not None else time.time())
     return [judge(cfg, records, hub, name[len("origin/"):], stamp, run) for name in sorted(found)]
@@ -144,7 +146,7 @@ def _remove(cfg: Config, records: List[dict], verdict: Verdict, run: Callable) -
             steps.append("local branch")
     sent = _git(cfg.repo, run, "push", "--no-verify", "--quiet", "origin", "--delete", verdict.branch)
     if sent.returncode != 0:
-        return f"kept: the remote branch delete failed: {' '.join((sent.stderr or '').split())[:200]}"
+        return f"kept: the remote branch delete failed: {' '.join((sent.stderr or '').split())[-200:]}"
     return ", ".join([*steps, "remote branch"])
 
 
