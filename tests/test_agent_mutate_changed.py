@@ -55,7 +55,7 @@ raise SystemExit(subprocess.call([shutil.which("bash"), "-c", script]))
 """
 SYNC = HEAD + """note("sync", os.getcwd(), os.environ.get("HAVNE_WSL_SRC"), os.environ.get("HAVNE_LINUX_HOST"))
 print(ctl.get("sync_out", ""))
-raise SystemExit(ctl.get("sync", 0))
+raise SystemExit(ctl["host_sync"] if "host_sync" in ctl and os.environ.get("HAVNE_LINUX_HOST") else ctl.get("sync", 0))
 """
 CLEAN = {"lines": 2, "out": {"core/src/a.cpp:3": {"mutant": "x", "cand_kills": ["T.a"], "cases_run": 1}},
          "judge_out": ["2 lines planned, 2 judged, 0 survived"]}
@@ -331,6 +331,7 @@ class HostTests(MutateCase):
                  ("busy", {}, HOST, [], "the remote build lock is busy with another run"),
                  ("unreachable", {"probe": 124}, HOST, ["probe"], f"{HOST} did not answer over ssh within 10 s"),
                  ("device down", {"device": 1}, HOST, ["probe", "device"], f"vcan0 is not up on {HOST}"),
+                 ("copy failed", {"host_sync": 1}, HOST, ["probe", "device"], f"the copy to {HOST} failed"),
                  ("lost mid-run", {"run": 255}, HOST, ["probe", "device", "run"], "went quiet over ssh during the run"),
                  ("timed out", {"run": 124}, HOST, ["probe", "device", "run"], "did not end inside 6600 s"),
                  ("failed on the host", {"run": 2}, HOST, ["probe", "device", "run"], f"mut_lines exited 2 on {HOST}"),
@@ -341,11 +342,11 @@ class HostTests(MutateCase):
                   "the tree changed since the plan was made")]
         for label, fake, host, asked, says in cases:
             with self.subTest(label):
-                self.ctl(**CLEAN)
+                self.ctl(**CLEAN | {k: v for k, v in fake.items() if k == "host_sync"})
                 self.calls_file.unlink(missing_ok=True)
                 other = self.hold_remote() if label == "busy" else None
                 try:
-                    ssh = FakeHost(self, **fake)
+                    ssh = FakeHost(self, **{k: v for k, v in fake.items() if k != "host_sync"})
                     status, out, err = self.mutate_on(ssh, host)
                 finally:
                     if other is not None:
