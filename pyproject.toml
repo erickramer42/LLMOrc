@@ -18,7 +18,7 @@ otel = [
     "opentelemetry-exporter-otlp-proto-http==1.45.3",
 ]
 web = ["mcp==2.3.0", "fastapi==0.165.0"]
-dev = ["ruff==0.17.7"]
+dev = ["ruff==0.17.7", "pyright==1.1.414"]
 
 [tool.setuptools]
 packages = []
@@ -30,6 +30,14 @@ src = [".", "tests", "tests_mcp"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I"]
 ignore = ["E501", "E731", "B905"]
+
+[tool.pyright]
+include = ["agent_tools", "eval_harness", "llmorch", "mcp_server", "plugin", "scripts", "tasks", "tests", "tests_mcp",
+           "orchestrator.py"]
+extraPaths = ["tests", "tests_mcp"]
+pythonVersion = "3.11"
+pythonPlatform = "Linux"
+typeCheckingMode = "standard"
 
 [tool.ruff.lint.per-file-ignores]
 "mcp_server/web.py" = ["B008"]
