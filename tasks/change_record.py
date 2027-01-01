@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import dispatch_acts, job_guard, land_queue, stop_writes
+from tasks import code_host, dispatch_acts, job_guard, land_queue, stop_writes
 from tasks.dispatch_hub import HubError, Pull, _comment_text, _pull_text
 from tasks.projects import Project, load_project
 
@@ -422,14 +422,16 @@ def handoff(records: Path, proj: Project, number: int, head: str, run: Callable 
     approval, for a project whose host block lands by hand-off; the record and the text of the next step. It pushes nothing."""
     job_guard.refuse("a change hand-off")
     _git_project(proj, "change-handoff")
-    if proj.host.land != "handoff":
-        raise RecordError(f"change-handoff: project {proj.name} lands by {proj.host.land!r}, not handoff")
+    if proj.host.land != code_host.HANDOFF:
+        raise RecordError(f"change-handoff: project {proj.name} lands by {proj.host.land!r}, not {code_host.HANDOFF}")
     rec = _decide(records, proj, number, head, HANDABLE, HANDED_OFF, "handoff", run)
+    where = proj.host.review_host or "the review host"
     text = "\n".join([
         f"change {number} is handed off; this tool pushed nothing.",
         f"branch: {rec['branch']}",
         f"sha: {rec['head']}",
-        f"next: push exactly that commit to the review host for {rec['base']} yourself (on Gerrit, for example, "
+        f"review host: {where}",
+        f"next: push exactly that commit to {where} for {rec['base']} yourself (on Gerrit, for example, "
         f"git push <review remote> {rec['head']}:refs/for/{rec['base']}), then follow the review there.",
     ])
     return rec, text

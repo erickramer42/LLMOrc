@@ -492,5 +492,37 @@ class HookTests(LandCase):
         self.assertEqual(fire.call_args.args[3], self.run_of())
 
 
+class HandoffTests(LandCase):
+    """A plain git project in hand-off mode is never landed: a person's change-handoff is its only way out."""
+
+    def handoff_mode(self):
+        (self.tmp / "projects.json").write_text(json.dumps({"projects": {"demo": {
+            "root": ".", "host": {"kind": "git", "remote": "ssh://git.example/r.git", "server_guard": "hook",
+                                  "land": "handoff", "review_host": "Gerrit"},
+            "notify": {"inbox_file": "coord.json"}}}}), encoding="utf-8")
+
+    def unreadable(self):
+        (self.tmp / "projects.json").write_text("{not json", encoding="utf-8")
+
+    def test_a_check_is_refused_and_a_head_queued_before_the_switch_is_not_pushed(self):
+        for name, before, switch, want in (("a check", False, self.handoff_mode, "lands by handoff"),
+                                           ("a head queued before", True, self.handoff_mode, "lands by handoff"),
+                                           ("a head queued before an unreadable projects file", True,
+                                            self.unreadable, "{projects} cannot be read")):
+            with self.subTest(name):
+                self.setUp()
+                if before:
+                    self.check()
+                switch()
+                rc, out = self.event("feat/a", A) if before else self.check()
+                self.assertEqual(self.git.pushes(), [])
+                self.assertEqual(self.git.pushes("refs/heads/feat/a"), [])
+                self.assertEqual(self.queue(), [])
+                text = out if not before else "\n".join(t for _, t in self.sent)
+                self.assertIn(want.format(projects=self.tmp / "projects.json"), text)
+                if not before:
+                    self.assertEqual(rc, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
