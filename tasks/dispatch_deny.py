@@ -11,7 +11,7 @@ from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
 HAND_VERBS = (r"(?i)(?:(?:\b|(?<=-m))tasks\b|__main__\.py\b)[^\n;&|]*?(?<![\w-])"
-              r"(?:pr-(?:hand-check(?:-blocker)?|hold-clear|check-pass|decide|review)|change-(?:approve|handoff))(?![\w-])")
+              r"(?:pr-(?:hand-check(?:-blocker)?|hold-clear|check-pass|decide|review)|change-(?:approve|handoff|land))(?![\w-])")
 REPO_FLAG = r"""(?:\s+(?:-R(?:=|\s*)|--repo(?:=|\s+))[^\s;&|]+)*"""
 WRITE_FLAG = (r"""\s(?:-[A-Za-z]*[fF]|--(?:field|raw-field|input)\b|-[A-Za-z]*X\s*=?\s*(?![\s=]|["']?GET\b)"""
               r"""|--method(?:=|\s+)(?![\s=]|["']?GET\b))""")
@@ -123,8 +123,8 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
          "message": "no write of refs/tags (a fetch, pull, push or update-ref naming refs/tags): a job never tags"},
         {"id": "job-no-hand-decision", "tools": ["shell"], "match": HAND_VERBS,
          "message": "no pr-hand-check, pr-hand-check-blocker, pr-hold-clear, pr-check-pass, pr-decide, pr-review, "
-                    "change-approve or change-handoff: a hand check, a hold clear, a check pass, a decision, a refutation by "
-                    "hand and a change's approval or hand-off are a person's, never a job's"},
+                    "change-approve, change-handoff or change-land: a hand check, a hold clear, a check pass, a decision, a "
+                    "refutation by hand and a change's approval, hand-off or land are a person's, never a job's"},
         {"id": "job-no-job-marker", "tools": ["shell"], "match": rf"(?i){JOB_VAR}",
          "message": f"never name {JOB_VAR}, not even in a grep: the job marker is how a person's records refuse a job"},
         *review_token_rules(),

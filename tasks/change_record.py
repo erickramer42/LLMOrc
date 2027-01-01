@@ -1,4 +1,4 @@
-"""A plain git project's change record, the local stand-in for a pull request (plain-git design item 2): one JSON file per change under <records>/changes/<project>/, written under the land queue's lock, numbered by a local counter, with an approval and a test result bound to a head and an append-only event list. LocalHub reads and writes it in the shape the dispatcher reads from dispatch_hub.Hub; change-show, change-approve and change-handoff are a person's commands. A sandboxed job's relay writes it (tasks/dispatch_relay.py), and nothing lands: LocalHub.arm always refuses."""
+"""A plain git project's change record, the local stand-in for a pull request (plain-git design item 2): one JSON file per change under <records>/changes/<project>/, written under the land queue's lock, numbered by a local counter, with an approval and a test result bound to a head and an append-only event list. LocalHub reads and writes it in the shape the dispatcher reads from dispatch_hub.Hub; change-show, change-approve and change-handoff are a person's commands. A sandboxed job's relay writes it (tasks/dispatch_relay.py), and nothing lands by itself: LocalHub.arm always refuses, and only a person's change-land (tasks/change_land.py) lands an approved record."""
 
 import contextlib
 import getpass
@@ -80,6 +80,12 @@ def check_heads(rec: dict) -> None:
         full_sha(bound.get("head"), f"{key}.head")
     if rec.get("result") is not None:
         full_sha(rec["result"].get("tree"), "result.tree")
+    landed = rec.get("landed")
+    if landed is not None or rec.get("state") == LANDED:
+        if not isinstance(landed, dict):
+            raise RecordError("a landed record keeps no landed object")
+        full_sha(landed.get("commit"), "landed.commit")
+        full_sha(landed.get("trunk_was"), "landed.trunk_was")
 
 
 def check_shape(rec: dict) -> None:
@@ -490,7 +496,7 @@ def _as_host_state(state: str) -> str:
 class LocalHub:
     """The dispatch_hub.Hub methods the dispatcher calls, over a plain git project's change records and its clone, returning
     the same Pull shape. Every unreadable record or git read raises HubError rather than reading as none; arm always refuses,
-    since nothing lands yet."""
+    since only a person's change-land lands a change."""
 
     def __init__(self, records: Path, project: str, root: Path, acts: Optional[Path] = None, run: Callable = subprocess.run):
         self.records, self.project, self.root, self.acts, self._run = Path(records), project, Path(root), acts, run
@@ -572,7 +578,11 @@ class LocalHub:
         return _as_host_state(self._read(number)["state"]).lower()
 
     def merge_sha(self, number: int) -> str:
-        raise HubError(f"change {number}: nothing lands on a plain git project yet, so it has no merge commit")
+        """The commit change-land put on the trunk (tasks/change_land.py); HubError for a change not landed."""
+        rec = self._read(number)
+        if rec["state"] != LANDED:
+            raise HubError(f"change {number} is {rec['state']}, not landed, so it has no merge commit")
+        return rec["landed"]["commit"]
 
     def for_branch(self, branch: str) -> List[int]:
         return [r["number"] for r in self._all() if r["branch"] == branch and r["state"] in LIVE]
@@ -613,7 +623,7 @@ class LocalHub:
         return [tuple(ln.split(" ", 1)) for ln in out.splitlines() if ln.strip()]
 
     def arm(self, number: int, method: str = "merge", head: Optional[str] = None) -> None:
-        raise HubError(f"change {number}: nothing lands on a plain git project yet, so it is never armed; a person lands it")
+        raise HubError(f"change {number}: a plain git project's change is never armed; a person lands it with change-land")
 
     def disarm(self, number: int) -> None:
         """Nothing is ever armed here, so there is nothing to turn off."""
