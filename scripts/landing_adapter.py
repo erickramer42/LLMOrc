@@ -127,13 +127,16 @@ def land(state: dict) -> dict:
 
 
 def rounds(state: dict) -> dict:
-    """tasks/dispatch_cap.reached over a lineage of fix rounds, `extra` of them asked past the cap by a person."""
+    """Whether another fix round may start after `fix_rounds` ran, the last `extra` of them asked past the cap by a person:
+    tasks/dispatch_cap.reached over that lineage, passed only by a round a person asks for now (`asked`), as
+    tasks/dispatch_run.launch passes a `cap_extra` round."""
     records = [dispatch_state.new_record("x", "task", "do x", "m", "high", False, None)]
     for n in range(1, state["fix_rounds"] + 1):
         rec = dispatch_state.new_record("x", "fix", "fix x", "m", "high", False, None, rnd=n)
         rec.update(client_started=True, cap_extra=n > state["fix_rounds"] - state.get("extra", 0))
         records.append(rec)
-    return {"another_round": not dispatch_cap.reached(SimpleNamespace(round_cap=state["cap"]), records, "x")}
+    capped = dispatch_cap.reached(SimpleNamespace(round_cap=state["cap"]), records, "x")
+    return {"another_round": bool(state.get("asked")) or not capped}
 
 
 def budget(state: dict) -> dict:

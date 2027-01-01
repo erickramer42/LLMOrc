@@ -31,7 +31,7 @@ while IFS= read -r f; do
     web/*) dashboard=true ;;
   esac
   case "$f" in
-    agent_tools/schedule_os.py|agent_tools/tidy_schedule.py|agent_tools/reap*|agent_tools/build_paths.py|agent_tools/push_notice.py|agent_tools/lane_launch.json|agent_tools/precheck_hook.py|llmorch/gpu_*|plugin/hooks/*|plugin/commit_msg_hook.py|scripts/scheduler_smoke.py|scripts/*.sh|scripts/*.ps1|scripts/pr_watch_alert.py|scripts/aag_launch.py|docs/portability_guide.md|docs/fixtures/shell_probes.json|tasks/dispatch_push_guard.py|tasks/profile_init.py|agent_tools/conflicts.py|plugin/install.py|mcp_server/lifecycle.py|tests/clean_env.py) portability=true ;;
+    agent_tools/schedule_os.py|agent_tools/tidy_schedule.py|agent_tools/reap*|agent_tools/build_paths.py|agent_tools/push_notice.py|agent_tools/lane_launch.json|agent_tools/precheck_hook.py|llmorch/gpu_*|plugin/hooks/*|plugin/commit_msg_hook.py|scripts/scheduler_smoke.py|scripts/*.sh|scripts/*.ps1|scripts/pr_watch_alert.py|scripts/aag_launch.py|docs/file-map.md|docs/fixtures/shell_probes.json|tasks/dispatch_push_guard.py|tasks/profile_init.py|agent_tools/conflicts.py|plugin/install.py|mcp_server/lifecycle.py|tests/clean_env.py) portability=true ;;
     *.py)
       if git diff -U0 "$BASE" "$tip" -- "$f" | grep -E '^[+-][^+-]' | grep -qE 'sys\.platform|os\.name|realpath|signal\.|killpg|start_new_session|/bin/sh|case .* in'; then portability=true; fi ;;
   esac

@@ -83,6 +83,7 @@ class VerdictTests(unittest.TestCase):
 
     def test_well_formed_outputs_unchanged(self):
         self.assertEqual(derive_verdict(REVIEWER_CLEAN), "approve")
+        self.assertEqual(derive_verdict({**REVIEWER_CLEAN, "verdict": "reject"}), "approve")
         self.assertEqual(derive_verdict({**REVIEWER_CLEAN, "questions": ["q"]}), "conditional")
         self.assertEqual(derive_verdict({**REVIEWER_CLEAN, "blockers": ["b"]}), "reject")
         self.assertEqual(derive_verdict({**ENGINEER_CLEAN, "concerns": ["c"]}, "concerns"),

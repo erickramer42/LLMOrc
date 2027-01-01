@@ -135,7 +135,7 @@ python orchestrator.py --proposal "Describe the change" --diff path/to/change.di
 
 - [Havne](https://github.com/erickramer42/havne)
 - [Ollama](https://ollama.com)
-- [Adapting the tribunal to another codebase](docs/portability_guide.md)
+- [Adapting the tribunal to another codebase](docs/file-map.md#adding-a-codebase-project-profiles)
 - [Roadmap](docs/design.md#roadmap)
 
 ## License
