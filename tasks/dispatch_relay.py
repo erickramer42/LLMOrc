@@ -13,6 +13,7 @@ from typing import Callable, List, Optional, Tuple
 
 from agent_tools import pr_create, prose_tells
 from tasks import (
+    ci_block,
     dispatch_env,
     dispatch_iso,
     dispatch_paths,
@@ -271,7 +272,7 @@ class Relay:
         return data
 
     def wait(self) -> str:
-        """The branch pushed, then the host's CI wait on its head (exit 0 green, 1 red, 2 not finished in time)."""
+        """The branch pushed, then the host's CI wait on its head (exit 0 green, 1 red, 2 not finished in time, 3 no run for a conflicted pull request)."""
         note = self._sync()
         head = dispatch_readback.head_of(self.tree, self.run)
         argv = [sys.executable, str(dispatch_env.REPO_ROOT / "scripts" / "run_tasks.py"), "ci-wait", "--project", self.cfg.project,
@@ -283,6 +284,8 @@ class Relay:
         tail = " ".join(((out.stdout or "") + (out.stderr or "")).split())[-600:]
         if out.returncode == 0:
             return f"{note}; CI is green at {head[:7]}: {tail}"
+        if out.returncode == ci_block.CONFLICT_CODE:
+            raise Refused(tail)
         raise Refused(f"CI {'is red' if out.returncode == 1 else 'had not finished'} at {head[:7]}: {tail}")
 
     def sync(self, quick: bool = False, wait_s: float = LOCK_S) -> str:

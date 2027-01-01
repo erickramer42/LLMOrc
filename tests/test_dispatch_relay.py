@@ -769,12 +769,15 @@ class Taken(unittest.TestCase):
         self.assertIn("CI is green", said)
         self.assertEqual((ran[0][ran[0].index("--sha") + 1], ran[0][ran[0].index("--branch") + 1], self.origin_head()), (tip, "dispatch/x", tip))
         self.assertIn("--block", ran[0])
-        for exit_code, words in ((1, "CI is red"), (2, "had not finished")):
+        conflict = "CI x@abc: no CI runs while the branch conflicts with dev; merge the base in, resolve, and push"
+        for exit_code, out, words in ((1, "nope", "CI is red"), (2, "nope", "had not finished"),
+                                      (3, conflict, "no CI runs while the branch conflicts with dev; merge the base in")):
             with self.subTest(exit_code=exit_code):
-                self.relay.run = lambda argv, *a, code=exit_code, **kw: completed("nope", code) if "ci-wait" in argv else subprocess.run(argv, *a, **kw)
+                self.relay.run = lambda argv, *a, code=exit_code, out=out, **kw: completed(out, code) if "ci-wait" in argv else subprocess.run(argv, *a, **kw)
                 code, said = self.asked("wait")
                 self.assertEqual(code, 1)
                 self.assertIn(words, said)
+                self.assertEqual("had not finished" in said, exit_code == 2)
 
     def test_a_request_that_cannot_be_read_as_one_is_left_alone_not_looped_on(self):
         d = self.clone / ".git" / "llmorc"
