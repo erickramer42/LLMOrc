@@ -16,14 +16,7 @@ The tribunal runs from `orchestrator.py`; the server lets an MCP client submit a
   is not named `mcp/`, which would shadow the SDK. Server tests live in
   `tests_mcp/`; CI runs `tests/` with the core's requirements only, then both
   folders with both files. Nothing is skipped for a missing package.
-- **Reviews are jobs.** `review_diff` checks the input, queues the review and
-  returns its `debate_id` at once. One worker thread runs debates one at a
-  time; a bounded queue (`LLMORCH_MAX_PENDING`) holds the rest, and a full
-  queue is a tool error saying the server is busy. Input the core refuses (no
-  code, past the context budget) is refused at submission with no model call;
-  input is never truncated. `get_decision(record_id)` reports a queued or
-  running review's round and agent, or the finished record, and waits up to
-  55 s with progress notifications.
+- **Reviews are jobs.** `review_diff` checks the input, queues the review and returns its `debate_id` at once. One worker thread runs debates one at a time; a bounded queue (`LLMORCH_MAX_PENDING`) holds the rest, and a full queue is a tool error saying the server is busy. Input the core refuses (no code, past the context budget) is refused at submission with no model call; input is never truncated. `get_decision(record_id)` reports a queued or running review's round and agent, or the finished record, and waits up to 55 s with progress notifications.
 - **Results.** Every verdict, `MANUAL_REVIEW_REQUIRED` included, is a normal
   tool result with `final_verdict` as a field; an unfinished review has it
   null. A call the server cannot serve (bad arguments, unknown id, unreadable
