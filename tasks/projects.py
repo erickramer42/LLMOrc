@@ -108,6 +108,20 @@ class ReproRule(NamedTuple):
         return any(argv[:len(p)] == list(p) for p in self.build)
 
 
+MAX_TEST_TIMEOUT_S = 7_200
+TEST_KEYS = ("argv", "timeout_s", "image")
+
+
+class TestRule(NamedTuple):
+    """A plain git project's own test command (plain-git design item 3): the argv run at one commit, the seconds it may take,
+    and the image it runs in under dispatch.run_in's docker (that block's image when none). Read from the owner's
+    projects.json alone, never from the tree, so a branch changes only the code under the command (tasks/local_ci.py)."""
+    __test__ = False
+    argv: Tuple[str, ...]
+    timeout_s: int
+    image: Optional[str] = None
+
+
 STDIO = "stdio"
 
 
@@ -226,6 +240,7 @@ class Project:
     merge_main: bool = False
     local_only: bool = False
     run_in: bool = False
+    test: Optional[TestRule] = None
     sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
     generated: Tuple[str, ...] = ()
@@ -628,6 +643,7 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    merge_main=_flag(entry.get("merge_main", False), "merge_main", name),
                    local_only=_flag(entry.get("local_only", False), "local_only", name),
                    run_in=isinstance(entry.get("dispatch"), dict) and entry["dispatch"].get("run_in") is not None,
+                   test=_test_rule(entry.get("test"), name),
                    sweeps=_sweeps(entry.get("sweeps"), name),
                    clone_trunk=str(entry.get("clone_trunk") or ""))
 
@@ -915,6 +931,24 @@ def _repro_rule(entry, name: str) -> Optional[ReproRule]:
                      _prefixes(entry.get("build", []), "build", name), **numbers,
                      programs=_programs(entry.get("programs", {}), name),
                      args=_added_args(entry.get("args", []), name))
+
+
+def _test_rule(entry, name: str) -> Optional[TestRule]:
+    """The test block checked; None when absent, which local CI refuses and never reads as green."""
+    if entry is None:
+        return None
+    why = (f"project {name!r}: test takes argv (a non-empty list of non-empty arguments), timeout_s (a whole number, 1 to "
+           f"{MAX_TEST_TIMEOUT_S}) and optional image (an image tag with no space)")
+    if not isinstance(entry, dict) or set(entry) - set(TEST_KEYS) or not {"argv", "timeout_s"} <= set(entry):
+        raise ProjectError(why)
+    argv, timeout, image = entry["argv"], entry["timeout_s"], entry.get("image")
+    if not isinstance(argv, list) or not argv or any(not isinstance(a, str) or not a or "\x00" in a for a in argv):
+        raise ProjectError(why)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= MAX_TEST_TIMEOUT_S:
+        raise ProjectError(why)
+    if image is not None and not (isinstance(image, str) and image.strip() and not re.search(r"\s", image)):
+        raise ProjectError(why)
+    return TestRule(tuple(argv), timeout, image)
 
 
 def _programs(value, name: str) -> Tuple[Tuple[str, str], ...]:
