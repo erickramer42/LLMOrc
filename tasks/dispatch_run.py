@@ -439,7 +439,8 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     kept in `fix_due`) keeps its worktree locked and its state, dirty or not: it is never stopped on its work, so nothing is
     disarmed and no continued round is opened (ADR-0201). A round whose hook-on push of its own commit failed
     (`round_push_failed`, dispatch_round_push), whatever its end, keeps its worktree locked and gets no rescue push: the
-    rescue's --no-verify would put the commit the hook refused on origin's branch. The untracked `.dispatch-*` files a job left
+    rescue's --no-verify would put the commit the hook refused on origin's branch; so does a round that took an earlier
+    round's refused commit origin still lacks (dispatch_strand.held_back). The untracked `.dispatch-*` files a job left
     at the worktree's root, its commit message file, are removed first, none of them work (dispatch_unpushed.clear); before
     that, a task that ended stopped or blocked with its branch on origin at the worktree's own head and no pull request
     gets its draft opened from its body file, saying the job did not finish (dispatch_unfinished.open_draft)."""
@@ -466,7 +467,7 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
     if out and not wip and dispatch_unpushed.changed(tree, run):
         wip = dispatch_wip.save(cfg, rec, {**changes, **out}, tree, run)
         changes.update(wip)
-    if changes.get("round_push_failed"):
+    if changes.get("round_push_failed") or dispatch_strand.held_back(rec, tree, run):
         dispatch_job.keep_worktree(cfg, tree, run)
     elif mine and out.get("state", changes["state"]) in dispatch_strand.STRAND:
         wip = {**wip, **dispatch_strand.push(cfg, hub, rec, tree, run)}
@@ -648,8 +649,17 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
                                          pause=pause, switch=switch_of(cfg),
                                          fresh=dispatch_pause.fresh_for(cfg, rec, dispatch_state.read_all(cfg.state_dir)), **(iso.client_args() if iso else {"popen": popen}))
     except UNRUN as exc:
+        if tree is None:
+            _keep_before(rec)
         return _close(cfg, rec, _ending(cfg, hub, rec, _unrun(cfg, exc, tree, run), tree, run), started, notify, fill, hub, popen)
     return _end_round(cfg, proj, hub, rec, tree, log, client, notify, run, popen, fill, started, pause, iso)
+
+
+def _keep_before(rec: dict) -> None:
+    """A round that could not start, before it had a worktree of its own, keeps the earlier round's worktree it would have
+    taken on its record while that folder is there, so `dispatch resume` and a later round find it."""
+    if not rec.get("worktree") and rec.get("prev_worktree") and Path(rec["prev_worktree"]).is_dir():
+        rec["worktree"] = rec["prev_worktree"]
 
 
 def _unrun(cfg: Config, exc: Exception, tree: Optional[Path], run: Callable) -> dict:

@@ -98,6 +98,9 @@ STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} i
 AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
               "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
+HOOK_REFUSED = ("This worktree holds the last round's commit {sha}, which origin's branch lacks: the pre-push hook refused "
+                "its push, so it is kept here and was not pushed. Fix what the hook named, commit, and push with the hook "
+                "on, never --no-verify. The refusal: {note}")
 RUNNER_DIED = ("The last round of this task ended when its runner died (the machine restarted or the session that started it "
                "ended), and this worktree holds what it did: its commits and any uncommitted files. Read its commits and the "
                "changed files first, then finish what is left and commit it.")
@@ -370,8 +373,9 @@ def branch_tree(cfg: Config, branch: str, run: Callable = subprocess.run) -> Opt
 
 
 def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path]:
-    """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head, or its one with
-    uncommitted work on the branch taken as it is, with `kept_work` in the record) or removed; a folder git no longer lists
+    """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head, its one with
+    uncommitted work on the branch taken as it is, with `kept_work` in the record, or its clean one locked at the item's own
+    commit the hook refused, taken as it is with `kept_push` in the record, see _own_refused) or removed; a folder git no longer lists
     is moved aside without a read for work, and JobError when the worktree holds work and is not taken."""
     if leftover(Path(before), run):
         aside(cfg, rec, before)
@@ -381,6 +385,11 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     if why == LOCKED and rec["kind"] == "fix" and _lock_spent(cfg, rec, before, run):
         release_worktree(cfg, Path(before), run)
         why = ""
+    own = _own_refused(cfg, rec, before, run) if why == LOCKED and rec["kind"] == "fix" else None
+    if own:
+        release_worktree(cfg, Path(before), run)
+        rec.update(kept_push=own["round_push_failed"], kept_push_note=own.get("round_push_note") or "")
+        return Path(before)
     if why == UNCOMMITTED and rec["kind"] == "fix" and _on_branch(Path(before), rec["branch"], run):
         rec["kept_work"] = before
         _forward(cfg, rec, Path(before), run)
@@ -677,6 +686,22 @@ def _lock_spent(cfg: Config, rec: dict, tree: str, run: Callable) -> bool:
         return False
 
 
+def _own_refused(cfg: Config, rec: dict, tree: str, run: Callable) -> Optional[dict]:
+    """The item's newest earlier record whose hook-on push of its own commit failed (`round_push_failed`,
+    dispatch_round_push) at the clean earlier worktree's HEAD, when the tree's lock is the dispatcher's and it stands on the
+    job's branch: that commit is the item's own, kept for this round to finish and push with the hook on. None for any other
+    lock, branch or head, so a tree with any other unpushed commit still blocks the round."""
+    if lock_reason(cfg, tree, run) != LOCK_REASON or not _on_branch(Path(tree), rec["branch"], run):
+        return None
+    try:
+        head = _git(Path(tree), "rev-parse", "HEAD", run=run).strip()
+    except Transient:
+        return None
+    mine = [r for r in dispatch_state.read_all(cfg.state_dir)
+            if r["item"] == rec["item"] and r["round"] < rec["round"] and r.get("round_push_failed") == head]
+    return max(mine, key=lambda r: r["round"], default=None)
+
+
 def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
     """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string; its status is read sealed under
     dispatch.run_in (dispatch_unpushed.changed)."""
@@ -752,6 +777,8 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     lines = ([f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []) + cfg.rerun_lead()
     if rec.get("continued"):
         return (*lines, continued_note(rec), *((SAFETY_ROUND,) if "safety_round" in rec else ()))
+    if rec.get("kept_push"):
+        lines.append(HOOK_REFUSED.format(sha=rec["kept_push"][:7], note=" ".join(str(rec.get("kept_push_note") or "").split())))
     return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)
 
 

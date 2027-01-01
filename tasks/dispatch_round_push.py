@@ -33,12 +33,13 @@ def push(cfg: Config, rec: dict, tree: Path, run: Callable = subprocess.run) -> 
     dispatch_run._exit takes only for a round that ended by itself: a client stop, its cost cap or its outage keeps its
     own end. Nothing for a report job or a batch member, whose ends keep their own push rules; a tree with
     changed paths or a WIP stop commit at HEAD, whose WIP save and rescue push keep that end; a HEAD the round did not
-    move, or origin holds, or git cannot read; a HEAD off the job's branch (_on_branch: a detached or other checkout, whose
+    move (unless it is the earlier round's refused commit the round took, `kept_push`, tried again with the hook on), or
+    origin holds, or git cannot read; a HEAD off the job's branch (_on_branch: a detached or other checkout, whose
     commit the round did not make on its branch); and while the stop-writes switch is on, whose stop keeps its end."""
     if rec.get("report") or rec.get("batch") or not tree.is_dir() or dispatch_unpushed.dirty(tree, run):
         return {}
     head = dispatch_strand.tree_head(tree, run)
-    if not head or not dispatch_strand.made(rec, head) or not _on_branch(tree, rec, run):
+    if not head or not (dispatch_strand.made(rec, head) or head == rec.get("kept_push")) or not _on_branch(tree, rec, run):
         return {}
     if not dispatch_strand.ahead(cfg, tree, rec["branch"], run):
         return {}
