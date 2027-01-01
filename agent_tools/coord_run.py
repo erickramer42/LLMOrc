@@ -170,6 +170,12 @@ def check(proj, rule, record: dict, save: dict, env: Env) -> Optional[str]:
     return coord_checks.never_while(cfg, record, save, env.readers)
 
 
+def cleared_by_hand(save: dict, record: dict) -> bool:
+    """True when the live session is another than the confirmed save's: a /clear by hand ended that session, so no
+    refusal or retry can make the save hold and the request has nothing to carry out."""
+    return bool(save.get("session_id") and record.get("session_id")) and save["session_id"] != record["session_id"]
+
+
 def handoff(proj, rule, where: Path, save: dict, env: Env) -> Optional[int]:
     """On a confirmed save that holds, the request and `coord restart --run` started outside the client's tree, through
     a middle process that exits at once; the run's pid, None when a request for this save is there, a restart already
@@ -221,7 +227,9 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     """The detached run (trigger "run"; the sweep's own call of it says "sweep"): waits until idle_s and input_idle_s have passed since the confirm, reads every check again,
     stops only the recorded pid with its start time, opens the fresh session once that pid no longer runs, and watches
     it start; a refusal marks the request (at max_per_day it drops the request and sends the held lines to the old
-    session, as no retry could run before the cap frees), a stop that does not take or a failed start sets the hold."""
+    session, as no retry could run before the cap frees), a stop that does not take or a failed start sets the hold.
+    A live session other than the save's (a /clear by hand) drops the request at once: the held lines go out, one
+    "cleared" event is logged, nothing is refused and nobody is told."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     request = coord_save.read_json(path)
     if not request:
@@ -236,6 +244,12 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     where = Path(request.get("record") or record_path(proj, rule))
     record = coord_save.load_record(where)
     cause = Cause(trigger, record, save.get("confirmed_utc"))
+    if confirmed and cleared_by_hand(save, record):
+        path.unlink(missing_ok=True)
+        _log(proj, rule, env, cause, "cleared", "cleared by hand: the live session is not the save's",
+             retries=request.get("retries", 0), save_session=save.get("session_id"), live_session=record.get("session_id"))
+        release(proj, rule, env)
+        return []
     why = check(proj, rule, record, save, env) if confirmed else "no confirmed save"
     if why:
         again = request.get("refused") == why and request.get("told") != why
@@ -381,5 +395,6 @@ def main(args, load=None, env: Optional[Env] = None) -> int:
     except (coord_save.SaveError, coord_checks.Unread, *lane_open.ERRORS) as exc:
         print(f"coord restart: {exc}", file=sys.stderr)
         return 2
-    print(chr(10).join(lines))
+    if lines:
+        print(chr(10).join(lines))
     return 0
