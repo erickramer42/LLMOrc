@@ -54,7 +54,9 @@ class CoordinationRule(NamedTuple):
     safety_label (what marks a safety pull request: a changed file matching
     a glob, or the label) and explain_in_full (an asked-for explanation is
     not cut short), coordinator_hand_check (the coordinator hand-checks every
-    diff before it lands) and coordinator_arms_non_safety (under merge_ready,
+    diff before it lands, so pr-watch arms and merges an approved pull request
+    only at a head with a hand check recorded or a hosted hand read that counts
+    as one) and coordinator_arms_non_safety (under merge_ready,
     the coordinator arms auto-merge on approved non-safety pull requests in
     its sweep and the lane does not) and premise_after (the failures of one
     check on one branch before the premise hook speaks, ADR-0151), fold_parts (the
