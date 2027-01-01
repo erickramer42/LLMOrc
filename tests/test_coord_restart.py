@@ -141,14 +141,21 @@ class NeverWhileTests(RestartCase):
             "measurement not listed": (saved(), {"marker": (300, "other run")}, "the save does not list"),
             "measurement listed": (saved(), {"marker": (300, "bench M-80")}, None),
             "markers unreadable": (saved(), {"markers": True}, "a measurement runs cannot be read"),
-            "user entry lately": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:20:00Z"), saved()[-1]], {},
-                                  "a user entry within 600 s"),
+            "user entry lately": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:22:30Z"), saved()[-1]], {},
+                                  "a user entry within 120 s"),
+            "user entry lately, the owner's word": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:22:30Z"),
+                                                     saved()[-1]], {"owner": True}, None),
             "user entry, no time": ([*saved()[:-1], person("p", "hi", at="later"), saved()[-1]], {},
                                     "a person is typing cannot be read"),
-            "input idle under": (saved(), {"idle": 30.0}, "idle 30 s, under 600 s"),
+            "input idle under": (saved(), {"idle": 30.0}, "idle 30 s, under 120 s"),
+            "input idle under, the owner's word": (saved(), {"idle": 30.0, "owner": True}, None),
             "input idle unreadable": (saved(), {"idle": coord_checks.Unread("Wayland")}, "typing cannot be read: Wayland"),
             "last entry not a reply": (saved()[:-1], {}, "the session is busy"),
-            "changed lately": (saved(), {"mtime": 100}, "changed within 300 s"),
+            "last entry not a reply, the owner's word": (saved()[:-1], {"owner": True}, "the session is busy"),
+            "changed lately": (saved(), {"mtime": 30}, "changed within 60 s"),
+            "changed lately, the owner's word": (saved(), {"mtime": 30, "owner": True}, None),
+            "background, no notice, the owner's word": (saved(said("g", bg), result("g1", "b1", "running with ID: bx7")),
+                                                        {"owner": True}, "bx7 has no completion notice"),
         }
         for name, (rows_, how, want) in rows.items():
             with self.subTest(name), contextlib.ExitStack() as stack:
@@ -174,7 +181,7 @@ class NeverWhileTests(RestartCase):
                     self.markers.rmdir()
                     self.markers.write_text("", encoding="utf-8")
                 self.idle = how.get("idle", self.idle)
-                found = self.never()
+                found = self.never({**self.save, "owner": True} if how.get("owner") else None)
                 self.assertTrue(found is None if want is None else want in (found or ""), found)
                 self.table, self.idle = saved_table, saved_idle
                 for path in [*self.markers.glob("*.run")] if self.markers.is_dir() else [self.markers]:
