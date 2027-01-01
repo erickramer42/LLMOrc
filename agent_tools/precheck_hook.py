@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
+from tasks import hook_env
+
 from . import precheck
 
 MARKER = ": agent_tools precheck pre-push hook"
@@ -72,9 +74,10 @@ def hook_text(project: str, root: str) -> str:
         'cat > "$IN"',
         "status=0",
         f"LLMORC_DIR=${{LLMORC_DIR:-{shlex.quote(root)}}}",
-        'HERE=$(dirname "$0")',
+        *hook_env.lines(),
+        'HERE=$(cd "$(dirname "$0")" && pwd)',
         f'if [ -e "$HERE/{LOCAL}" ]; then',
-        f'    "$HERE/{LOCAL}" "$@" < "$IN" || status=$?',
+        f'    {hook_env.NAME} "$HERE/{LOCAL}" "$@" < "$IN" || status=$?',
         "fi",
         'PY=$(command -v python3 || command -v python)',
         'if [ -s "$IN" ] && ! grep -qvE \'^[^ ]+ 0+ \' "$IN"; then',
@@ -84,13 +87,13 @@ def hook_text(project: str, root: str) -> str:
         'elif [ ! -f "$LLMORC_DIR/agent_tools/precheck.py" ]; then',
         '    echo "llmOrchestrator checkout broken: $LLMORC_DIR has no agent_tools/precheck.py (set LLMORC_DIR); push refused" >&2',
         "    status=1",
-        'elif ! WHY=$(PYTHONPATH="$LLMORC_DIR" "$PY" -c "import agent_tools.precheck_hook" 2>&1); then',
+        f'elif ! WHY=$({hook_env.NAME} env PYTHONPATH="$LLMORC_DIR" "$PY" -c "import agent_tools.precheck_hook" 2>&1); then',
         '    echo "llmOrchestrator checkout broken: cannot import precheck from $LLMORC_DIR: $(printf %s "$WHY" | tail -n 1); push refused" >&2',
         "    status=1",
-        f'elif PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --reuse-only --remote "$1" --project {project} < "$IN" 2>/dev/null; then',
+        f'elif {hook_env.NAME} env PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --reuse-only --remote "$1" --project {project} < "$IN" 2>/dev/null; then',
         "    :",
         "else",
-        f'    PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
+        f'    {hook_env.NAME} env PYTHONPATH="$LLMORC_DIR" "$PY" -m agent_tools precheck --pre-push --project {project} < "$IN" || status=$?',
         "fi",
         *MIRROR_LINES,
         'exit "$status"',

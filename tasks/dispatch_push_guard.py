@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from tasks import hook_env
+
 GIT_TIMEOUT_S = 20
 MARKER = ": dispatch push guard"
 FOLDER = "push-guard"
@@ -86,10 +88,13 @@ def guard_text(branch: str, hooks: Optional[Path], gate: Optional[Path] = None, 
     refuses every push; a pushed commit without the trunk commit the `base` file names refuses it (base_lines); the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
     refuses it when it fails; so does the `table` script (a safety task's state-table check), run with the pushed and
     the remote sha. The refs pass on unchanged to the repository's own pre-push hook, when `hooks` names its folder."""
+    clean = hook_env.NAME
     own = [f"OWN={shlex.quote((hooks / 'pre-push').as_posix())}"] if hooks else []
-    chain = ['[ -x "$OWN" ] || exit 0', 'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | "$OWN" "$@"'] if hooks else ["exit 0"]
+    chain = ['[ -x "$OWN" ] || exit 0',
+             f'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | {clean} "$OWN" "$@"'] if hooks else ["exit 0"]
     return "\n".join([
         "#!/bin/sh", MARKER,
+        *hook_env.lines(),
         *(switch_lines(*switch) if switch else []),
         f"BRANCH={shlex.quote(branch)}",
         *own,
@@ -106,13 +111,13 @@ def guard_text(branch: str, hooks: Optional[Path], gate: Optional[Path] = None, 
         "    exit 1",
         "fi",
         *(base_lines(base) if base else []),
-        *([f"GATE={shlex.quote(gate.as_posix())}", 'if [ -f "$GATE" ]; then sh "$GATE" || exit 1; fi'] if gate else []),
+        *([f"GATE={shlex.quote(gate.as_posix())}", f'if [ -f "$GATE" ]; then {clean} sh "$GATE" || exit 1; fi'] if gate else []),
         *([f"TABLE={shlex.quote(table.as_posix())}",
            'if [ -f "$TABLE" ]; then',
            '    PUSHED=$(printf "%s\\n" "$IN" | while read -r lref lsha rref rsha; do',
            '        if [ -n "$lref$rref" ]; then printf "%s %s" "$lsha" "$rsha"; break; fi',
            "    done)",
-           '    sh "$TABLE" $PUSHED || exit 1',
+           f'    {clean} sh "$TABLE" $PUSHED || exit 1',
            "fi"] if table else []),
         *chain,
         ""])
