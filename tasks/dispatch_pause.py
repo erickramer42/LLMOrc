@@ -55,14 +55,14 @@ def _replace(path: Path, text: str) -> None:
             time.sleep(REPLACE_WAIT_S)
 
 
-def told(event: object, calls: Dict[str, str]) -> bool:
+def told(cfg: Config, event: object, calls: Dict[str, str]) -> bool:
     """Whether a stream event carries the refusal of a shell or edit call (calls: the job's tool call ids to their tool
     names) with the pause text: the refusal reached the job itself, not an agent it delegated to, whose events name the call
     that started it; a read of a file that holds the text is no refusal."""
     if isinstance(event, dict) and event.get("parent_tool_use_id"):
         return False
     return any(b.get("type") == "tool_result" and b.get("is_error") and calls.get(str(b.get("tool_use_id"))) in REFUSABLE
-               and PAUSE_MARK in str(b.get("content")) for b in client_adapter.of().blocks(event))
+               and PAUSE_MARK in str(b.get("content")) for b in client_adapter.of(cfg).blocks(event))
 
 
 class Pause:
@@ -114,7 +114,7 @@ class Pause:
         for block in client_adapter.of(self.cfg).blocks(event):
             if block.get("type") == "tool_use":
                 self.calls[str(block.get("id"))] = str(block.get("name"))
-        if not self.armed or not told(event, self.calls):
+        if not self.armed or not told(self.cfg, event, self.calls):
             return
         self.told = self.kind
         self.armed = not self._write([])
@@ -140,11 +140,11 @@ def continues(rec: dict) -> bool:
             and mine and bool(rec.get("worktree")) and Path(rec["worktree"]).is_dir())
 
 
-def left(log: Path, kind: Optional[str] = None) -> Optional[str]:
+def left(cfg: Config, log: Path, kind: Optional[str] = None) -> Optional[str]:
     """What follows the last `RESUME:` line of the client's final message, wherever it stands in it (a report line such as
     `Reported to ...` may follow it), cut to LEFT_CAP (a fresh-context handover's, which carries the whole state, to
     FRESH_CAP); else None."""
-    found = [hit for hit in (RESUME.match(line.strip()) for line in dispatch_job.final(log)) if hit]
+    found = [hit for hit in (RESUME.match(line.strip()) for line in dispatch_job.final(cfg, log)) if hit]
     return found[-1].group(1).strip()[:FRESH_CAP if kind == "fresh" else LEFT_CAP] if found else None
 
 

@@ -133,6 +133,20 @@ class Asked(Base):
                 self.assertEqual([c for c in hub.calls if c.split()[0] in ("arm", "label", "body")], ["arm 7"] if state == "armed" else [])
                 self.popen.assert_not_called()
 
+    def test_dispatch_fix_takes_an_unverified_job_once_its_pull_request_reads_and_not_before(self):
+        spent = {"state": "unverified", "rechecks": make_config(self.root).fix_rounds}
+        for name, down, state, line in (("the pull request reads", False, "armed", None),
+                                        ("the pull request cannot be read", True, "unverified", "unverified after 2 rechecks")):
+            with self.subTest(name):
+                self.fresh(name)
+                hub = self.hub(((HEAD, BEFORE),), head=HEAD)
+                hub.down = down
+                self.assertEqual(self.handle(hub, job(**spent), asked=True), 0)
+                rec = self.disk()[-1]
+                self.assertEqual((rec["state"], rec["pr"], len(self.disk())), (state, 7, 1))
+                self.assertEqual("arm 7" in hub.calls, state == "armed")
+                self.assertEqual(line is None or line in self.said[-1], True, self.said)
+
     def test_with_trouble_or_a_note_it_starts_the_fix_round_on_that_pull_request(self):
         cases = [
             ("a red check", {"state": "unfinished", "fault": "lost", "pr": None, "head": None}, self.hub((), rollup=[FAILED]), None, "red"),

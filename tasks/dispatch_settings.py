@@ -66,6 +66,7 @@ SETTABLE = {s.key: s for s in (
     _dispatch("light_start", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) starts without the client\'s git instructions and status and with the default output style, the arm in the job record; null removes it', "off"),
     _dispatch("multi_read", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) has the one-call `where --grep --read` command named in its brief and a hint after four single search or read turns in a row, the arm in the job record; null removes it', "off"),
     _dispatch("job_lookup", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) has the files and symbols its item names looked up at its base commit with the `where` index and listed in its brief, under a size cap, the arm in the job record; null removes it', "off"),
+    _dispatch("fix_model_arm", 'an object {"model": name, "one_in": n}: one in n new non-safety items (by a hash of the item) takes its fix rounds on that model until a mechanical sign moves it up, the arm and the sign in the job record; null removes it', "off"),
     _dispatch("budgets", "an object of numbers above 0 for max_tokens, max_wall_min, max_cost_usd, stall_min, max_tool_min, max_tool_wait_min", "none"),
 )}
 
@@ -88,11 +89,14 @@ LANES = (
 WIDENS = "widens or redirects what a job may do"
 NEVER = {
     "client": f"it names the program a job runs ({WIDENS})",
+    "adapter": f"it names the client adapter a job runs through ({WIDENS})",
+    "client_env": f"it names the env file whose variables a job's client runs with ({WIDENS})",
     "tools": f"it names the tools a job loads ({WIDENS})",
     "allowed_tools": f"it names what a job's permissions allow ({WIDENS})",
     "deny_file": f"it holds what a job is denied ({WIDENS})",
     "web_guard": f"it guards a job's use of the web ({WIDENS})",
     "run_in": f"it says where a job's commands run ({WIDENS})",
+    "checked_writes": f"it holds what the runner refuses in a job's branch ({WIDENS})",
     "prepare": f"it is a command run on the host before a job ({WIDENS})",
     "prices": "it is what a job's cost is counted with, so what its budgets mean",
     "worktree_root": f"it is where a job's files are ({WIDENS})",

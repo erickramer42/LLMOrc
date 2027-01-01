@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from agent_tools import brief_pr
 from tasks import (
     dispatch_batch,
     dispatch_batch_run,
@@ -374,21 +375,41 @@ def restart_command(cfg: Config, rec: dict, run: Callable = subprocess.run) -> s
     return base % f"drop {rec['item']} --why <reason>" if rec["state"] in ("blocked", "stopped") else ""
 
 
-RESUMABLE = ("unfinished", "stopped", "blocked", "waiting")
+RESUMABLE = ("unfinished", "stopped", "blocked", "waiting", "unverified")
 
 
-def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable) -> Tuple[dict, str, dict]:
+def _reads(cfg: Config, rec: dict, hub: Optional[Hub]) -> None:
+    """JobError unless the unverified job's pull request (the record's, else the branch's first) reads now: a job that ended
+    because GitHub could not be read goes on only once it can."""
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
+    try:
+        numbers = [rec["pr"]] if rec.get("pr") else hub.for_branch(rec["branch"])
+        if numbers:
+            hub.view(numbers[0])
+    except HubError as exc:
+        raise JobError(f"{rec['item']}: unverified, and its pull request still cannot be read: {exc}") from None
+    if not numbers:
+        raise JobError(f"{rec['item']}: unverified, and no pull request for {rec['branch']} is open to read")
+
+
+def _resume_args(cfg: Config, item: str, records: List[dict], run: Callable, hub: Optional[Hub] = None,
+                 note: str = "") -> Tuple[dict, str, dict]:
     """(the record, the note, the new round's fields) of a resume; a blocked job's round gets the block's note for its brief,
-    and a batch member whose batch branch on origin already stands at its head goes on from that head with no second push."""
+    and a batch member whose batch branch on origin already stands at its head goes on from that head with no second push.
+    An unverified job resumes once its pull request reads. A person's `note` (resume --note) goes in the round's brief."""
     rec = dispatch_state.latest(records, item)
     if rec is None or rec["state"] not in RESUMABLE:
-        raise JobError(f"{item}: resume takes an unfinished, stopped or blocked job, not {rec['state'] if rec else 'none'}")
+        raise JobError(f"{item}: resume takes an unfinished, stopped, blocked or unverified job, not {rec['state'] if rec else 'none'}")
+    if rec["state"] == "unverified":
+        _reads(cfg, rec, hub)
     kept = rec.get("worktree")
     if not kept or not Path(kept).is_dir():
         raise JobError(f"{item}: its worktree {kept} is gone: nothing to resume")
     if rec["state"] == "stopped" and not cost_paused(rec) and not unpushed(rec, run):
         raise JobError(f"{item}: stopped with no unpushed commits in {kept}: nothing to resume")
     fields = {"wip": rec.get("wip")}
+    if note:
+        fields["owner_note"] = note
     if cost_paused(rec):
         fields["block_note"] = dispatch_job.LEFT.format(left=rec["resume_note"])
     if rec["state"] == "blocked":
@@ -425,11 +446,12 @@ def _answer_args(item: str, text: str, records: List[dict]) -> Tuple[dict, str, 
 
 
 def resume(cfg: Config, item: str, records: List[dict], popen: Callable = subprocess.Popen,
-           run: Callable = subprocess.run) -> str:
-    """A new round of an unfinished item, of a stopped one with unpushed commits, or of a blocked one (the block's note in its
-    brief), in its own worktree; refused for any other state. At a closed start gate the resume is kept on the record and
-    `fill` starts it first."""
-    rec, note, fields = _resume_args(cfg, item, records, run)
+           run: Callable = subprocess.run, hub: Optional[Hub] = None, note: str = "") -> str:
+    """A new round of an unfinished item, of a stopped one with unpushed commits, of a blocked one (the block's note in its
+    brief), or of an unverified one whose pull request reads now, in its own worktree, a person's `note` in its brief;
+    refused for any other state. At a closed start gate the resume and its note are kept on the record and `fill` starts
+    it first."""
+    rec, note, fields = _resume_args(cfg, item, records, run, hub, note)
     return _new_round(cfg, rec, popen, note, "resume", **fields)
 
 
@@ -452,16 +474,34 @@ def _unmoved(rec: dict, disk: List[dict], verb: str) -> dict:
     return fresh
 
 
+def _kept_note(rec: dict, verb: str, note: str) -> Tuple[str, bool]:
+    """(the note of a resume, whether it joined one kept before): a note a resume kept at the start gate still holds comes
+    first, the new one after it; JobError when the two pass the note limit together, so neither is dropped in silence."""
+    kept = str((rec.get("queued") or {}).get("note") or "") if verb == "resume" else ""
+    if not kept or note in ("", kept):
+        return kept or note, False
+    both = f"{kept}\n\n{note}"
+    if len(both) > brief_pr.NOTE_LIMIT:
+        raise JobError(f"{rec['item']}: resume refused: its note and the one kept with the resume before are {len(both)} "
+                       f"characters together, over the limit of {brief_pr.NOTE_LIMIT}: resume with one note that holds both")
+    return both, True
+
+
 def _new_round(cfg: Config, rec: dict, popen: Callable, note: str, verb: str, **fields) -> str:
-    """The next round of a task in the kept worktree, started under the start lock when the gate is open, else kept on the record."""
+    """The next round of a task in the kept worktree, started under the start lock when the gate is open, else kept on the
+    record; a resume's note joins the note of a resume kept before it."""
     with dispatch_state.start_lock(cfg.state_dir):
         disk = dispatch_state.read_all(cfg.state_dir)
         rec = _unmoved(rec, disk, verb)
+        owner, joined = _kept_note(rec, verb, fields.pop("owner_note", ""))
+        if owner:
+            fields["owner_note"] = owner
         waits = dispatch_run.start_gate(cfg, disk, job=rec)
         if waits:
-            rec["queued"] = {"verb": verb, "text": fields.get("answer")}
+            rec["queued"] = {"verb": verb, "text": fields.get("answer"), **({"note": owner} if owner else {})}
             dispatch_state.write(cfg.state_dir, rec)
-            return f"{rec['item']}: {verb} kept, it waits: {waits}; fill starts it before any new item"
+            also = "; its note joins the note kept before" if joined else ""
+            return f"{rec['item']}: {verb} kept, it waits: {waits}; fill starts it before any new item{also}"
         return _round(cfg, rec, popen, note, verb, disk, **fields)
 
 
@@ -532,7 +572,7 @@ def start_queued(cfg: Config, records: List[dict], say: Say, popen: Callable, ru
             continue
         try:
             note, fields = (_answer_args(rec["item"], text or "", records)[1:] if verb == "answer"
-                            else _resume_args(cfg, rec["item"], records, run)[1:])
+                            else _resume_args(cfg, rec["item"], records, run, note=rec["queued"].get("note") or "")[1:])
             if rec["queued"].get("by_lean"):
                 fields["by_lean"] = True
             say(_round(cfg, rec, popen, note, verb, records, **fields))
@@ -602,7 +642,7 @@ def retry_all(cfg: Config, hub: Optional[Hub], records: List[dict], notify: disp
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait) -> None:
     """Retries each faulted item once while the start gate (dispatch_run.start_gate) is open: a slot free, memory readable and
     at min_free_gb, the machine gate (the GPU) open; a push-only retry and a block run with no gate. A second fault is blocked and reported; a faulted job whose pull request is merged or closed is settled, not retried."""
-    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     release_held(cfg, records, notify, say)
     taken = _push_retries(cfg, records, notify, say, run)
     resumed = taken | dispatch_resume.resume_all(cfg, hub, [r for r in records if r["item"] not in taken], notify, say, popen,

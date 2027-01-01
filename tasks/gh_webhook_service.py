@@ -19,6 +19,7 @@ from agent_tools import schedule_os
 from tasks import (
     dispatch_detach,
     gh_webhook,
+    github_host,
     hidden_console,
     pr_ci,
     pr_notify,
@@ -38,7 +39,6 @@ BEAT = 30
 TAIL = 1200
 STALE_HOOK = "Hook already exists on this repository"
 HOOK_NAME = "cli"
-HOOK_HOST = "webhook-forwarder.github.com"
 GH_TIMEOUT = 30
 DOWN_MINUTES = 15
 REPEAT_MINUTES = 10
@@ -103,6 +103,7 @@ class Child:
     argv: List[str]
     env: Dict[str, str]
     out: Path
+    host: str = github_host.DEFAULT_HOST
     proc: Optional[object] = None
     started: Optional[datetime] = None
     due: Optional[datetime] = None
@@ -117,8 +118,9 @@ def repo_of(argv: List[str]) -> str:
     return next((a.split("=", 1)[1] for a in argv if a.startswith("--repo=")), "")
 
 
-def stale_hook_ids(hooks: object) -> List[int]:
-    """The ids of the hooks a gh webhook forward made: name cli, config.url on the forwarder's host, and no other."""
+def stale_hook_ids(hooks: object, forwarding: str = github_host.DEFAULT_HOST) -> List[int]:
+    """The ids of the hooks a gh webhook forward made: name cli, config.url on the forwarder's host for the repository's
+    host (github_host.forwarder_host), and no other."""
     ids = []
     for hook in hooks if isinstance(hooks, list) else []:
         if not isinstance(hook, dict) or hook.get("name") != HOOK_NAME or type(hook.get("id")) is not int:
@@ -128,7 +130,7 @@ def stale_hook_ids(hooks: object) -> List[int]:
             host = urlsplit(url).hostname if isinstance(url, str) else None
         except ValueError:
             host = None
-        if host == HOOK_HOST:
+        if host == github_host.forwarder_host(forwarding):
             ids.append(hook["id"])
     return ids
 
@@ -233,7 +235,7 @@ class Supervisor:
             got = self._gh(child, ["api", f"repos/{repo}/hooks?per_page=100"])
             if got.returncode:
                 raise OSError((got.stderr or got.stdout or "gh failed").strip()[:200])
-            ids = stale_hook_ids(json.loads(got.stdout or "[]"))
+            ids = stale_hook_ids(json.loads(got.stdout or "[]"), child.host)
             if not ids:
                 self._say(now, f"no stale {HOOK_NAME} hook on {repo} to delete")
                 return False
@@ -348,7 +350,10 @@ class Supervisor:
         return changed
 
 
-def children(board: Board, project: str, github: str, port: int, key: str, gh: str) -> List[Child]:
+def children(board: Board, project: str, github: str, port: int, key: str, gh: str,
+             host: str = github_host.DEFAULT_HOST) -> List[Child]:
+    """The listener and the forwarder; the forwarder's gh runs for the host (github_host.gh_env): an enterprise server
+    may have no forwarder, then it exits at each start and the supervisor backs off and reports it down (docs/usage.md)."""
     base = dict(os.environ, NO_COLOR="1")
     listener = [sys.executable, str(RUN_TASKS), "gh-webhook", "--project", project, "--port", str(port)]
     events = LINE_EVENTS if pr_notify.ci_line_on(board, project) else EVENTS
@@ -356,7 +361,7 @@ def children(board: Board, project: str, github: str, port: int, key: str, gh: s
                f"--url=http://{gh_webhook.HOST}:{port}/", f"--secret={key}"]
     return [Child(LISTENER, listener, dict(base, **{gh_webhook.SECRET_VAR: key}),
                   _file(board, project, "webhook_listener.out")),
-            Child(FORWARDER, forward, base, _file(board, project, "webhook_forwarder.out"))]
+            Child(FORWARDER, forward, github_host.gh_env(host, base), _file(board, project, "webhook_forwarder.out"), host)]
 
 
 def _job() -> Optional[Callable[[object], None]]:
@@ -398,10 +403,10 @@ def serve(board: Board, project: str, port: int) -> int:
                 raise TaskError("gh is not on PATH; install it and its webhook extension "
                                 "(gh extension install cli/gh-webhook)")
             key = secret(secret_path(board, project))
-            token = pr_service.token()
+            token = pr_service.token(proj.github_host)
             print(json.dumps({"supervising": proj.github, "port": port, "log": str(log_path(board, project))}),
                   flush=True)
-            again = Supervisor(children(board, project, proj.github, port, key, gh), state_path(board, project),
+            again = Supervisor(children(board, project, proj.github, port, key, gh, proj.github_host), state_path(board, project),
                                log_path(board, project), [key, token] if token else [key], job=_job(),
                                busy=gh_webhook.busy_path(board, project)).run()
     except pr_service.Busy as exc:
@@ -491,10 +496,12 @@ def forwarder_flap(board: Board, project: str, now: datetime) -> Optional[str]:
 
 
 def process_started(pid: object, run: Callable = subprocess.run) -> Optional[datetime]:
-    """When the process began, from the system, else None."""
+    """When the process began, from the system, else None. On Windows from Win32_Process: Get-Process gives no StartTime
+    for a process of another session (a scheduled task's python in session 0), Win32_Process gives its CreationDate."""
     if type(pid) is not int or pid <= 0:
         return None
-    argv = (["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid}).StartTime.ToString('o')"]
+    argv = (["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate.ToString('o')"]
             if WINDOWS else ["ps", "-o", "lstart=", "-p", str(pid)])
     try:
         got = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",

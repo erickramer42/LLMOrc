@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Union
@@ -31,6 +32,9 @@ WINDOW_KINDS = ("five_hour", "seven_day")
 EPOCH_TAIL = re.compile(r"\|\s*(\d{9,13})\b")
 TOOLS_OFF = ("Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Read", "Glob", "Grep")
 WORDS_SAID = 200
+CLIENT_FOLDER = ".claude"
+MANAGED_DIRS = {"win32": (Path("C:/Program Files/ClaudeCode"), Path("C:/ProgramData/ClaudeCode")),
+                "darwin": (Path("/Library/Application Support/ClaudeCode"),), "linux": (Path("/etc") / f"{CLIENT_FOLDER[1:]}-code",)}
 
 
 class Window(NamedTuple):
@@ -50,6 +54,18 @@ class Outage(NamedTuple):
     kind: str
     text: str
     resets_at: Optional[datetime]
+
+
+class ToolCall(NamedTuple):
+    """One tool call of a stream: the tool, its input, its result's text (None when the stream holds no result for it),
+    whether the result is an error and whether the client interrupted it."""
+    name: str
+    input: dict
+    text: Optional[str]
+    error: bool
+    interrupted: bool
+
+
 USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
 CACHE_READ = "cache_read_input_tokens"
 PRICED = {"input": "input_tokens", "output": "output_tokens", "cache_read": CACHE_READ,
@@ -65,10 +81,53 @@ class AdapterError(ValueError):
 class PrintMode:
     """The one adapter today; another client or a company gateway is a class with these methods, named in ADAPTERS.
     The headless client in print mode: the prompt on stdin, a stream-json event log for a job and one JSON
-    object for a read, a settings file that carries the hooks, an allowed and a disallowed tool list, and a spend cap."""
+    object for a read, a settings file that carries the hooks, an allowed and a disallowed tool list, and a spend cap.
+    `address_env` are the variables that send its calls to another host (a gateway's address) and `provider_env` the
+    switches that send them to a cloud provider's host, each by the address variable naming that host; the routes check
+    reads both, from the environment and from the env block of each file settings_files gives (tasks/routes.py, ADR-0226)."""
 
     name = "print-mode"
     capabilities: FrozenSet[str] = frozenset((BUDGET_CAP, TOOL_LIST, HOOKS, SETTINGS_FILE, RATE_EVENTS))
+    address_env: Tuple[str, ...] = ("ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
+                                    "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
+                                    "ANTHROPIC_AWS_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL")
+    provider_env: Dict[str, str] = {"CLAUDE_CODE_USE_BEDROCK": "ANTHROPIC_BEDROCK_BASE_URL",
+                                    "CLAUDE_CODE_USE_VERTEX": "ANTHROPIC_VERTEX_BASE_URL",
+                                    "CLAUDE_CODE_USE_FOUNDRY": "ANTHROPIC_FOUNDRY_BASE_URL",
+                                    "CLAUDE_CODE_USE_MANTLE": "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
+                                    "CLAUDE_CODE_USE_ANTHROPIC_AWS": "ANTHROPIC_AWS_BASE_URL",
+                                    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD": "ANTHROPIC_GOOGLE_CLOUD_BASE_URL"}
+
+    config_dir_env = "CLAUDE_CONFIG_DIR"
+    managed_dirs: Tuple[Path, ...] = MANAGED_DIRS.get(sys.platform, MANAGED_DIRS["linux"])
+
+    @staticmethod
+    def home() -> Path:
+        return Path.home()
+
+    def settings_files(self, config_dir: str, tree: Optional[Path], host: bool = True) -> List[Tuple[str, Path]]:
+        """The settings files whose env block the client lays over the environment it starts with, as (which, path), lowest
+        precedence first: the user's (`config_dir`, its config_dir_env, else CLIENT_FOLDER in the home folder), the project's and the local one of
+        `tree`, the folder it runs in (none when no tree is known yet), then each managed folder's managed-settings.json and
+        its managed-settings.d/*.json in name order. `host` False (the client runs in a clone under run_in) gives the
+        tree's alone: the user's and the managed ones there are the image's or the distro's. A drop-in folder that cannot
+        be listed is given as the folder itself, so reading it fails."""
+        out: List[Tuple[str, Path]] = []
+        if host:
+            out.append(("the user settings file", (Path(config_dir) if config_dir.strip() else self.home() / CLIENT_FOLDER) / "settings.json"))
+        if tree is not None:
+            out += [("the project settings file", Path(tree) / CLIENT_FOLDER / "settings.json"),
+                    ("the local settings file", Path(tree) / CLIENT_FOLDER / "settings.local.json")]
+        for folder in (self.managed_dirs if host else ()):
+            out.append(("the managed settings file", Path(folder) / "managed-settings.json"))
+            drops = Path(folder) / "managed-settings.d"
+            try:
+                out += [("a managed settings file", p) for p in sorted(drops.iterdir()) if p.suffix.lower() == ".json"]
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError:
+                out.append(("the managed settings folder", drops))
+        return out
 
     def require(self, needs: Sequence[str], what: str) -> None:
         """AdapterError naming what the client lacks of `needs`, so `what` never runs without its settings or its hooks."""
@@ -156,6 +215,32 @@ class PrintMode:
 
     def results(self, log: Path) -> List[dict]:
         return [e for e in self.events(log) if self.is_result(e)]
+
+    @staticmethod
+    def is_start(event: object) -> bool:
+        """Whether the event is the client's init, the one a stream read from its start holds."""
+        return isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init"
+
+    def tool_calls(self, events: List[dict]) -> List[ToolCall]:
+        """Each tool call of the events in the order the client made it, with its result's text, error flag and
+        interrupt; a call whose result is not in the events has text None."""
+        calls: Dict[str, int] = {}
+        out: List[ToolCall] = []
+        for event in events:
+            extra = event.get("tool_use_result")
+            for block in self.blocks(event):
+                if block.get("type") == "tool_use":
+                    calls[str(block.get("id"))] = len(out)
+                    args = block.get("input")
+                    out.append(ToolCall(str(block.get("name")), args if isinstance(args, dict) else {}, None, False, False))
+                elif block.get("type") == "tool_result" and str(block.get("tool_use_id")) in calls:
+                    at = calls[str(block.get("tool_use_id"))]
+                    content = block.get("content")
+                    text = content if isinstance(content, str) else "\n".join(
+                        str(c.get("text") or "") for c in content or [] if isinstance(c, dict))
+                    out[at] = out[at]._replace(text=text, error=bool(block.get("is_error")),
+                                               interrupted=isinstance(extra, dict) and bool(extra.get("interrupted")))
+        return out
 
     @staticmethod
     def cost(result: dict) -> float:
@@ -360,7 +445,9 @@ ADAPTERS: Dict[str, PrintMode] = {DEFAULT: PrintMode()}
 
 
 def of(cfg: object = None) -> PrintMode:
-    """The adapter a project's dispatch config runs: the print-mode one for every project today, as no config key names
-    another yet. A second adapter adds that key and is picked here; the command lines and the read results already
-    pass their config, but the stream readers call this with none, so a config is threaded to them first."""
-    return ADAPTERS[DEFAULT]
+    """The adapter a project's dispatch config runs: the one `dispatch.adapter` names (checked when the config is parsed),
+    the print-mode one when the config names none. Every caller passes its config, so a second adapter is picked here."""
+    name = getattr(cfg, "adapter", DEFAULT)
+    if name not in ADAPTERS:
+        raise ValueError(f"no client adapter named {name!r}: one of {', '.join(ADAPTERS)}")
+    return ADAPTERS[name]

@@ -93,10 +93,14 @@ def unsound(ans: dict, mat: str) -> Optional[str]:
 
 def run_cli(system: str, user: str, command: Optional[List[str]] = None) -> dict:
     """The CLI's JSON object for one call, from LLMORCH_M54_LABELER_COMMAND (tools off, as the hosted check's
-    command); raises on no command, a timeout, a missing CLI or output that is not JSON."""
+    command); raises on no command, a timeout, a missing CLI or output that is not JSON, and with routes.RouteRefused,
+    before any file is written, when the project the run labels for (routes.sending_for) does not list its route."""
+    from tasks import routes
+
     command = command or config.M54_LABELER_COMMAND
     if not command:
         raise ValueError("LLMORCH_M54_LABELER_COMMAND is not set")
+    routes.allowed(routes.current(), *routes.command_route(command))
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
                                      newline="") as t:
         t.write(system)
@@ -294,6 +298,7 @@ def main(argv=None) -> int:
     go.add_argument("--out", type=Path, required=True, help="JSON Lines, resumable")
     go.add_argument("--cap-usd", type=float, required=True)
     go.add_argument("--m54-stopped", action="store_true", help="required: M-54 has reached its stop")
+    go.add_argument("--project", default="havne", help="whose records the items are: its routes block must list the command")
     fin = sub.add_parser("labels", help="the label file and the keyed file from the rows; no model")
     fin.add_argument("--items", type=Path, required=True)
     fin.add_argument("--rows", type=Path, required=True)
@@ -309,7 +314,10 @@ def main(argv=None) -> int:
         if not args.m54_stopped:
             print("ERROR: M-54 has not stopped; pass --m54-stopped when it has", file=sys.stderr)
             return 2
-        rows = run_all(blob, args.out, args.cap_usd)
+        from tasks import routes
+
+        with routes.sending_for(args.project):
+            rows = run_all(blob, args.out, args.cap_usd)
         print(json.dumps({"rows": len(rows), "spent_usd": round(spent_usd(args.out), 2)}))
         return 0
     rows = list(done_rows(args.rows).values())

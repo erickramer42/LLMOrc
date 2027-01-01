@@ -254,7 +254,7 @@ def drift_lines(ctx: Context) -> list[str]:
     gone, unread, unchecked = [], [], len(unlisted[DRIFT_LOOKUPS:])
     for n in unlisted[:DRIFT_LOOKUPS]:
         try:
-            state = owner.pull(ctx.proj.github, n, ctx.run)["state"].lower()
+            state = owner.pull(ctx.proj.github, n, ctx.run, ctx.proj.github_host)["state"].lower()
         except FAILS:
             unread.append(f"#{n}")
             continue
@@ -272,7 +272,7 @@ def drift_lines(ctx: Context) -> list[str]:
 
 
 def orphan_lines(ctx: Context) -> list[str]:
-    pulls = prune.read_pulls(ctx.proj.github, ctx.run)
+    pulls = prune.read_pulls(ctx.proj.github, ctx.run, ctx.proj.github_host)
     return round_orphans.read(ctx.proj, ctx.records, ctx.run, ctx.ci_gh, pulls, ctx.now.timestamp())
 
 
@@ -396,10 +396,10 @@ def build(proj, records: Path, run=None, now: datetime | None = None, board: boo
     """Every part read in turn; a part that fails says so and the rest still read. With `readers`, the capacity line comes first."""
     ctx = Context(proj, records, run or subprocess.run, now or datetime.now().astimezone())
     ctx.capacity = readers
-    ctx.ci_gh = ci.Gh(proj.github, run)
+    ctx.ci_gh = ci.Gh(proj.github, run, proj.github_host)
     _board(ctx)
     try:
-        ctx.pulls = prs.Gh(proj.github, run).open_pulls()
+        ctx.pulls = prs.Gh(proj.github, run, proj.github_host).open_pulls()
     except FAILS as exc:
         ctx.pulls_error = _why(exc)
     if ctx.board_lines and ctx.pulls:

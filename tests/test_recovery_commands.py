@@ -42,13 +42,17 @@ LIVE, GONE, REUSED, UNVERIFIED, UNREADABLE = (gpu_stop.LIVE, gpu_stop.GONE, gpu_
 
 
 class World:
-    """Processes by pid with their start times, the ending of a tree, and what each call did in order."""
+    """Processes by pid with their start times, those Windows refuses this caller (`denied`: alive reads them as gone), the
+    ending of a tree, and what each call did in order."""
 
-    def __init__(self, procs, ends=True):
-        self.procs, self.ends, self.calls = dict(procs), ends, []
+    def __init__(self, procs, ends=True, denied=()):
+        self.procs, self.ends, self.denied, self.calls = dict(procs), ends, set(denied), []
 
     def is_alive(self, pid):
-        return pid in self.procs
+        return pid in self.procs and pid not in self.denied
+
+    def is_denied(self, pid):
+        return pid in self.procs and pid in self.denied
 
     def start_of(self, pid):
         return self.procs.get(pid)
@@ -263,7 +267,7 @@ class ServiceRestart(Case):
         scheduler = scheduler or FakeScheduler(TASKS, calls=world.calls, on_run=lambda: self.write_records({}))
         self.write_records(records or {})
         probes = service_restart.Probes(world.is_alive, world.start_of, world.end,
-                                        lambda: (world.calls.append(("stop", "mcp-http")), mcp)[1])
+                                        lambda: (world.calls.append(("stop", "mcp-http")), mcp)[1], world.is_denied)
         code = service_restart.restart("demo", service, apply, reason, self.say, scheduler, ENTRY,
                                        lambda: rows.pop(0) if len(rows) > 1 else rows[0], wait_s, lambda s: None,
                                        lambda: next(clock), lambda: T0, self.records, "me (test)", probes)
@@ -273,26 +277,33 @@ class ServiceRestart(Case):
         hung = {"pr-watch": {"last_pass": {"started": OLD}, "running": {"pid": 4242, "started": OLD}},
                 "webhook": {"pid": 4242, "started": OLD}}
         before, after = T0 - timedelta(minutes=10, seconds=3), T0 - timedelta(minutes=2)
-        cases = [("pr-watch's hung pass outlives its task's end", "pr-watch", {4242: before}, True, None, 0,
+        cases = [("pr-watch's hung pass outlives its task's end", "pr-watch", {4242: before}, True, (), None, 0,
                   [("end", 4242), ("rerun", "llmorch pr-watch demo")], "ended pr-watch pid 4242"),
-                 ("the webhook supervisor outlives its task's end", "webhook", {4242: before}, True, None, 0,
+                 ("the webhook supervisor outlives its task's end", "webhook", {4242: before}, True, (), None, 0,
                   [("end", 4242), ("rerun", "llmorch gh-webhook demo")], "ended webhook pid 4242"),
-                 ("a pid another process took since", "webhook", {4242: after}, True, None, 0,
+                 ("a pass in another session Windows refuses this caller", "pr-watch", {4242: before}, True, {4242},
+                  None, 0, [("end", 4242), ("rerun", "llmorch pr-watch demo")], "ended pr-watch pid 4242"),
+                 ("another session's pass whose start time cannot be read", "pr-watch", {4242: None}, True, {4242},
+                  None, 0, [("rerun", "llmorch pr-watch demo")],
+                  "Windows refuses this caller its process (another session's, such as a scheduled task's in session 0)"),
+                 ("another session's pass that will not end", "pr-watch", {4242: before}, False, {4242}, None, 1,
+                  [("end", 4242)], "could not end pr-watch pid 4242 (demo.health.json, began"),
+                 ("a pid another process took since", "webhook", {4242: after}, True, (), None, 0,
                   [("rerun", "llmorch gh-webhook demo")], "another process took its pid since: nothing to end"),
-                 ("a start time that cannot be read", "webhook", {4242: None}, True, None, 0,
+                 ("a start time that cannot be read", "webhook", {4242: None}, True, (), None, 0,
                   [("rerun", "llmorch gh-webhook demo")], "not ended, and the old process may still run"),
-                 ("a process that will not end", "pr-watch", {4242: before}, False, None, 1, [("end", 4242)],
+                 ("a process that will not end", "pr-watch", {4242: before}, False, (), None, 1, [("end", 4242)],
                   "could not end pr-watch pid 4242 (demo.health.json, began"),
-                 ("mcp-http's server ended by its pid file", "mcp-http", {}, True, (0, "ended the server, pid 9"), 0,
+                 ("mcp-http's server ended by its pid file", "mcp-http", {}, True, (), (0, "ended the server, pid 9"), 0,
                   [("stop", "mcp-http"), ("rerun", "llmorch mcp-http")], "mcp-http: ended the server, pid 9"),
-                 ("mcp-http's server that will not end", "mcp-http", {}, True, (1, "could not end pid 9"), 1,
+                 ("mcp-http's server that will not end", "mcp-http", {}, True, (), (1, "could not end pid 9"), 1,
                   [("stop", "mcp-http")], "mcp-http: could not end pid 9"),
-                 ("a service that records no pid", "worker-pool", {}, True, None, 0,
+                 ("a service that records no pid", "worker-pool", {}, True, (), None, 0,
                   [("rerun", "llmorch worker-pool demo")], "records no pid, so an old run of it may still run")]
-        for label, service, procs, ends, mcp, code, calls, text in cases:
+        for label, service, procs, ends, denied, mcp, code, calls, text in cases:
             with self.subTest(label):
                 self.said.clear()
-                world = World(procs, ends)
+                world = World(procs, ends, denied)
                 got, _ = self.restart(service, world=world, mcp=mcp or (0, "no server to stop"), records=hung)
                 self.assertEqual((got, world.calls), (code, calls))
                 self.assertIn(text, "\n".join(self.said))

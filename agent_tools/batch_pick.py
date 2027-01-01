@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from agent_tools import lane_status, owner, precheck, prs, review, test_lock
-from tasks import dispatch_config, dispatch_state, pr_hand_check
+from tasks import dispatch_config, dispatch_state, github_host, pr_hand_check
 from tasks.board import Board, records_dir
 from tasks.pr_followups import area
 from tasks.pr_github import USER_DROPS
@@ -212,13 +212,13 @@ def read_prs(proj, trunk_ref: str, run=user_run) -> List[Tuple[Member, str]]:
     if not proj.github:
         raise BatchError(f"project {proj.name} names no github repository in projects.json")
     out = run(["gh", "pr", "list", "--repo", proj.github, "--state", "open", "--limit", str(MAX_PULLS),
-               "--json", LIST_FIELDS], capture_output=True, check=False)
+               "--json", LIST_FIELDS], capture_output=True, check=False, **github_host.gh_kwargs(proj.github_host))
     if out.returncode != 0:
         raise BatchError(f"gh pr list failed: {(out.stderr or b'').decode('utf-8', 'replace').strip()[:300]}")
     rows = sorted(json.loads(out.stdout.decode("utf-8") or "[]"), key=lambda r: r["number"])
     records = records_dir()
     board = Board(records / "tasks")
-    green = _ci(prs.Gh(proj.github, run), proj.unrun_cancels)
+    green = _ci(prs.Gh(proj.github, run, proj.github_host), proj.unrun_cancels)
     approved = _approval(proj.github, board, records / "pr_reviews")
     tags, tops = _tags(proj.name), heads(proj.root)
     trunk = trunk_ref.removeprefix("origin/")

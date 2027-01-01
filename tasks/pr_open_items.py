@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from agent_tools import review
-from tasks import dispatch_config, dispatch_state, post_text, pr_hand_check, pr_review, pr_rules
+from tasks import dispatch_config, dispatch_state, post_text, pr_hand_check, pr_head_checks, pr_review, pr_rules
 from tasks.board import Board, TaskError, _now
 from tasks.pr_body import APPROVE, COMMENT, MENTION, REQUEST_CHANGES
 from tasks.pr_github import GitHub, NotGreen
@@ -155,12 +155,15 @@ def reapprove(board: Board, proj: Project, gh: GitHub, number: int, head: str, p
     if not hold or old["event"] == APPROVE:
         return ""
     try:
-        if record.get("attribution_hold") or open_items(board, proj, gh, number, head) or gh.pull(number)["draft"]:
+        if record.get("attribution_hold") or open_items(board, proj, gh, number, head):
+            return ""
+        pull = gh.pull(number)
+        if pull["draft"]:
             return ""
     except TaskError:
         return ""
     pr_review.check_attribution(gh, proj, number)
-    got = gh.checks(head, proj.unrun_cancels)
+    got = pr_head_checks.read(gh, proj, head, pull.get("base_ref"))
     if not got.green:
         raise NotGreen(head, got)
     posted = pr_review._post(gh, proj, number, head, APPROVE, CLOSED + "\n\n" + hold["approve_body"],

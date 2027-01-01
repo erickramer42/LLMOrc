@@ -1,6 +1,7 @@
 """A safety pull request's delta cold read at each push, the last read's findings file its checklist, and the fix note it drafts for a person (ADR-0143)."""
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -10,7 +11,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
 
-from tasks import client_adapter, dispatch_end, dispatch_env, dispatch_state, dispatch_usage, git_seal
+from tasks import (
+    client_adapter,
+    dispatch_end,
+    dispatch_env,
+    dispatch_state,
+    dispatch_usage,
+    git_seal,
+    replace_retry,
+    routes,
+)
 from tasks.dispatch_config import Config, DispatchError, SafetyRead
 from tasks.dispatch_hub import Hub, HubError
 
@@ -77,7 +87,7 @@ def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    replace_retry.replace(tmp, path)
 
 
 def _load(path: Path) -> dict:
@@ -255,10 +265,12 @@ def checklist_of(last: Optional[dict], given: Optional[Path]) -> Tuple[List[dict
     return items, render(items), f"the read at {str(last.get('head'))[:7]}"
 
 
-def argv(cfg: Config, sr: SafetyRead, settings: Path) -> List[str]:
+def argv(cfg: Config, sr: SafetyRead, settings: Path, tree: Optional[Path] = None) -> List[str]:
     """The headless client's command line (tasks/client_adapter.py): JSON out, only the read tools allowed and the rest
     denied, the read's spend cap, and the settings file whose hook refuses a Read, Glob or Grep outside the client's working
-    folder, the worktree."""
+    folder, the worktree. RouteRefused when the project's routes block does not list the model on the client
+    (tasks/routes.py), read with the settings files of `tree`, the worktree, when given."""
+    routes.client_send(cfg, sr.model, read=True, tree=tree)
     return client_adapter.of(cfg).read_argv(cfg.client, sr.model, READ_TOOLS, NO_TOOLS, sr.max_cost_usd,
                                             (cfg.settings_flag, settings))
 
@@ -274,9 +286,9 @@ def settings_of(cfg: Config, pr: int, head: str, run: Run) -> Path:
         raise DispatchError(str(exc)) from None
 
 
-def run_client(cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
+def run_client(cfg: Config, cmd: List[str], prompt: str, tree: Path, timeout_s: float) -> dict:
     """The client's JSON object for one read in the worktree, the prompt on stdin."""
-    return client_adapter.of().run_read(cmd, prompt, tree, timeout_s)
+    return client_adapter.of(cfg).run_read(cmd, prompt, tree, timeout_s)
 
 
 def parse(text: str) -> dict:
@@ -408,10 +420,13 @@ def read(cfg: Config, rec: Optional[dict], pull: dict, checklist: Tuple[List[dic
     prompt = BRIEF.format(pr=pull["number"], branch=pull.get("branch"), head=head, kind=kind, base=base, source=source,
                           most=MAX_FINDINGS, checklist=text or "(none: this is the first read)", task=(rec or {}).get("text") or "",
                           diff=diff)
-    cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run)), time.monotonic(), 0.0
+    refused = routes.client_refused(cfg, sr.model, read=True, tree=tree)
+    if refused:
+        return {**out, "state": FAILED, "note": f"failed: {refused}"}
+    cmd, started, cost = argv(cfg, sr, settings_of(cfg, pull["number"], head, run), tree), time.monotonic(), 0.0
     adapter = client_adapter.of(cfg)
     try:
-        obj = (client or run_client)(cmd, prompt, tree, sr.timeout_min * 60.0)
+        obj = (client or functools.partial(run_client, cfg))(cmd, prompt, tree, sr.timeout_min * 60.0)
         cost = adapter.cost(obj)
         if not adapter.succeeded(obj):
             gone = adapter.result_outage(obj)
@@ -480,7 +495,7 @@ def command(cfg: Config, pr: int, head: Optional[str], given: Optional[str], dry
     """`dispatch safety-read <pr>`: the read at the pull request's head, its findings file, its drafted note and one line
     to report_to; 1 when the read failed or another read holds the head. With head (the read a pr-watch pass started) it
     takes the pass's claim; a person's read (no head) may read a finished head again but never one a read still runs on."""
-    pull = (hub or Hub(cfg.github, acts=cfg.state_dir)).view(pr)
+    pull = (hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).view(pr)
     if pull["state"] != "OPEN" or not dispatch_end.is_safety(cfg, pull):
         raise DispatchError(f"#{pr} is not an open safety pull request: a safety read reads only those")
     if head and pull["head"] != head:
@@ -555,7 +570,7 @@ def on_push(cfg: Config, number: int, start: Callable[[List[str], Path], int], h
     if rec is None or rec["state"] == "running":
         return ""
     try:
-        pull = (hub or Hub(cfg.github, acts=cfg.state_dir)).view(number)
+        pull = (hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).view(number)
     except HubError:
         return ""
     head = pull["head"] or ""

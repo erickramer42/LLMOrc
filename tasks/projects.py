@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
+from tasks import code_host, github_host, profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks import lane_docs as lane_docs_rule
-from tasks import profile_pin, route_rules, router, skills_config, sweeps_rule
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
 from tasks.router import Rule as RouterRule
@@ -108,6 +108,20 @@ class ReproRule(NamedTuple):
         return any(argv[:len(p)] == list(p) for p in self.build)
 
 
+MAX_TEST_TIMEOUT_S = 7_200
+TEST_KEYS = ("argv", "timeout_s", "image")
+
+
+class TestRule(NamedTuple):
+    """A plain git project's own test command (plain-git design item 3): the argv run at one commit, the seconds it may take,
+    and the image it runs in under dispatch.run_in's docker (that block's image when none). Read from the owner's
+    projects.json alone, never from the tree, so a branch changes only the code under the command (tasks/local_ci.py)."""
+    __test__ = False
+    argv: Tuple[str, ...]
+    timeout_s: int
+    image: Optional[str] = None
+
+
 STDIO = "stdio"
 
 
@@ -183,9 +197,12 @@ class Project:
     denylist: Optional[Path] = None
     never: Tuple[str, ...] = ()
     github: Optional[str] = None
+    github_host: str = github_host.DEFAULT_HOST
+    host: code_host.Host = code_host.GITHUB
     worktrees: Optional[Path] = None
     workers: Tuple[str, ...] = ()
     unrun_cancels: Tuple[str, ...] = ()
+    advisory_checks: Tuple[str, ...] = ()
     pair: Optional[PairRule] = None
     split: Optional[SplitRule] = None
     moves: Optional[MovesRule] = MovesRule()
@@ -222,12 +239,27 @@ class Project:
     lane_docs: Optional[lane_docs_rule.LaneDocs] = None
     review_followups: str = "off"
     merge_main: bool = False
+    local_only: bool = False
     run_in: bool = False
+    test: Optional[TestRule] = None
     sweeps: Optional[sweeps_rule.Sweeps] = None
     live_profile: Optional[Path] = None
     generated: Tuple[str, ...] = ()
     order_bound: Tuple[str, ...] = ()
     _rule_globs: Dict[str, List[str]] = field(default_factory=dict, compare=False)
+    clone_trunk: str = ""
+
+    def clone_url(self) -> str:
+        """The address git fetches the project's GitHub repository from (github_host)."""
+        return github_host.clone_url(self.github or "", self.github_host)
+
+    def page_url(self, path: str = "") -> str:
+        """The address of a page of the project's GitHub repository, such as pull/7."""
+        return github_host.page_url(self.github or "", path, self.github_host)
+
+    def gh_env(self, env: Optional[dict] = None, secret: Optional[str] = None) -> Optional[dict]:
+        """The environment of a gh call for this project (github_host.gh_env)."""
+        return github_host.gh_env(self.github_host, env, secret)
 
     def lease(self, worker: str) -> int:
         """The minutes a claim by the worker lasts with no answer: the first
@@ -528,6 +560,25 @@ def _glob(pattern: str) -> re.Pattern:
     return re.compile("".join(out))
 
 
+def _github_host(value: object, name: str) -> str:
+    try:
+        return github_host.parse(value, f"project {name!r}: {github_host.SETTING}")
+    except github_host.HostError as exc:
+        raise ProjectError(str(exc)) from None
+
+
+def _host(entry: dict, name: str) -> code_host.Host:
+    """The project's host block (code_host); a gitlab or git project names no github repository or github_host, which
+    would send its writes to GitHub."""
+    try:
+        host = code_host.parse(entry.get("host"), f"project {name!r}")
+    except code_host.HostBlockError as exc:
+        raise ProjectError(str(exc)) from None
+    if host.kind != "github" and ("github" in entry or github_host.SETTING in entry):
+        raise ProjectError(f"project {name!r}: a {host.kind} host names no github repository or {github_host.SETTING}")
+    return host
+
+
 def load_project(name: str, path: Optional[Path] = None) -> Project:
     path = Path(path or projects_path())
     if not path.is_file():
@@ -542,9 +593,11 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
     return Project(name=name, root=root.resolve(), rules=Path(rules) if rules else None,
                    always=tuple(entry.get("always", [])),
                    denylist=Path(deny) if deny else None, never=tuple(entry.get("never", [])),
-                   github=entry.get("github"), worktrees=Path(trees) if trees else None,
+                   github=entry.get("github"), github_host=_github_host(entry.get(github_host.SETTING), name),
+                   host=_host(entry, name), worktrees=Path(trees) if trees else None,
                    workers=tuple(entry.get("workers", [])),
                    unrun_cancels=tuple(entry.get("unrun_cancels", [])),
+                   advisory_checks=_texts(entry.get("advisory_checks", []), "advisory_checks", name),
                    pair=_pair_rule(entry.get("pair"), name),
                    split=_split_rule(entry.get("split"), name),
                    moves=_moves_rule(entry.get("moves", {}), name),
@@ -590,8 +643,11 @@ def load_project(name: str, path: Optional[Path] = None) -> Project:
                    lane_docs=_lane_docs(entry.get("lane_docs"), name),
                    review_followups=_review_followups(entry.get("review_followups", "off"), name),
                    merge_main=_flag(entry.get("merge_main", False), "merge_main", name),
+                   local_only=_flag(entry.get("local_only", False), "local_only", name),
                    run_in=isinstance(entry.get("dispatch"), dict) and entry["dispatch"].get("run_in") is not None,
-                   sweeps=_sweeps(entry.get("sweeps"), name))
+                   test=_test_rule(entry.get("test"), name),
+                   sweeps=_sweeps(entry.get("sweeps"), name),
+                   clone_trunk=str(entry.get("clone_trunk") or ""))
 
 
 def _review_followups(value, name: str) -> str:
@@ -877,6 +933,24 @@ def _repro_rule(entry, name: str) -> Optional[ReproRule]:
                      _prefixes(entry.get("build", []), "build", name), **numbers,
                      programs=_programs(entry.get("programs", {}), name),
                      args=_added_args(entry.get("args", []), name))
+
+
+def _test_rule(entry, name: str) -> Optional[TestRule]:
+    """The test block checked; None when absent, which local CI refuses and never reads as green."""
+    if entry is None:
+        return None
+    why = (f"project {name!r}: test takes argv (a non-empty list of non-empty arguments), timeout_s (a whole number, 1 to "
+           f"{MAX_TEST_TIMEOUT_S}) and optional image (an image tag with no space)")
+    if not isinstance(entry, dict) or set(entry) - set(TEST_KEYS) or not {"argv", "timeout_s"} <= set(entry):
+        raise ProjectError(why)
+    argv, timeout, image = entry["argv"], entry["timeout_s"], entry.get("image")
+    if not isinstance(argv, list) or not argv or any(not isinstance(a, str) or not a or "\x00" in a for a in argv):
+        raise ProjectError(why)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= MAX_TEST_TIMEOUT_S:
+        raise ProjectError(why)
+    if image is not None and not (isinstance(image, str) and image.strip() and not re.search(r"\s", image)):
+        raise ProjectError(why)
+    return TestRule(tuple(argv), timeout, image)
 
 
 def _programs(value, name: str) -> Tuple[Tuple[str, str], ...]:

@@ -354,7 +354,10 @@ class HandoffAndRunTests(RunCase):
                 change()
                 self.request()
                 self.assertIn(want, self.restart()[0])
-                self.assertIn(want, self.read("restart")["refused"])
+                if name == "max_per_day":
+                    self.assertEqual(self.read("restart"), {}, "no retry runs before the cap frees")
+                else:
+                    self.assertIn(want, self.read("restart")["refused"])
                 self.assertEqual((self.killed, self.opened), ([], []))
                 for kind in ("hold", "done"):
                     coord_run.path_of(self.proj, self.rule, kind).unlink(missing_ok=True)
@@ -365,6 +368,37 @@ class HandoffAndRunTests(RunCase):
         self.request()
         with mock.patch.object(coord_checks, "never_while", return_value=None):
             self.assertIn("restarted", self.restart()[0])
+
+
+class ClearedByHandTests(RunCase):
+
+    def test_a_request_whose_session_was_cleared_by_hand_is_dropped_at_once_but_a_save_that_fails_in_its_session_is_refused(self):
+        """12-31: the save was confirmed for s1, /clear made s2, and the run refused twice with 'no confirmed save for
+        this session'. A save that fails to hold in its own session (a message after the confirm) keeps its refusal."""
+        for name, session, change, dropped in (
+                ("cleared by hand", "s2", lambda: None, True),
+                ("a message after the confirm in the same session", "s1",
+                 lambda: self.write([*saved(), person("u9", "wait")]), False)):
+            with self.subTest(name):
+                coord_save.write_json(coord_save.session_path(self.where),
+                                      {"session_id": session, "transcript_path": str(self.transcript)})
+                change()
+                self.request()
+                self.told.clear()
+                coord_save.log_path("demo", "coord1").unlink(missing_ok=True)
+                with mock.patch.object(coord_run.coord_hold, "release", return_value="") as release, \
+                        mock.patch.object(coord_checks, "never_while", return_value=None):
+                    lines = self.restart()
+                events = [json.loads(x) for x in coord_save.log_path("demo", "coord1").read_text("utf-8").splitlines()]
+                self.assertEqual((self.killed, self.opened, self.told), ([], [], []))
+                if dropped:
+                    self.assertEqual((lines, self.read("restart"), release.call_count), ([], {}, 1))
+                    self.assertEqual([(e["event"], e["reason"].split(":")[0]) for e in events],
+                                     [("cleared", "cleared by hand")])
+                else:
+                    self.assertIn("does not hold", lines[0])
+                    self.assertIn("does not hold", self.read("restart")["refused"])
+                    self.assertEqual(([e["event"] for e in events], release.call_count), (["refused"], 0))
 
 
 class SweepTests(RunCase):
@@ -402,8 +436,20 @@ class SweepTests(RunCase):
             self.assertIn("a person is typing", self.sweep()[0])
             self.assertEqual(self.read("restart")["retries"], n)
         self.assertIn("dropped after 6 retries", self.sweep()[0])
-        self.assertEqual((self.read("restart"), self.killed, len(self.told)), ({}, [], 1))
-        self.assertIn("refused 7 times", self.told[0])
+        self.assertEqual((self.read("restart"), self.killed, len(self.told)), ({}, [], 2))
+        self.assertIn("refused twice", self.told[0])
+        self.assertIn("refused 7 times", self.told[1])
+
+    def test_a_restart_refused_twice_for_the_same_reason_sends_it_once_and_a_new_reason_counts_again(self):
+        self.request()
+        for idle, told in ((5.0, 0), (5.0, 1), (5.0, 1), (6.0, 1), (6.0, 2)):
+            self.idle = idle
+            self.restart()
+            self.assertEqual(len(self.told), told, (idle, self.told))
+        self.assertIn("refused twice for the same reason: a person is typing", self.told[0])
+        self.idle = 7.0
+        self.restart()
+        self.assertEqual(len(self.told), 2)
 
     def test_past_the_size_with_no_save_the_sweep_tells_once_per_crossing_and_stops_nothing(self):
         coord_save.write_json(coord_save.save_path("demo", "coord1"), {"session_id": "s1", "asks": 2})

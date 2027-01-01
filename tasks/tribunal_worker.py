@@ -19,6 +19,7 @@ from llmorch.adjudication import (
 )
 from llmorch.config import MODELS
 from llmorch.diff_reader import diff_paths
+from tasks import routes
 from tasks.board import CLAIMED, OPEN, Board, TaskError
 from tasks.kinds import LARGE_DIFF_READ, MAX_TEXT
 from tasks.projects import ProjectError, load_project
@@ -236,10 +237,11 @@ def read_one(board: Board, row: dict, profile: profiles.Profile, records_dir: Pa
     except (TaskError, OSError, KeyError, ValueError) as exc:
         return {**out, "outcome": "skipped", "why": str(exc)}
     try:
-        result = run(proposal, diff, "", index_path=str(index) if index else None,
-                     records_dir=records_dir, profile=profile,
-                     journal_path=str(journal_path(records_dir, task_id)),
-                     interface={"name": "tribunal-worker", "task_id": task_id, "worker": worker})
+        with routes.sending_for(task["project"]):
+            result = run(proposal, diff, "", index_path=str(index) if index else None,
+                         records_dir=records_dir, profile=profile,
+                         journal_path=str(journal_path(records_dir, task_id)),
+                         interface={"name": "tribunal-worker", "task_id": task_id, "worker": worker})
         out.update(debate_id=result["debate_id"], verdict=result["final_verdict"])
         items, text = answer(result, diff)
         if items is None:

@@ -100,7 +100,7 @@ class RestackTest(unittest.TestCase):
 
     def run_cli(self, *args: str, pulls=None) -> tuple:
         out, err = io.StringIO(), io.StringIO()
-        proj = SimpleNamespace(root=self.work, github=GITHUB, name="p")
+        proj = SimpleNamespace(root=self.work, github=GITHUB, github_host="github.com", name="p")
         gh = FakeGh([old_pr()] if pulls is None else pulls)
         with mock.patch.object(cli.review, "project", return_value=proj), \
                 mock.patch.object(cli.ci, "Gh", return_value=gh), \

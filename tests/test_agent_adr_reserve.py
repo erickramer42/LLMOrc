@@ -270,7 +270,7 @@ class CliTest(unittest.TestCase):
         from agent_tools import cli_precheck
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "lanes.json").write_text(json.dumps({"precheck": {}}), encoding="utf-8")
-            proj = types.SimpleNamespace(root=Path(tmp), github="o/r", name="p", profile=Path(tmp))
+            proj = types.SimpleNamespace(root=Path(tmp), github="o/r", github_host="github.com", name="p", profile=Path(tmp))
             pushed = lambda *a, **k: k["extra"](tmp, "origin/main..HEAD", [])  # noqa: E731
             none = cli_precheck.dispatch_config.DispatchError("no dispatch config")
             with mock.patch.object(cli_precheck.dispatch_config, "load", side_effect=none), \

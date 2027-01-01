@@ -8,7 +8,7 @@ from statistics import median
 from typing import Dict, List, Optional
 
 from scripts import token_burn
-from tasks import pool_budget, profile_pin
+from tasks import dispatch_ledger, pool_budget, profile_pin
 from tasks.board import Board, TaskError
 from tasks.board_records import _finished_utc
 from tasks.projects import projects_path
@@ -238,6 +238,36 @@ class Sessions:
                 "per_day": token_burn.totals(tally, "day", prices),
                 "top_sessions": sorted(per_session, key=lambda r: -r["estimate_usd"])[:TOP_SESSIONS],
                 "sessions": len(per_session)}
+
+
+def job(log: Path, prices) -> dict:
+    """One job's priced spend and wall time split into model, tool and wait, from the usage ledger beside its stream log
+    when there is one, else from the log's own rows (no times then, so no wall split). `prices` is dispatch.prices. A message
+    that waited on the build slot, the memory floor or the test line in a tool call counts as wait, one that called a tool as
+    tool, and one that called none as model; the same split gives the wall time: model is the time from the last input to the
+    message's end, tool a tool call's time less its wait (a helper's own tool, Task or Agent, counts through the helper's
+    lines) and wait the time on the slot, the floor or the test line. `by_tool` shares a message's spend among the tools it called."""
+    lines, source = dispatch_ledger.lines_of(log)
+    spend = {"model": 0.0, "tool": 0.0, "wait": 0.0}
+    wall = {"model": 0.0, "tool": 0.0, "wait": 0.0}
+    by_tool: Dict[str, float] = {}
+    unpriced = 0
+    for line in lines:
+        usd = dispatch_ledger.priced(line, prices)
+        tools = [t for t in line.get("tools") or [] if isinstance(t, dict)]
+        kind = "wait" if any(t.get("wait_s") for t in tools) else "tool" if tools else "model"
+        unpriced += usd is None
+        spend[kind] += usd or 0.0
+        for t in tools:
+            by_tool[str(t.get("name"))] = by_tool.get(str(t.get("name")), 0.0) + (usd or 0.0) / len(tools)
+            if t.get("name") not in dispatch_ledger.SUBAGENT_TOOLS:
+                wall["tool"] += max(0.0, float(t.get("s") or 0) - float(t.get("wait_s") or 0))
+            wall["wait"] += float(t.get("wait_s") or 0)
+        wall["model"] += max(0.0, float(line.get("end") or 0) - float(line.get("start") or 0))
+    return {"source": source, "messages": len(lines), "unpriced": unpriced, "cost_usd": round(sum(spend.values()), 4),
+            "cost_split": {k: round(v, 4) for k, v in spend.items()},
+            "by_tool": {k: round(v, 4) for k, v in sorted(by_tool.items(), key=lambda kv: -kv[1])},
+            "wall_s": {k: round(v, 1) for k, v in wall.items()} if source == "ledger" else None}
 
 
 def transcript_files(folder: Path) -> List[Path]:

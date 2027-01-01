@@ -10,6 +10,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import usage_log
 from scripts import token_burn
+from tasks import github_host
 
 TIMEOUT_S = 120
 PR_LIMIT = 1000
@@ -49,10 +50,10 @@ def stamp(text: object) -> Optional[datetime]:
     return when if when.tzinfo else when.astimezone()
 
 
-def default_run(argv: List[str], cwd: Optional[str] = None) -> Tuple[int, str]:
+def default_run(argv: List[str], cwd: Optional[str] = None, env: Optional[dict] = None) -> Tuple[int, str]:
     try:
         done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=TIMEOUT_S, cwd=cwd, check=False)
+                              timeout=TIMEOUT_S, cwd=cwd, env=env, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Unread(f"{argv[0]} could not run: {type(exc).__name__}") from None
     return done.returncode, done.stdout
@@ -68,12 +69,14 @@ def job_records(project: str) -> List[dict]:
     return dispatch_state.read_all(cfg.state_dir)
 
 
-def merged_prs(github: str, base: str, since: datetime, until: datetime, run: Run = default_run) -> List[dict]:
+def merged_prs(github: str, base: str, since: datetime, until: datetime, run: Run = default_run,
+               host: str = github_host.DEFAULT_HOST) -> List[dict]:
     """The pull requests merged into `base` in the window, from gh."""
     day = (since - timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%d")
     code, out = run(["gh", "pr", "list", "--repo", github, "--state", "merged", "--base", base, "--limit", str(PR_LIMIT),
                      "--search", f"merged:>={day}", "--json",
-                     "number,createdAt,mergedAt,headRefName,mergeCommit,additions,deletions,changedFiles"])
+                     "number,createdAt,mergedAt,headRefName,mergeCommit,additions,deletions,changedFiles"],
+                    **github_host.gh_kwargs(host))
     try:
         rows = json.loads(out) if code == 0 else None
     except ValueError:
@@ -115,12 +118,12 @@ def watch_lines(project: str, folder: Optional[Path] = None) -> List[str]:
     return lines
 
 
-def pr_pushes(github: str, number: int, run: Run = default_run) -> List[float]:
+def pr_pushes(github: str, number: int, run: Run = default_run, host: str = github_host.DEFAULT_HOST) -> List[float]:
     """When a pull request's head moved, as epoch seconds from its GitHub timeline: each commit's committer time and each
     force push; raises Unread when gh cannot read it."""
     code, out = run(["gh", "api", "--paginate", f"repos/{github}/issues/{number}/timeline?per_page=100", "--jq",
                      '.[] | select(.event == "committed" or .event == "head_ref_force_pushed") | '
-                     '[.event, (.committer.date // .created_at)] | @tsv'])
+                     '[.event, (.committer.date // .created_at)] | @tsv'], **github_host.gh_kwargs(host))
     if code:
         raise Unread(f"gh api timeline of #{number} failed (exit {code})")
     pushes = []
@@ -235,12 +238,13 @@ def stream_times(path: Optional[Path]) -> Dict[str, float]:
     return out
 
 
-def stream_denials(path: Optional[Path]) -> List[str]:
-    """The rule id of each refusal in one stream log, in order, as the dispatcher records them."""
+def stream_denials(cfg: object, path: Optional[Path]) -> List[str]:
+    """The rule id of each refusal in one stream log, in order, as the dispatcher records them, read as the project's
+    client adapter (its dispatch config `cfg`, None when the project has none) writes the stream."""
     from tasks import dispatch_denials
     if path is None or not path.is_file():
         raise Unread("no stream log")
-    return dispatch_denials.denial_record(path)["denial_ids"]
+    return dispatch_denials.denial_record(cfg, path)["denial_ids"]
 
 
 def is_docs_path(path: str) -> bool:

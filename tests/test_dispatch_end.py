@@ -85,6 +85,24 @@ class Settle(unittest.TestCase):
                 self.assertEqual((out["state"], out["note"]), (state, note))
                 self.assertEqual("arm 7" in hub.calls, state == "armed")
 
+    def test_a_pull_request_with_a_guard_path_is_labeled_and_not_armed_while_its_neighbor_is_armed(self):
+        run_in = SimpleNamespace()
+        cases = [
+            ("the runner's held list", {"held": ["deploy/run.sh"]}, ("src/a.py",), False, "ready", False),
+            ("a guard file in the pull request's list under run_in", {}, (".githooks/pre-commit",), True, "ready", False),
+            ("a guard file in the list with no run_in and no held list", {}, (".githooks/pre-commit",), False, "armed", True),
+            ("no guard path", {"held": []}, ("src/a.py",), True, "armed", True),
+        ]
+        for name, extra, files, under_run_in, state, armed in cases:
+            with self.subTest(name):
+                self.cfg = make_config(Path(self.tmp.name), run_in=run_in if under_run_in else None)
+                hub = FakeHub(raw_pull(files=files))
+                out = self.run_settle(hub, job(**extra))
+                self.assertEqual((out["state"], "arm 7" in hub.calls), (state, armed))
+                self.assertEqual("guard-change" in [x["name"] for x in hub.pulls[7]["labels"]], not armed)
+                if not armed:
+                    self.assertIn(dispatch_end.GUARD_HELD, out["note"])
+
     def test_the_project_merge_method_reaches_the_arm_call(self):
         self.cfg = make_config(Path(self.tmp.name), merge_method="squash")
         hub = FakeHub(raw_pull())
@@ -401,17 +419,46 @@ class HubCommands(unittest.TestCase):
                                  ["gh", "pr", "merge", "7", "--repo", "o/demo", "--auto", "--squash", *tail])
 
     def test_a_view_that_lists_fewer_files_than_it_counts_is_unreadable(self):
-        files = [{"path": f"src/f{i}.py"} for i in range(100)]
-        for name, count, ok in (("all listed", 100, True), ("cut at 100", 101, False), ("no count", None, False)):
-            with self.subTest(name):
-                raw = {**raw_pull(), "files": files, **({"changedFiles": count} if count is not None else {})}
-                hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed(json.dumps(raw))))
-                if ok:
-                    self.assertEqual(len(hub.view(7)["files"]), 100)
-                else:
-                    with self.assertRaisesRegex(dispatch_hub.HubError, "safety globs cannot read them all"):
-                        hub.view(7)
+        def gh(total, rest, count=True):
+            """gh for a pull request of `total` files: view and list show the first 100, the REST files read gives `rest` paths."""
+            paths = [f"src/f{i}.py" for i in range(total)]
+            shown = [{"path": p} for p in paths[:100]]
+            seen = {"files": shown, **({"changedFiles": total} if count else {})}
+
+            def run(argv, **kw):
+                if argv[1] == "api":
+                    return completed("".join(json.dumps(p) + "\n" for p in paths[:rest]))
+                return completed(json.dumps({**raw_pull(), **seen} if argv[2] == "view" else [{"number": 7, **seen}]))
+            return mock.Mock(side_effect=run), paths
+        reads = (("view", lambda h: h.view(7)["files"]), ("list", lambda h: h.open_pulls()[0]["files"]))
+        for name, total, rest, whole, api in (("100 are all listed", 100, 0, True, 0), ("101 need the files read", 101, 101, True, 1),
+                                              ("250 need the files read", 250, 250, True, 1),
+                                              ("a short second read at 101", 101, 100, False, 1),
+                                              ("a short second read at 250", 250, 249, False, 1)):
+            for how, read in reads:
+                with self.subTest(name, read=how):
+                    run, paths = gh(total, rest)
+                    hub = dispatch_hub.Hub("o/demo", run=run)
+                    if whole:
+                        self.assertEqual(read(hub), paths)
+                    else:
+                        with self.assertRaisesRegex(dispatch_hub.HubError, f"{rest} of {total} changed files listed"):
+                            read(hub)
+                    self.assertEqual(sum(c.args[0][1] == "api" for c in run.call_args_list), api)
+        for how, read in reads:
+            with self.subTest("no count", read=how), self.assertRaisesRegex(dispatch_hub.HubError, "cannot (read them|all be read)"):
+                read(dispatch_hub.Hub("o/demo", run=gh(101, 101, count=False)[0]))
         self.assertIn("changedFiles", dispatch_hub.FIELDS)
+
+    def test_the_files_read_pages_through_gh_api_and_refuses_an_answer_it_cannot_read(self):
+        for name, answer in (("not json", "src/a.py\nsrc/b.py\nsrc/c.py\n"), ("a path twice", '"a"\n"b"\n"b"\n'), ("not a path", '"a"\n7\n"c"\n')):
+            with self.subTest(name):
+                run = mock.Mock(side_effect=lambda argv, answer=answer, **kw: completed(
+                    json.dumps({**raw_pull(), "files": [{"path": "a"}], "changedFiles": 3}) if argv[1] == "pr" else answer))
+                with self.assertRaisesRegex(dispatch_hub.HubError, "unreadable answer"):
+                    dispatch_hub.Hub("o/demo", run=run).view(7)
+        argv = run.call_args.args[0]
+        self.assertEqual((argv[:3], argv[3]), (["gh", "api", "--paginate"], "repos/o/demo/pulls/7/files?per_page=100"))
 
     def test_a_gh_failure_is_a_hub_error(self):
         hub = dispatch_hub.Hub("o/demo", run=mock.Mock(return_value=completed("", 1, "boom")))
@@ -470,9 +517,9 @@ class FixRoute(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         hub = FakeHub(raw_pull())
         shutil.rmtree(self.cfg.state_dir)
-        self.start(hub, job(round=1), [job(round=1), first])
+        self.start(hub, job(round=1, effort="medium"), [job(round=1, effort="medium"), first])
         raised = [r for r in dispatch_state.read_all(self.cfg.state_dir) if r["kind"] == "fix"][0]
-        self.assertEqual(raised["effort"], "xhigh")
+        self.assertEqual(raised["effort"], "high")
 
 
 class Runner(unittest.TestCase):

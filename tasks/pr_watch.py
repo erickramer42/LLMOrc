@@ -201,7 +201,7 @@ def watch_once(board: Board, project: str, gh: Optional[GitHub] = None,
     given, gets each pull request's head, draft flag and step text; say gets
     each step's lines as the step ends, every line returned among them."""
     proj = pr_review.github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     held = holds(board, project)
     pulls = gh.pulls()
     lines: List[str] = []
@@ -310,7 +310,7 @@ def watch_pull(board: Board, project: str, number: int, gh: Optional[GitHub] = N
     pull request's step when it is open, then the withdrawals for the ended
     ones, with its head and base fetched first."""
     proj = pr_review.github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     held = holds(board, project)
     pulls = gh.pulls()
     mine = [pull for pull in pulls if pull["number"] == number]

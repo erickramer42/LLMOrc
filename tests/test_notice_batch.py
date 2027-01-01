@@ -96,6 +96,24 @@ class Table(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.assertEqual(notice_level.batch_min(entry), want)
 
+    def test_batch_now_lists_the_kinds_of_holds_and_ignores_the_rest(self):
+        for entry, want in ((None, ()), ({}, ()), ({"batch_now": ["merged"]}, ("merged",)), ({"batch_now": []}, ()),
+                            ({"batch_now": ["merged", "round-done", "merged"]}, ("merged", "round-done")),
+                            ({"batch_now": ["merged", "bogus"]}, ("merged",)), ({"batch_now": ["bogus"]}, ()),
+                            ({"batch_now": "merged"}, ()), ({"batch_now": {"merged": 1}}, ()), ({"batch_now": None}, ()),
+                            ({"batch_now": [["merged"]]}, ()), ({"batch_now": ["merged", 5]}, ()), ({"batch_now": ["question"]}, ())):
+            with self.subTest(entry=entry):
+                self.assertEqual(notice_level.batch_now(entry), want)
+
+    def test_a_kind_in_batch_now_is_sent_and_any_other_is_still_held(self):
+        for text, now, low, want in ((MERGED, ("merged",), False, SENT), (MERGED, (), False, HELD), (DRAFT, ("merged",), False, HELD),
+                                     (DRAFT, ("drafted",), False, SENT), (DONE, ("merged",), False, HELD),
+                                     ("item-a #5 draft: waits on the owner", ("merged",), False, SENT)):
+            with self.subTest(text=text[:30], now=now):
+                self.assertEqual(notice_level.decide(text, [], INBOX, None, low, True, now)[1], want)
+        marks = notice_level.decide("item-a #571 merged: x", [], INBOX, None, True, True, ("merged",))[2]
+        self.assertEqual(notice_level.decide(MERGED, marks, INBOX, None, True, True, ("merged",))[:2], ("merged-repeat", KEPT))
+
 
 class Wired(unittest.TestCase):
     def setUp(self):
@@ -105,8 +123,10 @@ class Wired(unittest.TestCase):
         self.now = START
         self.down = set()
         self.slow = 0.0
+        self.closed, self.alive = set(), set()
         for patch in (mock.patch.object(pr_notify, "read_inbox", side_effect=self.read_inbox),
                       mock.patch.object(pr_notify, "send", side_effect=self.send),
+                      mock.patch.object(pr_notify.pipe_inbox, "pipe_alive", side_effect=lambda a: a in self.alive),
                       mock.patch.object(notice_hold, "now", side_effect=lambda: self.now)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -122,6 +142,8 @@ class Wired(unittest.TestCase):
 
     def send(self, address, data):
         time.sleep(self.slow)
+        if address in self.closed:
+            raise BrokenPipeError(address)
         self.writes.append((address, frames(data)))
 
     def note(self, key, text, to=INBOX):
@@ -236,6 +258,23 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.note("q", QUESTION)[:6], "noted:")
         self.assertEqual(self.writes, [(INBOX, [MERGED, QUESTION])])
 
+    def test_a_due_group_whose_pipe_is_closed_goes_once_to_the_project_inbox_and_one_neither_takes_stays_held(self):
+        cases = (("the lane's pipe closed, the project inbox answers", {LANE}, set(), [(INBOX, [MERGED])], []),
+                 ("both pipes closed", {LANE, INBOX}, set(), [], [MERGED]),
+                 ("the lane's pipe live but not taking the write", {LANE}, {LANE}, [], [MERGED]))
+        for n, (name, closed, alive, writes, held) in enumerate(cases):
+            with self.subTest(name):
+                notice_hold.write(pr_notify.held_path(self.board, "demo"), [])
+                self.writes.clear()
+                self.closed, self.alive = set(closed), set(alive)
+                self.note(f"m{n}", MERGED, to=LANE)
+                self.now += timedelta(minutes=31)
+                said = pr_notify.release(self.board, "demo")
+                self.assertEqual((self.writes, self.held()), (writes, held))
+                self.assertEqual(said[0].startswith("noted:"), bool(writes), said)
+                pr_notify.release(self.board, "demo")
+                self.assertEqual(self.writes, writes)
+
     def test_without_batch_min_every_line_is_sent_at_once_as_before(self):
         for entry in ({}, {"batch_min": 0}, {"batch_min": "30"}, {"level": "low"}):
             self.config(**entry)
@@ -253,6 +292,41 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.held(), ["a #571 merged: x"])
         self.assertEqual(self.note("q", QUESTION)[:6], "noted:")
         self.assertEqual(self.writes, [(INBOX, ["a #571 merged: x", QUESTION])])
+
+    def test_a_merged_line_in_batch_now_goes_out_at_once_with_the_lines_held_for_its_inbox(self):
+        self.config(batch_min=30, batch_now=["merged"])
+        self.assertTrue(self.note("d", DRAFT).startswith("held:"))
+        self.assertTrue(self.note("m", MERGED).startswith("noted:"))
+        self.assertEqual((self.writes, self.held()), ([(INBOX, [DRAFT, MERGED])], []))
+        self.assertTrue(self.note("d2", "item-b #6 draft").startswith("held:"))
+        self.assertEqual(self.held(), ["item-b #6 draft"])
+
+    def test_a_bad_batch_now_holds_a_merged_line_as_without_it(self):
+        for now in ("merged", ["bogus"], {"merged": 1}, [5], None):
+            with self.subTest(now=now):
+                self.config(batch_min=30, batch_now=now)
+                self.writes.clear()
+                self.assertTrue(self.note(f"m{now}", MERGED).startswith("held:"))
+                self.assertEqual(self.writes, [])
+
+    def test_batch_now_beside_low_still_drops_a_merged_repeat_and_sends_the_first(self):
+        self.config(level="low", batch_min=30, batch_now=["merged"])
+        self.assertTrue(self.note("m", "a #571 merged: x").startswith("noted:"))
+        self.assertTrue(self.note("m2", MERGED).startswith("kept:"))
+        self.assertEqual(self.writes, [(INBOX, ["a #571 merged: x"])])
+
+    def test_batch_now_at_level_all_sends_the_first_merged_line_and_holds_a_repeat_under_another_key(self):
+        self.config(batch_min=30, batch_now=["merged"])
+        self.assertTrue(self.note("webhook:571", MERGED).startswith("noted:"))
+        self.assertTrue(self.note("pr-watch:571", MERGED).startswith("held:"))
+        self.assertEqual((self.writes, self.held()), ([(INBOX, [MERGED])], [MERGED]))
+
+    def test_the_action_list_sends_a_kind_in_batch_now_at_once(self):
+        self.config(batch_min=30, batch_now=["clean-comment"])
+        clean = self.item(552, "answer the COMMENT: fix what it names and push", "posted: COMMENT at 00000228aaaa; dispatch #552: nothing to do",
+                          clean=True)
+        lines, why = pr_notify.notify(self.board, "demo", {"items": [clean]})
+        self.assertEqual(([x.split(" ")[0] for x in lines], why, len(self.writes), self.held()), (["notified:"], None, 1, []))
 
     def test_the_dispatcher_notifier_holds_and_does_not_fall_back_to_the_project_inbox(self):
         cfg = SimpleNamespace(project="demo", report_to=None)

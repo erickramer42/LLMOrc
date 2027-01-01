@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_tools import lane_config, lane_status, owner, prune_archive, roadmap, tidy_copies
-from tasks import stop_writes
+from tasks import github_host, stop_writes
 from tasks.board import records_dir
 
 MAX_PULLS = 1000
@@ -67,9 +67,9 @@ class Auto:
     hours: float = 6.0
 
 
-def _call(run, args: list[str], what: str) -> str:
+def _call(run, args: list[str], what: str, host: str = github_host.DEFAULT_HOST) -> str:
     try:
-        done = run(args, capture_output=True, check=False)
+        done = run(args, capture_output=True, check=False, **github_host.gh_kwargs(host))
     except OSError as exc:
         raise PruneError(f"{what} could not run: {exc}") from None
     if done.returncode != 0:
@@ -82,12 +82,12 @@ def _git(root, args: list[str], run) -> str:
     return _call(run, ["git", "--no-optional-locks", "-C", str(root), *args], f"git {args[0]}")
 
 
-def read_pulls(github: str, run) -> list[dict]:
+def read_pulls(github: str, run, host: str = github_host.DEFAULT_HOST) -> list[dict]:
     """Every pull request, any state, from the repository itself; a pull request from a fork never counts for a local branch."""
     args = ["gh", "pr", "list", "--repo", github, "--state", "all", "--limit", str(MAX_PULLS), "--json",
             "number,headRefName,headRefOid,baseRefName,state,isCrossRepository"]
     try:
-        found = json.loads(_call(run, args, "gh pr list") or "[]")
+        found = json.loads(_call(run, args, "gh pr list", host) or "[]")
     except ValueError as exc:
         raise PruneError(f"gh pr list gave no JSON: {exc}") from None
     return [p for p in found if not p.get("isCrossRepository")]
@@ -272,7 +272,7 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     if not proj.github:
         raise PruneError(f"project {proj.name!r} has no github repository: add one to its projects.json entry")
     trees = owner.parse_trees(_git(root, ["worktree", "list", "--porcelain"], run))
-    found = read_pulls(proj.github, run) if pulls is None else pulls
+    found = read_pulls(proj.github, run, proj.github_host) if pulls is None else pulls
     grouped = _by_branch(found)
     rows = _rows(proj)
     marks = raw = lane_status.lane_marks(trees)

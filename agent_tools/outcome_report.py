@@ -10,6 +10,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from agent_tools import asks_count, outcome_install, outcome_read, outcome_wait, review, schedule_os, usage_log
 from agent_tools import outcome_calc as calc
 from agent_tools.outcome_read import Unread
+from tasks import github_host
 from tasks.board import records_dir
 
 EPSILON = 1e-9
@@ -32,14 +33,14 @@ def gather(proj, since: datetime, until: datetime, args, run=outcome_read.defaul
         trunk, repo, cfg = args.base or "main", args.repo or str(proj.root), Unread(f"no dispatcher state: {exc}")
     ref = _source(lambda: outcome_read.trunk_ref(repo, trunk, run))
     return {"jobs": cfg if isinstance(cfg, Unread) else _source(lambda: outcome_read.job_records(proj.name)),
-           "prs": _source(lambda: outcome_read.merged_prs(proj.github, trunk, since, until, run)),
+           "prs": _source(lambda: outcome_read.merged_prs(proj.github, trunk, since, until, run, proj.github_host)),
            "commits": ref if isinstance(ref, Unread) else _source(lambda: outcome_read.trunk_commits(repo, ref, since, until, run)),
            "sessions": _source(lambda: outcome_read.session_usage(
                Path(args.transcripts) if args.transcripts else outcome_read.sessions_folder(proj.root), since, until)),
            "usage": _source(lambda: outcome_read.usage_calls(usage_log.log_path(), since, until)),
            "watch": _source(lambda: outcome_wait.parse_watch(outcome_read.watch_lines(proj.name))),
            "asks": _source(lambda: asks_count.read(proj, since, until)) if getattr(proj.coordination, "ask_first_to", None) else None,
-           "github": proj.github, "repo": repo, "own": Path(proj.root).resolve().name}
+           "cfg": None if isinstance(cfg, Unread) else cfg, "github": proj.github, "github_host": proj.github_host, "repo": repo, "own": Path(proj.root).resolve().name}
 
 
 def culprit_reader(repo: str, run=outcome_read.default_run) -> Callable[[dict], List[Tuple[str, bool]]]:
@@ -80,7 +81,7 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
           times_of: Optional[Callable] = None, denials_of: Optional[Callable] = None) -> Dict[str, dict]:
     """Each part of the report from the sources."""
     times_of = times_of or _cached(lambda rec: outcome_read.stream_times(outcome_read.log_path_of(rec)))
-    denials_of = denials_of or _cached(lambda rec: outcome_read.stream_denials(outcome_read.log_path_of(rec)))
+    denials_of = denials_of or _cached(lambda rec: outcome_read.stream_denials(got.get("cfg"), outcome_read.log_path_of(rec)))
     jobs, prs = got["jobs"], got["prs"]
     merged_total = None if isinstance(prs, Unread) else len(prs)
     parts: Dict[str, dict] = {}
@@ -93,7 +94,7 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
         rows = calc.merged_rows(jobs, prs)
 
         def pushes(number: int) -> List[float]:
-            return outcome_read.pr_pushes(got.get("github") or "", number, run)
+            return outcome_read.pr_pushes(got.get("github") or "", number, run, got.get("github_host") or github_host.DEFAULT_HOST)
 
         def split(row, start, wait_h, ci_h):
             return outcome_wait.split_wait(row, start, wait_h, ci_h, got.get("watch"), pushes)
@@ -103,6 +104,9 @@ def build(got: Dict[str, object], since: datetime, until: datetime, run=outcome_
     parts["scope"] = calc.scope_part(got["commits"])
     parts["escape"] = (calc.unread(str(prs)) if isinstance(prs, Unread) else
                        calc.escape_part(prs, got["commits"], culprit_reader(got["repo"], run), merged_total))
+    arms = None if isinstance(prs, Unread) or isinstance(jobs, Unread) else calc.arm_part(rows, parts["escape"])
+    if arms is not None:
+        parts["fix_arm"] = arms
     parts["refused"] = (calc.unread(str(jobs)) if isinstance(jobs, Unread) else
                         calc.refused_part(jobs, since, until, denials_of))
     parts["usage"] = calc.usage_part(got["usage"], got["own"])
@@ -205,6 +209,21 @@ def _escape_lines(part: dict) -> List[str]:
             f"{part['prs']} pull requests, {fmt(part['per_pr'])} per pull request{docs}; most: {top}{skipped}"]
 
 
+def _arm_lines(part: Optional[dict]) -> List[str]:
+    """The merged items by dispatch.fix_model_arm arm, when any has one: cost per item, fix rounds per item, escapes per pull
+    request and the signs that moved items off the arm."""
+    if part is None:
+        return []
+    out = ["Fix model arm (dispatch.fix_model_arm), per merged item by its round-0 arm"
+           + (f"; escapes cannot read: {part['escape_why']}" if part["escape_why"] else "") + ":"]
+    for name, arm in part["arms"].items():
+        moved = ", ".join(f"{k} {v}" for k, v in arm["moved"].items()) or "none"
+        out.append(f"  {name}: {arm['items']} items on {arm['prs']} pull requests, cost median {fmt(arm['cost'].get('median'), '$')}, "
+                   f"fix rounds mean {fmt(arm['rounds'].get('mean'))}, escapes {fmt(arm['escapes_per_pr'])} per pull request; "
+                   f"moved up by: {moved}")
+    return out
+
+
 def _refused_lines(part: dict) -> List[str]:
     if not part["ok"]:
         return [f"Refused commands: cannot read: {part['why']}"]
@@ -236,7 +255,7 @@ def describe(row: dict) -> List[str]:
     parts = row["parts"]
     out = [f"Outcome report {row['project']}, {row['since'][:16]} to {row['until'][:16]}"]
     for lines in (_time_lines(parts["time"]), _cost_lines(parts["cost"]), _fix_lines(parts["fix"]), _scope_lines(parts["scope"]),
-                  _escape_lines(parts["escape"]), _refused_lines(parts["refused"]), _usage_lines(parts["usage"]),
+                  _escape_lines(parts["escape"]), _arm_lines(parts.get("fix_arm")), _refused_lines(parts["refused"]), _usage_lines(parts["usage"]),
                   _asks_lines(parts.get("asks"))):
         out += lines
     return out

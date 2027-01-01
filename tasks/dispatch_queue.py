@@ -8,8 +8,8 @@ from tasks import dispatch_batch, dispatch_done, dispatch_fill_holds, dispatch_s
 from tasks.dispatch_config import SIZES
 
 TAG = re.compile(r"\[ready:([^\]]*)\]")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-MODELS = ("opus", "sonnet", "haiku", "fable")
+EFFORTS = dispatch_state.EFFORTS
+MODELS = dispatch_state.MODELS
 MODEL_ID = re.compile(r"[a-z][a-z0-9]*-[a-z0-9][a-z0-9.-]*")
 WORD = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ID_WORDS = 6
@@ -92,7 +92,7 @@ def parse_line(number: int, raw: str) -> Tuple[Optional[Item], Optional[Problem]
     text = re.sub(r"\s+", " ", TAG.sub("", raw)).strip()
     text = re.sub(r"^-\s*", "", text)
     found = INTENT.search(text)
-    intent = found.group(1).strip() if found else None
+    intent = dispatch_state.cut_intent(found.group(1).strip()) if found else None
     if fields["safety"] and not intent:
         return None, Problem(number, raw[:60], "a safety line carries 'Design intent: <what the change must keep true, and why>' in its text")
     return Item(fields["slug"] or slug_of(text), text, fields["model"], fields["effort"], fields["safety"],

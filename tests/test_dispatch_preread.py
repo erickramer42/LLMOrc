@@ -200,7 +200,7 @@ class RoundEnd(Base):
     def test_the_round_end_reads_an_open_pull_request_and_not_a_merged_one(self):
         client = FakeClient(answer([finding()]))
         changes = {"state": "draft", "pr": 7, "head": HEAD}
-        with mock.patch.object(dispatch_preread, "run_client", client):
+        with mock.patch.object(dispatch_preread, "run_client", lambda cfg, *args, **kw: client(*args, **kw)):
             got = dispatch_run._ending(self.cfg, FakeHub(raw_pull(state="MERGED")), self.job(state="running"), dict(changes),
                                        self.tree, git_run())
             self.assertEqual((got["state"], "pre_read" in got, client.calls), ("merged", False, []))

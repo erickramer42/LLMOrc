@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from llmorch import adjudication, anchor, diff_reader, pack_facts
-from tasks import board_split, board_worktrees, kinds, pool_live
+from tasks import board_split, board_worktrees, kinds, pool_live, routes
 from tasks.board_files import _deny, _index_context, _read_diff, _Sources
 from tasks.board_numbers import _free_numbers, _given_numbers, _same_item, _take
 from tasks.board_records import (
@@ -82,7 +82,7 @@ def _code_hash() -> str:
     here = Path(__file__).resolve().parent
     files = [here / "board.py", here / "board_split.py", here / "board_records.py",
              here / "board_files.py", here / "board_context.py", here / "board_moves.py",
-             here / "kinds.py", here / "projects.py", here / "quotes.py", Path(adjudication.__file__),
+             here / "kinds.py", here / "projects.py", here / "quotes.py", here / "routes.py", Path(adjudication.__file__),
              Path(diff_reader.__file__)]
     digest = hashlib.sha256()
     for path in files:
@@ -591,6 +591,10 @@ class Board:
         if not _may_claim(task, worker):
             raise TaskError(f"task {task_id} is held for workers matching "
                             f"{', '.join(task['workers'])}")
+        try:
+            routes.allowed(task["project"], routes.WORKER, routes.worker_family(worker), self.projects_file)
+        except routes.RouteRefused as exc:
+            raise TaskError(f"task {task_id}: {exc}") from None
         if task["state"] == CLAIMED and task["claim"]["worker"] != worker:
             raise TaskError(f"task {task_id} is claimed by another worker")
         if task["state"] == CLAIMED and task["claim"].get("code") != LOADED_CODE:

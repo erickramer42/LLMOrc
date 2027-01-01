@@ -100,6 +100,20 @@ def ranged(repo: str, spec: str, run: precheck.Runner = precheck.run_process,
     return _at(found, checker) if (head, base) == (found[0], found[3]) else None
 
 
+def keyed(repo: str, spec: str, run: precheck.Runner = precheck.run_process,
+          checker: Optional[dict] = None) -> Optional[Tuple[Path, str, str]]:
+    """(the file, HEAD, base) a run of `spec` is keyed by as a pass is, at the range's own base whatever it is; None
+    unless the range's head is this checkout's HEAD and the tree matches it (precheck_last keeps a verdict by it)."""
+    found = _state(run, repo)
+    if found is None:
+        return None
+    try:
+        base, head, _ = precheck.resolve_range(run, repo, spec)
+    except precheck.PrecheckError:
+        return None
+    return (_at((head, found[1], found[2], base), checker), head, base) if head == found[0] else None
+
+
 def verified(repo: str, checker: dict, head: str, run: precheck.Runner = precheck.run_process) -> Optional[Path]:
     """The batch verify pass file of this checkout at `head` and its base under a verify scope, keyed as a push's pass;
     None when HEAD is another commit or the tree differs from it."""

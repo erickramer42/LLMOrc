@@ -18,6 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 from types import SimpleNamespace  # noqa: E402
 
 from tasks import (  # noqa: E402
+    change_record,
     dispatch_env,
     dispatch_iso,
     dispatch_job,
@@ -25,7 +26,9 @@ from tasks import (  # noqa: E402
     dispatch_push_guard,
     dispatch_relay,
     dispatch_rerun,
+    dispatch_state,
     dispatch_state_table,
+    local_ci,
 )
 from tasks.dispatch_config import Prepare  # noqa: E402
 from tasks.dispatch_env import Files  # noqa: E402
@@ -35,6 +38,7 @@ from tasks.dispatch_unpushed import BODY_FILE  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 SCRIPT = REPO_ROOT / "deploy" / "llmorc-job.sh"
+REASON = dispatch_relay.stop_writes.reason
 FAKE_WSL = """
 import os, subprocess, sys
 args = sys.argv[1:]
@@ -65,7 +69,9 @@ class Hub:
         self.calls.append(("edit", number, title, body))
 
 
-class Taken(unittest.TestCase):
+class Relaying(unittest.TestCase):
+    """A host tree, its origin and a job's clone behind the fake wsl, with the helpers the relay's tests share."""
+
     def setUp(self):
         patch = mock.patch.dict(os.environ, clean_env.GIT_WITHOUT_BACKGROUND_WORK)
         patch.start()
@@ -97,13 +103,15 @@ class Taken(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        self.rec = {"item": "x", "round": 1, "branch": "dispatch/x", "model": "m", "effort": "low", "safety": False, "kind": "task"}
+        self.rec = {"item": "x", "round": 1, "branch": "dispatch/x", "model": "m", "effort": "low", "safety": False, "kind": "task",
+                    "state": "running"}
+        self.seed = dict(self.rec)
         self.hub = Hub()
         self.make(1)
 
-    def make(self, cap_mb=64, run=subprocess.run):
+    def make(self, cap_mb=64, run=subprocess.run, **config):
         run_in = RunIn("distro", "job-distro", (), (self.root / "clones").as_posix(), user="job", max_bundle_mb=cap_mb)
-        self.cfg = make_config(self.root, run_in=run_in, warm_pool=None, repo=self.host, trunk="dev")
+        self.cfg = make_config(self.root, run_in=run_in, warm_pool=None, repo=self.host, trunk="dev", **config)
         files = Files(self.root / "s.json", None, self.root / "d.json")
         job = dispatch_iso.start(self.cfg, self.rec, self.host, dispatch_job.argv(self.cfg, self.rec, files), subprocess.run)
         self.clone = Path(job.clone)
@@ -125,6 +133,19 @@ class Taken(unittest.TestCase):
                              capture_output=True, text=True, check=False)
         return out.stdout.strip()
 
+    def asked(self, *args):
+        """One request made as the job makes it, with the runner answering it from here; (exit code, its output)."""
+        env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "120"}
+        asking = subprocess.Popen(["sh", str(SCRIPT), "ask", self.clone.as_posix(), *args], stdout=subprocess.PIPE, env=env)
+        for _ in range(300):
+            if self.relay.serve_once():
+                break
+            time.sleep(0.1)
+        out, _ = asking.communicate(timeout=120)
+        return asking.returncode, out.decode("utf-8")
+
+
+class Taken(Relaying):
     def test_the_clone_has_no_remote_and_carries_the_owners_name_and_email(self):
         self.assertEqual(self.git(self.clone, "remote"), "")
         self.assertEqual((self.git(self.clone, "config", "user.name"), self.git(self.clone, "config", "user.email")), OWNER)
@@ -166,13 +187,14 @@ class Taken(unittest.TestCase):
                 self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
                 self.git(self.clone, "reset", "-q", "--hard", self.start)
 
-    def land_on_trunk(self):
+    def land_on_trunk(self, line=""):
         """A commit landed on origin's dev as GitHub makes it (another author, GitHub as committer, a message the text rules
-        hit), fetched into the host tree, then the clone prepared again: it holds the head already and gets the trunk alone."""
+        hit), fetched into the host tree, then the clone prepared again: it holds the head already and gets the trunk alone.
+        `line` is added to each file the trunk lands."""
         work = self.root / "upstream"
         subprocess.run(["git", "clone", "-q", "-b", "dev", str(self.origin), str(work)], check=True)
         for n in range(2):
-            (work / f"t{n}.txt").write_text(f"{n}\n", encoding="utf-8")
+            (work / f"t{n}.txt").write_text(f"{n}\n{line}", encoding="utf-8")
             self.git(work, "add", f"t{n}.txt")
             self.git(work, "commit", "-q", "-m", f"Trunk change {n} \u2014 landed", env=GITHUB)
         self.git(work, "push", "-q", "origin", "dev")
@@ -183,7 +205,8 @@ class Taken(unittest.TestCase):
         return trunk
 
     def test_a_merge_of_the_trunk_github_committed_is_taken_and_pushed(self):
-        self.land_on_trunk()
+        """The trunk's files hold a token-shaped fixture: a merge's lines that a parent holds are not the branch's own."""
+        self.land_on_trunk(f"{'xoxb-' + '1' * 12}\n")
         self.commit()
         self.git(self.clone, "merge", "-q", "--no-edit", "origin/dev")
         tip = self.git(self.clone, "rev-parse", "HEAD")
@@ -215,6 +238,112 @@ class Taken(unittest.TestCase):
         self.assertIn("text finding", why)
         self.assertIn("em dash", why)
         self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+
+    def put(self, path, data=b"x\n"):
+        """A commit of one file at `path` (its folders made) in the clone."""
+        (self.clone / path).parent.mkdir(parents=True, exist_ok=True)
+        return self.commit(f"feat(x): add {Path(path).name}", path, data)
+
+    def test_a_change_the_checks_refuse_is_named_by_path_and_nothing_is_pushed_beside_its_passing_neighbor(self):
+        token = "xoxb-" + "1" * 12
+        for name, path, data, why in (
+                ("a workflow file", ".github/workflows/ci.yml", b"on: push\n", ".github/workflows/ci.yml"),
+                ("a file under the folder of a workflow", ".github/actions/a/action.yml", b"name: a\n", ".github/actions/a/action.yml"),
+                ("a .gitmodules change", ".gitmodules", b"[submodule \"s\"]\n", ".gitmodules: a .gitmodules change"),
+                ("a file over the blob cap", "big.txt", b"line\n" * 300000, "big.txt: a file over"),
+                ("an added line with a token shape", "src/conf.py", f"KEY = '{token}'\n".encode(), "src/conf.py:1: a Slack token")):
+            with self.subTest(name):
+                self.put(path, data)
+                said = self.relay.sync()
+                self.assertIn("the branch's changes are refused, and nothing of it was taken or pushed", said)
+                self.assertIn(why, said)
+                self.assertNotIn(token, said)
+                self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
+        bad = self.put("src/conf.py", f"KEY = '{token}'\n".encode())
+        self.put("src/conf.py", b"KEY = 'not a token'\n")
+        said = self.relay.sync()
+        self.assertIn(f"{bad[:7]} src/conf.py:1: a Slack token. A new commit does not take a secret out", said)
+        self.assertIn(f"git reset --soft {self.start[:7]}", said)
+        self.assertNotIn(token, said)
+        self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+        self.git(self.clone, "reset", "-q", "--soft", self.start)
+        self.git(self.clone, "commit", "-q", "-m", "feat(x): add conf.py")
+        tip = self.git(self.clone, "rev-parse", "HEAD")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual((self.origin_head(), self.relay.rec["held"]), (tip, []))
+
+    def test_a_secret_only_a_commit_of_the_branch_holds_is_refused_by_that_commit_and_never_printed(self):
+        token = "ghp_" + "a" * 30
+
+        def in_a_message():
+            return self.commit(f"feat(x): add b\n\nThe key is {token}."), "the message:3"
+
+        def after_a_lone_carriage_return():
+            return self.commit(data=f"x = 1\r{token}\n".encode()), "b.txt:1"
+
+        def in_a_root_commit_a_merge_brings_in():
+            held = self.commit("feat(x): add k", "k.txt", f"{token}\n".encode())
+            root = self.git(self.clone, "commit-tree", f"{held}^{{tree}}", "-m", "feat(x): add k")
+            self.git(self.clone, "reset", "-q", "--hard", self.start)
+            self.git(self.clone, "merge", "-q", "--no-edit", "--allow-unrelated-histories", root)
+            return root, "k.txt:1"
+        for make in (in_a_message, after_a_lone_carriage_return, in_a_root_commit_a_merge_brings_in):
+            with self.subTest(make.__name__):
+                bad, where = make()
+                said = self.relay.sync()
+                self.assertIn(f"{bad[:7]} {where}: a GitHub token", said)
+                self.assertNotIn(token, said)
+                self.assertEqual((self.origin_head(), self.git(self.host, "rev-parse", "HEAD")), ("", self.start))
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
+
+    def test_a_workflow_file_a_later_commit_takes_out_again_is_no_change_of_the_branch(self):
+        self.put(".github/workflows/ci.yml", b"on: push\n")
+        self.git(self.clone, "rm", "-q", ".github/workflows/ci.yml")
+        self.git(self.clone, "commit", "-q", "-m", "feat(x): take it out again")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), self.git(self.host, "rev-parse", "HEAD"))
+
+    def test_a_workflow_item_the_owner_allows_and_a_token_shape_the_owner_allows_for_a_path_are_taken(self):
+        token = "xoxb-" + "1" * 12
+        allowed = self.cfg.checked_writes._replace(workflows_allow=("x",), secrets_allow=(("fixtures/*.txt", "a Slack token"),))
+        self.relay.cfg = self.cfg = self.cfg._replace(checked_writes=allowed)
+        self.put(".github/workflows/ci.yml", b"on: push\n")
+        self.assertEqual(self.relay.sync(), "")
+        self.put("fixtures/t.txt", f"{token}\n".encode())
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.origin_head(), self.git(self.host, "rev-parse", "HEAD"))
+        self.put("other/t.txt", f"{token}\n".encode())
+        self.assertIn("other/t.txt:1: a Slack token", self.relay.sync())
+
+    def test_a_guard_path_is_pushed_and_held_while_any_other_path_is_not(self):
+        for path in (".githooks/pre-commit", "deploy/run.sh", ".gitattributes"):
+            with self.subTest(path):
+                tip = self.put(path)
+                self.assertEqual(self.relay.sync(), "")
+                self.assertEqual((self.origin_head(), self.relay.rec["held"]), (tip, [path]))
+                self.git(self.clone, "reset", "-q", "--hard", self.start)
+                self.git(self.host, "reset", "-q", "--hard", self.start)
+                subprocess.run(["git", "-C", str(self.origin), "update-ref", "-d", "refs/heads/dispatch/x"], check=True)
+        self.put("src/ok.txt")
+        self.assertEqual(self.relay.sync(), "")
+        self.assertEqual(self.relay.rec["held"], [])
+
+    def test_a_secret_in_the_title_or_the_body_is_refused_before_anything_is_pushed_and_never_printed(self):
+        token = "ghp_" + "a" * 30
+        self.commit()
+        (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+        for title, body, where in ((f"feat(x): add {token}", b"The body.\n", "the title:1: a GitHub token"),
+                                   ("feat(x): add b", f"The body.\nkey {token}\n".encode(), "the body:2: a GitHub token")):
+            with self.subTest(where):
+                (self.clone / BODY_FILE).write_bytes(body)
+                code, said = self.asked("text", title)
+                self.assertEqual(code, 1)
+                self.assertIn(where, said)
+                self.assertNotIn(token, said)
+                self.assertEqual((self.origin_head(), self.hub.calls), ("", []))
+        (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+        self.assertEqual(self.asked("text", "feat(x): add b")[0], 0)
 
     def test_a_rewrite_of_commits_already_taken_is_not_a_fast_forward(self):
         self.commit()
@@ -583,17 +712,6 @@ class Taken(unittest.TestCase):
         self.assertIn(f"took commit {tip[:7]} into the host tree", note)
         self.assertIn("precheck failed", note)
 
-    def asked(self, *args):
-        """One request made as the job makes it, with the runner answering it from here; (exit code, its output)."""
-        env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "120"}
-        asking = subprocess.Popen(["sh", str(SCRIPT), "ask", self.clone.as_posix(), *args], stdout=subprocess.PIPE, env=env)
-        for _ in range(300):
-            if self.relay.serve_once():
-                break
-            time.sleep(0.1)
-        out, _ = asking.communicate(timeout=120)
-        return asking.returncode, out.decode("utf-8")
-
     def test_a_push_request_is_answered_with_the_push(self):
         tip = self.commit()
         code, said = self.asked("push")
@@ -661,12 +779,15 @@ class Taken(unittest.TestCase):
         self.assertIn("CI is green", said)
         self.assertEqual((ran[0][ran[0].index("--sha") + 1], ran[0][ran[0].index("--branch") + 1], self.origin_head()), (tip, "dispatch/x", tip))
         self.assertIn("--block", ran[0])
-        for exit_code, words in ((1, "CI is red"), (2, "had not finished")):
+        conflict = "CI x@abc: no CI runs while the branch conflicts with dev; merge the base in, resolve, and push"
+        for exit_code, out, words in ((1, "nope", "CI is red"), (2, "nope", "had not finished"),
+                                      (3, conflict, "no CI runs while the branch conflicts with dev; merge the base in")):
             with self.subTest(exit_code=exit_code):
-                self.relay.run = lambda argv, *a, code=exit_code, **kw: completed("nope", code) if "ci-wait" in argv else subprocess.run(argv, *a, **kw)
+                self.relay.run = lambda argv, *a, code=exit_code, out=out, **kw: completed(out, code) if "ci-wait" in argv else subprocess.run(argv, *a, **kw)
                 code, said = self.asked("wait")
                 self.assertEqual(code, 1)
                 self.assertIn(words, said)
+                self.assertEqual("had not finished" in said, exit_code == 2)
 
     def test_a_request_that_cannot_be_read_as_one_is_left_alone_not_looped_on(self):
         d = self.clone / ".git" / "llmorc"
@@ -676,6 +797,156 @@ class Taken(unittest.TestCase):
         self.assertFalse(self.relay.serve_once())
         (d / "request").write_text("x" * 9000, encoding="utf-8")
         self.assertFalse(self.relay.serve_once())
+
+
+class GitMode(Relaying):
+    """A plain git project's relay: the change record written through LocalHub at the head the runner pushed, local CI run
+    at that head, and the stop-writes switch keyed by the project's name."""
+
+    def fresh(self):
+        """origin with no job branch, the host tree back at the start, no records, and a new clone holding the body file."""
+        subprocess.run(["git", "-C", str(self.origin), "update-ref", "-d", "refs/heads/dispatch/x"], check=False)
+        self.git(self.host, "reset", "-q", "--hard", self.start)
+        self.rec = dict(self.seed)
+        dispatch_state.record_path(self.cfg.state_dir, self.rec).unlink(missing_ok=True)
+        self.records = Path(tempfile.mkdtemp(dir=self.root))
+        self.make(host_kind="git", records=self.records, github="")
+        (self.clone / BODY_FILE).write_bytes(b"The body.\n")
+        self.tested, self.waited = [], []
+
+        def run(argv, *a, **kw):
+            if "ci-wait" in argv:
+                self.waited.append(argv[argv.index("--sha") + 1])
+                return completed("local CI passes", 0)
+            return subprocess.run(argv, *a, **kw)
+        self.relay.run = run
+
+    def local_ci(self, cfg, head, run):
+        """local_ci.run with the project's test command taken as passing: it keeps a result only in a live record at head."""
+        recs = local_ci._records_at(cfg.records, cfg.project, head)
+        if not recs:
+            raise local_ci.LocalCiError(f"no open change record of {cfg.project} is at {head}, so no result is kept")
+        self.tested.append(head)
+        for rec in recs:
+            local_ci._keep(cfg.records, cfg.project, rec["number"], head, {"status": "passes", "head": head, "tree": rec["tree"]})
+
+    def changes(self):
+        return [change_record.read(self.records, "demo", n) for n in change_record.numbers(self.records, "demo")]
+
+    def said(self, *args):
+        code, out = self.asked(*args)
+        return ("ok" if code == 0 else "refused") + ": " + " ".join(out.split())
+
+    def before_any_push(self):
+        self.git(self.host, "push", "-q", "origin", "HEAD:refs/heads/dispatch/x")
+        said = self.said("text", "feat(x): add b")
+        return said, self.changes()
+
+    def twice(self):
+        tip = self.commit()
+        first, second = self.said("text", "feat(x): add b"), self.said("text", "feat(x): add b again")
+        recs = self.changes()
+        return first, second, [(r["head"] == tip, r["title"], r["body"], r["state"]) for r in recs]
+
+    def again(self):
+        """The relay of a later round (a resume, a retry or a fix round), as a runner that died after the push leaves it: its
+        record is built through new_record and carry from the first round's record read back from its file."""
+        first = dispatch_state.read_file(dispatch_state.record_path(self.cfg.state_dir, self.rec))
+        self.rec = dispatch_state.carry(dispatch_state.new_record(first["item"], first["kind"], first.get("text", ""), first["model"],
+                                                                  first["effort"], first["safety"], first.get("area"),
+                                                                  first["round"] + 1), first)
+        self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.host, self.relay.job, self.hub, self.relay.run)
+
+    def later_round(self):
+        tip = self.commit()
+        pushed = self.relay.sync()
+        self.again()
+        said = self.said("text", "feat(x): add b")
+        return pushed, "change 1 is written as a draft" in said, [r["head"] == tip for r in self.changes()]
+
+    def unwritten(self):
+        self.commit()
+        with mock.patch.object(dispatch_relay.dispatch_state, "write", side_effect=PermissionError("held")):
+            said = self.said("push")
+        return said, self.origin_head(), self.rec.get(dispatch_relay.PUSHED)
+
+    def failed_after_origin(self):
+        tip = self.commit()
+        real = dispatch_relay.dispatch_push.push
+
+        def push(*a, **kw):
+            real(*a, **kw)
+            return None, "the remote end hung up unexpectedly"
+        with mock.patch.object(dispatch_relay.dispatch_push, "push", side_effect=push):
+            first = self.said("text", "feat(x): add b")
+        second = self.said("text", "feat(x): add b")
+        return ("hung up" in first and first.startswith("refused"), self.origin_head() == tip,
+                "change 1 is written as a draft" in second, [r["head"] == tip for r in self.changes()])
+
+    def another_hand(self):
+        tip = self.commit()
+        self.said("text", "feat(x): add b")
+        (self.host / "c.txt").write_text("c\n", encoding="utf-8")
+        self.git(self.host, "add", "c.txt")
+        self.git(self.host, "commit", "-q", "-m", "feat(x): add c")
+        self.git(self.host, "push", "-q", "origin", "HEAD:refs/heads/dispatch/x")
+        self.git(self.clone, "pull", "-q", "--ff-only", str(self.host), "dispatch/x")
+        self.again()
+        said = self.said("wait")
+        return said, [r["head"] == tip for r in self.changes()], self.tested, self.waited
+
+    def push_after_result(self):
+        first = self.commit()
+        self.said("text", "feat(x): add b")
+        self.said("wait")
+        change_record.update(self.records, "demo", 1, lambda r: r.update(approval={"head": first, "by": "person", "at": "now"},
+                                                                          state=change_record.APPROVED))
+        second = self.commit("feat(x): add c", "c.txt")
+        said = self.said("wait")
+        rec = self.changes()[0]
+        voided = [e["kind"] for e in rec["events"] if e["kind"].endswith("-void")]
+        return (said.startswith("ok"), [h == second for h in self.tested], rec["head"] == second,
+                rec["result"]["head"] == second, rec["approval"], rec["state"], voided, self.waited == [first, second])
+
+    def stopped(self):
+        self.commit()
+        (self.records / "STOP_WRITES.demo").write_text("owner\n", encoding="utf-8")
+        real = lambda project=None, repo=None, records=None: REASON(project, repo, self.records)  # noqa: E731
+        with mock.patch.object(dispatch_relay.stop_writes, "reason", side_effect=real):
+            said = [self.said(kind, *args)[:60] for kind, *args in (("text", "feat(x): add b"), ("wait",), ("push",))]
+        return said, self.origin_head(), self.changes(), self.tested
+
+    def unreadable(self):
+        self.commit()
+        where = change_record.path(self.records, "demo", 1)
+        where.parent.mkdir(parents=True)
+        where.write_text("{not json", encoding="utf-8")
+        text, wait = self.said("text", "feat(x): add b"), self.said("wait")
+        return ("is unreadable" in text, "is unreadable" in wait, text.startswith("refused"), wait.startswith("refused"),
+                where.read_text(encoding="utf-8"), self.tested, self.waited)
+
+    def test_a_record_and_a_result_are_kept_only_at_the_head_the_runner_pushed(self):
+        pushed_none = "refused: the runner has pushed no commit of this job"
+        rows = (
+            ("text before any push", self.before_any_push, lambda got: (got[0].startswith(pushed_none), got[1]), (True, [])),
+            ("text twice", self.twice, lambda got: (got[0].startswith("ok") and "change 1 is written as a draft" in got[0],
+                                                    got[1].startswith("ok") and "the text of change 1 is updated" in got[1], got[2]),
+             (True, True, [(True, "feat(x): add b again", "The body.\n", change_record.DRAFT)])),
+            ("a push after a result", self.push_after_result, lambda got: got,
+             (True, [False, True], True, True, None, change_record.OPEN, ["approval-void", "result-void"], True)),
+            ("stop-writes on the project name", self.stopped, lambda got: got,
+             (["refused: writes are stopped (STOP_WRITES.demo is set: owner)"] * 3, "", [], [])),
+            ("an unreadable record", self.unreadable, lambda got: got, (True, True, True, True, "{not json", [], [])),
+            ("a later round's relay", self.later_round, lambda got: got, ("", True, [True])),
+            ("a record write that fails", self.unwritten, lambda got: (got[0][:60], *got[1:]),
+             ("refused: the job record could not be written before the push", "", None)),
+            ("a push that fails after reaching origin", self.failed_after_origin, lambda got: got, (True, True, True, [True])),
+            ("a head another hand pushed", self.another_hand, lambda got: (got[0].startswith(pushed_none), *got[1:]), (True, [True], [], [])),
+        )
+        for name, act, seen, want in rows:
+            with self.subTest(name), mock.patch.object(local_ci, "run", side_effect=self.local_ci):
+                self.fresh()
+                self.assertEqual(seen(act()), want)
 
 
 class Isolating(unittest.TestCase):

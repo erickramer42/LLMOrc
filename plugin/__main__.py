@@ -10,6 +10,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _PACKAGE]
 sys.path.insert(0, str(_PACKAGE.parent))
 
 from plugin import coord_text, install  # noqa: E402
+from tasks import job_guard  # noqa: E402
 
 
 def parser() -> argparse.ArgumentParser:
@@ -84,7 +85,7 @@ def main(argv=None) -> int:
     except install.UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except install.InstallError as exc:
+    except (install.InstallError, job_guard.JobRefused) as exc:
         print(f"cannot install: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(answer, indent=2, ensure_ascii=False))

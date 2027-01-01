@@ -7,7 +7,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from llmorch import anchor
 from llmorch.diff_reader import IDENT, code_like
-from tasks import job_guard, kinds, post_fence, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
+from tasks import github_host, job_guard, kinds, post_fence, pr_hand_check, pr_hosted, pr_split_claims, text_stand_in
 from tasks.board import DONE, Board, TaskError
 from tasks.projects import Project, ProjectError, _glob
 from tasks.quotes import quote_lines
@@ -556,7 +556,8 @@ def refutations(board: Board, view: dict, record: dict, refuted: Dict[int, str],
     return view, out, reread
 
 
-def last_followups(repo: str, records: List[dict]) -> Optional[Tuple[str, Set[Tuple[str, str]]]]:
+def last_followups(repo: str, records: List[dict],
+                   host: str = github_host.DEFAULT_HOST) -> Optional[Tuple[str, Set[Tuple[str, str]]]]:
     """The link to the pull request's latest posted review of a read, and
     the file and quote of each follow-up it kept; None before one."""
     reviews = [r for rec in records for r in list(rec.get("earlier") or []) + [rec.get("review")]
@@ -564,8 +565,7 @@ def last_followups(repo: str, records: List[dict]) -> Optional[Tuple[str, Set[Tu
     if not reviews:
         return None
     last = max(reviews, key=lambda r: r["posted_utc"])
-    link = (f"https://github.com/{repo}/pull/{records[0]['pr']}"
-            f"#pullrequestreview-{last['id']}")
+    link = github_host.page_url(repo, f"pull/{records[0]['pr']}#pullrequestreview-{last['id']}", host)
     return link, {(f["file"], f["quote"]) for f in last["followups"]}
 
 

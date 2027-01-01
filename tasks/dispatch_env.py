@@ -6,24 +6,28 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, Iterable, NamedTuple, Optional
 
-from agent_tools import schedule_os, test_lock
+from agent_tools import precheck_hook, schedule_os, test_lock
 from plugin import settings_hooks
 from tasks import (
+    dispatch_client_env,
     dispatch_deny,
+    dispatch_fix_arm,
+    dispatch_iso,
     dispatch_job_lookup,
     dispatch_light,
     dispatch_multi_read,
     dispatch_push_guard,
     dispatch_rerun,
     dispatch_state_table,
+    github_host,
     job_guard,
     profile_pin,
 )
 from tasks.board import records_dir
 from tasks.dispatch_config import Config
-from tasks.pr_github import TOKEN_VAR, USER_DROPS
+from tasks.pr_github import JOB_VAR, TOKEN_VAR, USER_DROPS
 
 if os.name == "nt":
     import winreg
@@ -106,19 +110,41 @@ def stored_review_token() -> str:
     return ""
 
 
+def host_token(cfg: Config) -> str:
+    """The review account's token for the project's github_host, "" when its variable holds none."""
+    return github_host.token(cfg.github_host)
+
+
 def process_env(cfg: Config, base: Optional[dict] = None, stored: Callable[[], str] = stored_review_token) -> dict:
     """The environment of a runner, its prepare command and its client: the process's own without the review account's
     token, under its own name or as GH_TOKEN or GITHUB_TOKEN holding the value of the variable or of the stored one, with
     Windows' mixed-case names restored on Windows and the project's state variable set when it is unset or empty."""
     src = os.environ if base is None else base
-    review = {v for v in (src.get(TOKEN_VAR, "").strip(), stored().strip()) if v}
-    out = {k: v for k, v in src.items() if k != TOKEN_VAR and not (k in GH_TOKEN_VARS and v.strip() in review)}
+    review = {v for v in (*(val.strip() for k, val in src.items() if github_host.is_review_token(k)), stored().strip()) if v}
+    out = {k: v for k, v in src.items()
+           if not github_host.is_review_token(k) and not (k in GH_TOKEN_VARS and v.strip() in review)}
     if WINDOWS:
         out = windows_names(out)
     for key, value in cfg.state_env:
         if not out.get(key):
             out[key] = value
     return out
+
+
+def client_vars(cfg: Config, adapter_env: Iterable[str] = ()) -> dict:
+    """The variables of the project's dispatch.client_env file, read now; empty when it names none, EnvError when the file
+    cannot be read or sets a name the dispatcher sets for the job itself (KEEP_ENV, the review token, the job-guard, deny-file and
+    wait variables, the hook's LLMORC_DIR, the state and role variables, and the adapter's own `adapter_env`). The values go to the client's environment
+    alone (tasks/dispatch_client_env.py)."""
+    if not cfg.client_env:
+        return {}
+    reserved = (*dispatch_iso.KEEP_ENV, *GH_TOKEN_VARS, JOB_VAR, test_lock.WAIT_DIR, test_lock.RELEASE_ENV, job_guard.BASES_ENV,
+                precheck_hook.ROOT_ENV,
+                job_guard.SCRATCH_ENV, *(k for k, _ in cfg.state_env), *filter(None, [cfg.role_env]), *adapter_env)
+    try:
+        return dispatch_client_env.read(cfg.client_env, reserved)
+    except ValueError as exc:
+        raise EnvError(str(exc)) from None
 
 
 def apply(cfg: Config) -> None:
@@ -193,7 +219,8 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
     on WebSearch and WebFetch too, to write the job's web-use mark (ADR-0196). Under dispatch.light_start the job's arm is
     drawn into `rec` and a light job's settings file gains dispatch_light.SETTINGS beside the same hooks (ADR-0216). Under dispatch.multi_read the job's arm is drawn into `rec` too, and an armed job's env gains
     dispatch_multi_read.ENV, the switch of the single-reads hint (ADR-0219). Under dispatch.job_lookup the job's arm is drawn
-    into `rec` as well; it changes nothing here, only the brief (ADR-0220)."""
+    into `rec` as well; it changes nothing here, only the brief (ADR-0220). Under dispatch.fix_model_arm a non-safety item's
+    arm is drawn into `rec` too, under run_in as well; it changes only its fix rounds' model."""
     files = check(cfg, rec, run)
     root = resolve(cfg, run)
     args = f'--project {cfg.project} --projects-file "{cfg.projects_file.as_posix()}"'
@@ -205,6 +232,7 @@ def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:
                    **dispatch_multi_read.env(dispatch_multi_read.arm(cfg, rec))}
     data.update(dispatch_light.settings(dispatch_light.arm(cfg, rec)))
     dispatch_job_lookup.arm(cfg, rec)
+    dispatch_fix_arm.arm(cfg, rec)
     files.settings.parent.mkdir(parents=True, exist_ok=True)
     files.settings.write_text(json.dumps(data, indent=2), encoding="utf-8")
     dispatch_deny.write(cfg, files.deny, rec["safety"], bool(rec.get("report")), bool(rec.get("batch")), rec.get("branch") or "")
@@ -240,11 +268,18 @@ def read_settings(cfg: Config, folder: Path, run: Callable = subprocess.run) -> 
     return path
 
 
-def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run) -> None:
-    """The job's worktree set to run the push guard build wrote; EnvError, which starts no client, when it cannot be."""
+def guard(cfg: Config, tree: Path, files: Files, run: Callable = subprocess.run, rec: Optional[dict] = None) -> None:
+    """The job's worktree set to run the push guard build wrote, with the trunk commit its branch was cut from kept for the
+    guard (dispatch_push_guard.keep_base): the one the record's `trunk_base` holds, which the job's first round works out
+    and dispatch_state.carry hands each later round, so a round on a tree that holds an amended trunk commit is still
+    refused; EnvError, which starts no client, when it cannot be."""
     if not isinstance(files.hooks, Path):
         raise EnvError("the push guard: the job has no guard folder, so it does not start")
     try:
         dispatch_push_guard.install(cfg.repo, tree, files.hooks, run, sandboxed=bool(cfg.run_in))
     except dispatch_push_guard.GuardError as exc:
         raise EnvError(f"the push guard: {exc}") from None
+    kept = rec or {}
+    base = dispatch_push_guard.keep_base(tree, files.hooks, cfg.trunk, run, kept.get("trunk_base") or "", kept.get("branch") or "")
+    if rec is not None and base:
+        rec["trunk_base"] = base

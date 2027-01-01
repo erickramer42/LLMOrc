@@ -5,12 +5,13 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from agent_tools import lane_config, precheck_quick
-from tasks import dispatch_end
+from tasks import dispatch_end, dispatch_state
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import Hub, HubError, Pull
+from tasks.projects import _glob
 
 
 def with_mode(cfg: Config, proj, rec: dict, hub: Hub, files, tree: Optional[Path] = None):
@@ -36,7 +37,7 @@ def write(cfg: Config, proj, rec: dict, hub: Hub, folder: Optional[Path], tree: 
     push = precheck_quick.FIX if rec.get("kind") == "fix" else precheck_quick.FIRST
     if not precheck_quick.quick_for(section, push):
         return "precheck: full, " + ("a job's first push" if push == precheck_quick.FIRST else "fix_rounds is full")
-    why = _job_full(cfg, rec, folder, push)
+    why = _job_full(cfg, rec, folder, push) or (_batch_full(cfg, rec, tree, push) if rec.get("batch") else "")
     if why:
         return f"precheck: full, {why}"
     if push == precheck_quick.FIRST:
@@ -101,8 +102,8 @@ def _job_full(cfg: Config, rec: dict, folder: Optional[Path], push: str) -> str:
         return "not a task job's first push"
     if push == precheck_quick.FIRST and (rec.get("retry") or rec.get("answer") or rec.get("pr")):
         return "a resumed or retried job, whose branch may hold earlier work"
-    if rec.get("report") or rec.get("batch"):
-        return "not a fix round's push" if push == precheck_quick.FIX else "a report or batch job"
+    if rec.get("report"):
+        return "not a fix round's push" if push == precheck_quick.FIX else "a report job"
     if rec.get("safety"):
         return "a safety task"
     if not isinstance(folder, Path) or not folder.is_dir():
@@ -110,6 +111,46 @@ def _job_full(cfg: Config, rec: dict, folder: Optional[Path], push: str) -> str:
     if not cfg.safety_label and not cfg.safety_globs:
         return "the project names no safety label or paths, so the safety rule cannot be read"
     return ""
+
+
+def _batch_full(cfg: Config, rec: dict, tree: Optional[Path], push: str) -> str:
+    """Why a batch job's push is full, empty when it may be quick: an item of the batch is a safety one, or an item it names
+    has no record, or the records cannot be read; for a first push also a file on a safety path, or a diff that cannot be
+    read, in the batch's commits before the job (the trunk's merge base to the job's start). The push's own diff is the
+    hook's to read, and a fix round's whole pull request _pull_full's."""
+    batch = rec["batch"]
+    try:
+        records = dispatch_state.latest_per_item(dispatch_state.read_all(cfg.state_dir))
+    except (AttributeError, OSError, TypeError, KeyError) as exc:
+        return f"batch {batch}'s records cannot be read ({exc})"
+    members = {r["item"]: r for r in records if r.get("batch") == batch}
+    members[rec.get("item")] = rec
+    gone = [item for item in rec.get("batch_with") or [] if item not in members]
+    if gone:
+        return f"batch {batch}'s item {gone[0]} has no record to read"
+    held = next((item for item, r in members.items() if r.get("safety")), None)
+    if held:
+        return f"batch {batch} holds the safety item {held}"
+    if push == precheck_quick.FIX:
+        return ""
+    files = _changed(tree, f"origin/{cfg.trunk}...HEAD")
+    if files is None:
+        return f"batch {batch}'s diff from origin/{cfg.trunk} cannot be read"
+    patterns = [_glob(g) for g in cfg.safety_globs]
+    hit = next((f for f in files if any(p.fullmatch(f) for p in patterns)), "")
+    return f"batch {batch}'s earlier items change {hit}, on a safety path" if hit else ""
+
+
+def _changed(tree: Optional[Path], spec: str) -> Optional[List[str]]:
+    """The files the range changes in the worktree, renames as a delete and an add; None when it cannot be read."""
+    if not isinstance(tree, Path) or not tree.is_dir():
+        return None
+    try:
+        out = subprocess.run(["git", "--no-optional-locks", "-C", str(tree), "-c", "core.quotePath=false", "diff",
+                              "--name-only", "--no-renames", spec], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.splitlines() if out.returncode == 0 else None
 
 
 def _pull_full(cfg: Config, rec: dict, pull: Pull) -> str:

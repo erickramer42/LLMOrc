@@ -233,7 +233,12 @@ def parse(text: str) -> dict:
 
 def run_cli(system: str, user: str) -> dict:
     """The CLI's JSON object for one call; raises on a timeout, a missing
-    CLI or output that is not JSON."""
+    CLI or output that is not JSON, and with routes.RouteRefused, before any
+    file is written, when the project the call is made for
+    (routes.sending_for) does not list the command's route and model."""
+    from tasks import routes
+
+    routes.allowed(routes.current(), *routes.command_route(config.HOSTED_CHECK_COMMAND))
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
                                      newline="") as t:
         t.write(system)

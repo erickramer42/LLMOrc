@@ -1,0 +1,85 @@
+#!/bin/sh
+# llmorc pre-receive: the server hook behind a plain git project's `server_guard: hook`.
+# Install and probe: docs/usage-dispatch.md, "The server hook for a plain git remote".
+# The owner installs it as hooks/pre-receive of the bare repository; the llmorc repository ships it and installs nothing.
+#
+# A push without the owner's good push certificate may only create or fast-forward refs/heads/dispatch/<name>: no tag,
+# no deletion and no other ref. The trunk (llmorc.trunk) moves only by fast-forward, in a push whose certificate status
+# is G, nonce status OK and key the configured landing key (llmorc.landingKey). One refused line refuses the whole
+# push, and a setting or value that is missing or cannot be read refuses it too. Each refusal prints one line,
+# "llmorc-pre-receive: refused <ref or the push>: <why>", which git-hook-probe looks for.
+
+LC_ALL=C
+export LC_ALL
+me=llmorc-pre-receive
+
+refuse() {
+	printf '%s: refused %s\n' "$me" "$1" >&2
+	exit 1
+}
+
+is_zero() {
+	case $1 in
+	*[!0]*) return 1 ;;
+	esac
+	return 0
+}
+
+is_id() {
+	case $1 in
+	'' | *[!0-9a-f]*) return 1 ;;
+	esac
+	[ ${#1} -eq 40 ] || [ ${#1} -eq 64 ]
+}
+
+need_true() {
+	value=$(git config --bool --get "$1" 2>/dev/null) || refuse "the push: $1 is not set; the hook needs it true"
+	[ "$value" = true ] || refuse "the push: $1 is $value; the hook needs it true"
+}
+
+[ -z "${GIT_NAMESPACE-}" ] || refuse "the push: a push into a namespace, whose refs this hook does not read"
+need_true receive.denyDeletes
+need_true receive.denyNonFastForwards
+need_true receive.fsckObjects
+seed=$(git config --get receive.certNonceSeed 2>/dev/null) || refuse "the push: receive.certNonceSeed is not set"
+[ -n "$seed" ] || refuse "the push: receive.certNonceSeed is empty"
+trunk=$(git config --get llmorc.trunk 2>/dev/null) || refuse "the push: llmorc.trunk is not set"
+case $trunk in
+refs/heads/dispatch | refs/heads/dispatch/*) refuse "the push: llmorc.trunk $trunk is under refs/heads/dispatch" ;;
+refs/heads/?*) ;;
+*) refuse "the push: llmorc.trunk takes refs/heads/<name>, not $trunk" ;;
+esac
+landing=$(git config --get llmorc.landingKey 2>/dev/null) || refuse "the push: llmorc.landingKey is not set"
+[ -n "$landing" ] || refuse "the push: llmorc.landingKey is empty"
+
+signed=no
+if [ -n "${GIT_PUSH_CERT-}" ] && [ "${GIT_PUSH_CERT_STATUS-}" = G ] && [ "${GIT_PUSH_CERT_NONCE_STATUS-}" = OK ] &&
+	[ "${GIT_PUSH_CERT_KEY-}" = "$landing" ] && git cat-file -e "$GIT_PUSH_CERT" 2>/dev/null; then
+	signed=yes
+fi
+
+lines=0
+while read -r old new ref rest || [ -n "${ref-}" ]; do
+	lines=$((lines + 1))
+	[ -n "$ref" ] && [ -z "$rest" ] || refuse "the push: an update line that is not <old> <new> <ref>"
+	is_id "$old" && is_id "$new" || refuse "$ref: an update line whose object names cannot be read"
+	! is_zero "$new" || refuse "$ref: a deletion"
+	case $ref in
+	refs/tags/*) refuse "$ref: a tag" ;;
+	"$trunk")
+		[ "$signed" = yes ] ||
+			refuse "$ref: the trunk moves only in a push with a good certificate (status G, nonce OK) by the landing key"
+		! is_zero "$old" || refuse "$ref: the trunk is not created by a push"
+		;;
+	refs/heads/dispatch/?*) ;;
+	*) refuse "$ref: not under refs/heads/dispatch/" ;;
+	esac
+	kind=$(git cat-file -t "$new" 2>/dev/null) || refuse "$ref: the new object cannot be read"
+	[ "$kind" = commit ] || refuse "$ref: the new object is a $kind, not a commit"
+	if ! is_zero "$old"; then
+		git merge-base --is-ancestor "$old" "$new" 2>/dev/null || refuse "$ref: not a fast-forward"
+	fi
+	ref=
+done
+[ "$lines" -gt 0 ] || refuse "the push: no update line was read"
+exit 0

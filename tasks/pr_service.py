@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Iterator, List, NamedTuple, Optional
 
 from agent_tools import schedule_os
-from tasks import pool_budget, pool_live, pr_actions, pr_notify, pr_review, pr_stale, pr_watch
+from tasks import github_host, pool_budget, pool_live, pr_actions, pr_notify, pr_review, pr_stale, pr_watch
 from tasks.board import OPEN, POSTED_BY_PR, Board, TaskError
 from tasks.board import _now as board_now
 from tasks.pr_github import JOB_VAR, TOKEN_VAR, GitHub
@@ -25,6 +25,8 @@ STALE_MINUTES = 20
 STACKS_AFTER_S = 900.0
 ERRORS_IN_A_ROW = 3
 EXPIRY_DAYS = 7
+SETTLE_RETRIES_IN_A_ROW = 6
+SETTLE_RETRY = "roadmap settle: retry next pass:"
 OK, ERROR, TOKEN_MISSING, TOKEN_REJECTED = "ok", "error", "token_missing", "token_rejected"
 REJECTED = re.compile(r"HTTP 40[13]\b")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
@@ -86,23 +88,25 @@ def in_job() -> bool:
     return bool(os.environ.get(JOB_VAR, "").strip())
 
 
-def token() -> str:
-    """The token from this process's environment; else on Windows from the
+def token(host: str = github_host.DEFAULT_HOST) -> str:
+    """The review account's token for the host (github_host.token_var: LLMORC_GH_TOKEN for the default host, LLMORC_GH_TOKEN_<HOST>
+    for another), never another host's. From this process's environment; else on Windows from the
     stored user environment, then the machine's, where setx puts it, and off
     Windows from the env file a job register stores (schedule_os.ENV_FILE). Inside a
     dispatcher job, none from anywhere: the review account only reviews."""
     if in_job():
         return ""
-    value = os.environ.get(TOKEN_VAR, "").strip()
+    var = github_host.token_var(host)
+    value = os.environ.get(var, "").strip()
     if value:
         return value
     if os.name != "nt":
-        return schedule_os.stored_token(TOKEN_VAR)
+        return schedule_os.stored_token(var)
     for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
                       (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV)):
         try:
             with winreg.OpenKey(hive, key) as opened:
-                value = str(winreg.QueryValueEx(opened, TOKEN_VAR)[0]).strip()
+                value = str(winreg.QueryValueEx(opened, var)[0]).strip()
         except OSError:
             continue
         if value:
@@ -163,16 +167,26 @@ def _sayer(where: Paths, prior: dict, running: dict, secret: str,
     return say
 
 
+def _host_of(board: Board, project: str) -> str:
+    """The project's github_host; the default host when the project cannot be read, which the pass then reports."""
+    try:
+        return pr_review.github_project(board, project).github_host
+    except (TaskError, ProjectError, OSError):
+        return github_host.DEFAULT_HOST
+
+
 def _watch(board: Board, project: str, gh: Optional[GitHub], secret: str,
            drafts: bool, steps: dict, say: Callable[[List[str]], None]) -> tuple:
     """The pass's result, its lines, each given to say as it is made, and
     the token's expiry (None when unread); steps gets each pull request's step."""
     if gh is None and not secret:
-        say([f"error: {TOKEN_VAR} is not set"])
-        return TOKEN_MISSING, [f"error: {TOKEN_VAR} is not set"], None
+        var = github_host.token_var(_host_of(board, project))
+        say([f"error: {var} is not set"])
+        return TOKEN_MISSING, [f"error: {var} is not set"], None
     expiry = None
     try:
-        gh = gh or GitHub(pr_review.github_project(board, project).github, token=secret)
+        proj = pr_review.github_project(board, project)
+        gh = gh or GitHub(proj.github, token=secret, host=proj.github_host)
         expiry = gh.token_expiry()
         lines = pr_watch.watch_once(board, project, gh, drafts=drafts, fetch=True,
                                      steps=steps, say=say)
@@ -280,7 +294,7 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
     each pull request sent to the project's session (pr_notify). A pass past
     stacks_after_s appends its stacks to the stacks file."""
     where = paths(board, project)
-    secret = token() if secret is None else secret
+    secret = token(_host_of(board, project)) if secret is None else secret
     with lock(where.lock), stacks_after(where.stacks, stacks_after_s):
         started = _stamp(now)
         prior = read_health(where.health) or {}
@@ -316,6 +330,7 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
                           "pool_budget": pool_budget.describe(pool) if pool else None},
             "last_ok": ended if result == OK else prior.get("last_ok"),
             "errors_in_a_row": 0 if result == OK else int(prior.get("errors_in_a_row", 0)) + 1,
+            **_settle_streak(prior, result, lines),
             "token_expires": expiry or prior.get("token_expires"),
             "finished_cursor": cursor,
             "pool_budget": _stage_key(pool),
@@ -325,6 +340,19 @@ def run_pass(board: Board, project: str, drafts: bool = False, gh: Optional[GitH
                    log_bytes, log_keep)
         _write_health(where.health, health)
     return health
+
+
+def _settle_streak(prior: dict, result: str, lines: list) -> dict:
+    """The settle-retry count and line after a pass: a retry line adds one; a pass that
+    ended without OK and has no retry line may have failed before the merged step, so
+    it keeps the prior count; any other pass resets it."""
+    retry = next((line for line in lines if line.startswith(SETTLE_RETRY)), None)
+    before = int(prior.get("settle_retries_in_a_row", 0))
+    if retry:
+        return {"settle_retries_in_a_row": before + 1, "settle_retry": retry}
+    if result != OK:
+        return {"settle_retries_in_a_row": before, "settle_retry": prior.get("settle_retry")}
+    return {"settle_retries_in_a_row": 0, "settle_retry": None}
 
 
 def _expires_at(text: str) -> Optional[datetime]:
@@ -358,6 +386,9 @@ def problems(health: Optional[dict], now: datetime, stale_minutes: float = STALE
     if failed >= errors_in_a_row:
         out.append(f"{failed} passes in a row failed; the last: "
                    f"{'; '.join(last.get('errors') or []) or last.get('result')}")
+    stuck = int(health.get("settle_retries_in_a_row", 0))
+    if stuck >= SETTLE_RETRIES_IN_A_ROW:
+        out.append(f"the roadmap settle failed {stuck} passes in a row; the last: {health.get('settle_retry')}")
     expires = _expires_at(health.get("token_expires") or "")
     if expires and expires - now <= timedelta(days=expiry_days):
         out.append(f"the token expires at {health['token_expires']}")

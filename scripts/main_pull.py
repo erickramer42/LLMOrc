@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import subprocess
@@ -14,7 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tasks import dispatch_config, dispatch_state, pool_budget, pr_notify, pr_service  # noqa: E402
+from agent_tools import review  # noqa: E402
+from tasks import dispatch_config, dispatch_state, github_host, pool_budget, pr_notify, pr_service  # noqa: E402
 from tasks.board import Board, records_dir  # noqa: E402
 from tasks.projects import projects_path  # noqa: E402
 
@@ -25,7 +27,7 @@ WATCH = ["gh", "run", "watch"]
 BOARD_CODE = ("tasks/board.py", "tasks/board_split.py", "tasks/board_records.py",
               "tasks/board_files.py", "tasks/board_context.py", "tasks/board_moves.py",
               "tasks/kinds.py",
-              "tasks/projects.py", "tasks/quotes.py", "llmorch/adjudication.py", "llmorch/diff_reader.py")
+              "tasks/projects.py", "tasks/quotes.py", "tasks/routes.py", "llmorch/adjudication.py", "llmorch/diff_reader.py")
 RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/anchor.py", "llmorch/agent_client.py", "agent_tools/__init__.py",
                  "agent_tools/where.py", "llmorch/blocker_gates.py", "llmorch/config.py", "llmorch/data_fence.py", "llmorch/debate.py", "llmorch/decisions.py", "llmorch/diff_reader.py",
                  "llmorch/gpu_guard.py", "llmorch/hosted_check.py", "llmorch/index_symbols.py",
@@ -35,8 +37,8 @@ RESTART_FILES = ("llmorch/__init__.py", "llmorch/adjudication.py", "llmorch/anch
                  "mcp_server/server.py", "mcp_server/task_tools.py", "mcp_server/tokens.py",
                  "mcp_server/tracing.py", "mcp_server/web.py", "llmorch/pack_arith.py", "llmorch/pack_facts.py", "llmorch/pack_flow.py",
                  "llmorch/pack_guards.py", "llmorch/profiles.py", "llmorch/retrieval.py", "llmorch/reviewer_prompt.py",
-                 "scripts/token_burn.py", "llmorch/step_journal.py", "tasks/__init__.py", "tasks/board_worktrees.py",
-                 "tasks/coord_restart_config.py", "tasks/cost_view.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/pool_live.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py", "tasks/router.py",
+                 "scripts/token_burn.py", "llmorch/step_journal.py", "tasks/__init__.py", "tasks/board_numbers.py", "tasks/board_worktrees.py",
+                 "tasks/code_host.py", "tasks/coord_restart_config.py", "tasks/cost_view.py", "tasks/dispatch_ledger.py", "tasks/github_host.py", "tasks/lane_docs.py", "tasks/pool_budget.py", "tasks/pool_live.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py", "tasks/router.py", "tasks/routes.py",
                  "tasks/skills_config.py", "tasks/stop_writes.py", "tasks/sweeps_rule.py",
                  "llmorch/local_reader.py", "llmorch/thread_roles.py", "llmorch/transcript_text.py",
                  "llmorch/ui_copy_prompt.py", "llmorch/diff_input.py", "tasks/profile_pin.py", "llmorch/job_guard.py")
@@ -49,7 +51,17 @@ class Refused(Exception):
     """A pull this script will not make; the message says why."""
 
 
+@functools.lru_cache(maxsize=None)
+def _host(root: str) -> str:
+    """The github_host of the project whose repository holds root; the default host when none does."""
+    return review.checkout_host(root)
+
+
 def _run(args: List[str], env: Optional[dict] = None, cwd: Path = ROOT) -> subprocess.CompletedProcess:
+    """git, gh and python in cwd; a gh call with no environment of its own gets the host of the project the checkout
+    belongs to (the default host: gh's own environment, as before), so run, watch and view read that server."""
+    if env is None and args[:1] == ["gh"]:
+        env = github_host.gh_env(_host(str(cwd)))
     return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True,
                           encoding="utf-8", errors="replace",
                           timeout=None if args[:3] == WATCH else RUN_TIMEOUT_S)

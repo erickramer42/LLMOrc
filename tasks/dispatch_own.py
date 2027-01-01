@@ -51,8 +51,18 @@ def carried_on(hub: Hub, rec: dict) -> bool:
 
 
 def takes(rec: dict) -> bool:
-    """Whether `dispatch fix` takes this ended job's pull request, whatever ended the job."""
-    return rec["state"] in ENDED and bool(rec.get("pr"))
+    """Whether `dispatch fix` takes this ended job's pull request, whatever ended the job; an unverified job's once it reads
+    (dispatch.handle_pull checks that)."""
+    return rec["state"] in (*ENDED, "unverified") and bool(rec.get("pr"))
+
+
+def reads(hub: Hub, number: int) -> bool:
+    """Whether the pull request reads now: `dispatch fix` takes an unverified job's pull request only then, else the end recheck runs."""
+    try:
+        hub.view(number)
+    except HubError:
+        return False
+    return True
 
 
 def stays(rec: dict) -> bool:

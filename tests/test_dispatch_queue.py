@@ -63,6 +63,23 @@ class TagGrammar(unittest.TestCase):
                                  (ident, model, effort, safety, area))
                 self.assertNotIn("[ready", item.text)
 
+    def test_the_stored_intent_leaves_out_the_model_and_effort_words_that_trail_it(self):
+        rows = (("bare words", "keep the gate closed. opus high", "keep the gate closed."),
+                ("labelled", "keep the gate closed, it guards data model: sonnet, effort=low", "keep the gate closed, it guards data"),
+                ("comma", "keep the gate closed, sonnet max", "keep the gate closed"),
+                ("effort first", "keep the gate closed, high effort, opus model", "keep the gate closed"),
+                ("effort word alone", "keep the bar high", "keep the bar high"),
+                ("model word alone", "keep the gate closed for opus", "keep the gate closed for opus"),
+                ("words inside", "an opus high run stays valid, keep it so", "an opus high run stays valid, keep it so"))
+        for name, intent, want in rows:
+            with self.subTest(name):
+                item, problem = dispatch_queue.parse_line(1, f"- Rework x. Design intent: {intent} [ready: opus high safety]")
+                self.assertIsNone(problem)
+                self.assertEqual(item.intent, want)
+                item, problem = dispatch_queue.tagged(1, "x", f"Rework x. Design intent: {intent}", "opus high safety")
+                self.assertEqual(item.intent, want)
+                self.assertEqual(dispatch_state.new_record("x", "task", "t", "opus", "high", True, None, intent=intent)["intent"], want)
+
     def test_a_report_tag_makes_a_report_item_and_no_other_item_is_one(self):
         item, problem = dispatch_queue.parse_line(1, "- Print the release commands [ready: sonnet high report area=rel]")
         self.assertIsNone(problem)
@@ -267,7 +284,8 @@ class Prompt(unittest.TestCase):
         self.assertTrue(out.endswith(dispatch_job.TOOL_RULES))
 
     def test_the_foreground_rule_says_the_verify_queue_wait_is_not_budgeted_and_is_not_polled(self):
-        for part in ("queue wait does not count toward your wall or tool-call budget", "never poll it with sleep"):
+        for part in ("queue wait does not count toward your wall or tool-call budget", "never poll it with sleep",
+                     "`agent_tools precheck --last`, which runs no check"):
             self.assertIn(part, dispatch_job.FOREGROUND)
 
     def test_the_tool_rules_the_state_folder_and_an_avoided_call_follow_the_brief(self):
@@ -355,9 +373,10 @@ class CommandLine(unittest.TestCase):
             log = Path(tmp) / "s.log"
             log.write_text("not json\n" + json.dumps({"type": "result", "total_cost_usd": 1.5, "usage": {
                 "input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100}}) + "\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (15, 100, 1.5, True))
+            cfg = make_config(Path(tmp))
+            self.assertEqual(dispatch_job.usage(cfg, log), (15, 100, 1.5, True))
             log.write_text("{}\n", encoding="utf-8")
-            self.assertEqual(dispatch_job.usage(log), (0, 0, 0.0, False))
+            self.assertEqual(dispatch_job.usage(cfg, log), (0, 0, 0.0, False))
 
 
 class State(unittest.TestCase):
@@ -371,7 +390,7 @@ class State(unittest.TestCase):
             for r in (first, second):
                 dispatch_state.write(state, r)
             records = dispatch_state.read_all(state)
-            lost = dispatch_state.reap_lost(state, records, alive=lambda pid: pid == 22)
+            lost = dispatch_state.reap_lost(make_config(state, state_dir=state), records, alive=lambda pid: pid == 22)
             self.assertEqual([r["item"] for r in lost], ["a"])
             self.assertEqual({r["item"]: r["state"] for r in dispatch_state.read_all(state)},
                              {"a": "lost", "b": "running"})
@@ -384,7 +403,7 @@ class State(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 rec = dict(dispatch_state.new_record("a", "task", "t", "sonnet", "low", False, None), started=started)
                 dispatch_state.write(Path(tmp), rec)
-                lost = dispatch_state.reap_lost(Path(tmp), dispatch_state.read_all(Path(tmp)), alive=lambda pid: True)
+                lost = dispatch_state.reap_lost(make_config(Path(tmp), state_dir=Path(tmp)), dispatch_state.read_all(Path(tmp)), alive=lambda pid: True)
                 self.assertEqual([r["state"] for r in dispatch_state.read_all(Path(tmp))], [state])
                 self.assertEqual(len(lost), state == "lost")
 

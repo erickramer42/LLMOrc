@@ -8,6 +8,7 @@ import threading
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from tasks import dispatch_client_env, dispatch_scrub
 from tasks.dispatch_unpushed import BODY_FILE, scratch
 
 MODES = ("docker", "distro")
@@ -50,6 +51,13 @@ class Job(NamedTuple):
     env: Dict[str, str]
     clone: str
     name: str
+    names: Tuple[str, ...] = ()
+    steps: Optional[Dict[str, str]] = None
+
+    def step_env(self) -> Dict[str, str]:
+        """The environment of every step but the client's run: the secrets alone, so a gateway's variables reach the client only
+        (`env` when none was set aside)."""
+        return self.env if self.steps is None else self.steps
 
 
 def _secrets(value) -> Tuple[Tuple[str, str], ...]:
@@ -112,20 +120,22 @@ def _host(run_in: RunIn) -> List[str]:
     return [*WSL, "-d", run_in.wsl, *(["-u", run_in.user] if run_in.mode == "distro" else []), "--cd", "/", "--exec"]
 
 
-def _docker(run_in: RunIn, clone: str, name: str, interactive: bool) -> List[str]:
+def _docker(run_in: RunIn, clone: str, name: str, interactive: bool, names: Tuple[str, ...] = ()) -> List[str]:
     """`docker run` as the image's non-root user with no capabilities, no Docker socket and no host folder but the clone;
-    each secret passed by name, its value taken from the environment, never the command line."""
+    each secret and each of the client's variables (`names`, for the step that runs the client) passed by name, its value
+    taken from the environment, never the command line."""
     out = ["docker", "run", "--rm", "--name", name, "--user", f"{run_in.uid}:{run_in.uid}", "--cap-drop", "ALL",
            "--security-opt", "no-new-privileges", "--mount", f"type=bind,src={clone},dst={WORK}", "--workdir", WORK]
-    for secret, _ in run_in.secrets:
+    for secret in dict.fromkeys([*(s for s, _ in run_in.secrets), *names]):
         out += ["-e", secret]
     return out + (["-i"] if interactive else []) + [run_in.image]
 
 
-def entry(run_in: RunIn, clone: str, name: str, step: str, *args: str, interactive: bool = False) -> List[str]:
-    """One step of the job-side script (prepare, run, push, stop) on the clone, in the container or the distro."""
+def entry(run_in: RunIn, clone: str, name: str, step: str, *args: str, interactive: bool = False, names: Tuple[str, ...] = ()) -> List[str]:
+    """One step of the job-side script (prepare, run, push, stop) on the clone, in the container or the distro; `names` are
+    the client variables the container is passed besides the secrets."""
     if run_in.mode == "docker":
-        return [*_host(run_in), *_docker(run_in, clone, name, interactive), ENTRY, step, WORK, *args]
+        return [*_host(run_in), *_docker(run_in, clone, name, interactive, names), ENTRY, step, WORK, *args]
     return [*_host(run_in), ENTRY, step, clone, *args]
 
 
@@ -240,7 +250,13 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
     it holds uncommitted work), with the host's origin/<trunk> set there each time, carrying the owner's git identity, and the
     command line and environment that run the client in it."""
     run_in = cfg.run_in
-    env = environ(run_in, read_secrets(run_in))
+    try:
+        client = dispatch_client_env.read(cfg.client_env, (*KEEP_ENV, "WSLENV")) if cfg.client_env else {}
+    except ValueError as exc:
+        raise IsoError(str(exc)) from None
+    secrets = read_secrets(run_in)
+    values = {**client, **secrets}
+    run_env, env, names = environ(run_in, values), environ(run_in, secrets), tuple(sorted(values))
     clone, name = clone_dir(run_in, tree), container(cfg.project, rec)
     head = run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     sha = (head.stdout or "").strip()
@@ -262,14 +278,24 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
         raise IsoError(f"run_in: the clone {clone} could not be prepared: {exc}") from exc
     if out.returncode != 0:
         raise IsoError(f"run_in: the clone {clone} could not be prepared (exit {out.returncode}): {said(out)}")
-    argv = entry(run_in, clone, name, "run", *inner(command, cfg.client, (cfg.settings_flag, cfg.mcp_flag)), interactive=True)
-    return Job([shutil.which(argv[0]) or argv[0], *argv[1:]], env, clone, name)
+    argv = entry(run_in, clone, name, "run", *inner(command, cfg.client, (cfg.settings_flag, cfg.mcp_flag)), interactive=True, names=names)
+    return Job([shutil.which(argv[0]) or argv[0], *argv[1:]], run_env, clone, name, names, env)
+
+
+def job_secrets(cfg, job: Optional[Job]) -> List[str]:
+    """The values the job's stream log and branch must not hold: each run_in secret, and each client variable but a model's
+    (dispatch_scrub.client_secrets); none before the clone is started."""
+    if not job:
+        return []
+    kept = [s for s, _ in cfg.run_in.secrets]
+    client = {name: job.env.get(name, "") for name in job.names if name not in kept}
+    return [*(job.env.get(name, "") for name in kept), *dispatch_scrub.client_secrets(client)]
 
 
 def _step(cfg, job: Job, step: str, run: Callable, *args: str) -> Tuple[Optional[subprocess.CompletedProcess], str]:
     """One read-only step of the job-side script on the clone, and why it failed ('' when it ran and exited 0)."""
     try:
-        out = _call(entry(cfg.run_in, job.clone, f"{job.name}-{step}", step, *args), job.env, run, STOP_S)
+        out = _call(entry(cfg.run_in, job.clone, f"{job.name}-{step}", step, *args), job.step_env(), run, STOP_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, str(exc)
     said = ((out.stderr or "") + (out.stdout or "")).strip()[-200:]
@@ -346,8 +372,9 @@ class Isolate:
         self._thread: Optional[threading.Thread] = None
 
     def popen(self, command: List[str], **kw):
-        from tasks import dispatch_relay
+        from tasks import dispatch_clone_precheck, dispatch_relay
         self.job = start(self.cfg, self.rec, self.tree, command, self.run)
+        dispatch_clone_precheck.write(self.cfg, self.tree, self.job, self.run)
         proc = self._popen(self.job.argv, **{**kw, "env": self.job.env})
         self.relay = dispatch_relay.Relay(self.cfg, self.rec, self.tree, self.job, self.hub, self.run, self.hooks)
         self._thread = threading.Thread(target=self._serve, args=(proc,), daemon=True)
@@ -391,8 +418,7 @@ class Isolate:
 
     def secret_values(self) -> List[str]:
         """The values of the job's secrets, read once the clone is started: the stream log scrubs them (ADR-0222)."""
-        env = self.job.env if self.job else {}
-        return [env.get(name, "") for name, _ in self.cfg.run_in.secrets]
+        return job_secrets(self.cfg, self.job)
 
     def client_args(self) -> dict:
         return {"popen": self.popen, "kill": self.kill, "push": self.push, "secrets": self.secret_values}
@@ -405,7 +431,7 @@ def killer(cfg, job: Job, kill: Callable, run: Callable = subprocess.run) -> Cal
 
     def end(proc) -> None:
         try:
-            _call(stop, job.env, run, STOP_S)
+            _call(stop, job.step_env(), run, STOP_S)
         except (OSError, subprocess.TimeoutExpired):
             pass
         kill(proc)

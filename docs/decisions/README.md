@@ -90,6 +90,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 - A Signed Comment Approves One Head (0108)
 - Only Must-Fix Review Items Hold an APPROVE; Concerns Are Listed (0175)
+- A Project Names Its Advisory Checks, and a Required Check Is Never Excused (0231)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 
@@ -105,7 +106,7 @@ How `scripts/approve_at_green.py` approves a hand-checked head once its checks f
 
 ## [MCP Server](mcp-server.md)
 
-The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics, tenancy, and its image and probes.
+The MCP server itself: package boundary, transports, tokens, audit log, durable jobs, metrics, tenancy, and its image and probes, and the relay's checked writes and a project's code host (ADR-0225 and ADR-0229, placed here for want of room in dispatch.md).
 
 - MCP Server (0003)
 - MCP Server over HTTP: Tokens, Audit Log and Limits (0004)
@@ -113,14 +114,17 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 - Request IDs and Metrics (0010)
 - Tenancy for the MCP Server (0012)
 - Containers, Probes and Example Deployment (0014)
+- The Relay Checks What a Job's Branch Changes Before It Pushes (0225)
+- A Project Names Its Code Host, and a Plain Git Project Is Dispatched Only Behind a Guard (0229)
+- A Server Hook Counts as a Guard Only Once a Probe Saw the Remote Refuse (0230)
 
 ## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
 
-The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs LLMOrc into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
+The web API and dashboard the MCP server serves beside its endpoint, the job leases that let several servers share one store, how one command installs Takkel into another repository with its coordination hooks, and how a lane or a coordinator session opens, closes and restarts.
 
 - A Web API and Dashboard Beside the MCP Endpoint (0015)
 - Job Leases so Several Servers Share One Job Store (0073)
-- One Command Installs LLMOrc Into Another Repository (0119)
+- One Command Installs Takkel Into Another Repository (0119)
 - The Plugin Installs a Project's Coordination Hooks Into Its Client Settings (0138)
 - A Start Never Takes Work Another Lane Holds or Folds Work Unannounced, and a Clear Never Leaves Unpushed Work (0179)
 - A Lane Opens Only Through the Start Gate and Closes Only Idle With Nothing Unpushed, Stopping Only Its Own Session (0180)
@@ -142,7 +146,7 @@ The board between agents: its store, projects, task kinds and checks, holds, pai
 
 ## [Task Board Claims](task-board-claims.md)
 
-How a worker takes a task: the lease, one claim per worker, worker names, claim order and stranded tasks.
+How a worker takes a task: the lease, one claim per worker, worker names, claim order and stranded tasks, and the model routes a project's text may go to (ADR-0226, placed here for want of room in dispatch.md).
 
 - Claim Lease, One Claim per Worker, the Pool as Fallback (0022)
 - A Worker Name per Local Client (0029)
@@ -154,6 +158,7 @@ How a worker takes a task: the lease, one claim per worker, worker names, claim 
 - The Reader Queue Moves With No Session Online (0096)
 - Each Job Reserves Its Own ADR Number Before It Writes One (0203)
 - The Board Numbers Findings, Prefills the Note and Gives Facts Behind facts_workers (0205)
+- A Project's Text Goes Only to a Model Route Its Routes Block Lists (0226)
 
 ## [Task Board Split Reads](task-board-splits.md)
 
@@ -265,7 +270,7 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 
 ## [Review Pipeline](review-pipeline.md)
 
-The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, a UI flow's word budget, and a coordinator's pass of one of LLMOrc's own checks over a wrong refusal.
+The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, a UI flow's word budget, and a coordinator's pass of one of Takkel's own checks over a wrong refusal.
 
 - Agent Tribunal Model Selection (0001)
 - Rule-Based Adjudication and False-Positive Remediation (0002)
@@ -275,7 +280,7 @@ The two local agents, their models, and the deterministic adjudication over thei
 - A Check That Fails the Same Way Again and Again Prints a Prompt to Test the Premise, With No Model (0151)
 - A Start, a Brief and a Report Are Checked for Their Shape, and a Lane's Model Against the Start, With No Model (0159)
 - A UI Flow Has a Word Budget, and Contract Phrasing in Its Strings Is Flagged (0163)
-- A Coordinator Passes One of LLMOrc's Own Checks Over a Wrong Refusal, at One Head (0204)
+- A Coordinator Passes One of Takkel's Own Checks Over a Wrong Refusal, at One Head (0204)
 - A Sweep's Pull Request Starts Held Until a Hand Check, and Every Road That Arms, Merges or Readies Reads the Hold (0207)
 - A Clean Headless Read Counts as the Hand Check of a Non-Safety Job Pull Request, Behind a Key That Is Off When Absent (0210)
 - One Review List per Head, and One Fix Round Started From It, Behind a Key That Is Off When Absent (0211)

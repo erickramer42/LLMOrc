@@ -92,7 +92,7 @@ def write(cfg, rec: dict, folder: Optional[Path], run: Optional[Callable] = None
     if not cfg.rerun or rec.get("kind") != "fix" or not rec.get("pr") or not isinstance(folder, Path):
         return ""
     try:
-        rep = ci.report(ci.Gh(cfg.github, run), int(rec["pr"]))
+        rep = ci.report(ci.Gh(cfg.github, run, cfg.github_host), int(rec["pr"]))
     except brief_pr.FAILS as exc:
         return f"rerun gate: none, CI not read ({brief_pr._why(exc)})"
     jobs = [job for flow in rep.flows if flow.red_now for job in flow.jobs]

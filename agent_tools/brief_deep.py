@@ -33,7 +33,7 @@ def whole(label: str, text: str) -> list[str]:
 
 
 def _reviews(proj, answer, run) -> tuple[list, list]:
-    gh = ci.Gh(proj.github, run)
+    gh = ci.Gh(proj.github, run, proj.github_host)
     reviews = [r for r in gh.pages(f"pulls/{int(answer.pr)}/reviews") if isinstance(r, dict)]
     return reviews, gh.pages(f"pulls/{int(answer.pr)}/comments") if reviews else []
 
@@ -108,7 +108,7 @@ def red(proj, answer, run=None) -> list[str]:
     """The red jobs with what failed in each, marked when the same job is red on main, and the line that says to reproduce
     them; the lane brief's one line when nothing is red."""
     try:
-        gh = ci.Gh(proj.github, run)
+        gh = ci.Gh(proj.github, run, proj.github_host)
         rep = ci.report(gh, answer.pr)
         flows = [f for f in rep.flows if f.red_now]
         if not flows:

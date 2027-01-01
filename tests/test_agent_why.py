@@ -338,8 +338,8 @@ class Command(Scratch):
         real = why.pull_of
         out, err = io.StringIO(), io.StringIO()
 
-        def pull_of(github, sha, subject, run=None):
-            return real(github, sha, subject, run=gh or FakeGh([pull(7, merge_sha=self.c2)]))
+        def pull_of(github, sha, subject, run=None, host="github.com"):
+            return real(github, sha, subject, run=gh or FakeGh([pull(7, merge_sha=self.c2)]), host=host)
 
         with mock.patch.object(why, "pull_of", pull_of), \
                 mock.patch.object(why, "records_dir", lambda: self.root), \

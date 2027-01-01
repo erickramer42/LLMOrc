@@ -6,7 +6,7 @@ import subprocess
 from typing import List, Optional, Tuple
 
 from agent_tools import pr_create
-from tasks import pr_notify, stop_writes
+from tasks import github_host, pr_notify, stop_writes
 from tasks.board import Board
 from tasks.projects import Project, ProjectError
 
@@ -17,7 +17,7 @@ LIST_LIMIT = 100
 def open_prs(proj: Project, prefix: str, run=None) -> List[int]:
     """The numbers of this project's open pull requests whose head branch starts with the prefix."""
     done = (run or subprocess.run)(["gh", "pr", "list", "--repo", proj.github, "--state", "open", "--limit", str(LIST_LIMIT),
-                "--json", "number,headRefName"], capture_output=True, check=False)
+                "--json", "number,headRefName"], capture_output=True, check=False, **github_host.gh_kwargs(proj.github_host))
     if done.returncode:
         raise ProjectError(f"gh pr list failed: {(done.stderr or b'').decode('utf-8', 'replace').strip()[:300] or done.returncode}")
     rows = json.loads((done.stdout or b"[]").decode("utf-8", "replace"))
@@ -45,7 +45,8 @@ def publish(proj: Project, branch: str, worktree: str, base: str, body: str, cou
         seen.append((done.stdout or b"").decode("utf-8", "replace"))
         return done
 
-    if pr_create.create(worktree, title, body, ["--repo", proj.github, "--head", branch, "--base", base], capture):
+    if pr_create.create(worktree, title, body, ["--repo", proj.github, "--head", branch, "--base", base], capture,
+                         host=proj.github_host):
         raise ProjectError(f"the pull request was not opened; {branch} is pushed and {worktree} is kept: open it by hand")
     found = PULL.search("".join(seen))
     if not found:

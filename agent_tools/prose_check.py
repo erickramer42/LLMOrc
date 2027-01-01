@@ -4,6 +4,7 @@ import json
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import prose_tells
+from tasks import github_host
 
 Runner = Callable[[List[str], str, Optional[dict]], Tuple[int, str]]
 LOG_FORMAT = "--format=%H%x1f%B%x1e"
@@ -38,9 +39,11 @@ def pull_hits(title: str, body: str, extra: prose_tells.Extra) -> List[Hit]:
                   for f in prose_tells.check_message(body, subject=False, git_comments=False, extra=extra)]
 
 
-def pull_text(run: Runner, repo: str, number: Optional[int] = None) -> Optional[Tuple[str, str]]:
-    """(title, body) of a pull request through gh: the number's, or the current branch's; None when gh has none."""
-    code, out = run(["gh", "pr", "view", *([str(number)] if number else []), "--json", "title,body"], repo, None)
+def pull_text(run: Runner, repo: str, number: Optional[int] = None,
+              host: str = github_host.DEFAULT_HOST) -> Optional[Tuple[str, str]]:
+    """(title, body) of a pull request through gh on the host: the number's, or the current branch's; None when gh has none."""
+    code, out = run(["gh", "pr", "view", *([str(number)] if number else []), "--json", "title,body"], repo,
+                    github_host.gh_overlay(host) or None)
     if code:
         return None
     try:

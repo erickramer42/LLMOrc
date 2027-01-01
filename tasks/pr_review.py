@@ -16,6 +16,7 @@ from tasks import (
     pr_escalate,
     pr_groups,
     pr_hand_check,
+    pr_head_checks,
     pr_hosted,
     pr_intent,
     pr_moves,
@@ -217,9 +218,10 @@ def recheck(board: Board, gh: GitHub, proj: Project, number: int, head: str, pat
         return _retract(gh, proj, number, head, path, record, matches)
     if not hold:
         return None
-    if gh.pull(number)["draft"]:
+    pull = gh.pull(number)
+    if pull["draft"]:
         return f"blocked: #{number} is a draft, which gets no approval, so none is posted again"
-    got = gh.checks(head, proj.unrun_cancels)
+    got = pr_head_checks.read(gh, proj, head, pull.get("base_ref"))
     if not got.green:
         raise NotGreen(head, got)
     held = pr_open_items.refusal(board, proj, gh, number, head)
@@ -345,8 +347,7 @@ def fetch(proj: Project, pulls: List[dict]) -> List[str]:
     if not missing:
         return []
     try:
-        proj.git("fetch", "--quiet", "--no-tags", f"https://github.com/{proj.github}.git",
-                 *missing)
+        proj.git("fetch", "--quiet", "--no-tags", proj.clone_url(), *missing)
     except ProjectError as exc:
         return [f"fetch error: {exc}"]
     return []
@@ -374,7 +375,7 @@ def submit(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     posted (pr_pool_read.off_pool), that reviewed read is replaced too. With asked, a person's read label
     asked for it: the record says so, and pr-watch never withdraws it for a pool hold."""
     proj = github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     pull = _open_pull(gh, number)
     path = record_path(board, proj.github, number, pull["head"])
     old = None
@@ -765,7 +766,7 @@ def review(board: Board, project: str, number: int, gh: Optional[GitHub] = None,
     person released at the head passes the text check as in a pass, the head's record read as a pass reads it, so
     the same command posts it once released and reuses the fixed-words review the hold posted."""
     proj = github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     if post_text.in_pass():
         return _review(board, project, number, gh, **kw)
     head = _open_pull(gh, number)["head"]
@@ -834,7 +835,7 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     event, why, escalated = _escalated(board, proj.github, number, record,
                                        *_lowered(event, why, comment, pull["draft"] and approving))
     _known_readers(proj, number, view)
-    note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks)
+    note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks, pull.get("base_ref"))
     show = _shower(proj, head)
     if record["review"] and not text_stand_in.unposted(record):
         record.setdefault("earlier", []).append(record["review"])
@@ -887,18 +888,18 @@ def _not_posted(path: Path, record: dict, before: Optional[dict], view: dict, wa
 
 
 def _approval_note(gh: GitHub, proj: Project, number: int, head: str, event: str, why: str,
-                   until: float, require_checks: bool) -> Tuple[str, str]:
+                   until: float, require_checks: bool, base_ref: Optional[str]) -> Tuple[str, str]:
     note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
-        passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
+        passed = _green(gh, proj, head, until, base_ref).passed_text()
         why = passed[0].upper() + passed[1:] + "."
     return note, why
 
 
 def _extra_lines(board: Board, proj: Project, number: int, rows: dict, show: Callable[[str], Optional[str]],
                  hand, view: dict, why: str) -> List[str]:
-    rows["seen"] = pr_rules.last_followups(proj.github,
-                                           [r for _, r in pr_records(board, proj.github, number)])
+    rows["seen"] = pr_rules.last_followups(proj.github, [r for _, r in pr_records(board, proj.github, number)],
+                                           proj.github_host)
     return (pr_verify.body_lines(rows, lambda f, q: line_of(show(f), q)) + pr_rules.hand_lines(hand)
             + pr_rules.unread_lines(view, why))
 
@@ -970,11 +971,12 @@ def _note(record: dict, note: str, escalated: Optional[List[str]] = None,
         record.pop("attribution_note", None)
 
 
-def _green(gh: GitHub, head: str, until: float, unrun_cancels: Tuple[str, ...]) -> Checks:
+def _green(gh: GitHub, proj: Project, head: str, until: float, base_ref: Optional[str]) -> Checks:
     """The head's checks once all passed, polling until a deadline; NotGreen
-    as soon as one fails, or at the deadline while any is pending or none ran."""
+    as soon as one fails, or at the deadline while any is pending or none ran;
+    one the project's advisory_checks excuses apart (pr_head_checks)."""
     while True:
-        checks = gh.checks(head, unrun_cancels)
+        checks = pr_head_checks.read(gh, proj, head, base_ref)
         if checks.green:
             return checks
         if checks.failed or time.monotonic() >= until:

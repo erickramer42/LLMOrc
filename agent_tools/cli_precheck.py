@@ -14,8 +14,10 @@ from agent_tools import (
     precheck,
     precheck_adr,
     precheck_caps,
+    precheck_clone,
     precheck_hook,
     precheck_known,
+    precheck_last,
     precheck_pass,
     precheck_quick,
     precheck_skip,
@@ -24,13 +26,34 @@ from agent_tools import (
     trunk,
 )
 from agent_tools.cli_lanes import _json, _lane_project
-from tasks import dispatch_config
+from tasks import dispatch_config, github_host
+
+PUSH_ONLY = ("reuse_only", "kept", "since", "remote")
+
+
+def refused(args) -> str:
+    """Why the flags cannot run, before any check: --reuse-only, --kept, --since and --remote read a pushed ref line,
+    so without --pre-push they would be ignored and every check would run again; empty when they can."""
+    given = [f"--{name.replace('_', '-')}" for name in PUSH_ONLY if getattr(args, name, None)]
+    if given and not args.pre_push:
+        return (f"{', '.join(given)} {'is' if len(given) == 1 else 'are'} read only with --pre-push (the hook's pushed "
+                "ref lines), and without it every check would run again: to read the last precheck's verdict without a "
+                "check, run precheck --last")
+    if getattr(args, "last", False) and (args.pre_push or args.install_hook):
+        return "--last prints the last precheck's verdict and runs nothing: drop --pre-push and --install-hook"
+    return ""
 
 
 def precheck_command(args) -> int:
+    why = refused(args)
+    if why:
+        print(f"cannot precheck: {why}", file=sys.stderr)
+        return 2
     try:
         proj = _precheck_project(args)
         repo = args.repo or precheck.checkout_here(proj.root, proj.github or "")
+        if getattr(args, "last", False):
+            return _last(args, proj, repo)
         if args.install_hook:
             return _install_hook(args, repo, proj.name)
         if args.owner_skip is not None or args.owner_skip_clear:
@@ -41,45 +64,91 @@ def precheck_command(args) -> int:
             scope, _ = pre_push_check(proj, repo, args.compile_db)
             return _reuse(repo, scope, args.remote or "", section.get("passed_records", []), getattr(args, "kept", False),
                           getattr(args, "since", None) or 0)
+        clone = bool(_clone_trunk(proj))
+        section, absent = precheck_clone.trim(section) if clone else (section, [])
         test_paths = tuple(section.get("test_paths", ()))
         shown = Path(repo).resolve().as_posix()
         if args.parity_report:
-            print("\n".join(parity.describe_rows(parity.rows(section.get("parity") or {}, proj.github or "", _gh))))
+            print("\n".join(parity.describe_rows(parity.rows(section.get("parity") or {}, proj.github or "", _gh_for(proj)))))
             return 0
         if getattr(args, "fix_round_report", False):
-            print("\n".join(precheck_quick.report(section, proj.github or "", _gh, parity.ci_result)))
+            print("\n".join(precheck_quick.report(section, proj.github or "", _gh_for(proj), parity.ci_result)))
             return 0
         if args.pre_push:
             client = push_notice.client_pid()
             scope, checked = pre_push_check(proj, repo, args.compile_db)
+            pushed = precheck_hook.main_stdin()
             with lane_status.marked(repo, "push", ""):
-                status, lines = precheck_pass.guarded(repo, precheck_hook.main_stdin(), checked, scope=scope)
+                before = precheck_last.of_push(repo, pushed, scope)
+                status, lines = precheck_pass.guarded(repo, pushed, checked, scope=scope)
+                after = precheck_last.of_push(repo, pushed, scope)
+                shown_lines = lines + precheck_last.tail(precheck_last.logs(repo, lines, after))
+                precheck_last.keep(before, after, "pre-push", status, shown_lines)
             push_notice.after(proj.name, repo, status, lines, client)
-            return _print_unless_closed("\n".join([f"repo: {shown}"] + lines), status)
+            return _print_unless_closed("\n".join([f"repo: {shown}"] + shown_lines), status)
         generated, extra, ui, flows, check_set = plan(proj, section, repo)
         scope = precheck_pass.scope(proj.name if proj else "", section, compile_db, precheck_hook.own_root(), check_set)
         spec, trunk_notes = trunk.range_spec(precheck.run_process, repo, args.range)
         with lane_status.marked(repo, "range", spec):
-            before = precheck_pass.ranged(repo, spec, checker=scope)
+            before, kept = precheck_pass.ranged(repo, spec, checker=scope), precheck_last.of_range(repo, spec, scope)
             results = [precheck.Result("trunk", "note", [n]) for n in trunk_notes]
             results += precheck.check(repo, spec, compile_db=compile_db, test_paths=test_paths,
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
                                       screens=section.get("screens"), caps=precheck_caps.options(section),
-                                      trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")))
+                                      trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")),
+                                      host=proj.github_host if proj else github_host.DEFAULT_HOST)
             results += extra(repo, spec, results) if extra else []
             results += precheck_adr.results(repo, spec, trunk=trunk_branch(proj, ""))
-            results += open_claims.precheck_results(repo, spec, proj.github if proj else repo)
+            results += open_claims.precheck_results(
+                repo, spec, proj.github if proj else repo, host=proj.github_host if proj else github_host.DEFAULT_HOST)
             results += _blast_radius(repo, spec, proj)
+            results += precheck_clone.results(repo, spec, absent) if clone else []
             precheck_pass.settle(before, precheck_pass.ranged(repo, spec, checker=scope),
                                  1 if precheck.failed(results) else 0, precheck.describe(results))
+            status, verdict = _verdict(repo, spec, scope, kept, results)
     except (precheck.PrecheckError, lane_config.LaneConfigError) as exc:
         print(f"cannot precheck: {exc}", file=sys.stderr)
         return 2
-    status = 1 if precheck.failed(results) else 0
     if args.json:
-        return _json({"repo": shown} | precheck.as_json(results), status)
-    print("\n".join([f"repo: {shown}"] + precheck.describe(results)))
+        return _json({"repo": shown} | verdict["checks"], status)
+    print("\n".join([f"repo: {shown}"] + verdict["lines"]))
     return status
+
+
+def _verdict(repo: str, spec: str, scope: dict, before, results: list) -> tuple:
+    """(exit, {lines, checks}) of a finished range run, its failed steps' logs written and named at the end, kept as
+    this HEAD and base's verdict for precheck --last when the key read the same before the run."""
+    status = 1 if precheck.failed(results) else 0
+    after = precheck_last.of_range(repo, spec, scope)
+    lines = precheck.describe(results)
+    found = precheck_last.logs(repo, lines, after)
+    lines += precheck_last.tail(found)
+    checks = precheck.as_json(results) | {"failed_logs": [{"name": name, "log": path} for name, path in found]}
+    precheck_last.keep(before, after, "range", status, lines, checks)
+    return status, {"lines": lines, "checks": checks}
+
+
+def _last(args, proj, repo: str) -> int:
+    """The kept verdict of the newest finished precheck of this clean HEAD and base (the range's, else the pre-push
+    run's), under the check set each would choose now; exits as that run did, 2 when none is kept. Runs no check."""
+    section = lane_config.precheck(proj) if proj else {}
+    compile_db = args.compile_db or section.get("compile_db", "")
+    trimmed = precheck_clone.trim(section)[0] if _clone_trunk(proj) else section
+    scope = precheck_pass.scope(proj.name if proj else "", trimmed, compile_db, precheck_hook.own_root(),
+                                plan(proj, trimmed, repo)[4])
+    spec, _ = trunk.range_spec(precheck.run_process, repo, args.range)
+    push_scope, _ = pre_push_check(proj, repo, args.compile_db)
+    record = precheck_last.last([precheck_last.of_range(repo, spec, scope),
+                                 precheck_last.of_range(repo, f"{precheck_hook.DEFAULT_BASE}..HEAD", push_scope)])
+    shown = Path(repo).resolve().as_posix()
+    if args.json:
+        found = {"kept": True, "heading": precheck_last.heading(record)} | record if record else {
+            "kept": False, "heading": precheck_last.NONE}
+        return _json({"repo": shown} | found, record["status"] if record else 2)
+    if record is None:
+        return _print_unless_closed(f"repo: {shown}\n{precheck_last.NONE}", 2)
+    return _print_unless_closed("\n".join([f"repo: {shown}", precheck_last.heading(record)] + record["lines"]),
+                                int(record.get("status", 1)))
 
 
 def _offline(argv):
@@ -103,7 +172,7 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
     mode, quick = "", None
     if parity_section:
         mode, why = parity_config.decide(parity_section, date.today(), lambda: parity.evidence(
-            parity_section, proj.github or "", gh or _gh))
+            parity_section, proj.github or "", gh or _gh_for(proj)))
         generated = parity_config.generated_for(generated or {}, mode)
 
         def extra(r, spec, prior):
@@ -115,7 +184,7 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
                                 else ("", (), ""))
 
         def labels(branch):
-            return precheck_quick.pr_labels(gh or _gh, proj.github or "", branch)
+            return precheck_quick.pr_labels(gh or _gh_for(proj), proj.github or "", branch)
         extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push, trunk=trunk,
                                      safety=safety, label=label, labels=labels)
         found, _ = precheck_quick.decide(section, repo, trunk=trunk, safety=safety, label=label, labels=labels)
@@ -148,10 +217,18 @@ def trunk_branch(proj, default: str = "main") -> str:
     precheck's ADR check, which then reads the range's left side."""
     if proj is None:
         return default
+    if _clone_trunk(proj):
+        return _clone_trunk(proj)
     try:
         return dispatch_config.load(proj.name).trunk
     except (dispatch_config.DispatchError, OSError, ValueError, KeyError):
         return default
+
+
+def _clone_trunk(proj) -> str:
+    """The trunk a run_in clone's reduced projects file names, empty for any other project."""
+    trunk = getattr(proj, "clone_trunk", "")
+    return trunk if isinstance(trunk, str) else ""
 
 
 def _trunk_and_safety(proj):
@@ -211,8 +288,13 @@ def _print_unless_closed(text: str, status: int) -> int:
     return status
 
 
-def _gh(argv):
-    return precheck.run_process(argv, ".")
+def _gh(argv, host: str = github_host.DEFAULT_HOST):
+    return precheck.run_process(argv, ".", github_host.gh_overlay(host) or None)
+
+
+def _gh_for(proj):
+    """The gh runner for the project's github_host."""
+    return lambda argv: _gh(argv, proj.github_host)
 
 
 def _precheck_project(args):

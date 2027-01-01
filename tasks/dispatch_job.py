@@ -14,13 +14,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, test_lock, turn_route
+from agent_tools import brief, brief_deep, mutants, precheck_hook, test_lock, turn_route
 from tasks import (
     client_adapter,
     dispatch_budget,
     dispatch_docs,
     dispatch_env,
     dispatch_git,
+    dispatch_ledger,
     dispatch_pool,
     dispatch_push,
     dispatch_readback,
@@ -29,11 +30,25 @@ from tasks import (
     dispatch_state_table,
     git_seal,
     job_guard,
+    routes,
     scratch_run,
 )
+from tasks.dispatch_beat import Beat as Beat
+from tasks.dispatch_beat import empty_log as empty_log
+from tasks.dispatch_beat import touch as touch
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
+from tasks.dispatch_locks import LOCK_REASON as LOCK_REASON
+from tasks.dispatch_locks import keep_worktree as keep_worktree
+from tasks.dispatch_locks import lock_reason as lock_reason
+from tasks.dispatch_locks import locked as locked
+from tasks.dispatch_locks import release_worktree as release_worktree
 from tasks.dispatch_memory import free_gb as free_gb
+from tasks.dispatch_stream import capped as capped
+from tasks.dispatch_stream import ended as ended
+from tasks.dispatch_stream import outage as outage
+from tasks.dispatch_stream import usage as usage
+from tasks.dispatch_stream import wrong_model as wrong_model
 from tasks.dispatch_unpushed import BODY_FILE, dirty
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
@@ -64,7 +79,7 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
               "wall or tool-call budget, so wait in the one call and never poll it with sleep, which is refused past the tool limit. "
               "Give each such call, the precheck included, the shell tool's longest timeout (86400000 ms), so it is never moved "
               "to the background; one that was moved is waited on by running it again in the foreground, never by reading its "
-              ".output file in a sleep loop, which is refused.")
+              ".output file in a sleep loop, which is refused. A precheck verdict cut from view is read with `agent_tools precheck --last`, which runs no check: never rerun the precheck at one commit to read it.")
 RULE_EDIT = scratch_run.EDIT_FIX + ", never sed -i, a python heredoc or a python -c script that rewrites them"
 RULE_RUN = scratch_run.RUN_FIX + " (in your scratch folder, with scratch-run), never an inline Python script"
 RULE_REPORT = ("send no SendMessage and fetch no web page (WebFetch): no one reads a message from a job, and your final "
@@ -88,6 +103,9 @@ STATE_NOTE = ("The coordination state folder is {path}, already set as ${name} i
 AVOID_NOTE = ("The last run of this task stopped on a call that hung past the tool limit: do not run it again, or an "
               "equal one: {call}")
 RESUMED = "This worktree holds uncommitted work from the last round: read it, finish it and commit it."
+HOOK_REFUSED = ("This worktree holds the last round's commit {sha}, which origin's branch lacks: the pre-push hook refused "
+                "its push, so it is kept here and was not pushed. Fix what the hook named, commit, and push with the hook "
+                "on, never --no-verify. The refusal: {note}")
 RUNNER_DIED = ("The last round of this task ended when its runner died (the machine restarted or the session that started it "
                "ended), and this worktree holds what it did: its commits and any uncommitted files. Read its commits and the "
                "changed files first, then finish what is left and commit it.")
@@ -104,6 +122,7 @@ ENDED = ("The last round of this task ended with no result ({how}), and this wor
          "the one continued round.")
 ENDS = {"lost": "its runner died", "failed": "its client exited with no result"}
 WIP_NOTE = "The last commit on this branch is a WIP stop commit the runner made when the last round stopped: continue from it."
+RESUME_NOTE, ROUND_NOTE = "A person resumed this job with a note for this round:", "A note for this round:"
 KEPT_STOP = "uncommitted"
 KEPT = ("The last round of this pull request ended with uncommitted work in this worktree, which the pull request does not "
         "have. Read the changed files first, finish what is left, commit it and push it. This is the one continued round.")
@@ -111,7 +130,6 @@ LEFT = "Before it ended, the last round said what is left: {left}"
 SAFETY_ROUND = "This is a safety pull request: push the fix and stop. Do not mark it ready or arm it; the owner does both."
 UNCOMMITTED = "has uncommitted work"
 LOCKED = "is locked"
-LOCK_REASON = "dispatch: unfinished work"
 SETTLED = dispatch_state.SETTLED
 DUE = {"red": "fix what each red job below shows",
        "conflict": "merge origin/{trunk} into the branch, resolve each conflict keeping what both sides mean, then build "
@@ -158,6 +176,7 @@ class Client(NamedTuple):
     cache_read: int = 0
     cost_est: Optional[float] = None
     waited: Optional[dict] = None
+    ledger_error: str = ""
 
 
 def lane_of(cfg: Config, number: int) -> str:
@@ -199,8 +218,19 @@ def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
     return text if (now or datetime.now().astimezone()) < until else ""
 
 
-def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
-    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in on stdin."""
+def route_check(cfg: Config, rec: dict, tree: Optional[Path] = None) -> None:
+    """JobError, naming the line to add, when the project's routes block does not list the job's model on its client
+    (tasks/routes.py): a job's start and each fix round ask here before anything is sent, the start again with its `tree`."""
+    try:
+        routes.client_send(cfg, rec.get("model") or "", tree=tree)
+    except routes.RouteRefused as exc:
+        raise JobError(str(exc)) from None
+
+
+def argv(cfg: Config, rec: dict, files: Files, tree: Optional[Path] = None) -> List[str]:
+    """The client's command line (tasks/client_adapter.py), with the job's settings file and MCP config; the prompt goes in
+    on stdin. JobError when the project's routes block does not list the job's model (route_check, in `tree` when given)."""
+    route_check(cfg, rec, tree)
     denied = (*DISALLOWED, *(SAFETY_DISALLOWED if rec.get("safety") or rec.get("batch") else ()),
               *(REPORT_DISALLOWED if rec.get("report") else ()))
     return client_adapter.of(cfg).job_argv(cfg.client, rec["model"], rec["effort"], (cfg.settings_flag, files.settings),
@@ -208,10 +238,18 @@ def argv(cfg: Config, rec: dict, files: Files) -> List[str]:
                                            cfg.allowed_tools, denied, cfg.budget("max_cost_usd"), cfg.job_tools())
 
 
-def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "") -> dict:
-    """The client's environment; a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
+def would_run(cfg: Config, rec: dict) -> str:
+    """A dry fill's line for a job: its command line, or why its start refuses it (a model its routes block does not list)."""
+    try:
+        return f"would run: {' '.join(argv(cfg, rec, dispatch_env.paths(cfg, rec)))}"
+    except JobError as exc:
+        return f"would not run {rec['item']}: {exc}"
+
+
+def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "", tree: Optional[Path] = None) -> dict:
+    """The client's environment, with the scratch folder of the job's own worktree `tree` in job_guard.SCRATCH_ENV beside the deny file (empty without a tree; under dispatch.run_in the clone's own environment carries neither), and the runner's root, the one the brief's tools run from, in LLMORC_DIR, so the pre-push hook's precheck runs from it too and its key finds the pass the job's own precheck stored (precheck_pass.scope keys by tool root); a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py)."""
-    out = {**dispatch_env.process_env(cfg, base), **client_adapter.of(cfg).job_env()}
+    out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg, client_adapter.of(cfg).job_env()), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)
     if release:
         out[test_lock.RELEASE_ENV] = release
@@ -219,7 +257,7 @@ def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases
         out[job_guard.BASES_ENV] = bases
     if cfg.role_env:
         out[cfg.role_env] = lane
-    out[DENY_ENV] = str(files.deny)
+    out.update({DENY_ENV: str(files.deny), job_guard.SCRATCH_ENV: str(scratch_run.folder(tree)) if tree else "", precheck_hook.ROOT_ENV: dispatch_env.REPO_ROOT.as_posix()})
     if dispatch_env.wait_dir(files.deny):
         out[test_lock.WAIT_DIR] = str(dispatch_env.wait_dir(files.deny))
     out.setdefault(turn_route.ENV, "1")
@@ -339,8 +377,9 @@ def branch_tree(cfg: Config, branch: str, run: Callable = subprocess.run) -> Opt
 
 
 def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path]:
-    """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head, or its one with
-    uncommitted work on the branch taken as it is, with `kept_work` in the record) or removed; a folder git no longer lists
+    """The earlier round's worktree taken for this round (a fix round's clean one moved to the remote head, its one with
+    uncommitted work on the branch taken as it is, with `kept_work` in the record, or its clean one locked at the item's own
+    commit the hook refused, taken as it is with `kept_push` in the record, see _own_refused) or removed; a folder git no longer lists
     is moved aside without a read for work, and JobError when the worktree holds work and is not taken."""
     if leftover(Path(before), run):
         aside(cfg, rec, before)
@@ -350,6 +389,11 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     if why == LOCKED and rec["kind"] == "fix" and _lock_spent(cfg, rec, before, run):
         release_worktree(cfg, Path(before), run)
         why = ""
+    own = _own_refused(cfg, rec, before, run) if why == LOCKED and rec["kind"] == "fix" else None
+    if own:
+        release_worktree(cfg, Path(before), run)
+        rec.update(kept_push=own["round_push_failed"], kept_push_note=own.get("round_push_note") or "")
+        return Path(before)
     if why == UNCOMMITTED and rec["kind"] == "fix" and _on_branch(Path(before), rec["branch"], run):
         rec["kept_work"] = before
         _forward(cfg, rec, Path(before), run)
@@ -366,6 +410,10 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
         return None
     _git(cfg.repo, "worktree", "remove", "--force", before, run=run)
     return None
+
+
+AREA_LOCK = "areas/{area}.lock"
+AREA_WAIT_S = 120.0
 
 
 def area_path(cfg: Config, area: str) -> Path:
@@ -412,19 +460,39 @@ def _take_area(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
     return ""
 
 
-def _area_start(cfg: Config, rec: dict, path: Path, run: Callable) -> Tuple[Path, bool]:
-    """Where a new task job's worktree goes and whether it is already made: the area's kept worktree taken when the project
-    keeps one per area and it can be taken, its fixed path when it does not exist yet, else the job's own path, the reason
-    said on stderr and kept in the record's `area_tree`."""
+def _claim_area(cfg: Config, rec: dict, kept: Path, start: str, run: Callable) -> str:
+    """The area's kept worktree made at `start` when it does not exist yet, else taken (_take_area), and the record written
+    naming it; the reason it cannot be had, else an empty string. Runs under the area's claim lock (_area_start)."""
+    if kept.exists():
+        why = _take_area(cfg, rec, kept, run)
+        if why:
+            return why
+        rec["area_tree"] = "reused"
+    else:
+        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(kept), start, run=run)
+        rec["area_tree"] = "made"
+    rec["worktree"] = str(kept)
+    dispatch_state.write(cfg.state_dir, rec)
+    return ""
+
+
+def _area_start(cfg: Config, rec: dict, path: Path, start: str, run: Callable) -> Tuple[Path, bool]:
+    """Where a new task job's worktree goes and whether it is already made: the area's kept worktree, made or taken, when
+    the project keeps one per area and it can be had, else the job's own path, the reason said on stderr and kept in the
+    record's `area_tree`. Each runner of a fill starts on its own, so the check and the take run under the area's claim
+    lock (AREA_LOCK in the state folder, an operating-system lock), and the record names the kept worktree before the lock
+    is let go: a second start of the area reads that record (_area_holder) and gets a fresh worktree instead of moving the
+    first job's HEAD, and one that cannot have the lock within AREA_WAIT_S gets a fresh worktree too."""
     if not cfg.area_trees or not rec.get("area") or rec.get("report"):
         return path, False
     kept = area_path(cfg, rec["area"])
-    if not kept.exists():
-        rec["area_tree"] = "made"
-        return kept, False
-    why = _take_area(cfg, rec, kept, run)
+    try:
+        with dispatch_state.os_lock(cfg.state_dir / AREA_LOCK.format(area=rec["area"]), AREA_WAIT_S,
+                                    "another start of the area is taking its worktree"):
+            why = _claim_area(cfg, rec, kept, start, run)
+    except TimeoutError:
+        why = f"is being taken by another start of the area, which held its claim lock past {AREA_WAIT_S:g} s"
     if not why:
-        rec["area_tree"] = "reused"
         return kept, True
     rec["area_tree"] = f"fresh: {kept} {why}"
     print(f"dispatch: the area worktree {kept} {why}: a fresh worktree is made", file=sys.stderr)
@@ -540,8 +608,8 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         _add(cfg, path, start, "-B", rec["branch"], run=run)
     else:
         fetch(cfg, run=run)
-        path, taken = _area_start(cfg, rec, path, run)
-        pooled = None if taken or rec.get("area_tree") == "made" else _pool_start(cfg, rec, start, run)
+        path, taken = _area_start(cfg, rec, path, start, run)
+        pooled = None if taken else _pool_start(cfg, rec, start, run)
         if pooled:
             return pooled
         if not taken:
@@ -592,24 +660,6 @@ def restore_mutants(tree) -> str:
     return line
 
 
-def lock_reason(cfg: Config, tree: str, run: Callable = subprocess.run) -> Optional[str]:
-    """The reason git lists with the worktree's lock, empty when it has none; None when the worktree is not locked."""
-    out = run(["git", "-C", str(cfg.repo), "worktree", "list", "--porcelain"], capture_output=True, text=True,
-              encoding="utf-8", check=False)
-    here = False
-    for line in (out.stdout or "").splitlines():
-        if line.startswith("worktree "):
-            here = Path(line[9:]).resolve() == Path(tree).resolve()
-        elif here and line.split(" ")[0] == "locked":
-            return line[7:].strip()
-    return None
-
-
-def locked(cfg: Config, tree: str, run: Callable = subprocess.run) -> bool:
-    """Whether git lists the worktree as locked."""
-    return lock_reason(cfg, tree, run) is not None
-
-
 def _lock_spent(cfg: Config, rec: dict, tree: str, run: Callable) -> bool:
     """Whether a clean earlier worktree's lock is the dispatcher's own and the work it kept is on the branch's remote head:
     the tree holds no commit the remote lacks, so someone finished and pushed it and a fix round may take the tree."""
@@ -622,6 +672,22 @@ def _lock_spent(cfg: Config, rec: dict, tree: str, run: Callable) -> bool:
         return False
 
 
+def _own_refused(cfg: Config, rec: dict, tree: str, run: Callable) -> Optional[dict]:
+    """The item's newest earlier record whose hook-on push of its own commit failed (`round_push_failed`,
+    dispatch_round_push) at the clean earlier worktree's HEAD, when the tree's lock is the dispatcher's and it stands on the
+    job's branch: that commit is the item's own, kept for this round to finish and push with the hook on. None for any other
+    lock, branch or head, so a tree with any other unpushed commit still blocks the round."""
+    if lock_reason(cfg, tree, run) != LOCK_REASON or not _on_branch(Path(tree), rec["branch"], run):
+        return None
+    try:
+        head = _git(Path(tree), "rev-parse", "HEAD", run=run).strip()
+    except Transient:
+        return None
+    mine = [r for r in dispatch_state.read_all(cfg.state_dir)
+            if r["item"] == rec["item"] and r["round"] < rec["round"] and r.get("round_push_failed") == head]
+    return max(mine, key=lambda r: r["round"], default=None)
+
+
 def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
     """Why an earlier worktree must stay (uncommitted work or a lock), or an empty string; its status is read sealed under
     dispatch.run_in (dispatch_unpushed.changed)."""
@@ -629,17 +695,6 @@ def holds_work(cfg: Config, tree: str, run: Callable = subprocess.run) -> str:
         if dirty(Path(tree), run, sealed):
             return UNCOMMITTED
     return LOCKED if locked(cfg, tree, run) else ""
-
-
-def keep_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
-    """The worktree locked so prune skips it while its uncommitted work waits for a person."""
-    run(["git", "-C", str(cfg.repo), "worktree", "lock", "--reason", LOCK_REASON, str(tree)],
-        capture_output=True, text=True, check=False)
-
-
-def release_worktree(cfg: Config, tree: Path, run: Callable = subprocess.run) -> None:
-    """The lock of a resumed worktree dropped once its round ended with a clean tree."""
-    run(["git", "-C", str(cfg.repo), "worktree", "unlock", str(tree)], capture_output=True, text=True, check=False)
 
 
 def _named(cfg: Config, rec: dict) -> str:
@@ -697,6 +752,8 @@ def fix_lead(cfg: Config, rec: dict) -> Tuple[str, ...]:
     lines = ([f"this round is due: {due}" + (f" ({how})" if how else "")] if due else []) + cfg.rerun_lead()
     if rec.get("continued"):
         return (*lines, continued_note(rec), *((SAFETY_ROUND,) if "safety_round" in rec else ()))
+    if rec.get("kept_push"):
+        lines.append(HOOK_REFUSED.format(sha=rec["kept_push"][:7], note=" ".join(str(rec.get("kept_push_note") or "").split())))
     return (*lines, RESUMED) if rec.get("kept_work") else tuple(lines)
 
 
@@ -724,50 +781,30 @@ def footer(proj, cfg: Config, rec: dict, lane: str, tree: Path, pr: Optional[int
         text = f"{text}\n\n{RUNNER_DIED}"
     elif rec.get("retry") == "reuse":
         text = f"{text}\n\n{RESUMED}" + (f" {WIP_NOTE}" if rec.get("wip") else "")
-    text = "\n\n".join(x for x in (text, rec.get("block_note")) if x)
-    if rec.get("retry") == "reuse" and not rec.get("answer"):
-        text = "\n\n".join(x for x in (text, _strays(cfg, rec, tree, run)) if x)
+    strays = rec.get("retry") == "reuse" and not rec.get("answer") and _strays(cfg, rec, tree, run)
+    text = "\n\n".join(x for x in (text, rec.get("block_note"), rec.get("owner_note") and f"{RESUME_NOTE if dispatch_state.resumed(rec) else ROUND_NOTE}\n{rec['owner_note']}", strays) if x)
     task.write_text(text, encoding="utf-8")
     return brief.build(proj, lane, task_file=str(task))
 
 
-def usage(log: Path) -> Tuple[int, int, float, bool]:
-    """Tokens (input, output and cache creation), cache reads, cost, and whether the stream ended in a result, from the stream log."""
-    tokens, cache, cost, done = 0, 0, 0.0, False
-    client = client_adapter.of()
-    for event in client.results(log):
-        tokens, cache = client.usage(event)
-        cost, done = client.cost(event), client.ended_clean(event)
-    return tokens, cache, cost, done
-
-
-def final(log: Path) -> List[str]:
+def final(cfg: Config, log: Path) -> List[str]:
     """The lines of the client's final message, from the stream log's last result; empty when there is none or the stream ended in an error."""
-    client = client_adapter.of()
+    client = client_adapter.of(cfg)
     ends = client.results(log)
     return client.text(ends[-1]).strip().splitlines() if ends and client.ended_clean(ends[-1]) else []
 
 
-def wrong_model(log: Path, model: str) -> str:
-    """Why the stream's last result is refused when it ends clean without listing the requested model (the client's own
-    modelUsage); empty when it lists it, or when the stream has no clean result to check."""
-    client = client_adapter.of()
-    ends = client.results(log)
-    return client.not_ran(ends[-1], model) if ends and client.ended_clean(ends[-1]) else ""
-
-
-def asked(log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
+def asked(cfg: Config, log: Path, report_to: Optional[str] = None, branch: str = "") -> Optional[str]:
     """The `QUESTION:` line that closes the client's final message (see _closing, with the job's `branch`), else the last one in a message the client sent to `report_to`; None when it asked nothing or the stream ended in an error."""
-    last = _closing(final(log), branch)
+    last = _closing(final(cfg, log), branch)
     if last:
         return last
-    return _sent_question(log, report_to) if report_to and clean_end(log) else None
+    return _sent_question(cfg, log, report_to) if report_to and clean_end(cfg, log) else None
 
 
 def _closing(message: List[str], branch: str = "") -> Optional[str]:
-    """The last `QUESTION:` line of the message when it is the message's last line, or at most QUESTION_TAIL lines
-    follow it: after a blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the
-    job's `branch`); None when the message goes on past it."""
+    """The last `QUESTION:` line of the message when it is the last line, or at most QUESTION_TAIL lines follow it: after a
+    blank line, or with none when they are a report of the push (PUSH_REPORT, or a line naming the job's `branch`); else None."""
     for i in range(len(message) - 1, -1, -1):
         hit = QUESTION_LINE.match(message[i].strip())
         if hit:
@@ -791,14 +828,15 @@ def lean_of(question: Optional[str]) -> Optional[str]:
     return found.group(1) if found else None
 
 
-def clean_end(log: Path) -> bool:
+def clean_end(cfg: Config, log: Path) -> bool:
     """Whether the stream's last result is a clean end, not an error; false when the log holds none or cannot be read."""
-    ends = client_adapter.of().results(log)
-    return bool(ends) and client_adapter.of().ended_clean(ends[-1])
+    client = client_adapter.of(cfg)
+    ends = client.results(log)
+    return bool(ends) and client.ended_clean(ends[-1])
 
 
-def _sent_question(log: Path, report_to: str) -> Optional[str]:
-    found, client = None, client_adapter.of()
+def _sent_question(cfg: Config, log: Path, report_to: str) -> Optional[str]:
+    client, found = client_adapter.of(cfg), None
     for event in client.events(log):
         for block in client.blocks(event):
             if block.get("type") == "tool_use" and block.get("name") == "SendMessage":
@@ -809,27 +847,10 @@ def _sent_question(log: Path, report_to: str) -> Optional[str]:
     return found
 
 
-def denials(log: Path) -> Tuple[int, Optional[str]]:
+def denials(cfg: Config, log: Path) -> Tuple[int, Optional[str]]:
     """The count of tools the client was denied and the first one with its input (tasks/dispatch_denials.py)."""
     from tasks import dispatch_denials
-    return dispatch_denials.denials(log)
-
-
-def outage(log: Path):
-    """Why the stream's run could not go on, when its client ended on an authentication, usage, rate or server error
-    (client_adapter.Outage), else None."""
-    return client_adapter.of().outage(log)
-
-
-def ended(log: Path) -> bool:
-    """Whether the stream closed in a result of the client's own, clean or not."""
-    return bool(client_adapter.of().results(log))
-
-
-def capped(log: Path) -> bool:
-    """Whether the stream's result says the client stopped at its own cost cap."""
-    ends = client_adapter.of().results(log)
-    return bool(ends) and client_adapter.of().capped(ends[-1])
+    return dispatch_denials.denials(cfg, log)
 
 
 def keep_tail(log: Path, cap: int = LOG_CAP) -> None:
@@ -851,14 +872,16 @@ def _feed(stream: BinaryIO, data: bytes) -> None:
         stream.close()
 
 
-def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
+def _watch(cfg: Config, proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.Monitor, clock: Callable[[], float],
            kill: Callable, poll_s: float, on_push: Callable[[], object] = lambda: None,
            waiting: Callable[[], Optional[str]] = lambda: None, pause=None,
-           switch: Callable[[], Optional[str]] = lambda: None, scrubber: dispatch_scrub.Scrubber = dispatch_scrub.PLAIN) -> Optional[dispatch_budget.Trip]:
+           switch: Callable[[], Optional[str]] = lambda: None, scrubber: dispatch_scrub.Scrubber = dispatch_scrub.PLAIN,
+           ledger: Optional[dispatch_ledger.Ledger] = None) -> Optional[dispatch_budget.Trip]:
     """Each stream line, scrubbed of secrets (dispatch_scrub; a line that still holds one ends the client's tree and raises SecretLeft, the line unwritten), into the log and the monitor until the stream ends or a budget trips; a trip ends the client's tree; the branch is pushed once shortly before the wall budget; `pause` is armed once when the job is near its wall or token budget and fed each event; `switch`, read once a poll, ends the client's tree as a person's stop when it names a reason (the stop-writes switch). The log's beat is the runner's (Beat), not this loop's."""
     gone = 0
     checked = None
     read = None
+    client = client_adapter.of(cfg)
     while True:
         try:
             line = lines.get(timeout=poll_s)
@@ -873,9 +896,12 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
             gone = 0
             out.write(scrubber.clean(line, lambda: kill(proc)))
             out.flush()
-            monitor.feed(client_adapter.of().event(line), clock())
+            event = client.event(line)
+            monitor.feed(event, clock())
+            if ledger:
+                ledger.feed(event, clock())
             if pause:
-                pause.feed(client_adapter.of().event(line))
+                pause.feed(event)
         now = clock()
         if read is None or now - read >= poll_s:
             read = now
@@ -895,49 +921,6 @@ def _watch(proc, lines: "queue.Queue", out: BinaryIO, monitor: dispatch_budget.M
         near = monitor.pause_due(clock()) if pause else None
         if near:
             pause.arm(near)
-
-
-def touch(log: Path) -> None:
-    """The stream log's change time set to now, the log made empty when it is not there yet: the runner's sign of life."""
-    with contextlib.suppress(OSError):
-        try:
-            os.utime(log)
-        except FileNotFoundError:
-            log.parent.mkdir(parents=True, exist_ok=True)
-            log.open("ab").close()
-
-
-def empty_log(log: Path) -> None:
-    """The stream log made empty, its folder made when missing: a new round's log at its claim, so a log of the same name
-    that an earlier job of the item left (a requeued item that starts at its round again) is not read as this round's."""
-    with contextlib.suppress(OSError):
-        log.parent.mkdir(parents=True, exist_ok=True)
-        log.open("wb").close()
-
-
-class Beat:
-    """The round's stream log touched at once and every BEAT_S on a thread of its own from the runner's claim of the round
-    to its close, whatever the runner does meanwhile: the steps before the client, the client's run, the end check, a
-    pre-read of up to its timeout, the arm, and a pass end's whole run, whose log is the lost round's. So
-    dispatch_state.runner_alive reads a runner whose pid the caller may not open as live for the whole round (ADR-0143)."""
-
-    def __init__(self, log: Path, period: Optional[float] = None):
-        self.log, self.period = log, dispatch_state.BEAT_S if period is None else period
-        self._done = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-
-    def _run(self) -> None:
-        while not self._done.wait(self.period):
-            touch(self.log)
-
-    def __enter__(self) -> "Beat":
-        touch(self.log)
-        self._thread.start()
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self._done.set()
-        self._thread.join(timeout=WAIT_S)
 
 
 def _end(proc, kill: Callable) -> None:
@@ -971,10 +954,10 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     `switch` is the stop-writes switch read each poll; `fresh` is the project's fresh_context while the item has handovers left
     (`dispatch_pause.fresh_for`), None when it is off or spent. Each stream line is scrubbed before the log gets it (dispatch_scrub, ADR-0222); `secrets` names a run_in job's secret values, known once its client has started."""
     log.parent.mkdir(parents=True, exist_ok=True)
-    command = argv(cfg, rec, files)
+    command = argv(cfg, rec, files, tree)
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]), cfg.cost_pause, fresh)
-    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec)), [os.environ.get(TOKEN_VAR, ""), dispatch_env.stored_review_token()], secrets)
+    scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec), tree=tree), [os.environ.get(TOKEN_VAR, ""), dispatch_env.host_token(cfg), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:
@@ -983,13 +966,16 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
             _end(proc, kill)
             raise JobError(f"the client could not be put under the job object and was ended: {exc}") from exc
         on_start(proc.pid)
+        ledger = dispatch_ledger.Ledger(dispatch_ledger.path_of(log), clock(), monitor.idle)
         lines: "queue.Queue" = queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
         threading.Thread(target=_feed, args=(proc.stdin, text.encode("utf-8")), daemon=True).start()
         try:
-            trip = _watch(proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)), dispatch_env.reported(files.deny, waiting), pause, switch, scrubber)
+            trip = _watch(cfg, proc, lines, out, monitor, clock, kill, poll_s, push or (lambda: push_branch(tree, rec["branch"], run)), dispatch_env.reported(files.deny, waiting), pause, switch, scrubber, ledger)
         except dispatch_scrub.SecretLeft as exc:
             trip = exc
+        finally:
+            ledger.close()
     keep_tail(log)
     try:
         proc.wait(timeout=WAIT_S)
@@ -997,4 +983,4 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
         _end(proc, kill)
     if isinstance(trip, dispatch_scrub.SecretLeft):
         raise trip
-    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()))
+    return Client(proc.returncode, trip, monitor.tokens, monitor.cache_read, monitor.cost_est, monitor.waited_min(clock()), ledger.error)

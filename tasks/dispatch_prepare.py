@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, ContextManager, Optional
 
 from agent_tools import build_lock, test_lock, turn
-from tasks import dispatch_docs, dispatch_state
+from tasks import dispatch_docs, dispatch_state, replace_retry
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import main_root, process_env, release_of
 from tasks.dispatch_job import JobError
@@ -192,7 +192,7 @@ def _record(cfg: Config, ok: bool, error: str, source: str) -> None:
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"fingerprint": fingerprint(cfg), "ok": ok, "error": error, "source": source, "at": dispatch_state.stamp()},
                               indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, target)
+    replace_retry.replace(tmp, target)
 
 
 def _git(cfg: Config, run: Callable, *args: str):

@@ -6,6 +6,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_tools import outcome_wait
 from agent_tools.outcome_read import Unread, stamp
+from tasks import dispatch_fix_arm
 
 NOT_RECORDED = "not recorded"
 TOP = 5
@@ -228,7 +229,42 @@ def escape_part(prs: List[dict], commits: object, culprits: Callable[[dict], Lis
     only_docs = sum(len(v - found.get(n, set())) for n, v in docs.items())
     return {"ok": True, "prs": merged_total, "candidates": pairs, "prs_with": len(found), "docs_only": only_docs,
             "per_pr": pairs / merged_total if merged_total else None, "top": [[n, len(v)] for n, v in top],
-            "skipped": dict(skipped)}
+            "skipped": dict(skipped), "by_pr": {n: len(v) for n, v in found.items()}}
+
+
+def arm_part(rows: List[dict], escape: dict) -> Optional[dict]:
+    """The merged items by their dispatch.fix_model_arm arm (the round-0 record's: its model, or `control` for an
+    item the draw left out), each with its cost per merged item (item_cost, the items with whole figures), its fix rounds
+    per item (as fix_part counts them), its candidate escapes per merged pull request (escape_part's, a pull request
+    counted under each arm among its items) and how many items a sign moved off the arm, by sign. None when no merged
+    item has an arm (the key off, or every item from before it)."""
+    arms: Dict[str, dict] = {}
+    for row in rows:
+        for recs in row["items"].values():
+            first = min(recs, key=lambda r: r["round"])
+            name = dispatch_fix_arm.label(first)
+            if name is None:
+                continue
+            arm = arms.setdefault(name, {"cost": [], "rounds": [], "items": 0, "prs": set(), "moved": Counter()})
+            arm["items"] += 1
+            arm["prs"].add(row["number"])
+            cost = item_cost(recs)
+            if not cost["missing"]:
+                arm["cost"].append(cost["cost"])
+            arm["rounds"].append(float(sum(1 for r in recs if r.get("kind") == FIX and started_client(r) and not r.get("ci_round"))))
+            sign = next((r[dispatch_fix_arm.SIGN] for r in sorted(recs, key=lambda r: r["round"]) if r.get(dispatch_fix_arm.SIGN)), None)
+            if sign:
+                arm["moved"][sign] += 1
+    if not arms:
+        return None
+    by_pr = escape.get("by_pr") if escape.get("ok") else None
+    out = {}
+    for name in sorted(arms):
+        arm = arms[name]
+        escapes = None if by_pr is None else sum(by_pr.get(n, 0) for n in arm["prs"]) / len(arm["prs"])
+        out[name] = {"items": arm["items"], "prs": len(arm["prs"]), "cost": spread(arm["cost"]), "rounds": spread(arm["rounds"]),
+                     "escapes_per_pr": escapes, "moved": dict(arm["moved"].most_common())}
+    return {"ok": True, "arms": out, "escape_why": None if by_pr is not None else escape.get("why")}
 
 
 def refused_part(records: List[dict], since, until, ids_of: Callable[[dict], List[str]]) -> dict:
@@ -304,6 +340,11 @@ def metrics(parts: Dict[str, dict]) -> Dict[str, Optional[float]]:
             out[f"refused.per_round.id.{rule}"] = count / rounds
     out["agent_tools.exit2_share"] = parts["usage"].get("share") if parts["usage"].get("ok") else None
     out["agent_tools.exit2_share_project"] = parts["usage"].get("own_share") if parts["usage"].get("ok") else None
+    for name, arm in ((parts.get("fix_arm") or {}).get("arms") or {}).items():
+        out[f"fix_arm.{name}.cost.median_usd"] = arm["cost"].get("median")
+        out[f"fix_arm.{name}.rounds_per_item.mean"] = arm["rounds"].get("mean")
+        out[f"fix_arm.{name}.escapes.per_pr"] = arm["escapes_per_pr"]
+        out[f"fix_arm.{name}.items"] = arm["items"]
     asks = parts.get("asks")
     if asks is not None:
         total = asks.get("totals") or {}

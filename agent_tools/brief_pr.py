@@ -71,7 +71,7 @@ def person_lines(proj, answer: owner.Answer, run=None) -> list[str]:
     login = getattr(proj, "owner", None)
     if not login:
         return []
-    gh = ci.Gh(proj.github, run)
+    gh = ci.Gh(proj.github, run, proj.github_host)
     base = f"pulls/{int(answer.pr)}"
     reviews = gh.pages(f"{base}/reviews")
     if not person_review.at_head(reviews, [], login, answer.head):
@@ -126,7 +126,7 @@ def quiet(rep: ci.Report) -> str:
 def ci_lines(proj, answer: owner.Answer, run=None) -> list[str]:
     """The red jobs with their first error, each marked when the same job is red on main."""
     try:
-        gh = ci.Gh(proj.github, run)
+        gh = ci.Gh(proj.github, run, proj.github_host)
         rep = ci.report(gh, answer.pr)
         red = [f for f in rep.flows if f.red_now]
         if not red:

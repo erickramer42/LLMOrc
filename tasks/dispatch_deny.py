@@ -11,7 +11,7 @@ from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
 HAND_VERBS = (r"(?i)(?:(?:\b|(?<=-m))tasks\b|__main__\.py\b)[^\n;&|]*?(?<![\w-])"
-              r"pr-(?:hand-check(?:-blocker)?|hold-clear|check-pass|decide|review)(?![\w-])")
+              r"(?:pr-(?:hand-check(?:-blocker)?|hold-clear|check-pass|decide|review)|change-(?:approve|handoff))(?![\w-])")
 REPO_FLAG = r"""(?:\s+(?:-R(?:=|\s*)|--repo(?:=|\s+))[^\s;&|]+)*"""
 WRITE_FLAG = (r"""\s(?:-[A-Za-z]*[fF]|--(?:field|raw-field|input)\b|-[A-Za-z]*X\s*=?\s*(?![\s=]|["']?GET\b)"""
               r"""|--method(?:=|\s+)(?![\s=]|["']?GET\b))""")
@@ -114,13 +114,17 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
          "match": r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND + r"[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
+        {"id": "job-no-review-push", "tools": ["shell"], "match": REVIEW_PUSH,
+         "message": "no push to a review host's refs/for/ or refs/changes/: a plain git project's change goes to review only "
+                    "by a person's change-handoff at its tested head; push only your dispatch branch"},
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*?(?<![\w-])tag(?![\w-])(?!" + TAG_LIST + ")",
          "message": "no tag: a job never tags"},
         {"id": "job-no-tag-ref", "tools": ["shell"], "match": TAG_REF,
          "message": "no write of refs/tags (a fetch, pull, push or update-ref naming refs/tags): a job never tags"},
         {"id": "job-no-hand-decision", "tools": ["shell"], "match": HAND_VERBS,
-         "message": "no pr-hand-check, pr-hand-check-blocker, pr-hold-clear, pr-check-pass, pr-decide or pr-review: a hand "
-                    "check, a hold clear, a check pass, a decision and a refutation by hand are a person's, never a job's"},
+         "message": "no pr-hand-check, pr-hand-check-blocker, pr-hold-clear, pr-check-pass, pr-decide, pr-review, "
+                    "change-approve or change-handoff: a hand check, a hold clear, a check pass, a decision, a refutation by "
+                    "hand and a change's approval or hand-off are a person's, never a job's"},
         {"id": "job-no-job-marker", "tools": ["shell"], "match": rf"(?i){JOB_VAR}",
          "message": f"never name {JOB_VAR}, not even in a grep: the job marker is how a person's records refuse a job"},
         *review_token_rules(),
@@ -288,6 +292,7 @@ CONFIG_INDIRECTION = (
 END = r"(?=[\s;&|)'\"]|$)"
 FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?(?<![\w/\\.:=-])push\b(?![/\\.:-]))"
 REPORT_PUSH = r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND
+REVIEW_PUSH = r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND + r"[^\n;&|]*\brefs[\\/]+(?:for|changes)[\\/]"
 
 
 def own_branch(branch: str) -> dict:

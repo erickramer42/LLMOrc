@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import pr_create, prose_check, prose_tells  # noqa: E402
+from agent_tools import pr_create, prose_check, prose_tells, review  # noqa: E402
 from tasks import job_guard, stop_writes  # noqa: E402
 from tests.test_agent_unslop import call  # noqa: E402
 
@@ -129,7 +129,8 @@ class PrCreateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             body = Path(tmp) / "body.md"
             body.write_text(ATTRIBUTED, encoding="utf-8")
-            with mock.patch.object(pr_create.subprocess, "run") as run:
+            with mock.patch.object(pr_create.subprocess, "run") as run, \
+                    mock.patch.object(review, "checkout_host", return_value="github.com"):
                 status, _, err = call("pr-create", "--repo", str(REPO_ROOT), "--title", TITLE, "--body-file", str(body))
             self.assertEqual(status, 1)
             run.assert_not_called()

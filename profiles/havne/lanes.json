@@ -272,7 +272,7 @@
     ],
     "slots": {
       "build": {
-        "count": 2,
+        "count": 3,
         "gpu_idle": {
           "count": 3
         },
@@ -316,6 +316,14 @@
         "whole": [
           "bash",
           "scripts/verify.sh"
+        ],
+        "list": [
+          "ctest",
+          "--test-dir",
+          "build",
+          "-C",
+          "Release",
+          "-N"
         ],
         "env": {
           "HAVNE_VS_DIR": "${HAVNE_VS_DIR:-C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools}"

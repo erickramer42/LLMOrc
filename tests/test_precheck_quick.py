@@ -3,6 +3,7 @@
 import clean_env  # noqa: F401  # isort: skip
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent_tools import cli_precheck, lane_config, parity, precheck, precheck_pass, precheck_quick  # noqa: E402
-from tasks import dispatch_deny, dispatch_push_guard, dispatch_quick  # noqa: E402
+from tasks import dispatch_deny, dispatch_push_guard, dispatch_quick, dispatch_state  # noqa: E402
 from tasks.dispatch_hub import HubError, Pull  # noqa: E402
 
 PARITY = {"mode": "warn", "steps": ["coverage", "mutate"], "paths": ["^core/"]}
@@ -214,6 +215,26 @@ class Push(Base):
         entry = json.loads(self.log.read_text(encoding="utf-8"))
         self.assertEqual((entry["sha"], entry["kind"], entry["pr"], entry["skipped"], entry["s"]),
                          (self.head, "quick", 7, {"coverage": "diff-coverage"}, 30.0))
+
+    def test_a_step_named_for_ci_is_left_to_it_on_a_routine_push_and_kept_on_a_safety_push(self):
+        ci = {"coverage": "diff-coverage", "mutate": "mutation"}
+        named = section(self.log, fix_round_ci=ci, fix_round_ci_local=["mutate"])
+        cases = [("routine", named, False, [[]], "skipped coverage (CI job diff-coverage), mutate (CI job mutation);"),
+                 ("not named", section(self.log, fix_round_ci=ci), False, [["mutate"]],
+                  "skipped coverage (CI job diff-coverage);"),
+                 ("safety", named, True, [["coverage", "mutate"]], "full precheck: the push changes core/src/b.cpp")]
+        for name, body, safety, want, said in cases:
+            with self.subTest(name):
+                self.quick_mode()
+                if safety:
+                    (self.repo / "core" / "src").mkdir(parents=True)
+                    (self.repo / "core" / "src" / "b.cpp").write_text("b", encoding="utf-8")
+                    git(self.repo, "add", "core/src/b.cpp")
+                    git(self.repo, "commit", "-q", "-m", "safety")
+                steps = []
+                got, _ = self.run_extra(body, steps)
+                self.assertEqual(steps, want)
+                self.assertIn(said, got[0].detail[0])
 
     def test_a_failing_round_suite_fails_the_push_and_logs_nothing(self):
         self.quick_mode()
@@ -508,7 +529,7 @@ class FirstPush(Base):
         cases = [(Hub(fail=HubError("gh pr list failed")), self.first, "pull requests cannot be read"),
                  (Hub(), {**self.first, "retry": "resume"}, "resumed or retried"),
                  (Hub(), {**self.first, "answer": "yes"}, "resumed or retried"),
-                 (Hub(), {**self.first, "batch": "b"}, "a report or batch job"),
+                 (Hub(), {**self.first, "report": True, "batch": "b"}, "a report job"),
                  (Hub(), {**self.first, "kind": "review"}, "not a task job's first push")]
         for hub, rec, why in cases:
             with self.subTest(why=why):
@@ -519,6 +540,42 @@ class FirstPush(Base):
         self.assertIn("HEAD cannot be read", dispatch_quick.write(self.cfg, self.lanes(self.body()), self.first, Hub(),
                                                                   self.hooks, None))
         self.assertFalse(self.mode_file().exists())
+
+    def batch_start(self, members, earlier):
+        """The batch a-1 with the member records and one earlier item's commit of the file `earlier` on its branch, and
+        the job's worktree at that branch's head, as a later member starts; the head."""
+        shutil.rmtree(self.cfg.state_dir, ignore_errors=True)
+        for rec in members:
+            dispatch_state.write(self.cfg.state_dir, {"round": 0, "state": "batched", "batch": "a-1", **rec})
+        git(self.repo, "checkout", "-q", "-B", "dispatch/batch-a-1", "main")
+        (self.repo / earlier).parent.mkdir(parents=True, exist_ok=True)
+        head = self.commit(earlier)
+        git(self.repo, "update-ref", "refs/remotes/origin/dispatch/batch-a-1", head)
+        git(self.repo, "checkout", "-q", "-B", "dispatch/new", head)
+        self.mode_file().unlink(missing_ok=True)
+        return head
+
+    def test_a_batch_job_is_quick_only_when_no_item_is_safety_and_its_diff_holds_no_safety_path(self):
+        self.cfg.state_dir = Path(self.dir.name) / "state"
+        later = {**self.first, "batch": "a-1", "base": "dispatch/batch-a-1", "batch_with": ["m1"]}
+        fix = {**self.rec, "batch": "a-1"}
+        plain, safe = {"item": "m1", "safety": False}, {"item": "m1", "safety": True}
+        cases = [("routine batch", later, [plain], "e.txt", Hub(), "precheck: quick for dispatch/new's first push since"),
+                 ("a safety item", later, [safe], "e.txt", Hub(), "full, batch a-1 holds the safety item m1"),
+                 ("a safety path", later, [plain], "core/src/e.cpp",
+                  Hub(), "full, batch a-1's earlier items change core/src/e.cpp, on a safety path"),
+                 ("an item with no record", later, [], "e.txt", Hub(), "full, batch a-1's item m1 has no record"),
+                 ("a routine batch's fix round", fix, [plain], "e.txt", Hub(self.pull()), "quick for #7's fix round"),
+                 ("a safety item's fix round", fix, [safe], "e.txt", Hub(self.pull()), "holds the safety item m1"),
+                 ("a report job", {**later, "report": True}, [plain], "e.txt", Hub(), "full, a report job")]
+        for name, rec, members, earlier, hub, said in cases:
+            with self.subTest(name):
+                self.batch_start(members, earlier)
+                self.assertIn(said, self.first_decide(hub, rec))
+                self.assertEqual(self.mode_file().exists(), "quick" in said)
+        self.batch_start([], "e.txt")
+        self.cfg.state_dir = None
+        self.assertIn("full, batch a-1's records cannot be read", self.first_decide(Hub(), {**later, "batch_with": []}))
 
     def first_mode(self):
         self.mode_file().write_text(json.dumps({"mode": "quick", "push": "first", "pr": None, "branch": "dispatch/new",
@@ -627,12 +684,16 @@ class Off(Base):
                ({"default_pushes": "fast"}, "default_pushes is full"),
                ({"default_pushes": "quick"}, "default_pushes quick needs fix_round_suites"),
                ({"fix_round_ci": {"tests": "x"}}, "fix_round_ci maps"),
-               ({"fix_round_ci": {"mutate": "mutation"}}, "cannot map mutate")]
+               ({"fix_round_ci": {"mutate": "mutation"}}, "cannot map mutate unless fix_round_ci_local names it"),
+               ({"fix_round_ci_local": ["coverage"]}, "fix_round_ci_local names coverage; it names a step that stays"),
+               ({"fix_round_ci_local": ["mutate"]}, "names mutate, which fix_round_ci maps to no CI job")]
         for body, why in bad:
             with self.subTest(why=why):
                 with self.assertRaises(lane_config.LaneConfigError) as caught:
                     lane_config.precheck(self.lanes(body))
                 self.assertIn(why, str(caught.exception))
+        named = {"fix_round_ci": {"mutate": "mutation"}, "fix_round_ci_local": ["mutate"]}
+        self.assertEqual(lane_config.precheck(self.lanes(named)), named)
 
 
 if __name__ == "__main__":

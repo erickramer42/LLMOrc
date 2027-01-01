@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from agent_tools import review
 from agent_tools.logtext import shorten
 from agent_tools.runlog import fit
+from tasks import github_host
 from tasks.board import records_dir
 
 BUDGET = 2048
@@ -18,7 +19,6 @@ MAX_LATER = 8
 MAX_TRACKED = 40
 CLAIM_CHARS = 100
 TEXT_CHARS = 100
-GITHUB_URL = re.compile(r"github\.com[:/](?P<repo>[\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 ADR_NAME = re.compile(r"\bADR[- ]?0*(\d{1,4})\b", re.IGNORECASE)
 SUBJECT_PR = re.compile(r"\(#(\d+)\)\s*$")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -109,14 +109,13 @@ def _ancestor(repo: str, older: str, newer: str) -> bool:
     return done.returncode == 0
 
 
-def github_repo(repo: str) -> str | None:
-    """OWNER/NAME from the origin remote, or None when it is not a GitHub URL."""
+def github_repo(repo: str, host: str = github_host.DEFAULT_HOST) -> str | None:
+    """OWNER/NAME from the origin remote, or None when it does not name the host."""
     try:
         url = _git(repo, ["remote", "get-url", "origin"]).strip()
     except WhyError:
         return None
-    found = GITHUB_URL.search(url)
-    return found.group("repo") if found else None
+    return github_host.remote_repo(url, host)
 
 
 def blame(repo: str, path: str, line: int, rev: str) -> Blame:
@@ -141,12 +140,12 @@ def blame(repo: str, path: str, line: int, rev: str) -> Blame:
                  fields.get("filename", path), int(head[1]), fields.get("text", ""), message)
 
 
-def pull_of(github: str, sha: str, subject: str, run=None) -> tuple[dict | None, str, bool]:
+def pull_of(github: str, sha: str, subject: str, run=None, host: str = github_host.DEFAULT_HOST) -> tuple[dict | None, str, bool]:
     """(the commit's pull request, a note, whether gh failed): the merged one whose merge
     commit it is, else any merged, else the first listed; the subject's (#N) when gh lists none."""
     args = ["gh", "api", "-X", "GET", f"repos/{github}/commits/{sha}/pulls"]
     try:
-        out = (run or subprocess.run)(args, capture_output=True, check=False)
+        out = (run or subprocess.run)(args, capture_output=True, check=False, **github_host.gh_kwargs(host))
     except OSError as exc:
         return None, f"gh could not run: {exc}", True
     if out.returncode != 0:
@@ -166,12 +165,12 @@ def pull_of(github: str, sha: str, subject: str, run=None) -> tuple[dict | None,
     return None, "no pull request lists this commit", False
 
 
-def pull_view(pull: dict, github: str | None) -> dict:
+def pull_view(pull: dict, github: str | None, host: str = github_host.DEFAULT_HOST) -> dict:
     state = "merged" if pull.get("merged_at") else pull.get("state") or "unknown"
     return {"number": pull["number"], "title": pull.get("title"), "state": state,
             "merged_at": pull.get("merged_at"), "into": (pull.get("base") or {}).get("ref"),
             "from": (pull.get("head") or {}).get("ref"), "url": pull.get("html_url")
-            or (f"https://github.com/{github}/pull/{pull['number']}" if github else None)}
+            or (github_host.page_url(github, f"pull/{pull['number']}", host) if github else None)}
 
 
 def _blockers(records: list[dict], text: str, path: str) -> list[dict]:
@@ -264,20 +263,20 @@ def later_commits(repo: str, path: str, line: int, at: str, tip: str) -> list[La
     return found
 
 
-def find(repo: str, target: str, at: str = "HEAD", run=None, folder=None) -> Answer:
+def find(repo: str, target: str, at: str = "HEAD", run=None, folder=None, host: str = github_host.DEFAULT_HOST) -> Answer:
     path, line = parse_target(target, repo)
     sha = resolve(repo, at)
     tip = resolve(repo, "HEAD")
     hit = blame(repo, path, line, sha)
-    github = github_repo(repo)
+    github = github_repo(repo, host)
     answer = Answer(f"{path}:{line}", sha, hit, github)
     texts = [hit.message]
     if github is None:
         answer.pull_note = "origin is not a GitHub repository: no pull request or review"
     else:
-        pull, answer.pull_note, answer.failed = pull_of(github, hit.sha, hit.subject, run)
+        pull, answer.pull_note, answer.failed = pull_of(github, hit.sha, hit.subject, run, host)
         if pull:
-            answer.pull = pull_view(pull, github)
+            answer.pull = pull_view(pull, github, host)
             texts += [pull.get("title") or "", pull.get("body") or ""]
             answer.review = review_of(github, pull["number"], hit.text, path,
                                       folder or records_dir() / "pr_reviews")

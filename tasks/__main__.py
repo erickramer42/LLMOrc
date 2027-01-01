@@ -11,15 +11,19 @@ from pathlib import Path
 from llmorch.profiles import ProfileError
 from tasks import (
     board_handoff,
+    change_record,
     ci_block,
     commit_freeze,
     dispatch,
     escape_loop,
     gh_webhook,
     gh_webhook_service,
+    github_host,
+    hook_probe,
     job_guard,
     job_install,
     keeper,
+    local_ci,
     main_ci,
     merge_review,
     pool_budget,
@@ -39,6 +43,7 @@ from tasks import (
     pr_verify,
     pr_watch,
     profile_init,
+    routes_plan,
     run_queue,
     scratch_run,
     service_restart,
@@ -67,6 +72,8 @@ def _parser() -> argparse.ArgumentParser:
     _watch_parsers(sub)
     _session_parsers(sub)
     dispatch.add_parser(sub)
+    change_record.add_parser(sub)
+    hook_probe.add_parser(sub)
     commit_freeze.add_parser(sub)
     scratch_run.add_parser(sub)
     run_queue.add_parser(sub)
@@ -88,7 +95,7 @@ def _profile_init(args) -> int:
     except profile_init.NameTaken as exc:
         print(json.dumps({"error": str(exc)}))
         return 2
-    except (profile_init.InitError, ProjectError, ProfileError, OSError) as exc:
+    except (profile_init.InitError, job_guard.JobRefused, ProjectError, ProfileError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     print(json.dumps(out, indent=2, ensure_ascii=False))
@@ -305,6 +312,9 @@ def _pool_parsers(sub) -> None:
     ru = sub.add_parser("rules", help="The rule files that cover the given paths")
     ru.add_argument("--project", required=True)
     ru.add_argument("paths", nargs="+", help="paths relative to the project's root")
+    sub.add_parser("routes", help="Per project, the projects.json routes block that covers every model route it sends to "
+                   "now, the lines its block lacks, each source that could not be read (exit 1) and why it is refused; "
+                   "no model, nothing written")
 
 
 def _hand_off_parsers(sub) -> None:
@@ -529,16 +539,25 @@ def _withdraw(board: Board, task_ids: list, reason: str) -> dict:
     return out
 
 
+def _github_host_of(board: Board, project: "str | None") -> str:
+    """The project's github_host; the default host when the project cannot be read, which the call that needs it then reports."""
+    try:
+        return pr_review.github_project(board, project).github_host
+    except (TaskError, ProjectError, OSError):
+        return github_host.DEFAULT_HOST
+
+
 def _ci_watch(board: Board, project: str) -> int:
     began = datetime.now().astimezone()
     why = gh_webhook_service.covered(board, project, began, gh_webhook_service.last_pass(board, project))
     if why:
         print(json.dumps({"lines": [], "skipped": [why]}, indent=2))
         return 0
-    secret = pr_service.token()
+    host = _github_host_of(board, project)
+    secret = pr_service.token(host)
 
     def github() -> GitHub:
-        return GitHub(pr_review.github_project(board, project).github, secret)
+        return GitHub(pr_review.github_project(board, project).github, secret, host=host)
     told = gh_webhook_service.tell_outage(board, project, began)
     lines, skipped = [told] if told else [], []
     for poll in (pr_ci.poll, main_ci.poll):
@@ -565,14 +584,25 @@ def _ci_block(board: Board, args) -> int:
     if not pr_ci.SHA.match(args.sha) or not args.branch.strip():
         print(json.dumps({"error": "--branch and the full 40-character lowercase --sha are needed"}))
         return 1
-    secret = pr_service.token()
+    try:
+        git = local_ci.git_project(board.projects_file, args.project)
+    except local_ci.LocalCiError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    if git is not None:
+        code, line = local_ci.block(board.dir.parent, git[0], git[1], args.branch, args.sha, args.timeout_min)
+        print(line)
+        return code
+    host = _github_host_of(board, args.project)
+    secret = pr_service.token(host)
     try:
         repo = pr_review.github_project(board, args.project).github
     except (TaskError, ProjectError, OSError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     job = pr_service.in_job()
-    code, line = ci_block.block(lambda: GitHub(repo, user=True) if job else GitHub(repo, secret), args.branch, args.sha,
+    code, line = ci_block.block(lambda: GitHub(repo, user=True, host=host) if job else GitHub(repo, secret, host=host),
+                                args.branch, args.sha,
                                 args.run_id, args.dispatch, args.timeout_min)
     print(pr_service.redact(line, secret))
     return code
@@ -586,9 +616,11 @@ def _ci(board: Board, args) -> int:
     try:
         if not args.session:
             raise TaskError("ci-wait needs --session <inbox file>, or --block to wait in the command")
+        if local_ci.git_project(board.projects_file, args.project) is not None:
+            raise TaskError("a plain git project's CI is its change record's local result: wait on it with --block")
         line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now(), args.dispatch)
         where = pr_ci.register(board, args.project, line)
-    except (TaskError, OSError) as exc:
+    except (TaskError, OSError, local_ci.LocalCiError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     found, _ = pr_notify.read_inbox(Path(args.session))
@@ -743,6 +775,9 @@ def main(argv=None) -> int:
         return job_install.command(key, args.project, args.apply, args.os)
 
     board = Board()
+    for mod in (change_record, hook_probe):
+        if args.command in mod.COMMANDS:
+            return mod.command(board, args)
     if args.command == "pr-watch":
         return _watch(board, args)
     if args.command == "pr-watch-service":
@@ -783,6 +818,8 @@ def main(argv=None) -> int:
         return _hand_off(board, args)
     if args.command in REPORTS:
         return _report(board, args)
+    if args.command == "routes":
+        return routes_plan.command(board)
     try:
         out = _board_command(board, args)
     except post_text.TextHeld as exc:

@@ -8,6 +8,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from llmorch import config
 from tasks import escape_label, pr_escapes, pr_notify, pr_scorecard, profile_pin
+from tasks import routes as model_routes
 from tasks.board import Board
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -175,7 +176,8 @@ def nightly(board: Board, project: str, ref: str = pr_scorecard.MAIN_REF,
     if cfg["on"]:
         routes = routes_of(cfg, config.HOSTED_CHECK_COMMAND if hosted_command is None else hosted_command)
         if routes:
-            lines.append(f"labeled {label_pending(proj, pr_escapes.merges(proj, ref), rows, routes, stamp)} candidates")
+            with model_routes.sending_for(project):
+                lines.append(f"labeled {label_pending(proj, pr_escapes.merges(proj, ref), rows, routes, stamp)} candidates")
         else:
             lines.append("labeler on, no route has a command; none labeled")
     write_store(store_path(board, project), rows)

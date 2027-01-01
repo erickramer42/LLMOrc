@@ -19,7 +19,8 @@ FILE = "precheck-mode.json"
 GUARD_MARK = ": dispatch push guard"
 MODES = ("full", "quick")
 KEYS = ("fix_rounds", "first_pushes", "default_pushes", "fix_round_log")
-LISTS = ("fix_round_suites",)
+TO_CI = "fix_round_ci_local"
+LISTS = ("fix_round_suites", TO_CI)
 RAW = ("fix_round_ci",)
 SHA = re.compile(r"[0-9a-f]{40}")
 NAME = "fix-round"
@@ -64,10 +65,17 @@ def problem(section: dict) -> str:
     ci = section.get("fix_round_ci", {})
     if not isinstance(ci, dict) or not all(k in STEPS and isinstance(v, str) and v.strip() for k, v in ci.items()):
         return f"fix_round_ci maps a parity step ({', '.join(STEPS)}) to the name of the CI job that runs it"
-    kept = [s for s in LOCAL if s in ci]
+    to_ci = section.get(TO_CI, [])
+    odd = [s for s in to_ci if s not in LOCAL]
+    if odd:
+        return f"{TO_CI} names {odd[0]}; it names a step that stays local by default ({', '.join(LOCAL)})"
+    kept = [s for s in LOCAL if s in ci and s not in to_ci]
     if kept:
-        return (f"fix_round_ci cannot map {kept[0]}: CI's mutation gate runs only on a safety label, which a quick push "
-                "never carries, so the step stays local")
+        return (f"fix_round_ci cannot map {kept[0]} unless {TO_CI} names it: by default CI's mutation gate runs only on "
+                "a safety label, which a quick push never carries, so the step stays local")
+    unmapped = [s for s in to_ci if s not in ci]
+    if unmapped:
+        return f"{TO_CI} names {unmapped[0]}, which fix_round_ci maps to no CI job"
     return ""
 
 
@@ -186,11 +194,14 @@ def on_safety_path(run: precheck.Runner, repo: str, quick: Quick, head: str) -> 
 
 
 def skipped_steps(section: dict) -> Dict[str, str]:
-    """Each parity step the project runs that a named CI job repeats, with that job; a step with no job stays local."""
+    """Each parity step the project runs that a named CI job repeats, with that job; a step with no job stays local, and
+    so does a LOCAL one (mutate) unless fix_round_ci_local names it, for a project whose CI runs it on a non-safety pull
+    request. A push with a safety path in its own diff is full and runs every step, these included."""
     parity = section.get("parity")
     steps = parity.get("steps", list(STEPS)) if parity else []
     ci = section.get("fix_round_ci", {})
-    return {s: ci[s] for s in steps if s in ci}
+    to_ci = section.get(TO_CI, [])
+    return {s: ci[s] for s in steps if s in ci and (s not in LOCAL or s in to_ci)}
 
 
 class Unrunnable(Exception):

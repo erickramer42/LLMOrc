@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import dispatch_fill_holds, dispatch_hub, dispatch_state
+from tasks import dispatch_fill_holds, dispatch_hub, dispatch_state, replace_retry
 from tasks.dispatch_config import Config, DispatchError
 
 FILE = "fill-hold-text.json"
@@ -34,7 +34,7 @@ def _write(cfg: Config, texts: dict) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(texts, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, target)
+    replace_retry.replace(tmp, target)
 
 
 def get(cfg: Config, batch: str) -> Optional[dict]:

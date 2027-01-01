@@ -31,18 +31,18 @@ def denial_id(text: str) -> str:
     return f"hook:{hook.group(1)}" if hook else PERMISSION
 
 
-def denials(log: Path) -> Tuple[int, Optional[str]]:
+def denials(cfg: object, log: Path) -> Tuple[int, Optional[str]]:
     """The count of tools the client was denied and the first one with its input (denial_record)."""
-    rec = denial_record(log)
+    rec = denial_record(cfg, log)
     return rec["denials"], rec["first_denial"]
 
 
-def denial_record(log: Path) -> dict:
+def denial_record(cfg: object, log: Path) -> dict:
     """The denials of one job's stream for its record: their count, the first one with its input, the rule id of every one
     in order (denial_id), and the deny hook's own timeouts, counted apart and not as denials, since no rule refused the
     call; from the result's permission_denials and the denied tool_result errors; the one call the budget pause refused is
     not counted."""
-    client = client_adapter.of()
+    client = client_adapter.of(cfg)
     calls: dict = {}
     seen: dict = {}
     ids: dict = {}

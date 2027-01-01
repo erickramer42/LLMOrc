@@ -12,7 +12,7 @@ from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
-from tasks import dispatch_queue, dispatch_suggest, profile_pin
+from tasks import dispatch_queue, dispatch_suggest, profile_pin, replace_retry
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
@@ -103,18 +103,13 @@ def write(path: Path, items: list[dict]) -> None:
 
 def replace(source: str, path: Path) -> None:
     """os.replace, retried while Windows refuses it because a reader or scanner holds the target open."""
-    deadline = time.monotonic() + REPLACE_WAIT_S
-    while True:
-        try:
-            os.replace(source, path)
-            return
-        except PermissionError:
-            if time.monotonic() > deadline:
-                with contextlib.suppress(OSError):
-                    os.unlink(source)
-                raise RoadmapError(f"{path.name} stayed open in another process for {REPLACE_WAIT_S:g}s, so nothing "
-                                   f"was changed: close what holds it, then retry") from None
-            time.sleep(0.05)
+    try:
+        replace_retry.replace(source, path, REPLACE_WAIT_S)
+    except PermissionError:
+        with contextlib.suppress(OSError):
+            os.unlink(source)
+        raise RoadmapError(f"{path.name} stayed open in another process for {REPLACE_WAIT_S:g}s, so nothing "
+                           f"was changed: close what holds it, then retry") from None
 
 
 @contextlib.contextmanager
@@ -502,9 +497,8 @@ def guarded(item: dict, guard, notes: list[str] | None) -> None:
 def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = None, notes: list[str] | None = None,
           guard=None, extra: dict | None = None, why: str = "", warn: list[str] | None = None) -> dict:
     """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
-    tag clears it, which needs a reason (`why`). A tag with no model takes the model and effort the item's area and size most
-    often merged with, from at least three jobs without a fault; a hand tag that costs more than that gets the suggestion
-    named beside it, in notes. `extra` sets the item's source and moves fields; `guard` is the intake rules, run on the item
+    tag clears it, which needs a reason (`why`). A tag with no model takes the pair dispatch_suggest.basis suggests for the
+    item's area and size; a hand tag that costs more than that gets the suggestion named beside it, in notes. `extra` sets the item's source and moves fields; `guard` is the intake rules, run on the item
     with the tag applied before the lock is taken, so its git and GitHub reads never hold the roadmap file."""
     def apply(item, notes):
         if item["state"] != "open":
@@ -512,11 +506,11 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
         words = " ".join(tag.split())
         area = _area_of(item, words, records or [])
         if _names_no_model(words):
-            found = dispatch_suggest.basis(area, text(item), records or [])
+            found = dispatch_suggest.basis(area, text(item), records or [], "safety" in words.split())
             if not found:
                 raise RoadmapError(f"the tag names no model, and {'area ' + area if area else 'no area'} has no suggestion to apply "
                                    f"(it needs an area, area=<word> or a roadmap tag naming one, and {dispatch_suggest.APPLY_MIN} merged jobs of the same "
-                                   f"text size with no fault and at most one fix round): "
+                                   f"text size with no fault and at most one fix round, or for a non-safety item {dispatch_suggest.APPLY_MIN} clean merges of one pair with a recorded cost): "
                                    f"write {TAG_FORM}")
             words = f"{found[0]} {found[1]} {words}".strip()
             if area and not _tag_area(words):
@@ -527,7 +521,7 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
             raise RoadmapError(f"the tag {words!r} names a model and no effort: write {TAG_FORM}")
         elif notes is not None:
             model, effort = words.split()[:2]
-            beside = dispatch_suggest.beside(model, effort, area, text(item), records or [])
+            beside = dispatch_suggest.beside(model, effort, area, text(item), records or [], "safety" in words.split())
             if beside:
                 notes.append(beside)
         item["ready"] = words

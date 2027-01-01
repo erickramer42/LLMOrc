@@ -29,8 +29,8 @@ FIX = "a test module imports config before the test package scrubs; the earliest
 
 class CleanEnvironmentTests(unittest.TestCase):
 
-    def run_python(self, *args):
-        return subprocess.run([sys.executable, *args], cwd=REPO_ROOT, capture_output=True,
+    def run_python(self, *args, cwd=REPO_ROOT):
+        return subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True,
                               text=True, env={**os.environ, **LEAK})
 
     def test_discovery_loads_config_from_a_clean_environment(self):
@@ -40,12 +40,14 @@ class CleanEnvironmentTests(unittest.TestCase):
                 self.assertEqual(done.stdout.splitlines(), [
                     "[]", "False () http://localhost:11434/api/chat"], FIX + done.stderr)
 
-    def test_a_pattern_run_of_one_module_ignores_a_leaked_hosted_check(self):
+    def test_a_pattern_run_of_one_module_ignores_a_leaked_hosted_check_and_allows_every_route(self):
         probe = ("import unittest; "
                  "unittest.defaultTestLoader.discover('tests', pattern='test_pr_review.py'); "
-                 "from llmorch import config; print(config.HOSTED_CHECK, config.SHADOW_CHECKERS)")
+                 "from llmorch import config; from tasks import routes; "
+                 "print(config.HOSTED_CHECK, config.SHADOW_CHECKERS, routes.allowed.__module__)")
         done = self.run_python("-c", probe)
-        self.assertEqual(done.stdout.strip(), "False ()", FIX + done.stderr)
+        self.assertEqual(done.stdout.strip(), "False () route_default",
+                         FIX + ", and clean_env imports route_default so a run of one module allows every route " + done.stderr)
 
     def test_every_test_module_imports_clean_env_first(self):
         bad = []
@@ -60,9 +62,12 @@ class CleanEnvironmentTests(unittest.TestCase):
                          + ", ".join(bad))
 
     def test_a_targeted_run_starts_from_a_clean_environment(self):
-        for form in ("tests.probe_clean_env", "tests/probe_clean_env.py"):
-            with self.subTest(form=form):
-                done = self.run_python("-m", "unittest", form)
+        from_tests = "import clean_env, unittest; unittest.main('probe_clean_env')"
+        for folder, args in ((REPO_ROOT, ("-m", "unittest", "tests.probe_clean_env")),
+                             (REPO_ROOT, ("-m", "unittest", "tests/probe_clean_env.py")),
+                             (REPO_ROOT / "tests", ("-c", from_tests))):
+            with self.subTest(folder=folder.name, args=args):
+                done = self.run_python(*args, cwd=folder)
                 self.assertEqual(done.returncode, 0, FIX + done.stderr)
 
 

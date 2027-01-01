@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_budget, dispatch_job, dispatch_run, dispatch_state, dispatch_usage  # noqa: E402
+from tasks import dispatch_budget, dispatch_job, dispatch_run, dispatch_state, dispatch_strand, dispatch_usage  # noqa: E402
 from tests.dispatch_fakes import FakeHub, raw_pull, result  # noqa: E402
 from tests.test_dispatch_owns import job  # noqa: E402
 from tests.test_dispatch_strand import BRANCH, Repos, git  # noqa: E402
@@ -148,6 +148,94 @@ class RoundEnd(Repos):
                 self.assertEqual(rec["state"], state)
                 if name != "a wip stop commit":
                     self.assertEqual(self.holds(self.origin), fields["head"])
+
+
+class TakeRefused(RoundEnd):
+    """The next fix round after a round whose own commit the hook refused: it continues from that commit in the locked tree."""
+
+    def refused_round(self):
+        """Round 1 ended blocked with its own commit refused by the hook and its worktree locked; the hub, the pull request's
+        head, the refused commit and the hook's reason."""
+        hub, fields = self.fix_round()
+        why = self.refuse()
+        refused = self.commit(self.wt, "v.txt")
+        rec, _ = self.end(hub, fields)
+        self.assertEqual((rec["state"], rec["round_push_failed"]), ("blocked", refused))
+        return hub, fields["head"], refused, why
+
+    def next_fix(self, head: str) -> dict:
+        return job(kind="fix", round=2, branch=BRANCH, pr=7, head=head, state="running", prev_worktree=str(self.wt))
+
+    def lock(self) -> str:
+        return dispatch_job.lock_reason(self.cfg, str(self.wt)) or ""
+
+    def test_a_fix_round_takes_its_own_refused_commit_in_the_locked_tree_and_is_told_the_refusal(self):
+        _, head, refused, why = self.refused_round()
+        rec = self.next_fix(head)
+        self.assertEqual(dispatch_job.make_worktree(self.cfg, rec), self.wt)
+        self.assertEqual((git(self.wt, "rev-parse", "HEAD"), rec["kept_push"], self.lock()), (refused, refused, ""))
+        self.assertIn(why, rec["kept_push_note"])
+        lead = "\n".join(dispatch_job.fix_lead(self.cfg, rec))
+        self.assertIn(refused[:7], lead)
+        self.assertIn(why, lead)
+
+    def test_a_locked_tree_holding_any_other_commit_or_lock_or_branch_still_blocks_the_round(self):
+        for name in ("a commit past the refused one", "another hand's lock", "another branch"):
+            with self.subTest(name):
+                self.setUp()
+                _, head, refused, _ = self.refused_round()
+                if name == "a commit past the refused one":
+                    self.commit(self.wt, "w2.txt")
+                elif name == "another hand's lock":
+                    git(self.repo, "worktree", "unlock", str(self.wt))
+                    git(self.repo, "worktree", "lock", "--reason", "a person's", str(self.wt))
+                else:
+                    git(self.wt, "checkout", "-q", "-b", "other")
+                kept = git(self.wt, "rev-parse", "HEAD")
+                rec = self.next_fix(head)
+                with self.assertRaisesRegex(dispatch_job.JobError, "is locked: finish it there"):
+                    dispatch_job.make_worktree(self.cfg, rec)
+                self.assertEqual((git(self.wt, "rev-parse", "HEAD"), rec.get("kept_push")), (kept, None))
+                self.assertNotEqual(self.lock(), "")
+
+    def test_the_taken_commit_is_pushed_with_the_hook_on_even_when_the_round_adds_nothing(self):
+        for name in ("the hook passes now", "the hook still refuses", "the round leaves uncommitted work"):
+            with self.subTest(name):
+                self.setUp()
+                hub, head, refused, _ = self.refused_round()
+                rec = self.next_fix(head)
+                dispatch_job.make_worktree(self.cfg, rec)
+                if name == "the hook passes now":
+                    (Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "pre-push").unlink()
+                elif name == "the round leaves uncommitted work":
+                    (self.wt / "u.txt").write_text("u\n", encoding="utf-8")
+                out, pushes = self.end(hub, {"kind": "fix", "round": 2, "pr": 7, "head": head, "start_head": refused,
+                                             "kept_push": refused})
+                self.assertFalse(any("--no-verify" in c for c in pushes), pushes)
+                self.assertNotIn("rescued", out)
+                if name == "the hook passes now":
+                    self.assertEqual((self.holds(self.origin), out.get("round_pushed")), (refused, refused))
+                else:
+                    self.assertEqual(self.holds(self.origin), head)
+                    self.assertEqual(self.lock(), dispatch_job.LOCK_REASON)
+                if name == "the hook still refuses":
+                    self.assertEqual((out["state"], out.get("round_push_failed")), ("blocked", refused))
+
+    def test_a_fix_round_that_could_not_start_keeps_the_earlier_worktree_and_its_refused_commit_off_origin(self):
+        hub, head, refused, _ = self.refused_round()
+        self.commit(self.wt, "w2.txt")
+        rec = self.next_fix(head)
+        with mock.patch("tasks.dispatch_run.dispatch_env.build", return_value=mock.Mock()), \
+                mock.patch("tasks.dispatch_run.dispatch_job.free_gb", return_value=None), \
+                mock.patch.object(dispatch_state, "BEAT_S", 0.01):
+            dispatch_run.run_job(self.cfg, mock.Mock(), rec, hub, self.notify, run=subprocess.run, fill=lambda: None)
+        disk = dispatch_state.on_disk(self.cfg.state_dir, rec)
+        self.assertEqual((disk["state"], disk["worktree"]), ("blocked", str(self.wt)))
+        self.assertIn("is locked", disk["note"])
+        self.assertEqual(disk.get("kept_push"), refused)
+        said = []
+        dispatch_strand.sweep(self.cfg, dispatch_state.read_all(self.cfg.state_dir), hub, said.append)
+        self.assertEqual((self.holds(self.origin), said), (head, []))
 
 
 if __name__ == "__main__":

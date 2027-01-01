@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from agent_tools import capacity, notes_sweep
-from tasks import dispatch_hold, dispatch_m68, dispatch_state
+from tasks import dispatch_hold, dispatch_m68, dispatch_state, replace_retry
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError
 from tasks.dispatch_step import Step
@@ -111,7 +111,7 @@ def remember(cfg: Config, found: List[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(sorted(set(found)), indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    replace_retry.replace(tmp, path)
 
 
 def report(cfg: Config, say: Say, notify: Optional[Notify] = None, hours: int = HOURS, hub=None, log: Optional[str] = None,

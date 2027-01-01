@@ -1,8 +1,10 @@
-# LLMOrc
+# Takkel
+
+_From Norwegian *takkel*, a ship's tackle: blocks and line that let a small crew lift what none of them could hold. The verb *takle* is to take a thing on._
 
 Reliable results from unreliable LLMs.
 
-LLMOrc is an orchestration layer for coding. It takes a queued roadmap
+Takkel is an orchestration layer for coding. It takes a queued roadmap
 item, runs a coding agent on it in its own worktree, and carries the pull
 request through checks, review and fix rounds to a merge. Models write and
 critique; Python enforces the checks, routes the work and decides, and a
@@ -29,7 +31,7 @@ OBD-II scan tool.
 - Tools that need no model: test-log digests, stale builds, build and test
   locks, merge dry runs and a roadmap, for any coding agent
   ([usage](docs/usage.md)).
-- Measured like an experiment: 91 registered measurements, each with a
+- Measured like an experiment: 92 registered measurements, each with a
   prediction and ship rule written before its first sample
   ([index](docs/decisions/README.md)).
 
@@ -100,14 +102,18 @@ command adds (an authenticated `gh`, a coding client's CLI, Ollama).
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
-pip install .
+pip install ".[mcp]"
 python -m unittest discover -s tests       # no model needed
+
+# the projects file (git-ignored), from the example; name your projects in it:
+cp examples/projects.example.json projects.json
 
 # add the skills, MCP entry and checks to another repository, from this checkout:
 python plugin install path/to/repo
 python plugin check path/to/repo           # proves the wiring, no model
 
-# see what the dispatcher would run next; starts nothing:
+# see what the dispatcher would run next; starts nothing. It reads the project's
+# roadmap file (docs/roadmap.json in the example's ../example-project):
 python -m tasks dispatch plan --project <name>
 
 # review a diff with Ollama running and the models from config.py pulled:

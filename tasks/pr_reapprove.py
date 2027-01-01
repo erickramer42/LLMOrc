@@ -8,6 +8,7 @@ from typing import Callable, List, Optional, Tuple
 from tasks import (
     kinds,
     pr_carry,
+    pr_head_checks,
     pr_hosted,
     pr_intent,
     pr_moves,
@@ -252,7 +253,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     an unsettled review of any event (pr_hosted.unsettled) included, needs a full read
     from pr-submit."""
     proj = github_project(board, project)
-    gh = gh or GitHub(proj.github)
+    gh = gh or GitHub(proj.github, host=proj.github_host)
     pull = _open_pull(gh, number)
     if pull["draft"]:
         raise NotEligible(f"#{number} is a draft, which gets no approval")
@@ -288,7 +289,7 @@ def reapprove(board: Board, project: str, number: int, gh: Optional[GitHub] = No
     if held:
         raise NotEligible(f"no approval carries to {head[:12]}: {held}")
     note = check_attribution(gh, proj, number)
-    got = gh.checks(head, proj.unrun_cancels)
+    got = pr_head_checks.read(gh, proj, head, pull.get("base_ref"))
     if not got.green:
         raise NotGreen(head, got)
     record = {"repo": proj.github, "pr": number, "head": head, **fields,

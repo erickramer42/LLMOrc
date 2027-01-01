@@ -63,7 +63,7 @@ def red_round(cfg: Config, hub: Hub, rec: dict, records: List[dict], problem: st
                 or dispatch_end.is_safety(cfg, pull) or dispatch_end.held_items(cfg, pull)
                 or dispatch_end.person_problem(cfg, hub, pull)):
             return {}
-        rep = (read or ci.report)(ci.Gh(cfg.github), int(rec["pr"]),
+        rep = (read or ci.report)(ci.Gh(cfg.github, host=cfg.github_host), int(rec["pr"]),
                                   pull={"number": rec["pr"], "head": {"ref": pull["branch"], "sha": pull["head"]}})
     except (HubError, dispatch_end.ReviewUnread, *brief_pr.FAILS):
         return {}
@@ -111,7 +111,7 @@ def text(cfg: Config, rec: dict, items: List[str], red_again: bool = False) -> s
 def block(cfg: Config, rec: dict, notify: Optional[Notify] = None, hub: Optional[Hub] = None, red_again: bool = False) -> str:
     """The record blocked at the round cap, its worktree's work pushed to origin first, written, and report_to told once with
     its pull request, open review items and the owner decision; red_again says the one automatic red-CI round already ran."""
-    hub = hub or Hub(cfg.github, acts=cfg.state_dir)
+    hub = hub or Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)
     tree = Path(rec["worktree"]) if rec.get("worktree") else None
     if tree and tree.is_dir() and not rec.get("report"):
         rec.update(dispatch_strand.push(cfg, hub, rec, tree))

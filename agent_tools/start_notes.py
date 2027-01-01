@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from tasks import github_host
+
 SHA = re.compile(r"(?<![\w/.#-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])")
 PREFIXES = ("feat", "fix", "test", "docs", "refactor", "chore", "ci", "hotfix", "integ", "land", "perf", "build", "revert")
 FILE_END = re.compile(r"\.(?:md|py|json|txt|sh|ps1|yml|yaml|toml|cpp|h|hpp|cmake|ini|log|jsonl)$")
@@ -104,11 +106,11 @@ def _check_paths(root: Path, paths: list) -> list:
             for p in paths if not (root / p).exists()]
 
 
-def pulls(github: Optional[str], root: Path, run: Callable = subprocess.run) -> dict:
+def pulls(github: Optional[str], root: Path, run: Callable = subprocess.run, host: str = github_host.DEFAULT_HOST) -> dict:
     """{number: state} of the last PULLS pull requests in any state, from one gh pr list call; raises OSError or ValueError."""
     repo = ["--repo", github] if github else []
     out = run(["gh", "pr", "list", *repo, "--state", "all", "--limit", str(PULLS), "--json", "number,state"],
-              capture_output=True, check=False, cwd=root)
+              capture_output=True, check=False, cwd=root, **github_host.gh_kwargs(host))
     if out.returncode != 0:
         raise ValueError("gh pr list failed: " + (out.stderr or b"").decode("utf-8", "replace").strip()[:200])
     return {p["number"]: p["state"] for p in json.loads(out.stdout.decode("utf-8") or "[]")}

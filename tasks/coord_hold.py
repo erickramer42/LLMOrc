@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from tasks import notice_hold, pipe_inbox
+from tasks import notice_hold, notice_level, pipe_inbox
 
 KIND = "restart"
 
@@ -41,10 +41,10 @@ def window(project: str, coordinator: str) -> dict:
     return _read(path_of(project, coordinator, "window.json"))
 
 
-def open_window(project: str, coordinator: str, inbox: Path, session_id: str) -> None:
+def open_window(project: str, coordinator: str, inbox: Path, session_id: str, now_kinds=(), now_min: int = 10) -> None:
     """From the ask on, every line for the inbox is held; the socket the old session saved and the time are kept, so
-    the release to the fresh session waits for an inbox written after them. A window already open is kept with its
-    time."""
+    the release to the fresh session waits for an inbox written after them. A line of now_kinds (the project's
+    notify.batch_now) waits at most now_min minutes (release_due). A window already open is kept with its time."""
     where = path_of(project, coordinator, "window.json")
     with notice_hold.locked(path_of(project, coordinator, "held.lock")):
         if _read(where).get("to"):
@@ -53,8 +53,37 @@ def open_window(project: str, coordinator: str, inbox: Path, session_id: str) ->
         where.parent.mkdir(parents=True, exist_ok=True)
         part = where.with_name(where.name + ".part")
         part.write_text(json.dumps({"to": str(inbox), "socket": (box or {}).get("socket"), "session_id": session_id,
-                                    "since": notice_hold.stamp(notice_hold.now())}), encoding="utf-8")
+                                    "since": notice_hold.stamp(notice_hold.now()), "now": list(now_kinds),
+                                    "now_min": now_min}), encoding="utf-8")
         os.replace(part, where)
+
+
+def _now_kind(text: str, where: Path, shut: dict) -> bool:
+    kinds = shut.get("now")
+    return isinstance(kinds, list) and bool(kinds) and notice_level.decide(text, [], str(where), None, False, False)[0] in kinds
+
+
+def _send_due(held: Path, shut: dict, deliver: Optional[Callable]) -> str:
+    """Under the window's lock: sends the held lines of a now kind that waited the window's now_min to its inbox, in
+    one write, oldest first, and keeps the rest; why they stay held, or ""."""
+    limit = shut.get("now_min")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not shut.get("to"):
+        return ""
+    entries, at = notice_hold.read(held), notice_hold.now()
+    due = [e for e in entries if e.get("now") and notice_hold.age_s(e, at) >= limit * 60]
+    if not due:
+        return ""
+    why = (deliver or pipe_inbox.send_raw)(Path(shut["to"]), [e["text"] for e in due])
+    if not why:
+        notice_hold.write(held, [e for e in entries if not any(e is d for d in due)])
+    return why
+
+
+def release_due(project: str, coordinator: str, deliver: Optional[Callable] = None) -> str:
+    """The held lines of a now kind past the window's now_min to the inbox it names, the window kept open for the
+    rest; "" when sent or none is due, else why they stay held."""
+    with notice_hold.locked(path_of(project, coordinator, "held.lock")):
+        return _send_due(path_of(project, coordinator, "held.json"), window(project, coordinator), deliver)
 
 
 def _windows() -> List[Path]:
@@ -66,10 +95,11 @@ def _windows() -> List[Path]:
 
 def gate(where: Path, lines: List[str]) -> bool:
     """True when a coordinator's window names the inbox `where`: the lines went into its held file, after those held
-    before, and the caller sends nothing. False when no window names it, or its lock stays taken (the lines are sent
-    then, so none is lost)."""
+    before, and the caller sends nothing; the held lines of a now kind past the window's now_min go out then
+    (_send_due). False when no window names it, or its lock stays taken (the lines are sent then, so none is lost)."""
     for found in _windows():
-        if not _same(_read(found).get("to") or "", where):
+        shut = _read(found)
+        if not _same(shut.get("to") or "", where):
             continue
         stem = found.name[:-len("window.json")]
         try:
@@ -80,7 +110,9 @@ def gate(where: Path, lines: List[str]) -> bool:
                 at = notice_hold.stamp(notice_hold.now())
                 entries = notice_hold.read(held)
                 notice_hold.write(held, [*entries, *({"key": f"{at}-{len(entries) + n}", "to": str(where), "kind": KIND,
-                                                      "text": t, "at": at} for n, t in enumerate(lines))])
+                                                      "text": t, "at": at, "now": _now_kind(t, where, shut)}
+                                                     for n, t in enumerate(lines))])
+                _send_due(held, shut, None)
                 return True
         except TimeoutError:
             return False

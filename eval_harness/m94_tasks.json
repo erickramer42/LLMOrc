@@ -1,0 +1,586 @@
+{
+ "seed": "M-94",
+ "tip": "9d04fe9d31006b8db960b9077abed9c7deedb77b",
+ "since": "2026-12-15",
+ "tasks": [
+  {
+   "pr": 517,
+   "merge": "03ac9df6c4ee000181b082e06467933a30d02cf9",
+   "base": "a979f4b5e370c7b4f7c263863a5c212e0df6cdfa",
+   "tests": [
+    "tests.test_lumo_dev_read",
+    "tests.test_lumo_dev_score"
+   ]
+  },
+  {
+   "pr": 151,
+   "merge": "0beaeab24fce67baf42ac73e43c449d28f3fef2f",
+   "base": "2d303c1afd322c18aee2efd6374a8c3e46e3e9a4",
+   "tests": [
+    "tests.test_agent_review"
+   ]
+  },
+  {
+   "pr": 115,
+   "merge": "9696de42899429d7f2db7302610d9059fd4164c4",
+   "base": "9060d30d03ae9db0e1fce314e68658abfc5b3f9d",
+   "tests": [
+    "tests.test_gh_webhook"
+   ]
+  },
+  {
+   "pr": 459,
+   "merge": "a8ca9610a063f133efd7a1669cd169565da57bf6",
+   "base": "b464ca1e0437704bb58ebff1aa2ef156465c184d",
+   "tests": [
+    "tests.test_dispatch_import_order"
+   ]
+  },
+  {
+   "pr": 310,
+   "merge": "50b4c5145e1d15b4b27a4b5dc13d01e1cdadd4d3",
+   "base": "7595bdfc7b109590920b2409d5356784b5e5320e",
+   "tests": [
+    "tests.test_dispatch_reads"
+   ]
+  },
+  {
+   "pr": 295,
+   "merge": "c62538aabb8128ff57b75799197706d277d42b20",
+   "base": "63924874527565dd3b14d5bfa3d880445e8deca3",
+   "tests": [
+    "tests.test_pr_stale"
+   ]
+  },
+  {
+   "pr": 103,
+   "merge": "bc952ba2a3f159d1151c5760fe33ebd334dba43b",
+   "base": "60c241f07e0f3264cdb9e986261d88ea94e6d01d",
+   "tests": [
+    "tests.test_main_ci"
+   ]
+  },
+  {
+   "pr": 101,
+   "merge": "a6b2bd2e9aec687f651f7e0cfa3879ff90de3efc",
+   "base": "66a9af642074562b69112b4aeb73b6bdfdf2c533",
+   "tests": [
+    "tests.test_dispatch_safety"
+   ]
+  },
+  {
+   "pr": 104,
+   "merge": "52dc606f4ec0c5f5505eee43ab90a24dbcd32647",
+   "base": "bc952ba2a3f159d1151c5760fe33ebd334dba43b",
+   "tests": [
+    "tests.test_dispatch_queue"
+   ]
+  },
+  {
+   "pr": 215,
+   "merge": "4960f3ca91c1713b6adb39d8d9bdf252b95adba4",
+   "base": "9bca7306b81ea9e475ab84750f592170f96c0463",
+   "tests": [
+    "tests.test_dispatch_batch"
+   ]
+  },
+  {
+   "pr": 139,
+   "merge": "ae16ea928950862abbbe2b241b7c49b9b1218ded",
+   "base": "c14f239bbd93598d5ee050ee2168561f7e808239",
+   "tests": [
+    "tests.test_pr_settled"
+   ]
+  },
+  {
+   "pr": 112,
+   "merge": "ebe4ce1d2f8fed3b12613c7279f2a7a985db797c",
+   "base": "02514405629ba24c2748e08e41b74aa8ae7da786",
+   "tests": [
+    "tests.test_dispatch_safety"
+   ]
+  },
+  {
+   "pr": 319,
+   "merge": "4e48158c4e6521babcc5aad27ec7ce556fd7cf13",
+   "base": "c396da138fb7228baa89ea6854100ffc636f6ac9",
+   "tests": [
+    "tests.test_shell_text"
+   ]
+  },
+  {
+   "pr": 328,
+   "merge": "5ff4491b8ebcb73e50afe30d8c7890db2b0ebf1a",
+   "base": "218706ba8e951c5406331e0852f4c6ada88bbe8e",
+   "tests": [
+    "tests.test_deny_spellings",
+    "tests.test_shell_text"
+   ]
+  },
+  {
+   "pr": 317,
+   "merge": "1adcfa486dbfb637d1fe1a0900759d404f957456",
+   "base": "04b8be76c38868d93b4b2335d8875d1de1ae8939",
+   "tests": [
+    "tests.test_coord_hooks"
+   ]
+  },
+  {
+   "pr": 579,
+   "merge": "ea6d97fd166fd4fa359345dc5fc6ab3ef49be49b",
+   "base": "a75b836b4b7d25f1d3cbe2ec3151fa90a2c5d4ea",
+   "tests": [
+    "tests.test_dispatch_end"
+   ]
+  },
+  {
+   "pr": 164,
+   "merge": "1bec8e16103f634d1a539ab638358e2538bed831",
+   "base": "3be0fc64935b1c4f2a6a6b7fe420c0a9a826e324",
+   "tests": [
+    "tests.test_agent_lane_status"
+   ]
+  },
+  {
+   "pr": 149,
+   "merge": "2d303c1afd322c18aee2efd6374a8c3e46e3e9a4",
+   "base": "5129b1d2685e659e3ef75c60828a953738f318a2",
+   "tests": [
+    "tests.test_prose_tells"
+   ]
+  },
+  {
+   "pr": 334,
+   "merge": "4e453e65b69d2bc2286f81c99b341b5a6d8bcc02",
+   "base": "09410a34a76f86f6943d17354d60c914309eff60",
+   "tests": [
+    "tests.test_dispatch_deeper",
+    "tests.test_dispatch_pilot",
+    "tests.test_dispatch_strand"
+   ]
+  },
+  {
+   "pr": 395,
+   "merge": "cb471532cce8ce422f38db93e9ab060680621e79",
+   "base": "9f966352ad020f8265eda7db997349fc4690b638",
+   "tests": [
+    "tests.test_dispatch_done",
+    "tests.test_dispatch_unattended"
+   ]
+  },
+  {
+   "pr": 583,
+   "merge": "b7a6f7092c141625f7910020f8dc3c435e3d17d6",
+   "base": "2d6be34c013f628daafd51876d8770c998a1bd5d",
+   "tests": [
+    "tests.test_ci_green",
+    "tests.test_ci_line",
+    "tests.test_main_ci"
+   ]
+  },
+  {
+   "pr": 481,
+   "merge": "567735d406e20992430a178fd7435908dfef34bb",
+   "base": "a65618f34edb72a68ac82b43d185c8b6fc706c72",
+   "tests": [
+    "tests.test_dispatch_usage",
+    "tests.test_pr_stale_fix"
+   ]
+  },
+  {
+   "pr": 471,
+   "merge": "203f264b3169a3f5b4eb731f0cc5611f777c6957",
+   "base": "e25e022a1e2d253c3a7769e37a6b93a027f32c29",
+   "tests": [
+    "tests.test_pr_review",
+    "tests.test_pr_watch"
+   ]
+  },
+  {
+   "pr": 594,
+   "merge": "0753044fe462733d060a4bb36c4410e91e2ac4d1",
+   "base": "a87ffe1ba7fa76e13b6f723b950a2b7cf8edc4b2",
+   "tests": [
+    "tests.test_dispatch_scrub"
+   ]
+  }
+ ],
+ "left_out": [
+  {
+   "pr": 311,
+   "why": "205 code lines"
+  },
+  {
+   "pr": 516,
+   "why": "the empty attempt ends in 3 error(s) and 6 failure(s)"
+  },
+  {
+   "pr": 581,
+   "why": "changes eval_harness/raw_call.py"
+  },
+  {
+   "pr": 573,
+   "why": "the empty attempt ends in 2 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 473,
+   "why": "the empty attempt ends in 6 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 247,
+   "why": "changes plugin/hooks/deny.example.json"
+  },
+  {
+   "pr": 219,
+   "why": "the empty attempt ends in 24 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 65,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 214,
+   "why": "the empty attempt ends in 5 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 127,
+   "why": "changes plugin/hooks/deny.example.json"
+  },
+  {
+   "pr": 166,
+   "why": "changes plugin/hooks/deny.example.json"
+  },
+  {
+   "pr": 96,
+   "why": "changes eval_harness/m54_items.py"
+  },
+  {
+   "pr": 181,
+   "why": "418 code lines"
+  },
+  {
+   "pr": 495,
+   "why": "the empty attempt ends in 23 error(s) and 4 failure(s)"
+  },
+  {
+   "pr": 180,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 276,
+   "why": "the empty attempt ends in 1 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 584,
+   "why": "changes profiles/llmorch/ci-projects.json"
+  },
+  {
+   "pr": 320,
+   "why": "the empty attempt ends in 1 error(s) and 3 failure(s)"
+  },
+  {
+   "pr": 124,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 265,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 472,
+   "why": "the empty attempt ends in 1 error(s) and 1 failure(s)"
+  },
+  {
+   "pr": 538,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 111,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 275,
+   "why": "changes profiles/havne/lanes.json"
+  },
+  {
+   "pr": 448,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 429,
+   "why": "changes eval_harness/m54_labeler.py"
+  },
+  {
+   "pr": 226,
+   "why": "changes profiles/havne/lanes.json"
+  },
+  {
+   "pr": 113,
+   "why": "the empty attempt ends in 3 error(s) and 6 failure(s)"
+  },
+  {
+   "pr": 414,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 205,
+   "why": "the empty attempt ends in 11 error(s) and 1 failure(s)"
+  },
+  {
+   "pr": 522,
+   "why": "154 code lines"
+  },
+  {
+   "pr": 449,
+   "why": "no test module of its own"
+  },
+  {
+   "pr": 114,
+   "why": "the empty attempt ends in 6 error(s) and 1 failure(s)"
+  },
+  {
+   "pr": 272,
+   "why": "the empty attempt ends in 2 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 183,
+   "why": "changes profiles/llmorch/dispatch-deny.json"
+  },
+  {
+   "pr": 372,
+   "why": "the empty attempt ends in 2 error(s) and 2 failure(s)"
+  },
+  {
+   "pr": 385,
+   "why": "253 code lines"
+  },
+  {
+   "pr": 564,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 74,
+   "why": "the empty attempt ends in 1 error(s) and 2 failure(s)"
+  },
+  {
+   "pr": 354,
+   "why": "changes agent_tools/lane_launch.json"
+  },
+  {
+   "pr": 227,
+   "why": "598 code lines"
+  },
+  {
+   "pr": 93,
+   "why": "the empty attempt ends in 2 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 299,
+   "why": "the empty attempt ends in 17 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 131,
+   "why": "changes tests_mcp/test_lifecycle.py"
+  },
+  {
+   "pr": 618,
+   "why": "the empty attempt ends in 1 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 602,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 119,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 610,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 392,
+   "why": "152 code lines"
+  },
+  {
+   "pr": 117,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 144,
+   "why": "160 code lines"
+  },
+  {
+   "pr": 125,
+   "why": "changes profiles/havne/lanes.json"
+  },
+  {
+   "pr": 132,
+   "why": "changes scripts/docs_gaps_baseline.txt"
+  },
+  {
+   "pr": 409,
+   "why": "203 code lines"
+  },
+  {
+   "pr": 452,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 206,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 171,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 99,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 597,
+   "why": "the empty attempt ends in 6 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 615,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 382,
+   "why": "the empty attempt ends in 0 error(s) and 0 failure(s)"
+  },
+  {
+   "pr": 196,
+   "why": "327 code lines"
+  },
+  {
+   "pr": 193,
+   "why": "265 code lines"
+  },
+  {
+   "pr": 404,
+   "why": "154 code lines"
+  },
+  {
+   "pr": 154,
+   "why": "1097 code lines"
+  },
+  {
+   "pr": 208,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 546,
+   "why": "changes profiles/llmorch/dispatch-deny.json"
+  },
+  {
+   "pr": 135,
+   "why": "changes eval_harness/m58_verify.py"
+  },
+  {
+   "pr": 292,
+   "why": "the empty attempt ends in 1 error(s) and 3 failure(s)"
+  },
+  {
+   "pr": 591,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 216,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 437,
+   "why": "246 code lines"
+  },
+  {
+   "pr": 148,
+   "why": "changes docs/fixtures/judge_cases.json"
+  },
+  {
+   "pr": 224,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 118,
+   "why": "167 code lines"
+  },
+  {
+   "pr": 274,
+   "why": "the empty attempt ends in 3 error(s) and 1 failure(s)"
+  },
+  {
+   "pr": 185,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 527,
+   "why": "171 code lines"
+  },
+  {
+   "pr": 530,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 199,
+   "why": "changes plugin/hooks/deny.example.json"
+  },
+  {
+   "pr": 543,
+   "why": "the empty attempt ends in 7 error(s) and 7 failure(s)"
+  },
+  {
+   "pr": 455,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 273,
+   "why": "485 code lines"
+  },
+  {
+   "pr": 505,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 220,
+   "why": "161 code lines"
+  },
+  {
+   "pr": 312,
+   "why": "the empty attempt ends in 4 error(s) and 4 failure(s)"
+  },
+  {
+   "pr": 159,
+   "why": "690 code lines"
+  },
+  {
+   "pr": 105,
+   "why": "changes tests_mcp/test_lifecycle.py"
+  },
+  {
+   "pr": 613,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 262,
+   "why": "the empty attempt ends in 1 error(s) and 7 failure(s)"
+  },
+  {
+   "pr": 165,
+   "why": "changes examples/projects.example.json"
+  },
+  {
+   "pr": 213,
+   "why": "names the GPU"
+  },
+  {
+   "pr": 548,
+   "why": "changes profiles/llmorch/dispatch-deny.json"
+  },
+  {
+   "pr": 307,
+   "why": "1036 code lines"
+  }
+ ]
+}

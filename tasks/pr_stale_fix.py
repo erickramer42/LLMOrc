@@ -107,7 +107,7 @@ def _held(board: Board, cfg: Config, item: dict) -> List[pr_open_items.Item]:
     """The must-fix items open at the item's head (pr_open_items: an item of a posted review that holds or is stale at the
     head, an unresolved thread, an open blocker); a TaskError when they cannot be read."""
     proj = pr_review.github_project(board, cfg.project)
-    return [i for i in pr_open_items.open_items(board, proj, GitHub(proj.github), item["pr"], item["head"])
+    return [i for i in pr_open_items.open_items(board, proj, GitHub(proj.github, host=proj.github_host), item["pr"], item["head"])
             if i.kind != "job"]
 
 

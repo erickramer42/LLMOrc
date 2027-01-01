@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from agent_tools import person_review, prose_tells
-from tasks import dispatch_acts, dispatch_env, stop_writes
+from tasks import dispatch_acts, dispatch_env, github_host, stop_writes
 
 FIELDS = ("number,state,isDraft,headRefOid,headRefName,files,changedFiles,labels,body,autoMergeRequest,mergeable,"
           "reviewDecision,statusCheckRollup,author,mergeStateStatus,baseRefName")
@@ -133,12 +133,14 @@ def _pull(raw: dict) -> Pull:
 
 
 class Hub:
-    def __init__(self, repo: str, run: Callable = subprocess.run, acts: Optional[Path] = None):
+    def __init__(self, repo: str, run: Callable = subprocess.run, acts: Optional[Path] = None,
+                 host: str = github_host.DEFAULT_HOST):
         """acts is the dispatcher's state folder, where each pull request write is recorded (dispatch_acts); a write with
-        none refuses, since GitHub would name the user's login for it and a reader would take it for a person's."""
-        self.repo, self._run, self.acts = repo, run, acts
+        none refuses, since GitHub would name the user's login for it and a reader would take it for a person's.
+        host is the project's github_host: gh runs against it, on the user's login for it."""
+        self.repo, self._run, self.acts, self.host = repo, run, acts, host
         # trap: the review account's token never reaches gh here, so every pull request write is the user's own login
-        self._env = {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS}
+        self._env = github_host.gh_env(host, {k: v for k, v in os.environ.items() if k not in dispatch_env.GH_TOKEN_VARS})
         if acts is not None:
             with contextlib.suppress(OSError):
                 dispatch_acts.begin(acts)
@@ -155,17 +157,40 @@ class Hub:
             raise HubError(f"gh {' '.join(args[:2])} failed: {(out.stderr or '').strip()[:300]}")
         return out.stdout or ""
 
+    def _all_files(self, number: int, count: int, seen: List[str]) -> List[str]:
+        """The changed files of a pull request whose `gh pr view` or `gh pr list` listed `seen` of the `count` it counts: those
+        when they are all, else the paths `gh api --paginate` reads from the pull request's files. HubError when that list is
+        still shorter than the count, unreadable, or gives a path twice, so a list that is not whole never reaches the safety
+        globs or the overlap rule."""
+        if len(seen) >= count:
+            return seen
+        what = f"gh api pulls/{number}/files"
+        out = self._gh("api", "--paginate", f"repos/{self.repo}/pulls/{int(number)}/files?per_page={PER_PAGE}",
+                       "--jq", ".[] | .filename | @json")
+        try:
+            paths = [json.loads(line) for line in out.splitlines() if line.strip()]
+        except ValueError:
+            paths = None
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths) or len(set(paths)) != len(paths):
+            raise HubError(f"{what}: unreadable answer (not a list of distinct paths): a person checks it")
+        if len(paths) < count:
+            raise HubError(f"{what}: {len(paths)} of {count} changed files listed, so the safety globs cannot read them all: "
+                           "a person checks and arms it")
+        return paths
+
     def view(self, number: int) -> Pull:
-        """The pull request; HubError when gh shows fewer changed files than it counts, since the safety globs read them all."""
+        """The pull request; its files past the 100 gh lists are read from the REST list (_all_files), and HubError when they
+        stay fewer than it counts, since the safety globs read them all."""
         try:
             raw = json.loads(self._gh("pr", "view", str(number), "--repo", self.repo, "--json", FIELDS))
             pull = _pull(raw)
         except (ValueError, KeyError, TypeError) as exc:
             raise HubError(f"gh pr view {number}: unreadable answer ({type(exc).__name__})") from None
         count = raw.get("changedFiles")
-        if not isinstance(count, int) or len(pull["files"]) < count:
+        if not isinstance(count, int) or isinstance(count, bool):
             raise HubError(f"gh pr view {number}: {len(pull['files'])} of {count} changed files listed, so the safety globs "
                            "cannot read them all: a person checks and arms it")
+        pull["files"] = self._all_files(number, count, pull["files"])
         return pull
 
     def state(self, number: int) -> str:
@@ -226,14 +251,17 @@ class Hub:
                            "close some or a person checks")
         for p in listed:
             count, seen = p.get("changedFiles"), p.get("files")
-            if not isinstance(count, int) or not isinstance(seen, list) or len(seen) < count:
+            if not isinstance(count, int) or isinstance(count, bool) or not isinstance(seen, list):
                 raise HubError(f"gh pr list: pull request {p.get('number')} lists {len(seen) if isinstance(seen, list) else 0} of "
                                f"{count} changed files, so its files cannot all be read: a person checks")
         try:
-            return [{"number": _number(p), "branch": p.get("headRefName") or "", "files": [f["path"] for f in p.get("files") or []]}
-                    for p in listed]
+            found = [{"number": _number(p), "branch": p.get("headRefName") or "", "files": [f["path"] for f in p["files"]]}
+                     for p in listed]
         except (KeyError, TypeError) as exc:
             raise HubError(f"gh pr list: unreadable answer ({type(exc).__name__})") from None
+        for entry, p in zip(found, listed):
+            entry["files"] = self._all_files(entry["number"], p["changedFiles"], entry["files"])
+        return found
 
     def own(self) -> List[dict]:
         """The pull request actions on record in the state folder (dispatch_acts); HubError when they cannot be read, since a

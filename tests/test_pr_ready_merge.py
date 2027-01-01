@@ -1,7 +1,6 @@
 """The ready check (ADR-0193) on real git merges, with a fake step runner, build slot and fix route."""
 
 import clean_env  # noqa: F401  # isort: skip
-import contextlib
 import json
 import subprocess
 import sys
@@ -33,10 +32,11 @@ def git(root, *args):
 
 
 class Slot:
-    """A build slot stand-in: free or taken, and counting the steps run holding it."""
+    """A build slot stand-in: free or taken at the check, each take at once won or lost in turn (won past the list), and
+    counting the steps run holding it."""
 
-    def __init__(self, free=True):
-        self.free, self.taken = free, []
+    def __init__(self, free=True, takes=()):
+        self.free, self.takes, self.taken, self.holding = free, list(takes), [], False
 
     def free_now(self):
         return self.free
@@ -44,13 +44,18 @@ class Slot:
     def what(self):
         return "slot wsl, held by another build"
 
-    @contextlib.contextmanager
-    def held(self, priority, command, say=None):
+    def take_now(self, priority, command, say=None):
+        if self.takes and not self.takes.pop(0):
+            return False
         self.taken.append(command)
-        yield self
+        self.holding = True
+        return True
+
+    def drop(self):
+        self.holding = False
 
     def child_env(self, env):
-        return {**env, "SLOT": "held"}
+        return {**env, "SLOT": "held" if self.holding else "dropped"}
 
 
 class ReadyCheck(unittest.TestCase):
@@ -227,12 +232,25 @@ class ReadyCheck(unittest.TestCase):
         self.assertFalse(pr_ready_merge.state_path(self.board, "demo").exists())
         self.assertIsNone(self.check())
 
-    def test_a_taken_build_slot_waits_for_a_later_pass_and_keeps_nothing(self):
-        self.slot.free = False
-        self.assertIn("waits for the build slot (slot wsl, held by another build)", self.check())
-        self.assertEqual(self.ran, [])
-        self.slot.free = True
+    def test_a_build_slot_not_free_at_once_at_any_build_step_leaves_the_check_to_a_later_pass_and_keeps_nothing(self):
+        """The pass never waits for the slot: taken at the check, between the check and the take, or at a later build
+        step, even after a step failed, the draft stays one with the busy line, no result is kept and no note goes."""
+        self.setting({**SECTION, "steps": SECTION["steps"] + [{"name": "pack", "run": ["pack"], "build": True}]})
+        busy = "the ready check waits for the build slot (slot wsl, held by another build); it runs at a later pass"
+        for label, free, takes, codes, ran in (
+                ("taken at the check", False, [], {}, []),
+                ("taken between the check and the take", True, [False], {}, ["check-reg"]),
+                ("taken at the second build step", True, [True, False], {}, ["check-reg", "abi-check"]),
+                ("taken after a step failed", True, [False], {"check-reg": (1, "FAILED: x\n")}, ["check-reg"])):
+            with self.subTest(label):
+                self.ran, self.slot, self.codes = [], Slot(free, takes), codes
+                self.assertEqual(self.check(), busy)
+                self.assertEqual([argv[0] for argv, _, _ in self.ran], ran)
+                self.assertEqual((self.fixes, self.slot.holding), ([], False))
+                self.assertFalse(pr_ready_merge.state_path(self.board, "demo").exists())
+        self.ran, self.slot, self.codes = [], Slot(), {}
         self.assertIsNone(self.check())
+        self.assertEqual([slot for _, _, slot in self.ran], [None, "held", "held"])
 
     def test_a_setting_that_does_not_load_holds_the_ready(self):
         for section, words in ((["x"], "is an object"), ({"on": True}, "steps is a non-empty list"),
@@ -249,20 +267,27 @@ class ReadyCheck(unittest.TestCase):
         from tasks import pr_stall
         self.assertEqual(pr_ready_merge.SILENT_MINUTES, pr_stall.SILENT_MINUTES)
 
-    def test_the_steps_share_one_deadline_and_a_wait_for_the_slot_counts_in_it(self):
+    def test_the_steps_share_one_deadline_and_a_step_the_time_left_unrun_is_no_failure(self):
+        """With no step failed the check is undecided, left to a later pass; with one failed only that one counts."""
         cfg = pr_ready_merge.config({**SECTION, "timeout_s": 60})
-        for times, gave, abi in (([0, 0, 0, 50, 50], [60, 10], []), ([0, 0, 0, 61], [60], ["not run"]),
-                                 ([0, 0, 0, 30, 61], [60], ["not run"])):
+        for times, gave, reg, failed in (([0, 0, 50], [60, 10], 0, []), ([0, 0, 61], [60], 0, None),
+                                         ([0, 0, 61], [60], 1, ["test-registration"])):
             got, self.slot = [], Slot()
 
-            def step(argv, cwd, env, timeout, got=got):
+            def step(argv, cwd, env, timeout, got=got, reg=reg):
                 got.append(timeout)
-                return 0, "ok\n"
+                return (reg if argv[0] == "check-reg" else 0), "ok\n"
             clock = iter(times).__next__
-            failed = pr_ready_merge.run_steps(self.proj, self.tmp, cfg, self.trunk, self.head, step, self.slot, clock)
-            self.assertEqual(got, gave)
-            self.assertEqual([w.split(":")[0] for n, why in failed for w in why], abi)
-            self.assertEqual(self.slot.taken, ["abi-check"] if times[3] < 60 else [])
+            with self.subTest(times=times, reg=reg):
+                if failed is None:
+                    with self.assertRaisesRegex(pr_ready_merge._Busy, "timeout_s of 60 s for every step together ran "
+                                                                      "out before abi; it runs at a later pass"):
+                        pr_ready_merge.run_steps(self.proj, self.tmp, cfg, self.trunk, self.head, step, self.slot, clock)
+                else:
+                    self.assertEqual([n for n, _ in pr_ready_merge.run_steps(
+                        self.proj, self.tmp, cfg, self.trunk, self.head, step, self.slot, clock)], failed)
+                self.assertEqual(got, gave)
+                self.assertEqual(self.slot.taken, ["abi-check"] if times[2] < 60 else [])
 
     def test_a_fix_note_is_keyed_by_the_trunk_and_the_setting(self):
         self.codes["abi-check"] = (1, "FAILED: x\n")

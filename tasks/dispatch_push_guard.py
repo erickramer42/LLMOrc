@@ -7,11 +7,14 @@ import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from tasks import hook_env
+
 GIT_TIMEOUT_S = 20
 MARKER = ": dispatch push guard"
 FOLDER = "push-guard"
 GATE = "rerun-gate.sh"
 TABLE_GATE = "state-table-gate.sh"
+BASE = "trunk-base"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
               "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
@@ -57,17 +60,41 @@ def switch_lines(records: Path, project: str) -> List[str]:
         "fi"]
 
 
+def base_lines(base: Path) -> List[str]:
+    """The guard's read of the `base` file (keep_base): a pushed commit that does not contain the trunk commit the file
+    names, the one the branch was cut from, refuses the push, since the job amended or dropped a trunk commit; a rebase
+    or merge of a newer trunk still holds it and passes. No file, or an empty one, checks nothing."""
+    return [
+        f"BASEFILE={shlex.quote(base.as_posix())}",
+        'BASE=$(cat "$BASEFILE" 2>/dev/null)',
+        'if [ -n "$BASE" ]; then',
+        '    LOST=$(printf "%s\\n" "$IN" | while read -r lref lsha rref rsha; do',
+        '        [ -n "$lref$rref" ] || continue',
+        '        git merge-base --is-ancestor "$BASE" "$lsha" 2>/dev/null || printf " %s" "$lsha"',
+        "    done)",
+        '    if [ -n "$LOST" ]; then',
+        '        echo "dispatch push guard: the pushed commit does not contain $BASE, the trunk commit this branch was cut '
+        'from, so a trunk commit was amended or dropped; refused:$LOST; put the job\'s changes in a new commit on top of '
+        'it (after an amend: git reset --soft $BASE, then git commit) and push again" >&2',
+        "        exit 1",
+        "    fi",
+        "fi"]
+
+
 def guard_text(branch: str, hooks: Optional[Path], gate: Optional[Path] = None, table: Optional[Path] = None,
-               switch: Optional[Tuple[Path, str]] = None) -> str:
+               switch: Optional[Tuple[Path, str]] = None, base: Optional[Path] = None) -> str:
     """The pre-push guard: the stop-writes switch, when `switch` names its records folder and project, refuses every push
     while it is on; any pushed ref but refs/heads/<branch>, or a deletion, refuses the whole push; an empty branch
-    refuses every push; the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
+    refuses every push; a pushed commit without the trunk commit the `base` file names refuses it (base_lines); the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
     refuses it when it fails; so does the `table` script (a safety task's state-table check), run with the pushed and
     the remote sha. The refs pass on unchanged to the repository's own pre-push hook, when `hooks` names its folder."""
+    clean = hook_env.NAME
     own = [f"OWN={shlex.quote((hooks / 'pre-push').as_posix())}"] if hooks else []
-    chain = ['[ -x "$OWN" ] || exit 0', 'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | "$OWN" "$@"'] if hooks else ["exit 0"]
+    chain = ['[ -x "$OWN" ] || exit 0',
+             f'if [ -n "$IN" ]; then printf "%s\\n" "$IN"; fi | {clean} "$OWN" "$@"'] if hooks else ["exit 0"]
     return "\n".join([
         "#!/bin/sh", MARKER,
+        *hook_env.lines(),
         *(switch_lines(*switch) if switch else []),
         f"BRANCH={shlex.quote(branch)}",
         *own,
@@ -83,13 +110,14 @@ def guard_text(branch: str, hooks: Optional[Path], gate: Optional[Path] = None, 
         'branch or a deletion; refused:$BAD; push with git push -u origin HEAD:refs/heads/$BRANCH" >&2; fi',
         "    exit 1",
         "fi",
-        *([f"GATE={shlex.quote(gate.as_posix())}", 'if [ -f "$GATE" ]; then sh "$GATE" || exit 1; fi'] if gate else []),
+        *(base_lines(base) if base else []),
+        *([f"GATE={shlex.quote(gate.as_posix())}", f'if [ -f "$GATE" ]; then {clean} sh "$GATE" || exit 1; fi'] if gate else []),
         *([f"TABLE={shlex.quote(table.as_posix())}",
            'if [ -f "$TABLE" ]; then',
            '    PUSHED=$(printf "%s\\n" "$IN" | while read -r lref lsha rref rsha; do',
            '        if [ -n "$lref$rref" ]; then printf "%s %s" "$lsha" "$rsha"; break; fi',
            "    done)",
-           '    sh "$TABLE" $PUSHED || exit 1',
+           f'    {clean} sh "$TABLE" $PUSHED || exit 1',
            "fi"] if table else []),
         *chain,
         ""])
@@ -115,7 +143,7 @@ def write(folder: Path, branch: str, hooks: Path, switch: Optional[Tuple[Path, s
         if old.is_file():
             old.unlink()
     _write(folder / "pre-push", guard_text(branch, None if sandboxed else hooks, None if sandboxed else folder / GATE,
-                                           folder / TABLE_GATE, switch))
+                                           folder / TABLE_GATE, switch, folder / BASE))
     for name in () if sandboxed else HOOK_NAMES:
         if name != "pre-push" and (hooks / name).is_file():
             _write(folder / name, forward_text(name, hooks))
@@ -128,6 +156,27 @@ def _git(run: Callable, cwd: Path, *args: str) -> Tuple[int, str]:
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
     return out.returncode, (out.stdout or "").strip() or (out.stderr or "").strip()
+
+
+def _sha(code: int, said: str) -> str:
+    return said if code == 0 and len(said) in (40, 64) and all(c in "0123456789abcdef" for c in said) else ""
+
+
+def keep_base(tree: Path, folder: Path, trunk: str, run: Callable = subprocess.run, known: str = "", branch: str = "") -> str:
+    """The trunk commit the worktree's branch was cut from written to the guard folder's `base` file, which the pre-push
+    guard reads (base_lines): `known`, the one an earlier round of the job kept, when the tree has that commit, since a
+    later round's tree may hold the amended trunk commit an earlier push was refused for; else the merge base of
+    origin/<branch>, which only a guarded push moved, when `branch` is on the remote, or of HEAD, with origin/<trunk>.
+    The commit, or an empty string, with no file written, when git finds none."""
+    found = _sha(*_git(run, tree, "rev-parse", "--verify", "-q", f"{known}^{{commit}}")) if _sha(0, known) else ""
+    if not found:
+        tip = f"origin/{branch}" if branch and _sha(*_git(run, tree, "rev-parse", "--verify", "-q",
+                                                             f"refs/remotes/origin/{branch}")) else "HEAD"
+        found = _sha(*_git(run, tree, "merge-base", tip, f"origin/{trunk}"))
+    (folder / BASE).unlink(missing_ok=True)
+    if found:
+        (folder / BASE).write_text(found + "\n", encoding="utf-8", newline="\n")
+    return found
 
 
 def _same(a: str, b: Path) -> bool:

@@ -18,6 +18,7 @@ from tasks import (
     dispatch_pause,
     dispatch_push_guard,
     dispatch_state,
+    dispatch_unfinished,
     dispatch_unpushed,
     dispatch_wip,
     stop_writes,
@@ -96,6 +97,32 @@ def tree_head(tree: Path, run: Callable = subprocess.run) -> Optional[str]:
     return _out(tree, run, "rev-parse", "HEAD") or None
 
 
+def held_back(rec: dict, tree: Path, run: Callable = subprocess.run) -> bool:
+    """Whether the round took an earlier round's commit its pre-push hook refused (`kept_push`, dispatch_job._retire) and
+    origin's branch still lacks it, so no rescue's --no-verify may put it on origin past the hook."""
+    kept = rec.get("kept_push")
+    return bool(kept) and _git(tree, run, "merge-base", "--is-ancestor", kept, f"origin/{rec['branch']}").returncode != 0
+
+
+def keep_before(rec: dict, records: List[dict]) -> None:
+    """A round that could not start, before it had a worktree of its own (dispatch_run._round), keeps the earlier round's
+    worktree it would have taken on its record while that folder is there, so `dispatch resume` and a later round find it,
+    and with it the newest commit an earlier round of the item left refused by the hook there (`round_push_failed`, or the
+    `kept_push` that round took) as its `kept_push`: the sweep reads only an item's latest record, and held_back keeps that
+    commit off origin past the hook while origin lacks it."""
+    if rec.get("worktree") or not rec.get("prev_worktree") or not Path(rec["prev_worktree"]).is_dir():
+        return
+    rec["worktree"] = rec["prev_worktree"]
+    if rec.get("kept_push"):
+        return
+    refused = [r for r in records if r["item"] == rec["item"] and r["round"] < rec["round"]
+               and r.get("worktree") == rec.get("worktree") and (r.get("round_push_failed") or r.get("kept_push"))]
+    last = max(refused, key=lambda r: r["round"], default=None)
+    if last:
+        rec.update(kept_push=last.get("round_push_failed") or last["kept_push"],
+                   kept_push_note=last.get("round_push_note") or last.get("kept_push_note") or "")
+
+
 def made(rec: dict, head: str) -> bool:
     """Whether the round moved its worktree's HEAD off the head it started at, `start_head`, which the runner records just
     before the client starts (a fix round's pull request head, the earlier round's head for a retry, answer or resume, the
@@ -132,7 +159,7 @@ def own_push(command: str, tree: Path, branch: str) -> bool:
     return bool(branch) and rest[:1] == ["push"] and len(named) == 2 and named[0] == "origin" and named[1] in refs
 
 
-def _at_end(rec: dict, tree: Path) -> bool:
+def _at_end(cfg: Config, rec: dict, tree: Path) -> bool:
     """Whether the lost round's stream log shows the round was at its end: its stream closed in a clean result
     (dispatch_job.clean_end) whose final message does not end on a `RESUME:` line (dispatch_pause.left: a round told its
     budget is ending commits, pushes and ends cleanly on one with work left; the lost record cannot show whether it was
@@ -143,9 +170,9 @@ def _at_end(rec: dict, tree: Path) -> bool:
     if not rec.get("log"):
         return False
     log = Path(rec["log"])
-    if dispatch_job.clean_end(log):
-        return dispatch_pause.left(log) is None
-    client, last, done = client_adapter.of(), None, set()
+    if dispatch_job.clean_end(cfg, log):
+        return dispatch_pause.left(cfg, log) is None
+    client, last, done = client_adapter.of(cfg), None, set()
     for event in client.events(log):
         if event.get("parent_tool_use_id"):
             continue
@@ -228,7 +255,7 @@ def kept_pass(cfg: Config, tree: Path, rec: dict, run: Callable = subprocess.run
     if dispatch_unpushed.dirty(tree, run):
         return None
     tip = tree_head(tree, run)
-    if not tip or not made(rec, tip) or not _at_end(rec, tree):
+    if not tip or not made(rec, tip) or not _at_end(cfg, rec, tree):
         return None
     dispatch_unpushed.clear(tree, run)
     try:
@@ -256,7 +283,10 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
     """No model: each item's latest record that ended with its process dead (not running, no live record of the item) and a
     worktree whose commits origin lacks is pushed as a job's end pushes; a lost job's tree with changes is committed first.
     Each rescue is recorded on the record and said; a worktree seen at the same head is not read again, and a head whose
-    hook-on push at the round's end failed (`round_push_failed`, dispatch_round_push) is never pushed past its hook."""
+    hook-on push at the round's end failed (`round_push_failed`, dispatch_round_push), or that holds a refused commit the
+    round took and origin still lacks (held_back), is never pushed past its hook. A task
+    stopped, lost or blocked whose branch origin holds at the worktree's head and that has no pull request gets its draft
+    first (dispatch_unfinished.open_draft), said too."""
     saved = []
     for rec in dispatch_state.latest_per_item(records):
         tree = Path(rec["worktree"]) if rec.get("worktree") else None
@@ -265,9 +295,11 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
         if any(r["item"] == rec["item"] and dispatch_state.live(r) for r in records):
             continue
         head = _out(tree, run, "rev-parse", "HEAD")
-        if not head or rec.get("rescue_seen") == head or rec.get("round_push_failed") == head:
+        if not head or rec.get("rescue_seen") == head or rec.get("round_push_failed") == head or held_back(rec, tree, run):
             continue
-        changes = {}
+        changes = dispatch_unfinished.open_draft(cfg, hub, rec, tree, rec.get("note"), run)
+        if changes.get("unfinished_pr"):
+            say(f"{rec['item']}: draft #{changes['pr']} opened at {head[:7]} (the job was {rec['state']} and did not finish)")
         if rec["state"] == "lost":
             changes.update(dispatch_wip.save(cfg, rec, {"state": "lost", "stop": rec.get("stop")}, tree, run))
         changes.update(push(cfg, hub, rec, tree, run))

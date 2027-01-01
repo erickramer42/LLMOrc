@@ -266,6 +266,70 @@ class PushGuard(unittest.TestCase):
         self.assertIn("dispatch push guard", self.sh(f"git push origin HEAD:{target}", env).stderr)
         self.assertEqual(self.remote().get(target), head)
 
+    def test_a_push_that_lost_the_trunk_commit_its_branch_was_cut_from_is_refused_and_a_newer_trunk_passes(self):
+        cfg = make_config(self.root, repo=self.root / "repo", trunk="dev")
+        files = dispatch_env.build(cfg, dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None))
+        dispatch_env.guard(cfg, self.tree, files)
+        env = dispatch_job.env(cfg, "lane", files, self.base)
+        cut, job = (git(self.tree, self.base, "rev-parse", ref) for ref in ("origin/dev", "HEAD"))
+        repo = self.root / "repo"
+        (repo / "t.txt").write_text("trunk moved on\n", encoding="utf-8")
+        git(repo, self.base, "add", "t.txt")
+        git(repo, self.base, "commit", "-q", "-m", "newer trunk")
+        git(repo, self.base, "push", "-q", "origin", "HEAD:dev")
+        git(self.tree, self.base, "fetch", "-q", "origin")
+        cases = [
+            ("the trunk commit amended", "git reset -q --hard origin/dev~1 && echo job > a.txt && git commit -q -a --amend -m first", False),
+            ("a rebase onto a newer trunk", "git rebase -q origin/dev", True),
+            ("a merge of a newer trunk", "git merge -q --no-edit origin/dev", True),
+        ]
+        for name, command, lands in cases:
+            with self.subTest(name):
+                git(self.tree, self.base, "reset", "-q", "--hard", job)
+                before = self.remote().get(f"refs/heads/{OWN}")
+                self.assertEqual(self.sh(command, env).returncode, 0)
+                done = self.sh(f"git push origin +HEAD:refs/heads/{OWN}", env)
+                head = git(self.tree, self.base, "rev-parse", "HEAD")
+                self.assertEqual(done.returncode == 0, lands, done.stderr)
+                self.assertEqual(self.remote().get(f"refs/heads/{OWN}"), head if lands else before)
+                if not lands:
+                    self.assertIn(f"does not contain {cut}, the trunk commit this branch was cut from", done.stderr)
+                    self.assertIn(f"git reset --soft {cut}, then git commit", done.stderr)
+
+    def test_a_later_round_on_a_tree_that_holds_an_amended_trunk_commit_is_still_refused(self):
+        cfg = make_config(self.root, repo=self.root / "repo", trunk="dev")
+        repo = self.root / "repo"
+        (repo / "t.txt").write_text("second trunk commit\n", encoding="utf-8")
+        git(repo, self.base, "add", "t.txt")
+        git(repo, self.base, "commit", "-q", "-m", "second")
+        git(repo, self.base, "push", "-q", "origin", "HEAD:dev")
+        git(self.tree, self.base, "fetch", "-q", "origin")
+        git(self.tree, self.base, "rebase", "-q", "origin/dev")
+        cut, job = (git(self.tree, self.base, "rev-parse", ref) for ref in ("origin/dev", "HEAD"))
+        cases = [("the base the first round kept, carried", True),
+                 ("a record from before the base was kept, the branch on the remote", False)]
+        for name, carried in cases:
+            with self.subTest(name):
+                git(self.tree, self.base, "reset", "-q", "--hard", job)
+                first = dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None)
+                files = dispatch_env.build(cfg, first)
+                dispatch_env.guard(cfg, self.tree, files, rec=first)
+                self.assertEqual(first["trunk_base"], cut)
+                env = dispatch_job.env(cfg, "lane", files, self.base)
+                self.assertEqual(self.sh(f"git push origin +HEAD:refs/heads/{OWN}", env).returncode, 0)
+                self.assertEqual(self.sh("git reset -q --hard origin/dev && echo job > a.txt && "
+                                         "git commit -q -a --amend -m second", env).returncode, 0)
+                later = dispatch_state.carry(dispatch_state.new_record("x", "task", "t", "sonnet", "low", False, None, 1), first)
+                if not carried:
+                    later.pop("trunk_base")
+                files = dispatch_env.build(cfg, later)
+                dispatch_env.guard(cfg, self.tree, files, rec=later)
+                done = self.sh(f"git push origin +HEAD:refs/heads/{OWN}", dispatch_job.env(cfg, "lane", files, self.base))
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(f"does not contain {cut}, the trunk commit this branch was cut from", done.stderr)
+                self.assertEqual(self.remote().get(f"refs/heads/{OWN}"), job)
+                self.assertEqual(later["trunk_base"], cut)
+
     def test_a_report_job_pushes_nothing(self):
         done = self.sh(f"git push origin HEAD:refs/heads/{OWN}", self.job(report=True))
         self.assertIn("this job pushes nothing", done.stderr)

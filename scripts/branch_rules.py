@@ -2,10 +2,16 @@
 
 import argparse
 import json
-import re
 import subprocess
 import sys
+from pathlib import Path
 from typing import Callable, List, Optional
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tasks import github_host  # noqa: E402
 
 BRANCHES = ("main", "dev")
 PREFIX = "job-isolation-"
@@ -48,25 +54,31 @@ def ruleset(branch: str) -> dict:
     }
 
 
-def apply_command(repo: str, branch: str) -> str:
+def api_args(host: str = github_host.DEFAULT_HOST) -> List[str]:
+    """The gh api arguments naming the server: none for the default host, else --hostname HOST."""
+    return [] if host == github_host.DEFAULT_HOST else ["--hostname", host]
+
+
+def apply_command(repo: str, branch: str, host: str = github_host.DEFAULT_HOST) -> str:
     """The command a person runs to create the ruleset; this script never runs it."""
-    return f"python scripts/branch_rules.py json --branch {branch} | gh api --method POST repos/{repo}/rulesets --input -"
+    named = "".join(f" {a}" for a in api_args(host))
+    return f"python scripts/branch_rules.py json --branch {branch} | gh api{named} --method POST repos/{repo}/rulesets --input -"
 
 
-def origin_repo(run: Callable = subprocess.run) -> Optional[str]:
-    """owner/name of the origin remote when it is a GitHub URL, else None."""
+def origin_repo(run: Callable = subprocess.run, host: str = github_host.DEFAULT_HOST) -> Optional[str]:
+    """owner/name of the origin remote when it names the host, else None."""
     try:
         out = run(["git", "remote", "get-url", "origin"], capture_output=True, text=True, timeout=GH_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
-    m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", out.stdout.strip()) if out.returncode == 0 else None
-    return m.group(1) if m else None
+    return github_host.remote_repo(out.stdout, host) if out.returncode == 0 else None
 
 
-def gh_json(args: List[str], run: Callable):
+def gh_json(args: List[str], run: Callable, host: str = github_host.DEFAULT_HOST):
     """The parsed output of one read-only gh api call; RuntimeError naming the call when it fails or is not JSON."""
     try:
-        out = run(["gh", "api", *args], capture_output=True, text=True, encoding="utf-8", timeout=GH_TIMEOUT_S)
+        out = run(["gh", "api", *api_args(host), *args], capture_output=True, text=True, encoding="utf-8",
+                  timeout=GH_TIMEOUT_S, **github_host.gh_kwargs(host))
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"gh api {' '.join(args)}: {exc}") from None
     if out.returncode != 0:
@@ -117,21 +129,21 @@ def problems(want: dict, live: dict) -> List[str]:
     return out
 
 
-def check(repo: str, run: Callable = subprocess.run) -> List[str]:
-    """Every problem with the live rulesets and the admin role; empty when both rulesets stand as wanted. A read that fails
-    is a problem, never a pass."""
+def check(repo: str, run: Callable = subprocess.run, host: str = github_host.DEFAULT_HOST) -> List[str]:
+    """Every problem with the live rulesets and the admin role on the host; empty when both rulesets stand as wanted. A
+    read that fails is a problem, never a pass."""
     try:
-        listed = gh_json([f"repos/{repo}/rulesets"], run)
+        listed = gh_json([f"repos/{repo}/rulesets"], run, host)
         by_name = {r.get("name"): r.get("id") for r in listed if isinstance(r, dict)}
         out = []
         for branch in BRANCHES:
             want = ruleset(branch)
             if want["name"] not in by_name:
-                out.append(f"{want['name']}: missing; the owner applies it with: {apply_command(repo, branch)}")
+                out.append(f"{want['name']}: missing; the owner applies it with: {apply_command(repo, branch, host)}")
                 continue
-            out.extend(problems(want, gh_json([f"repos/{repo}/rulesets/{by_name[want['name']]}"], run)))
+            out.extend(problems(want, gh_json([f"repos/{repo}/rulesets/{by_name[want['name']]}"], run, host)))
         owner = repo.split("/")[0].lower()
-        admins = gh_json([f"repos/{repo}/collaborators?permission=admin&affiliation=all&per_page=100"], run)
+        admins = gh_json([f"repos/{repo}/collaborators?permission=admin&affiliation=all&per_page=100"], run, host)
         extra = sorted(a.get("login", "?") for a in admins if isinstance(a, dict) and a.get("login", "").lower() != owner)
         if extra:
             out.append(f"admin role, the bypass, is also held by {', '.join(extra)}: a job credential must not be an admin")
@@ -149,21 +161,28 @@ def main(argv: Optional[List[str]] = None, run: Callable = subprocess.run) -> in
     chk = sub.add_parser("check", help="read the live rulesets; exit 1 when one is missing, looser, or unreadable")
     for p in (show, chk):
         p.add_argument("--repo", help="owner/name (default: the origin remote)")
+        p.add_argument("--host", default=github_host.DEFAULT_HOST,
+                       help="the server's bare host name (default: %(default)s)")
     args = ap.parse_args(argv)
     if args.cmd == "json":
         print(json.dumps(ruleset(args.branch), indent=2))
         return 0
-    repo = args.repo or origin_repo(run)
+    try:
+        host = github_host.parse(args.host, "--host")
+    except github_host.HostError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    repo = args.repo or origin_repo(run, host)
     if not repo:
-        print("no --repo and the origin remote is not a GitHub URL", file=sys.stderr)
+        print(f"no --repo and the origin remote is not a {host} URL", file=sys.stderr)
         return 2
     if args.cmd == "show":
         for branch in BRANCHES:
             print(f"# {name(branch)}")
             print(json.dumps(ruleset(branch), indent=2))
-            print(f"# apply (the owner, not a job): {apply_command(repo, branch)}")
+            print(f"# apply (the owner, not a job): {apply_command(repo, branch, host)}")
         return 0
-    found = check(repo, run)
+    found = check(repo, run, host)
     for line in found:
         print(line)
     if not found:

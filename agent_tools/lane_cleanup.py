@@ -48,7 +48,7 @@ def _merge(tree: owner.Tree, grouped: dict, found: list) -> tuple[str, dict | No
 def plan(proj, run=None, now: float | None = None, pulls: list[dict] | None = None) -> tuple[prune.Plan, list[Row]]:
     """prune's plan, and a row per worktree with its classes; a removal prune allows is kept when work is unpushed."""
     run = run or subprocess.run
-    found = prune.read_pulls(proj.github, run) if pulls is None else pulls
+    found = prune.read_pulls(proj.github, run, proj.github_host) if pulls is None else pulls
     answer = prune.plan(proj, run, now, pulls=found)
     trees = owner.parse_trees(prune._git(proj.root, ["worktree", "list", "--porcelain"], run))
     marks = lane_status.lane_marks(trees)

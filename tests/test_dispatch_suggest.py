@@ -46,6 +46,45 @@ class Suggest(unittest.TestCase):
                 self.assertIsNone(dispatch_suggest.suggest(item(model="sonnet", effort="low") if name.endswith("matches") else item(), records))
         self.assertIsNone(dispatch_suggest.suggest(item(area=None), [past(area=None), past(area=None)]))
 
+    def test_the_cheapest_pair_with_three_clean_merges_is_offered_and_else_todays_answer(self):
+        def merges(name, pair, costs, fix=None):
+            """One merged item per cost; fix is the start_cause of a fix round the first of them ran."""
+            rows = []
+            for n, cost in enumerate(costs):
+                task = dict(past(*pair), item=f"{name}{n}", cost=cost)
+                rows.append(task)
+                if fix and n == 0:
+                    task["state"] = "ended"
+                    rows.append(dict(task, state="merged", kind="fix", round=1, cost=0.5, start_cause=fix))
+            return rows
+
+        cheap, dear, usual = ("sonnet", "low"), ("opus", "medium"), ("fable", "max")
+        unpriced = merges("u", usual, [0.0] * 5)
+        priced = unpriced + merges("d", dear, [2.0] * 4)
+        cases = {
+            "cheaper with 3 clean merges, one after a conflict round": (priced + merges("c", cheap, [0.25] * 3, "conflict"), False, cheap, "$0.25"),
+            "a conflict round counts in the cost": (priced + merges("c", cheap, [1.8, 1.8, 2.5], "conflict"), False, dear, "$2.00"),
+            "cheaper with 2": (unpriced + merges("c", cheap, [0.25] * 2), False, usual, None),
+            "cheaper with a fix round": (unpriced + merges("c", cheap, [0.25] * 3, "red CI"), False, usual, None),
+            "a missing cost": (unpriced + merges("c", cheap, [0.25, 0.25, 0.0]), False, usual, None),
+            "a safety item": (priced + merges("c", cheap, [0.25] * 3), True, usual, None),
+            "no history": ([], False, None, None),
+        }
+        for name, (records, safety, pair, cost) in cases.items():
+            with self.subTest(name):
+                queued = item()._replace(safety=safety)
+                said = dispatch_suggest.suggest(queued, records)
+                applied = dispatch_suggest.basis("ui", SHORT, records, safety)
+                if pair is None:
+                    self.assertEqual((said, applied), (None, None))
+                    continue
+                self.assertEqual((said.split(":")[0], applied[:2]), (" ".join(pair), pair))
+                for line in (said, applied[2]):
+                    if cost:
+                        self.assertRegex(line, rf"cheapest clean pair .*: \d clean merges, median \{cost}$")
+                    else:
+                        self.assertNotIn("cheapest", line)
+
     def test_plan_prints_the_suggestion_under_the_item_and_leaves_the_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = make_config(Path(tmp))

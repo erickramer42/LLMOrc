@@ -85,8 +85,8 @@ class TextMessage(Base):
     def test_an_event_whose_message_is_a_text_is_read_past_by_every_stream_reader(self):
         asked = assistant("m", tool="SendMessage", args={"to": "lane1", "message": "QUESTION: a or b? lean a"}, call_id="s")
         log = self.log([TEXT_EVENT, assistant("m", tool="Edit", args={"file_path": "src/a.py"}, call_id="e"), asked, result()])
-        self.assertEqual(dispatch_job.denials(log), (0, None))
-        self.assertEqual(dispatch_job.asked(log, "lane1"), "a or b? lean a")
+        self.assertEqual(dispatch_job.denials(self.cfg, log), (0, None))
+        self.assertEqual(dispatch_job.asked(self.cfg, log, "lane1"), "a or b? lean a")
         calls = dispatch_job._named(self.cfg, {"item": "x", "round": 1})
         self.assertIn("src/a.py", calls)
 
@@ -298,7 +298,7 @@ class Causes(Base):
                 log.unlink(missing_ok=True)
                 if said is not None:
                     log.write_text(said, encoding="utf-8")
-                lost = dispatch_state.reap_lost(self.cfg.state_dir, [rec], lambda pid: False)
+                lost = dispatch_state.reap_lost(self.cfg, [rec], lambda pid: False)
                 self.assertEqual((lost[0]["state"], lost[0]["note"]), ("lost", note))
 
 
@@ -420,7 +420,7 @@ class DeepBrief(Base):
 
     def setUp(self):
         super().setUp()
-        self.proj = SimpleNamespace(github="o/demo", owner="owner1")
+        self.proj = SimpleNamespace(github="o/demo", github_host="github.com", owner="owner1")
         self.answer = SimpleNamespace(pr=7, state="open", head=HEAD, title="t", branch="dispatch/x", holders=[], cross_repo=False)
         for target in (mock.patch.object(review, "posted", return_value=[]),
                        mock.patch.object(brief_deep.pr_hand_check, "read", return_value={"body": "checked by hand:\nrow two"}),

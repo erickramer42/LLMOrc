@@ -23,6 +23,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
     dispatch_strand,
+    dispatch_unfinished,
     dispatch_unpushed,
     dispatch_wip,
 )
@@ -121,6 +122,41 @@ class Strand(Repos):
         self.kept(tree, {"state": "blocked"}, hub, pr=7)
         self.assertIn("disarm 7", hub.calls)
         self.assertNotIn("draft 7", hub.calls)
+
+    def test_an_unfinished_job_gets_a_draft_only_at_the_head_it_pushed_and_only_when_no_pull_request_is_open(self):
+        """The 12-31 Havne jobs stopped or blocked with their branch on GitHub and no pull request: the runner opens the
+        draft, never armed, through the body checks, saying the job did not finish; a remote head that is not the
+        worktree's, or an open pull request, opens nothing."""
+        rows = [("a stopped job with its head pushed", "stopped", False, (), True),
+                ("a blocked job with its head pushed", "blocked", False, (), True),
+                ("a remote head that differs", "stopped", True, (), False),
+                ("an open pull request", "stopped", False, ("open",), False)]
+        for name, state, moved, pulls, opened in rows:
+            with self.subTest(name):
+                slug = name.replace(" ", "-")
+                branch = f"dispatch/{slug}"
+                tree = self.tree(branch, slug)
+                head = self.commit(tree, "w.txt", message="fix(x): half the work")
+                git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+                if moved:
+                    head = self.commit(tree, "v.txt", message="fix(x): more work")
+                (tree / dispatch_unpushed.BODY_FILE).write_text("The first half of the change.\n", encoding="utf-8")
+                hub = FakeHub(*[raw_pull(number=3, branch=branch)] * len(pulls))
+                hub.text_check = True
+                rec = job(branch=branch, worktree=str(tree), intent="open an unfinished job's draft")
+                out = dispatch_run._kept(self.cfg, hub, rec, {"state": state, "stop": "wall"}, tree, subprocess.run)
+                created = [c for c in hub.calls if c.startswith("create")]
+                self.assertEqual((created, [c for c in hub.calls if c.startswith("arm")]), ([f"create {branch}"] if opened else [], []))
+                if not opened:
+                    self.assertNotIn("unfinished_pr", out)
+                    continue
+                number = out["unfinished_pr"]
+                pull = hub.pulls[number]
+                self.assertEqual((out["pr"], pull["isDraft"], pull["autoMergeRequest"], out["head"]), (number, True, None, head))
+                self.assertEqual(pull["body"], "Design intent: open an unfinished job's draft\n\n"
+                                 + dispatch_unfinished.LINE.format(ended=state, head=head[:7]) + "\n\nThe first half of the change.\n")
+                self.assertEqual(hub.titles, ["fix(x): half the work"])
+                self.assertIn(f"draft #{number} opened at {head[:7]}: the job did not finish", out["note"])
 
     def test_a_pull_request_that_cannot_be_unarmed_is_not_pushed_to(self):
         tree = self.tree()
@@ -222,6 +258,20 @@ class Sweep(Repos):
         with mock.patch.object(dispatch_strand, "push") as again:
             self.run_sweep(rec)
         again.assert_not_called()
+
+    def test_a_lost_job_whose_head_it_pushed_has_no_pull_request_gets_its_draft_once(self):
+        tree = self.tree()
+        head = self.commit(tree, "w.txt")
+        git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+        rec = self.dead(tree)
+        hub, said = FakeHub(), []
+        dispatch_strand.sweep(self.cfg, [rec], hub, said.append)
+        self.assertEqual((rec["unfinished_pr"], hub.pulls[1]["isDraft"], [c for c in hub.calls if c.startswith(("create", "arm"))]),
+                         (1, True, [f"create {BRANCH}"]))
+        self.assertIn(dispatch_unfinished.LINE.format(ended="lost", head=head[:7]), hub.pulls[1]["body"])
+        self.assertIn(f"x: draft #1 opened at {head[:7]}", said[0])
+        dispatch_strand.sweep(self.cfg, [rec], FakeHub(), said.append)
+        self.assertEqual(len(said), 1)
 
     def test_a_lost_jobs_tree_with_changes_is_committed_then_pushed(self):
         tree = self.tree()

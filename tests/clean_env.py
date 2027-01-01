@@ -1,4 +1,4 @@
-"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults."""
+"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults, puts the repository's root on the import path (a run from tests/ has only that folder), then allows every model route (route_default) and removes the client adapter's address variables and points its user and managed settings files at a folder that is not there, so a run of one test module has all three and no machine's own client settings reach a test."""
 
 import os
 import sys
@@ -26,3 +26,17 @@ def stop_log_state(path=STOP_LOG):
 
 
 STOP_LOG_AT_START = stop_log_state()
+
+REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+import route_default  # noqa: E402, F401
+from tasks import client_adapter  # noqa: E402
+
+for _name in (*client_adapter.PrintMode.address_env, *client_adapter.PrintMode.provider_env, client_adapter.PrintMode.config_dir_env):
+    os.environ.pop(_name, None)
+
+NO_CLIENT_SETTINGS = Path(tempfile.gettempdir()) / f"llmorch-tests-no-client-settings-{os.getpid()}"
+client_adapter.PrintMode.home = staticmethod(lambda: NO_CLIENT_SETTINGS)
+client_adapter.PrintMode.managed_dirs = (NO_CLIENT_SETTINGS / "managed",)

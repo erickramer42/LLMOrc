@@ -1,6 +1,5 @@
-"""A markdown roadmap settled with no model: a merged pull request marks the lines it finished, and a scan lists the lines and board rows a merge left behind (ADR-0143)."""
+"""A markdown roadmap settled with no model: a merged pull request marks the lines whose ready slug is one of its names (a line that only cites its number stays open), and a scan lists the lines and board rows a merge left behind (ADR-0143)."""
 
-import os
 import re
 import tempfile
 from dataclasses import dataclass
@@ -57,6 +56,7 @@ class Result(NamedTuple):
     marked: List[Placed]
     already: List[Placed]
     unplaced: List[int]
+    cited: List[Placed]
 
 
 class Stale(NamedTuple):
@@ -124,13 +124,12 @@ def without_other_project(text: str, other: Optional[re.Pattern]) -> str:
     return other.sub(lambda m: " " * len(m.group(0)), text) if other is not None else text
 
 
-def how(text: str, merge: Merge, other: Optional[re.Pattern] = None) -> Optional[str]:
-    """How a line names a merge: the slug of its ready tag is one of the merge's names, or it cites the pull request as work."""
+def how(text: str, merge: Merge) -> Optional[str]:
+    """How a line names a merge: the slug of its ready tag is one of the merge's names. A number the line cites names
+    nothing: an open line is never closed on a number it mentions."""
     for slug in slugs(text):
         if slug in merge.names:
             return f"slug={slug}"
-    if merge.number in cites(text, other):
-        return f"#{merge.number}"
     return None
 
 
@@ -155,13 +154,15 @@ def _marked(lines: List[str], span: Tuple[int, int], mark: str) -> None:
 
 
 def settle(text: str, merges: Iterable[Merge], s: Settings, other: Optional[re.Pattern] = None) -> Result:
-    """The roadmap text with each open line a merge names marked done in place; the lines marked now, the ones an earlier pass
-    marked for a merge here, and the merges no line names. A line takes the first merge that names it; a number named with
-    another project (`other`) names none."""
+    """The roadmap text with each open line a merge names by its ready slug marked done in place; the lines marked now, the
+    ones an earlier pass marked for a merge here, the open lines that only cite a merge's number (left untouched, tag and
+    all) and the merges no line marked. A line takes the first merge that names it; a number named with another project
+    (`other`) is not a cite."""
     merges = list(merges)
     lines = text.splitlines(keepends=True)
     marked: List[Placed] = []
     already: List[Placed] = []
+    cited: List[Placed] = []
     placed: Set[int] = set()
     for span in spans(lines, s):
         joined = item_text(lines, span)
@@ -172,18 +173,23 @@ def settle(text: str, merges: Iterable[Merge], s: Settings, other: Optional[re.P
                     placed.add(m.number)
             continue
         for m in merges:
-            found = how(joined, m, other)
+            found = how(joined, m)
             if found:
                 _marked(lines, span, s.mark.format(n=m.number))
                 marked.append(Placed(span[0] + 1, m.number, found, short(joined)))
                 placed.add(m.number)
                 break
-    return Result("".join(lines), marked, already, [m.number for m in merges if m.number not in placed])
+        else:
+            numbers = cites(joined, other)
+            cited += [Placed(span[0] + 1, m.number, "cited", short(joined)) for m in merges if m.number in numbers]
+    return Result("".join(lines), marked, already, [m.number for m in merges if m.number not in placed], cited)
 
 
 def report(result: Result) -> str:
-    """One message: each line marked (or marked by an earlier pass), each merge no line names."""
+    """One message: each line marked (or marked by an earlier pass), each open line that only cites a merge's number and
+    was left open, each merge no line marked."""
     out = [f"line {p.line} marked [done as #{p.number}]: {p.text}" for p in sorted(result.marked + result.already, key=lambda p: p.line)]
+    out += [f"line {p.line} cites #{p.number}, not marked: {p.text}" for p in sorted(result.cited, key=lambda p: (p.line, p.number))]
     out += [f"#{n} placed on no line" for n in result.unplaced]
     return "roadmap: " + "; ".join(out) if out else ""
 
@@ -209,7 +215,7 @@ def settle_file(path: Path, merges: Iterable[Merge], s: Settings, other: Optiona
 
 
 def config_path(cfg: dict) -> Path:
-    path = os.path.expandvars(cfg["roadmap"])
+    path = followups.roadmap_path(cfg)
     if "$" in path:
         raise followups.FollowupsError(f"the roadmap path {cfg['roadmap']} names an unset variable")
     return Path(path)

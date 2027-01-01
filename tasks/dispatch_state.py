@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from collections import Counter
 from datetime import datetime
@@ -19,6 +20,9 @@ STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "blocked"
           "unverified", "merged", "closed", "dropped", "stale", "reported", "batched", "done", "unreadable", "waiting")
 SETTLED = ("merged", "closed", "dropped", "stale", "reported", "done")
 OPEN_STATES = ("running", "draft", "ready", "held", "armed", "merge-ready", "unverified", "question", "batched", "waiting")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODELS = ("opus", "sonnet", "haiku", "fable")
+_TAG_WORDS = frozenset(("model", "effort", "and", "at", "with", *MODELS, *EFFORTS))
 LOCK_WAIT_S = 30.0
 REPLACE_TRIES = 20
 REPLACE_WAIT_S = 0.05
@@ -33,6 +37,8 @@ PIDLESS_GRACE_S = 300.0
 STREAM_TAIL = 400_000
 CALL_CHARS = 100
 ROUND_CAP = "round_cap"
+PUSHED = "relay_pushed"
+_WRITING = threading.Lock()
 
 
 def alive_pid(pid: int) -> bool:
@@ -51,8 +57,28 @@ def record_path(state_dir: Path, rec: dict) -> Path:
     return jobs_dir(state_dir) / f"{rec['item']}-{rec['round']}.json"
 
 
+def cut_intent(intent: Optional[str]) -> Optional[str]:
+    """The intent sentence without the model and effort words that trail it (a roadmap line's 'opus high', 'model: sonnet, effort=low'):
+    cut only when the trailing run holds both a model and an effort word, so an intent ending 'keep the bar high' stays whole."""
+    if not intent:
+        return intent
+    words = intent.split()
+    cut = len(words)
+    names = set()
+    while cut:
+        parts = [p for p in re.split(r"[=:/,;]+", words[cut - 1].strip(".,;:()[]\"'").lower()) if p]
+        if not parts or not all(p in _TAG_WORDS for p in parts):
+            break
+        names.update(parts)
+        cut -= 1
+    if not names & set(MODELS) or not names & set(EFFORTS):
+        return intent
+    return " ".join(words[:cut]).rstrip(" ,;:(-[/") or intent
+
+
 def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safety: bool, area: Optional[str],
                rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False) -> dict:
+    intent = cut_intent(intent)
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
             "branch": f"dispatch/{item_id}", "worktree": None, "runner_pid": None, "runner_start": None, "client_pid": None,
@@ -70,20 +96,23 @@ def is_docs(rec: dict) -> bool:
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
-    """The record moved into place whole, through a temp file in the same folder."""
+    """The record moved into place whole, through a temp file in the same folder named for the process and the thread, one
+    write of the process at a time: a relay's thread (dispatch_relay.Relay._tried) writes the record its runner writes, so
+    neither takes the other's temp file and the one written last holds the shared record's fields as they are then."""
     path = record_path(state_dir, rec)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, indent=1, sort_keys=True), encoding="utf-8")
-    for attempt in range(REPLACE_TRIES):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            # trap: Windows refuses the replace while a reader has the target open
-            if attempt == REPLACE_TRIES - 1:
-                raise
-            sleep(REPLACE_WAIT_S)
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    with _WRITING:
+        tmp.write_text(json.dumps(dict(rec), indent=1, sort_keys=True), encoding="utf-8")
+        for attempt in range(REPLACE_TRIES):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                # trap: Windows refuses the replace while a reader has the target open
+                if attempt == REPLACE_TRIES - 1:
+                    raise
+                sleep(REPLACE_WAIT_S)
 
 
 def on_disk(state_dir: Path, rec: dict) -> Optional[dict]:
@@ -235,14 +264,26 @@ def tree_stem(rec: dict) -> str:
     return tail if tail.startswith(f"{rec['item']}-") and tail[len(rec["item"]) + 1:].isdigit() else rec["item"]
 
 
+def resumed(rec: dict) -> bool:
+    """Whether a person's resume started the round: a reused worktree, not an answer's, a continued round's or a lost
+    runner's resume."""
+    return rec.get("retry") == "reuse" and not (rec.get("answer") or rec.get("continued") or rec.get("resumes"))
+
+
 def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
-    """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
-    head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read and dispatch.job_lookup arms, or an
-    arm's absence, of `lineage` (the round before of the round's own item, `rec` unless a fold member's round names it; only
-    round 0 draws one, ADR-0216, ADR-0219, ADR-0220)."""
+    """A later round of the same job keeps its branch, its batch, the branch it was cut from, the trunk commit it was cut
+    from (`trunk_base`, which its push guard holds, dispatch_env.guard), and the batch it left with the
+    head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read, dispatch.job_lookup and
+    dispatch.fix_model_arm arms, or an arm's absence, of `lineage` (the round before of the round's own item, `rec` unless a
+    fold member's round names it; only round 0 draws one, ADR-0216, ADR-0219, ADR-0220), with the sign that moved
+    a fix model arm's lineage up, and the heads the runner took and tried to push on that branch (PUSHED), so a later round's
+    relay admits a head an earlier round pushed."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    new.pop(PUSHED, None)
+    if rec.get(PUSHED) and new["branch"] == rec.get("branch"):
+        new[PUSHED] = list(rec[PUSHED])
     arm = rec if lineage is None else lineage
-    for field in ("light_start", "multi_read", "job_lookup"):
+    for field in ("light_start", "multi_read", "job_lookup", "fix_model_arm", "fix_model_sign"):
         new.pop(field, None)
         if field in arm:
             new[field] = arm[field]
@@ -252,6 +293,8 @@ def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
         new["release"] = rec["release"]
     if rec.get("docs_turned"):
         new["docs_turned"] = True
+    if rec.get("trunk_base"):
+        new["trunk_base"] = rec["trunk_base"]
     if rec.get("late_notes"):
         new["told_notes"] = list(rec["late_notes"])
     if rec.get("left_batch"):
@@ -422,7 +465,7 @@ def _call(block: dict) -> str:
     return f"{block.get('name')} {what}".strip()[:CALL_CHARS]
 
 
-def stream_end(rec: dict) -> str:
+def stream_end(cfg: object, rec: dict) -> str:
     """Where a dead runner's stream log ends: its last event's type, the tool call still pending there, and when the log was
     last touched (the runner touches it every BEAT_S from its claim to its close); empty when the log is gone or holds no event."""
     try:
@@ -431,7 +474,7 @@ def stream_end(rec: dict) -> str:
         at = datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
     except (OSError, KeyError, TypeError):
         return ""
-    last, pending, client = "", {}, client_adapter.of()
+    last, pending, client = "", {}, client_adapter.of(cfg)
     for line in lines:
         event = client.event(line)
         if not isinstance(event, dict) or not event.get("type"):
@@ -456,9 +499,11 @@ def _older(when: Optional[str], seconds: float) -> bool:
         return True
 
 
-def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
+def reap_lost(cfg: object, records: List[dict], alive: Callable[[int], bool] = alive_pid) -> List[dict]:
     """Records that say running with a dead runner become lost (read once, through the OS), the runner log's last line and
-    where the job's stream ends in the note, as does one with no runner pid started over PIDLESS_GRACE_S ago; returns those."""
+    where the job's stream ends in the note, as does one with no runner pid started over PIDLESS_GRACE_S ago; returns those.
+    The records are the project's (its dispatch config `cfg`: its state folder, and the adapter that reads a stream)."""
+    state_dir = cfg.state_dir
     lost = []
     for rec in records:
         if rec["state"] != "running":
@@ -468,7 +513,7 @@ def reap_lost(state_dir: Path, records: List[dict], alive: Callable[[int], bool]
             write(state_dir, rec)
             lost.append(rec)
         elif rec.get("runner_pid") and not runner_alive(rec, alive):
-            said, end = runner_said(state_dir, rec), stream_end(rec)
+            said, end = runner_said(state_dir, rec), stream_end(cfg, rec)
             note = LOST + (f"; its log ends: {said}" if said else "") + (f"; {end}" if end else "")
             rec.update(state="lost", fault="lost", note=note, ended=stamp())
             write(state_dir, rec)

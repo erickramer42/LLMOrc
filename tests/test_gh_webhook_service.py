@@ -694,7 +694,7 @@ class CoverTests(ServiceCase):
 
         def watch():
             out = io.StringIO()
-            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out),                     mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)),                     mock.patch.object(pr_notify, "send", side_effect=self.send):
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out),                     mock.patch.object(cli, "GitHub", lambda repo, tok, host="github.com": GitHub(repo, tok, run=self.gh, host=host)),                     mock.patch.object(pr_notify, "send", side_effect=self.send):
                 code = cli.main(["ci-watch", "--project", "demo"])
             return code, json.loads(out.getvalue()), len(self.gh.calls)
 
@@ -723,7 +723,7 @@ class CoverTests(ServiceCase):
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
                     mock.patch.object(cli, "datetime", wraps=datetime) as clock, \
-                    mock.patch.object(cli, "GitHub", lambda repo, tok: GitHub(repo, tok, run=self.gh)), \
+                    mock.patch.object(cli, "GitHub", lambda repo, tok, host="github.com": GitHub(repo, tok, run=self.gh, host=host)), \
                     mock.patch.object(pr_notify, "send", side_effect=self.send):
                 clock.now.return_value = later
                 cli.main(["ci-watch", "--project", "demo"])

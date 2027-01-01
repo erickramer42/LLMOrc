@@ -100,10 +100,11 @@ class Pause(unittest.TestCase):
         events = [{"type": "assistant", "message": {"content": [{"type": "text", "text": "QUESTION: early? lean no"}]}},
                   finished("QUESTION: first? lean a\nmore text\nQUESTION:  second? lean b  \n\n")]
         log.write_text("\n".join(json.dumps(e) for e in events), encoding="utf-8")
-        self.assertEqual(dispatch_job.asked(log), "second? lean b")
+        cfg = make_config(self.root)
+        self.assertEqual(dispatch_job.asked(cfg, log), "second? lean b")
         log.write_text(json.dumps(finished("QUESTION: first? lean a\nand then more work notes")), encoding="utf-8")
-        self.assertIsNone(dispatch_job.asked(log))
-        self.assertIsNone(dispatch_job.asked(self.root / "missing.log"))
+        self.assertIsNone(dispatch_job.asked(cfg, log))
+        self.assertIsNone(dispatch_job.asked(cfg, self.root / "missing.log"))
 
     def test_the_briefs_template_text_is_no_question(self):
         template = "X or Y? lean X"
@@ -114,10 +115,11 @@ class Pause(unittest.TestCase):
                 self.assertIsNone(out.get("question"))
         log = self.root / "stream.log"
         log.write_text(json.dumps(finished(f"QUESTION: {template}")), encoding="utf-8")
-        self.assertIsNone(dispatch_job.asked(log))
+        cfg = make_config(self.root)
+        self.assertIsNone(dispatch_job.asked(cfg, log))
         block = {"type": "tool_use", "id": "m", "name": "SendMessage", "input": {"to": "lane1", "message": f"QUESTION: {template}"}}
         log.write_text(json.dumps({"type": "assistant", "message": {"content": [block]}}) + "\n" + json.dumps(finished("done")), encoding="utf-8")
-        self.assertIsNone(dispatch_job.asked(log, "lane1"))
+        self.assertIsNone(dispatch_job.asked(cfg, log, "lane1"))
 
     def test_a_question_followed_by_one_closing_line_is_the_question_when_that_line_is_a_blank_gapped_line_or_a_report_of_the_push(self):
         report = "Reported to havne1: dispatch/x@9859defc."

@@ -36,6 +36,7 @@ SESSION = [
     call("m1", "2026-12-01T00:00:01Z", 100, [{"type": "thinking", "thinking": "hm"}]),
     call("m1", "2026-12-01T00:00:02Z", 100, [tool("t1", "Read", file_path="a.py")]),
     user("2026-12-01T00:00:03Z", [result("t1", 60)]),
+    {"type": "system", "timestamp": "2026-12-01T00:00:03Z", "message": "retrying"},
     call("m2", "2026-12-01T00:00:04Z", 300, [tool("t2", "Bash", command="git status"),
                                             tool("t3", "Bash", command="sed -n 1,5p a.py")]),
     user("2026-12-01T00:00:05Z", [result("t2", 20), result("t3", 20)]),

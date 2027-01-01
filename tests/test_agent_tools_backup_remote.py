@@ -96,7 +96,7 @@ class BackupRemoteTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         (Path(folder.name) / ".git").mkdir()
-        proj = SimpleNamespace(name="app", root=Path(folder.name), github="owner/app")
+        proj = SimpleNamespace(name="app", root=Path(folder.name), github="owner/app", github_host="github.com")
         for patch in (mock.patch.object(backup_remote.review, "project", return_value=proj),
                       mock.patch.object(backup_remote.stop_writes, "check")):
             patch.start()

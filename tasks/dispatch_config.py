@@ -7,8 +7,22 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Optional, Tuple
 
-from tasks import dispatch_iso, dispatch_quiet, dispatch_rerun, profile_pin
+from tasks import (
+    client_adapter,
+    code_host,
+    dispatch_client_env,
+    dispatch_config_host,
+    dispatch_iso,
+    dispatch_paths,
+    dispatch_quiet,
+    dispatch_rerun,
+    github_host,
+    hook_probe,
+    profile_pin,
+)
 from tasks.board import records_dir
+from tasks.dispatch_config_arms import FixModelArm, JobLookup, LightStart, MultiRead
+from tasks.dispatch_config_spend import Pace, Saver
 from tasks.projects import Project, ProjectError, load_project, projects_path
 
 SIZES = ("S", "S-M", "M", "M-L", "L")
@@ -88,27 +102,6 @@ class HandRead(NamedTuple):
     weekly_cap_usd: float = 20.0
 
 
-class Saver(NamedTuple):
-    """dispatch.saver (absent: the saver is never on by itself and steps nothing down; ADR-0212): `weekly_share` turns the
-    saver on by itself while the weekly usage window is at or over it (0: never by itself); `model` and `effort`, while it is on,
-    replace the model and effort of a non-safety job pull request's pre-read and of its fix rounds ("": that one stays)."""
-    weekly_share: float = 0.0
-    model: str = ""
-    effort: str = ""
-
-
-class Pace(NamedTuple):
-    """dispatch.pace (absent: the pace line shows while a current reading is kept and no step runs; tasks/dispatch_pace.py): `on` runs the steps against the
-    plan line, `points` the plan's (time, share) points, straight between them (an even week when none falls in the window);
-    `metering_until` and `metering_factor` a metering change inside the window: until that time each action counts `factor`
-    against the windows; `target_usd` the project's weekly spend target that `dispatch pace` sets its spend against."""
-    on: bool = False
-    points: Tuple[Tuple[datetime, float], ...] = ()
-    metering_until: Optional[datetime] = None
-    metering_factor: float = 1.0
-    target_usd: float = 0.0
-
-
 APPROVED_READERS = ("opus",)
 
 
@@ -120,25 +113,6 @@ class HeadlessCheck(NamedTuple):
     model: str
     one_in: int = 5
     first: int = 20
-
-
-class LightStart(NamedTuple):
-    """dispatch.light_start (absent: off; ADR-0216): one in `one_in` new jobs, by a hash of the item, starts without what the
-    client's settings can take out of the first turn and no job uses (tasks/dispatch_light.py); the arm is in the job record."""
-    one_in: int = 1
-
-
-class MultiRead(NamedTuple):
-    """dispatch.multi_read (absent: off; ADR-0219): one in `one_in` new jobs, by a hash of the item, has the one-call search and
-    read command named in its brief and a hint after four single search or read turns in a row (tasks/dispatch_multi_read.py);
-    the arm is in the job record."""
-    one_in: int = 1
-
-
-class JobLookup(NamedTuple):
-    """dispatch.job_lookup (absent: off; ADR-0220): one in `one_in` new jobs, by a hash of the item, has the files and symbols
-    its item names looked up at its base commit and listed in its brief (tasks/dispatch_job_lookup.py); the arm is in the job record."""
-    one_in: int = 1
 
 
 class FoldAreas(NamedTuple):
@@ -156,6 +130,8 @@ class Config(NamedTuple):
     state_dir: Path
     worktree_root: Path
     client: str = ""
+    adapter: str = client_adapter.DEFAULT
+    client_env: Optional[Path] = None
     max_jobs: int = 2
     lane_name: str = "dispatch"
     trunk: str = "main"
@@ -206,6 +182,7 @@ class Config(NamedTuple):
     area_trees: bool = False
     warm_pool: Optional[Pool] = None
     run_in: Optional[dispatch_iso.RunIn] = None
+    checked_writes: dispatch_paths.Policy = dispatch_paths.Policy()
     safety_read: Optional[SafetyRead] = None
     state_table: str = ""
     state_table_body: bool = False
@@ -217,7 +194,9 @@ class Config(NamedTuple):
     light_start: Optional[LightStart] = None
     multi_read: Optional[MultiRead] = None
     job_lookup: Optional[JobLookup] = None
+    fix_model_arm: Optional[FixModelArm] = None
     end_at_push: bool = False
+    test_claims: bool = False
     premise_check: bool = False
     cost_pause: bool = False
     fresh_context: Optional[Fresh] = None
@@ -229,6 +208,10 @@ class Config(NamedTuple):
     release: str = ""
     saver: Optional[Saver] = None
     pace: Pace = Pace()
+    github_host: str = github_host.DEFAULT_HOST
+    host_kind: str = "github"
+    land: str = ""
+    records: Optional[Path] = None
 
     def budget(self, key: str) -> Optional[float]:
         return dict(self.budgets).get(key)
@@ -259,6 +242,15 @@ class Config(NamedTuple):
         when it is the last entry or none."""
         name = (model or "").lower()
         return next((self.fix_models[i + 1] for i, step in enumerate(self.fix_models[:-1]) if step in name), model)
+
+
+def _adapter(entry: dict, name: str) -> str:
+    """The client adapter dispatch.adapter names (tasks/client_adapter.py), the present one when it is left out."""
+    value = entry.get("adapter", client_adapter.DEFAULT)
+    if not isinstance(value, str) or value not in client_adapter.ADAPTERS:
+        raise DispatchError(f"project {name!r}: dispatch.adapter {value!r} names no client adapter: it takes one of "
+                            f"{', '.join(client_adapter.ADAPTERS)} (the default)")
+    return value
 
 
 def _client(entry: dict, name: str) -> str:
@@ -380,11 +372,16 @@ def _free(entry: dict, name: str) -> float:
     return float(value)
 
 
-def _gpu(entry: dict, name: str) -> bool:
-    value = entry.get("wait_gpu", False)
+def _switch(entry: dict, key: str, name: str, takes: str) -> bool:
+    """A true-or-false key of the dispatch block, false when absent; `takes` finishes the config error's "takes ...", so it is the key's own text."""
+    value = entry.get(key, False)
     if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.wait_gpu takes true (a start waits while an Ollama model is loaded) or false (the default)")
+        raise DispatchError(f"project {name!r}: dispatch.{key} takes {takes}")
     return value
+
+
+def _gpu(entry: dict, name: str) -> bool:
+    return _switch(entry, "wait_gpu", name, "true (a start waits while an Ollama model is loaded) or false (the default)")
 
 
 def _quiet(value, name: str) -> Tuple[dispatch_quiet.Window, ...]:
@@ -404,11 +401,8 @@ def _quiet(value, name: str) -> Tuple[dispatch_quiet.Window, ...]:
 
 
 def _pause(entry: dict, name: str) -> bool:
-    value = entry.get("pause_fill", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.pause_fill takes true (the webhook, a job's exit and the scheduled task start no fill; "
-                            "a hand `dispatch fill` still does) or false (the default)")
-    return value
+    return _switch(entry, "pause_fill", name, "true (the webhook, a job's exit and the scheduled task start no fill; "
+                   "a hand `dispatch fill` still does) or false (the default)")
 
 
 def _share(value: object) -> bool:
@@ -446,21 +440,15 @@ def _usage_windows(entry: dict, name: str) -> Tuple[Tuple[str, float], ...]:
 
 
 def _red_past_cap(entry: dict, name: str) -> bool:
-    value = entry.get("red_past_cap", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.red_past_cap takes true (a non-safety draft past the round cap that is red on CI alone "
-                            "gets one more round, its brief naming the failing jobs and log lines; a second red tells the coordinator) "
-                            "or false (the default)")
-    return value
+    return _switch(entry, "red_past_cap", name, "true (a non-safety draft past the round cap that is red on CI alone "
+                   "gets one more round, its brief naming the failing jobs and log lines; a second red tells the coordinator) "
+                   "or false (the default)")
 
 
 def _one_list(entry: dict, name: str) -> bool:
-    value = entry.get("one_list", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.one_list takes true (one list of every read's findings per head, a fix round "
-                            "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
-                            "(the default)")
-    return value
+    return _switch(entry, "one_list", name, "true (one list of every read's findings per head, a fix round "
+                   "started from it once every read due at the head has ended; red CI and a conflict carry it) or false "
+                   "(the default)")
 
 
 def _light_start(value, name: str) -> Optional[LightStart]:
@@ -502,31 +490,45 @@ def _job_lookup(value, name: str) -> Optional[JobLookup]:
     return JobLookup(one_in)
 
 
+def _fix_model_arm(value, name: str) -> Optional[FixModelArm]:
+    """The fix_model_arm key; None when it is absent or null."""
+    if value is None:
+        return None
+    model = value.get("model") if isinstance(value, dict) else None
+    one_in = value.get("one_in", 2) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) - set(FixModelArm._fields) or not isinstance(model, str) or not model.strip()
+            or not isinstance(one_in, int) or isinstance(one_in, bool) or one_in < 1):
+        raise DispatchError(f"project {name!r}: dispatch.fix_model_arm takes {{\"model\": <name>, \"one_in\": <whole number over 0, "
+                            "default 2>}} (one in that many new non-safety items, by a hash of the item, takes its fix rounds on that "
+                            "model until a mechanical sign moves it up, the arm and the sign in the job record) or null (the default: off)")
+    return FixModelArm(model.strip(), one_in)
+
+
 def _end_at_push(entry: dict, name: str) -> bool:
-    value = entry.get("end_at_push", False)
+    return _switch(entry, "end_at_push", name, "true (a job ends its turn at its push and never "
+                   "waits on CI; the webhook or the scheduled pass settles its head, and red starts a fix round) or "
+                   "false (the default: the job waits on CI with ci-wait --block)")
+
+
+def _test_claims(entry: dict, name: str) -> bool:
+    value = entry.get("test_claims", False)
     if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.end_at_push takes true (a job ends its turn at its push and never "
-                            "waits on CI; the webhook or the scheduled pass settles its head, and red starts a fix round) or "
-                            "false (the default: the job waits on CI with ci-wait --block)")
+        raise DispatchError(f"project {name!r}: dispatch.test_claims takes true (a job's claim that its tests passed is "
+                            "checked against its stream log's test runs, kept in its record and shown in the hand-check "
+                            "packet, a warning only) or false (the default: not checked)")
     return value
 
 
 def _premise(entry: dict, name: str) -> bool:
-    value = entry.get("premise_check", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.premise_check takes true (before its first round a queued item is checked against "
-                            "the trunk, its blockers and the open pull requests' files, and held with the reason in `plan` and `status` "
-                            "on a hit or on a check that could not be read) or false (the default, also when the key is absent)")
-    return value
+    return _switch(entry, "premise_check", name, "true (before its first round a queued item is checked against "
+                   "the trunk, its blockers and the open pull requests' files, and held with the reason in `plan` and `status` "
+                   "on a hit or on a check that could not be read) or false (the default, also when the key is absent)")
 
 
 def _cost_pause(entry: dict, name: str) -> bool:
-    value = entry.get("cost_pause", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.cost_pause takes true (a job at 80 percent of max_cost_usd by the estimated spend is "
-                            "told once to commit, push, open its draft pull request when none is open and end on a `RESUME:` line) or false "
-                            "(the default, also when the key is absent)")
-    return value
+    return _switch(entry, "cost_pause", name, "true (a job at 80 percent of max_cost_usd by the estimated spend is "
+                   "told once to commit, push, open its draft pull request when none is open and end on a `RESUME:` line) or false "
+                   "(the default, also when the key is absent)")
 
 
 def _fresh(value: object, name: str) -> Optional[Fresh]:
@@ -545,29 +547,20 @@ def _fresh(value: object, name: str) -> Optional[Fresh]:
 
 
 def _stale(entry: dict, name: str) -> bool:
-    value = entry.get("fix_stale", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.fix_stale takes true (pr-watch starts one fix round for a non-safety pull request "
-                            "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
-                            "the rest) or false (the default)")
-    return value
+    return _switch(entry, "fix_stale", name, "true (pr-watch starts one fix round for a non-safety pull request "
+                   "that waited an hour on its author or a hold with no job, lane or running check, and tells the coordinator "
+                   "the rest) or false (the default)")
 
 
 def _areas(entry: dict, name: str) -> bool:
-    value = entry.get("area_trees", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.area_trees takes true (a task job of an area starts in the area's kept "
-                            "worktree, its build files kept) or false (the default: a fresh worktree per job)")
-    return value
+    return _switch(entry, "area_trees", name, "true (a task job of an area starts in the area's kept "
+                   "worktree, its build files kept) or false (the default: a fresh worktree per job)")
 
 
 def _web(entry: dict, name: str) -> bool:
-    value = entry.get("web_guard", False)
-    if not isinstance(value, bool):
-        raise DispatchError(f"project {name!r}: dispatch.web_guard takes true (once a job's session used WebSearch or WebFetch, "
-                            "no shell command sends data out, and its pull request's hand-check packet and pre-read say it "
-                            "used the web, with flags from the diff; ADR-0196) or false (the default)")
-    return value
+    return _switch(entry, "web_guard", name, "true (once a job's session used WebSearch or WebFetch, "
+                   "no shell command sends data out, and its pull request's hand-check packet and pre-read say it "
+                   "used the web, with flags from the diff; ADR-0196) or false (the default)")
 
 
 def _rel(value) -> bool:
@@ -860,15 +853,16 @@ def _safety_read(value, name: str) -> Optional[SafetyRead]:
 
 
 def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: Optional[Path] = None) -> Config:
-    keys = ("client", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
+    keys = ("client", "adapter", "client_env", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
-            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "end_at_push", "premise_check", "cost_pause",
+            "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "checked_writes", "safety_read", "state_table",
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "fix_model_arm", "end_at_push", "test_claims", "premise_check", "cost_pause",
             "fresh_context", "release", "saver", "pace")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
-    if not proj.github:
+    host = proj.host if isinstance(getattr(proj, "host", None), code_host.Host) else code_host.GITHUB
+    if host.kind == "github" and not proj.github:
         raise DispatchError(f"project {name!r}: dispatch needs the project's github repository")
     coord = proj.coordination
     deny = entry.get("deny_file")
@@ -885,8 +879,13 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     done_when, max_size = _admission(entry.get("admission"), name)
     try:
         run_in = dispatch_iso.parse(entry.get("run_in"))
+        client_env = dispatch_client_env.parse(entry.get("client_env"), proj.root)
+        checked = dispatch_paths.parse(entry.get("checked_writes"))
+        hosted = dispatch_config_host.check(entry, host, run_in, arm, method, lambda: dispatch_config_host.origin(proj),
+                                            lambda: hook_probe.require(records, host.remote, name))
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
+    method = hosted.merge_method
     per_area, area_limits = _per_area(entry, name)
     rerun, rerun_cwd = _rerun(entry.get("rerun"), name)
     unrunnable = dispatch_rerun.clone_problem(rerun) if run_in and rerun else ""
@@ -897,7 +896,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     state_table, state_table_body = _state_table(entry.get("state_table"), name)
     hand_read = _hand_read(entry.get("hand_read"), name)
     return Config(
-        run_in=run_in, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
+        run_in=run_in, adapter=_adapter(entry, name), client_env=client_env, checked_writes=checked, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
         release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name), pace=_pace(entry.get("pace"), name),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
@@ -905,7 +904,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
         fix_step_from=_count(entry, "fix_step_from", 2, name), rerun=rerun, rerun_cwd=rerun_cwd, docs=_docs(entry.get("docs"), name),
         project=name, arm=arm, merge_method=method, owner=proj.owner, cold_wait_min=_count(entry, "cold_wait_min", 120, name),
-        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github, client=_client(entry, name),
+        lean_after_min=_count(entry, "lean_after_min", 1, name) if "lean_after_min" in entry else None, repo=proj.root, github=proj.github or "", github_host=proj.github_host, client=_client(entry, name),
+        host_kind=hosted.kind, land=hosted.land, records=records,
         settings_flag=_flag(entry, "settings_flag", name),
         mcp_flag=_flag(entry, "mcp_flag", name, False) or None, coordinated=coord is not None,
         projects_file=projects_file or base / "projects.json",
@@ -913,7 +913,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), light_start=_light_start(entry.get("light_start"), name), multi_read=_multi_read(entry.get("multi_read"), name), job_lookup=_job_lookup(entry.get("job_lookup"), name), end_at_push=_end_at_push(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), light_start=_light_start(entry.get("light_start"), name), multi_read=_multi_read(entry.get("multi_read"), name), job_lookup=_job_lookup(entry.get("job_lookup"), name), fix_model_arm=_fix_model_arm(entry.get("fix_model_arm"), name), end_at_push=_end_at_push(entry, name), test_claims=_test_claims(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name),
         tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,

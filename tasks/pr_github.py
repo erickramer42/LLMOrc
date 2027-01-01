@@ -2,134 +2,30 @@
 
 import json
 import os
-import re
 import subprocess
-import time
-from collections import Counter
-from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 from urllib.parse import quote
 
-from tasks import pr_intent, stop_writes
+from tasks import github_host, host_cli, stop_writes
 from tasks.board import TaskError
+from tasks.host_cli import GH_BACKOFF_S, GH_TIMEOUT_S, RATE_LIMITED  # noqa: F401  (re-exported)
+from tasks.host_types import (  # noqa: F401  (some are only re-exported)
+    PASSED_CHECKS,
+    PULL_REQUEST_EVENTS,
+    Checks,
+    NotGreen,
+    _created,
+    _origin,
+    _pull,
+    _started,
+    _unsettled,
+    newest_workflow_runs,
+    pull_request_runs,
+)
 
 TOKEN_VAR = "LLMORC_GH_TOKEN"
 USER_DROPS = ("GH_TOKEN", "GITHUB_TOKEN", TOKEN_VAR)
 JOB_VAR = "LLMORCH_JOB_DENY_FILE"
-GH_TIMEOUT_S = 120.0
-GH_BACKOFF_S = 300.0
-RATE_LIMITED = re.compile(r"rate limit|HTTP 429\b", re.IGNORECASE)
-PASSED_CHECKS = {"success", "neutral", "skipped"}
-PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
-
-
-class Checks(NamedTuple):
-    passed: List[str]
-    pending: List[str]
-    failed: List[str]
-    excused: List[str]
-
-    @property
-    def green(self) -> bool:
-        return bool(self.passed) and not self.pending and not self.failed
-
-    def passed_text(self) -> str:
-        """A green head's checks line: the count passed, and by name only
-        those excused, which did not pass (ADR-0036)."""
-        n = len(self.passed)
-        out = f"every check at this head passed ({n} check{'s' * (n != 1)})"
-        if self.excused:
-            out += (f", apart from {', '.join(self.excused)}, canceled before a runner "
-                    "took it")
-        return out
-
-    def waiting(self) -> str:
-        """The pending checks as a count per state, such as "24 queued, 2 in progress"."""
-        states = Counter(p.rpartition("=")[2].replace("_", " ") for p in self.pending)
-        return ", ".join(f"{n} {state}" for state, n in states.most_common())
-
-    def why(self, commit: str) -> str:
-        parts = [f"failed {', '.join(self.failed)}"] if self.failed else []
-        parts += [self.waiting()] if self.pending else []
-        return (f"the checks at {commit[:12]} have not all passed: "
-                f"{'; '.join(parts) or 'none ran'}")
-
-
-class NotGreen(TaskError):
-    """An approval refused because a check at the head failed, is pending or none ran."""
-
-    def __init__(self, commit: str, checks: Checks):
-        super().__init__(checks.why(commit))
-        self.checks = checks
-
-
-def _pull(data: dict) -> dict:
-    return {"number": data.get("number"), "state": data["state"], "draft": bool(data.get("draft")),
-            "merged": bool(data.get("merged_at")), "merge_sha": data.get("merge_commit_sha"),
-            "head": data["head"]["sha"], "branch": data["head"].get("ref"),
-            "head_repo": ((data["head"].get("repo") or {}).get("full_name") or ""), "base": data["base"]["sha"],
-            "base_ref": data["base"].get("ref"),
-            "labels": [label["name"] for label in data.get("labels") or []],
-            "auto_merge": bool(data.get("auto_merge")),
-            "armed_by": ((data.get("auto_merge") or {}).get("enabled_by") or {}).get("login"),
-            "author": (data.get("user") or {}).get("login"),
-            "intent": pr_intent.design_intent(data.get("body")), "body": data.get("body") or ""}
-
-
-def _started(run: dict) -> Tuple[bool, str, int]:
-    """A check run's order among runs of its name: a run not yet started is
-    the newest, then the latest started_at, then the highest id."""
-    return run.get("started_at") is None, run.get("started_at") or "", run.get("id") or 0
-
-
-def _origin(run: dict, workflows: dict) -> Tuple[str, object]:
-    """What a check run reruns within: its workflow, else its suite, else itself."""
-    suite = (run.get("check_suite") or {}).get("id")
-    if suite is not None and workflows.get(suite) is not None:
-        return "workflow", workflows[suite]
-    return ("suite", suite) if suite is not None else ("run", id(run))
-
-
-def _created(workflow_run: dict) -> Tuple[bool, str, int, int]:
-    """A workflow run's order among its workflow's runs: one with no created_at
-    is the newest, then the latest created_at, the highest attempt, the highest id."""
-    created = workflow_run.get("created_at")
-    return (created is None, created or "", workflow_run.get("run_attempt") or 0,
-            workflow_run.get("id") or 0)
-
-
-def pull_request_runs(workflow_runs: List[dict]) -> Tuple[List[dict], set]:
-    """The workflow runs that decide a pull request's head, and the suites left out: where a
-    workflow has a run of the pull request's own events, only those; a workflow with none
-    keeps every run it has."""
-    own = {wr.get("workflow_id") for wr in workflow_runs if wr.get("event") in PULL_REQUEST_EVENTS}
-    kept = [wr for wr in workflow_runs
-            if wr.get("workflow_id") not in own or wr.get("event") in PULL_REQUEST_EVENTS]
-    return kept, {wr.get("check_suite_id") for wr in workflow_runs if wr not in kept} - {None}
-
-
-def newest_workflow_runs(workflow_runs: List[dict]) -> Dict[object, dict]:
-    newest = {}
-    for wr in workflow_runs:
-        flow = wr.get("workflow_id")
-        if flow is not None and (flow not in newest or _created(wr) > _created(newest[flow])):
-            newest[flow] = wr
-    return newest
-
-
-def _unsettled(newest: Dict[object, dict], kept: List[dict]) -> List[dict]:
-    """A check run standing for each newest workflow run that is unfinished or
-    did not pass while none of its kept check runs shows that."""
-    shown = {(run.get("check_suite") or {}).get("id") for run in kept
-             if run["status"] != "completed" or run["conclusion"] not in PASSED_CHECKS}
-    out = []
-    for wr in newest.values():
-        done = wr.get("status") == "completed"
-        if (done and wr.get("conclusion") in PASSED_CHECKS) or wr.get("check_suite_id") in shown:
-            continue
-        out.append({"name": f"workflow {wr.get('name') or wr['workflow_id']} run {wr.get('id')}",
-                    "status": wr.get("status") or "unknown",
-                    "conclusion": wr.get("conclusion") if done else None, "app": {}})
-    return out
 
 
 class GitHub:
@@ -137,11 +33,13 @@ class GitHub:
     the user's own gh login and no token at all. A ready move or a label taken off is always the
     user's login: the review account only reviews."""
 
-    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run, user: bool = False):
-        token = "" if user else os.environ.get(TOKEN_VAR, "") if token is None else token
+    def __init__(self, repo: str, token: Optional[str] = None, run=subprocess.run, user: bool = False,
+                 host: str = github_host.DEFAULT_HOST):
+        """host is the project's github_host; token is that host's own (github_host.token_var), never another's."""
+        token = "" if user else github_host.token(host) if token is None else token
         if not user and not token.strip():
-            raise TaskError(f"set {TOKEN_VAR} to the reviewing account's token")
-        self.repo, self._token, self._run = repo, (None if user else token), run
+            raise TaskError(f"set {github_host.token_var(host)} to the reviewing account's token")
+        self.repo, self._token, self._run, self.host = repo, (None if user else token), run, host
         self._down: Optional[Tuple[str, float]] = None
 
     def _call(self, args: List[str], data: Optional[bytes] = None, user: bool = False, sub: Tuple[str, ...] = ("api",)):
@@ -149,24 +47,9 @@ class GitHub:
         every call of this client for GH_BACKOFF_S a TaskError that runs no gh, so a pass
         ends or moves on without asking GitHub again and the next pass tries."""
         what = " ".join(a for a in args if not a.startswith("-"))[:200]
-        if self._down and time.monotonic() < self._down[1]:
-            raise TaskError(f"gh api {what} not run: {self._down[0]}; a later pass asks again")
-        env = {k: v for k, v in os.environ.items() if k not in USER_DROPS}
-        if self._token is not None and not user:
-            env["GH_TOKEN"] = self._token
-        try:
-            out = self._run(["gh", *sub, *args], input=data, capture_output=True, env=env,
-                            check=False, timeout=GH_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            self._down = (f"gh timed out after {GH_TIMEOUT_S:g} s", time.monotonic() + GH_BACKOFF_S)
-            raise TaskError(f"gh api {what} timed out after {GH_TIMEOUT_S:g} s") from None
-        except OSError as exc:
-            raise TaskError(f"gh could not run: {exc}") from None
-        err = getattr(out, "stderr", None) or b""
-        if out.returncode != 0 and RATE_LIMITED.search(err.decode("utf-8", "replace")
-                                                       if isinstance(err, bytes) else str(err)):
-            self._down = ("GitHub refused a call for a rate limit", time.monotonic() + GH_BACKOFF_S)
-        return out
+        env = github_host.gh_env(self.host, {k: v for k, v in os.environ.items() if k not in USER_DROPS},
+                                 self._token if self._token is not None and not user else None)
+        return host_cli.call("gh", "GitHub", self, what, [*sub, *args], data, env)
 
     def _gh(self, args: List[str], what: str, data: Optional[bytes] = None, user: bool = False) -> bytes:
         out = self._call(args, data, user)
@@ -283,6 +166,23 @@ class GitHub:
         return sorted((_pull(p) for p in self._api("pulls?state=open&per_page=100") or []),
                       key=lambda p: p["number"])
 
+    def branch_pull(self, branch: str) -> Optional[dict]:
+        """The open pull request whose head is the branch, as {number, base_ref, mergeable}, or None when there is none;
+        mergeable is True or False as GitHub says, and None while GitHub has not worked it out."""
+        owner = self.repo.partition("/")[0]
+        listed = self._api(f"pulls?state=open&head={quote(owner + ':' + branch, safe='')}&per_page=1") or []
+        if not listed:
+            return None
+        data = self._api(f"pulls/{int(listed[0]['number'])}") or {}
+        mergeable = data.get("mergeable")
+        return {"number": data.get("number"), "base_ref": (data.get("base") or {}).get("ref") or "the base",
+                "mergeable": mergeable if isinstance(mergeable, bool) else None}
+
+    def commit_date(self, sha: str) -> Optional[str]:
+        """When the commit was committed, as GitHub's UTC stamp such as "2026-12-31T10:00:00Z", or None when it names none."""
+        date = (((self._api(f"commits/{sha}") or {}).get("commit") or {}).get("committer") or {}).get("date")
+        return date if isinstance(date, str) and date else None
+
     def closed_labeled(self, label: str) -> List[int]:
         """The numbers of the closed pull requests that still carry the label."""
         out, page = [], 1
@@ -331,22 +231,69 @@ class GitHub:
                 page += 1
         return sorted(out, key=lambda r: (r["created_utc"], r["id"]))
 
-    def checks(self, commit: str, unrun_cancels: Iterable[str] = ()) -> Checks:
+    def checks(self, commit: str, unrun_cancels: Iterable[str] = (), advisory: Iterable[str] = (),
+               required: Optional[FrozenSet[str]] = None) -> Checks:
         """The commit's statuses and check runs, each "name=state". A canceled
         Actions run whose name starts with one of unrun_cancels is excused when
-        its job had no runner and ran no step."""
-        out = Checks([], [], [], [])
+        its job had no runner and ran no step. A failed, canceled or pending
+        check whose name starts with one of advisory is excused into
+        Checks.advisory, counted neither failed nor pending, only when required
+        (the names the base branch's rules require, required_checks) was read
+        and does not name it: with required None nothing is excused so."""
+        out = Checks([], [], [], [], [])
+        prefixes = tuple(advisory) if required is not None else ()
+
+        def put(kind: List[str], name: str, state: str) -> None:
+            if kind is not out.passed and prefixes and name.startswith(prefixes) and name not in required:
+                out.advisory.append(f"{name}={state}")
+            else:
+                kind.append(f"{name}={state}")
         for st in self._listed(f"commits/{commit}/status?", "statuses", f"statuses of {commit[:12]}"):
-            kind = {"success": out.passed, "pending": out.pending}.get(st["state"], out.failed)
-            kind.append(f"{st['context']}={st['state']}")
+            put({"success": out.passed, "pending": out.pending}.get(st["state"], out.failed), st["context"], st["state"])
         for run in self._check_runs(commit):
             kind = (out.pending if run["status"] != "completed" else
                     out.passed if run["conclusion"] in PASSED_CHECKS else out.failed)
             if kind is out.failed and self._never_ran(run, tuple(unrun_cancels)):
                 out.excused.append(run["name"])
                 continue
-            kind.append(f"{run['name']}={run['conclusion'] or run['status']}")
+            put(kind, run["name"], run["conclusion"] or run["status"])
         return out
+
+    def required_checks(self, branch: Optional[str]) -> Optional[FrozenSet[str]]:
+        """The check names the branch's rules require before a merge: its rulesets' required status checks and its
+        classic protection's. None when the branch is unnamed or any of it cannot be read, so the caller excuses
+        nothing (checks)."""
+        if not branch:
+            return None
+        names = set()
+        try:
+            page = 1
+            while True:
+                got = self._api(f"rules/branches/{quote(branch, safe='')}?per_page=100&page={page}")
+                if not isinstance(got, list):
+                    return None
+                for rule in got:
+                    if rule.get("type") == "required_status_checks":
+                        listed = (rule.get("parameters") or {}).get("required_status_checks")
+                        if not isinstance(listed, list):
+                            return None
+                        names.update(c.get("context") for c in listed if isinstance(c, dict))
+                if len(got) < 100:
+                    break
+                page += 1
+            data = self._api(f"branches/{quote(branch, safe='')}")
+        except TaskError:
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("protected"), bool):
+            return None
+        if data["protected"]:
+            status = (data.get("protection") or {}).get("required_status_checks")
+            if not isinstance(status, dict) or not isinstance(status.get("contexts", []), list):
+                return None
+            names.update(status.get("contexts") or [])
+            names.update(c.get("context") for c in status.get("checks") or [] if isinstance(c, dict))
+        names.discard(None)
+        return frozenset(names)
 
     def _listed(self, path: str, key: str, what: str) -> List[dict]:
         """Every item of a paged listing, path ending in "?" or "&"; raises
