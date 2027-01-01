@@ -23,6 +23,7 @@ from tasks import (  # noqa: E402
     job_guard,
 )
 from tasks.dispatch_config import MultiRead  # noqa: E402
+from tasks.dispatch_iso import RunIn  # noqa: E402
 from tests.dispatch_fakes import completed, make_config  # noqa: E402
 
 
@@ -86,10 +87,11 @@ class Draw(unittest.TestCase):
                     self.assertEqual(rec.get(dispatch_multi_read.FIELD), want)
                     self.assertIs(rec["light_start"], True)
 
-    def test_no_arm_is_written_with_the_key_off_or_under_run_in_and_a_written_arm_stays(self):
+    def test_no_arm_is_written_with_the_key_off_one_is_under_run_in_and_a_written_arm_stays(self):
         name = items(1, True)[0]
         cases = (("key off", make_config(Path(".")), {}, None, False),
-                 ("run_in", make_config(Path("."), multi_read=MultiRead(1), run_in=object()), {}, None, False),
+                 ("key off under run_in", make_config(Path("."), run_in=object()), {}, None, False),
+                 ("run_in", make_config(Path("."), multi_read=MultiRead(1), run_in=object()), {}, True, True),
                  ("arm already written", make_config(Path("."), multi_read=MultiRead(1)), {dispatch_multi_read.FIELD: False}, False, True))
         for label, cfg, extra, want, has in cases:
             with self.subTest(label):
@@ -146,9 +148,14 @@ class Job(unittest.TestCase):
         for other in ({dispatch_multi_read.FIELD: False}, {}):
             self.assertEqual(dispatch_run.job_notes(cfg, {**rec, **other}, tree), plain)
         self.assertTrue(dispatch_run.job_notes(cfg, {**rec, "report": True, dispatch_multi_read.FIELD: True}, tree).startswith("To search"))
-        sandbox = cfg._replace(run_in="host")
-        self.assertEqual(dispatch_run.job_notes(sandbox, {**rec, dispatch_multi_read.FIELD: True}, tree),
-                         dispatch_run.job_notes(sandbox, rec, tree))
+        for run_in, top in ((RunIn("docker", None, (), "/srv/clones", image="img"), "/work"),
+                            (RunIn("distro", "d", (), "/srv/clones", user="job"), "/srv/clones/x")):
+            with self.subTest(mode=run_in.mode):
+                sandbox = cfg._replace(run_in=run_in)
+                unarmed = dispatch_run.job_notes(sandbox, rec, tree)
+                self.assertEqual(dispatch_run.job_notes(sandbox, {**rec, dispatch_multi_read.FIELD: True}, tree),
+                                 unarmed + "\n\n" + dispatch_multi_read.note({dispatch_multi_read.FIELD: True}, f"{top}/.git/llmorc/aids/tools"))
+                self.assertNotIn("agent_tools where", unarmed)
 
 
 if __name__ == "__main__":
