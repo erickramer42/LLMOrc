@@ -272,9 +272,17 @@ class Relay:
         return data
 
     def wait(self) -> str:
-        """The branch pushed, then the host's CI wait on its head (exit 0 green, 1 red, 2 not finished in time, 3 no run for a conflicted pull request)."""
+        """The branch pushed, then the host's CI wait on its head (exit 0 green, 1 red, 2 not finished in time, 3 no run for a conflicted pull request);
+        for a plain git project the project's own test command is run at the head first (tasks/local_ci.py), and ci-wait reads
+        the change record's result it keeps."""
         note = self._sync()
         head = dispatch_readback.head_of(self.tree, self.run)
+        if self.cfg.host_kind == "git":
+            from tasks import local_ci
+            try:
+                local_ci.run(self.cfg, head, run=self.run)
+            except (local_ci.LocalCiError, ValueError) as exc:
+                raise Refused(f"local CI at {head[:7]} did not run: {exc}") from None
         argv = [sys.executable, str(dispatch_env.REPO_ROOT / "scripts" / "run_tasks.py"), "ci-wait", "--project", self.cfg.project,
                 "--branch", self.rec["branch"], "--sha", head, "--block"]
         try:

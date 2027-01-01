@@ -22,6 +22,7 @@ from tasks import (
     job_guard,
     job_install,
     keeper,
+    local_ci,
     main_ci,
     merge_review,
     pool_budget,
@@ -581,6 +582,15 @@ def _ci_block(board: Board, args) -> int:
     if not pr_ci.SHA.match(args.sha) or not args.branch.strip():
         print(json.dumps({"error": "--branch and the full 40-character lowercase --sha are needed"}))
         return 1
+    try:
+        git = local_ci.git_project(board.projects_file, args.project)
+    except local_ci.LocalCiError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    if git is not None:
+        code, line = local_ci.block(board.dir.parent, git[0], git[1], args.branch, args.sha, args.timeout_min)
+        print(line)
+        return code
     host = _github_host_of(board, args.project)
     secret = pr_service.token(host)
     try:
@@ -604,9 +614,11 @@ def _ci(board: Board, args) -> int:
     try:
         if not args.session:
             raise TaskError("ci-wait needs --session <inbox file>, or --block to wait in the command")
+        if local_ci.git_project(board.projects_file, args.project) is not None:
+            raise TaskError("a plain git project's CI is its change record's local result: wait on it with --block")
         line = pr_ci.waiter(args.session, args.branch, args.sha, args.run_id, datetime.now(), args.dispatch)
         where = pr_ci.register(board, args.project, line)
-    except (TaskError, OSError) as exc:
+    except (TaskError, OSError, local_ci.LocalCiError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
     found, _ = pr_notify.read_inbox(Path(args.session))

@@ -16,7 +16,7 @@ for _p in (str(ROOT), str(Path(__file__).resolve().parent)):
 import main_pull  # noqa: E402
 
 from tasks import land_queue as lq  # noqa: E402
-from tasks import pipe_inbox, pr_notify  # noqa: E402
+from tasks import local_ci, pipe_inbox, pr_notify  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import PASSED_CHECKS  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
@@ -95,7 +95,14 @@ class Lander:
         return next((r.split()[0] for r in rows if r.endswith(f"\trefs/heads/{branch}")), "")
 
     def ci_state(self, branch: str, want: str) -> Tuple[str, str]:
-        """(green, red or pending, detail) of the newest CI run at the sha on the branch."""
+        """(green, red or pending, detail) of the newest CI run at the sha on the branch; for a plain git project, of its change
+        record's local result at the sha (tasks/local_ci.py)."""
+        try:
+            git = local_ci.git_project(self.board.projects_file, self.project)
+        except local_ci.LocalCiError as exc:
+            return "pending", str(exc)
+        if git is not None:
+            return local_ci.verdict(self.board.dir.parent, git[0], git[1], branch, want)
         rows = main_pull._json(self.run, ["gh", "run", "list", "--commit", want, "--branch", branch,
                                           "--workflow", main_pull.WORKFLOW, "--json",
                                           "databaseId,status,conclusion,headSha", "--limit", "20"])
