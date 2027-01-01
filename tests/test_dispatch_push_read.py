@@ -1,4 +1,4 @@
-"""The pre-read before a job's first push: off, blockers given once, a failed read, and the skip only on the same diff."""
+"""The pre-read before a job's first push: off, blockers given once, a failed or killed read, its time, and the same diff."""
 
 import clean_env  # noqa: F401  # isort: skip
 import os
@@ -7,11 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from agent_tools import test_lock  # noqa: E402
 from tasks import (  # noqa: E402
     dispatch_config,
     dispatch_env,
@@ -54,8 +56,8 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def gate(self, client, env=JOB, diff=DIFF):
-        return dispatch_push_read.gate(self.cfg, "x", 0, HEAD, self.tree, git_run(diff=diff), client, env)
+    def gate(self, client, env=JOB, diff=DIFF, checked=HEAD, age=0.0):
+        return dispatch_push_read.gate(self.cfg, "x", 0, HEAD, self.tree, git_run(head=checked, diff=diff), client, env, age)
 
 
 class Off(Base):
@@ -111,15 +113,17 @@ class Blockers(Base):
 
 class PushGoes(Base):
     def test_a_failed_late_or_empty_read_lets_the_push_go_and_is_kept(self):
-        for name, obj, env, state in (("failed", ValueError("no answer"), JOB, dispatch_preread.FAILED),
-                                      ("late", subprocess.TimeoutExpired("agent", 240), JOB, dispatch_preread.FAILED),
-                                      ("empty", answer([]), JOB, dispatch_preread.CLEAN),
-                                      ("concerns only", answer([concern()]), JOB, dispatch_preread.FINDINGS),
-                                      ("the runner's push", answer([blocker()]), {}, None)):
+        for name, obj, env, state, checked in (
+                ("failed", ValueError("no answer"), JOB, dispatch_preread.FAILED, HEAD),
+                ("late", subprocess.TimeoutExpired("agent", 240), JOB, dispatch_preread.FAILED, HEAD),
+                ("empty", answer([]), JOB, dispatch_preread.CLEAN, HEAD),
+                ("concerns only", answer([concern()]), JOB, dispatch_preread.FINDINGS, HEAD),
+                ("the runner's push", answer([blocker()]), {}, None, HEAD),
+                ("a commit that is not HEAD", answer([blocker()]), JOB, None, "d" * 40)):
             with self.subTest(name):
                 dispatch_push_read.path(self.cfg, "x").unlink(missing_ok=True)
                 client = FakeClient(obj)
-                code, said = self.gate(client, env)
+                code, said = self.gate(client, env, checked=checked)
                 kept = dispatch_push_read.load(self.cfg, "x")
                 self.assertEqual(code, 0)
                 self.assertEqual(None if kept is None else (kept["state"], kept["given"]), state and (state, False))
@@ -128,6 +132,51 @@ class PushGoes(Base):
                     self.assertTrue(said.endswith("the push goes on"), said)
                 if name == "late":
                     self.assertIn("timed out", kept["note"])
+
+    def test_the_read_gets_only_the_time_the_push_call_has_left(self):
+        base = self.cfg
+        for name, budget, ms, age, want in (("pre_read's own limit", None, None, 0, 240.0),
+                                            ("max_tool_min", 3, None, 0, 120.0),
+                                            ("less the call's age", 3, None, 50, 70.0),
+                                            ("the shell timeout", 30, "200000", 0, 140.0),
+                                            ("a shell timeout that is no number", None, "junk", 0, 240.0),
+                                            ("no time left", 3, None, 80, None)):
+            with self.subTest(name):
+                dispatch_push_read.path(base, "x").unlink(missing_ok=True)
+                self.cfg = base._replace(budgets=(("max_tool_min", float(budget)),) if budget else ())
+                client = FakeClient(answer([]))
+                code, _ = self.gate(client, {**JOB, **({"BASH_DEFAULT_TIMEOUT_MS": ms} if ms else {})}, age=age)
+                self.assertEqual((code, [c[3] for c in client.calls]), (0, [want] if want else []))
+                self.assertEqual(dispatch_push_read.load(self.cfg, "x") is None, want is None)
+
+    def test_a_killed_gate_leaves_a_started_mark_and_is_not_read_again(self):
+        class Killed(BaseException):
+            pass
+
+        with self.assertRaises(Killed):
+            self.gate(mock.Mock(side_effect=Killed))
+        kept = dispatch_push_read.load(self.cfg, "x")
+        self.assertEqual((kept["state"], kept["round"], kept["given"]), (dispatch_push_read.STARTED, 0, False))
+        again = FakeClient(answer([blocker()]))
+        code, said = self.gate(again)
+        self.assertEqual((code, again.calls), (0, []))
+        self.assertIn("started and did not end", said)
+        with mock.patch.object(dispatch_config, "load", return_value=self.cfg), \
+                mock.patch.object(dispatch_push_read, "gate", side_effect=RuntimeError("boom")), \
+                mock.patch.dict(os.environ), mock.patch("sys.stderr"):
+            dispatch_push_read.main(["--project", "demo", "--projects-file", "p", "--item", "x", "--round", "0", "--head", HEAD])
+        self.assertEqual(dispatch_push_read.load(self.cfg, "x")["state"], dispatch_preread.FAILED)
+
+    def test_the_calls_age_is_taken_from_the_shell_the_client_started_for_it(self):
+        table = {100: (90, "python3"), 90: (80, "sh"), 80: (70, "sh"), 70: (60, "git"), 60: (50, "/bin/bash"),
+                 50: (40, "claude"), 40: (1, "bash")}
+        began = {40: 10.0, 60: 1000.0, 70: 1500.0}
+        with mock.patch.object(test_lock, "start_epoch", side_effect=lambda at: at):
+            for name, known, starts, want in (("the shell of the call", table, began, 600.0),
+                                              ("start unreadable", table, {}, 0.0),
+                                              ("no git above", {100: (90, "python3")}, began, 0.0)):
+                with self.subTest(name):
+                    self.assertEqual(dispatch_push_read.call_age(known, 100, starts.get, now=1600.0), want)
 
     def test_the_gate_refuses_only_on_given_blockers_and_never_a_push_origin_holds(self):
         stub = self.root / "stub"
@@ -149,18 +198,23 @@ class PushGoes(Base):
 class PushedHead(Base):
     def test_the_read_at_the_pushed_head_is_skipped_only_on_a_byte_identical_diff_of_a_read_that_ran(self):
         same = dispatch_push_read.diff_sha(DIFF)
-        for name, before, diff, skipped in (
-                ("clean, same diff", {"state": "clean", "diff_sha": same, "head": HEAD}, DIFF, True),
-                ("findings, same diff", {"state": "findings", "diff_sha": same, "head": HEAD}, DIFF, True),
-                ("one byte more", {"state": "clean", "diff_sha": same, "head": HEAD}, DIFF + " ", False),
-                ("blockers fixed", {"state": "findings", "diff_sha": same, "head": HEAD}, DIFF + "+y = 2\n", False),
-                ("failed read", {"state": "failed", "diff_sha": same, "head": HEAD}, DIFF, False),
-                ("none", None, DIFF, False)):
+        held = [blocker(), concern(line=5)]
+        ran = {"state": "findings", "diff_sha": same, "head": HEAD, "findings": held, "model": "opus"}
+        for name, before, diff, state, carried in (
+                ("clean, same diff", {"state": "clean", "diff_sha": same, "head": HEAD}, DIFF, "skipped", []),
+                ("concerns only", {**ran, "findings": held[1:]}, DIFF, "skipped", []),
+                ("blockers pushed unchanged", ran, DIFF, "findings", held[:1]),
+                ("one byte more", {"state": "clean", "diff_sha": same, "head": HEAD}, DIFF + " ", "clean", []),
+                ("blockers fixed", ran, DIFF + "+y = 2\n", "clean", []),
+                ("failed read", {"state": "failed", "diff_sha": same, "head": HEAD}, DIFF, "clean", []),
+                ("none", None, DIFF, "clean", [])):
             with self.subTest(name):
                 client = FakeClient(answer([]))
                 got = dispatch_preread.read(self.cfg, self.rec, 7, HEAD, self.tree, git_run(diff=diff), client, before=before)
-                self.assertEqual((got["state"] == dispatch_preread.SKIPPED, len(client.calls)), (skipped, 0 if skipped else 1))
-                self.assertEqual(got["cost"], 0.0 if skipped else 0.37)
+                read = state == "clean"
+                self.assertEqual((got["state"], got["findings"], len(client.calls)), (state, carried, int(read)))
+                self.assertEqual(got["cost"], 0.37 if read else 0.0)
+                self.assertEqual(got["model"], "opus" if carried else "fable")
                 self.assertNotIn("diff_sha", got)
 
 

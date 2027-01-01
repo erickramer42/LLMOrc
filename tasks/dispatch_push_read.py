@@ -7,6 +7,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -20,6 +21,10 @@ FOLDER = "before-push"
 GAVE = 3
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NESTED = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+STARTED = "started"
+SHELLS = ("bash", "sh", "zsh", "dash", "pwsh", "powershell")
+SPARE_S = 60
+LEAST_S = 60
 
 
 def on(cfg: Config) -> bool:
@@ -97,23 +102,72 @@ def message(found: List[dict], model: str, head: str) -> str:
     return "\n".join(out)
 
 
+def call_age(table: Optional[dict] = None, start: Optional[int] = None, start_of: Optional[Callable] = None,
+             now: Optional[float] = None) -> float:
+    """Seconds since the shell call that runs this push began: since the start of the highest shell or git process in the
+    unbroken run of them above the nearest git process over this one; 0 when no git is above or its start cannot be read."""
+    from agent_tools import lane_status, push_notice, test_lock
+    table = push_notice.process_table() if table is None else table
+    pid = push_notice.client_pid(table, start)
+    if not pid:
+        return 0.0
+    for _ in range(push_notice.MAX_DEPTH):
+        parent = table.get(pid, (0, ""))[0]
+        name = table.get(parent, (0, ""))[1].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if not (push_notice.is_git(name) or name.lstrip("-").removesuffix(".exe") in SHELLS):
+            break
+        pid = parent
+    began = test_lock.start_epoch((start_of or lane_status.start_time)(pid))
+    return 0.0 if began is None else max(0.0, (time.time() if now is None else now) - began)
+
+
+def time_left(cfg: Config, env, age: float) -> float:
+    """Seconds the read may take inside the job's push call: the lower of the client's shell timeout (the ceiling
+    dispatch_env.build sets, when the environment names none) and the max_tool_min budget, less the call's `age` and
+    SPARE_S for what follows the read. A shorter timeout the call itself passed is not seen here."""
+    from tasks import dispatch_env
+    try:
+        shell = float(env.get("BASH_DEFAULT_TIMEOUT_MS") or 0) / 1000
+    except ValueError:
+        shell = 0.0
+    limits = [shell if shell > 0 else dispatch_env.CLIENT_TOOL_CEILING_MIN * 60.0]
+    if cfg.budget("max_tool_min"):
+        limits.append(cfg.budget("max_tool_min") * 60.0)
+    return min(limits) - age - SPARE_S
+
+
 def gate(cfg: Config, item: str, rnd: int, head: str, tree: Path, run: Callable = subprocess.run,
-         client=None, env: Optional[dict] = None) -> Tuple[int, str]:
+         client=None, env: Optional[dict] = None, age: Optional[float] = None) -> Tuple[int, str]:
     """(exit code, what to say) for the job's first push of `head`: GAVE, with the blockers, when the read named at least
     one; 0 otherwise. Nothing is read for a push the job's own session did not make (no job_guard.SCRATCH_ENV: the
-    runner's wall, round or rebase push), when the item already has a before-push read, or when its record is gone. A
-    read that failed, ran past its time limit, found no blocker or could not run lets the push go; each is kept in the
-    item's file, with the diff's hash the read at the pushed head compares (dispatch_preread.read)."""
+    runner's wall, round or rebase push), when the item already has a before-push read, when its record is gone, or when
+    the push call has under LEAST_S left for a read (time_left; `age` is call_age's unless given). The item's file holds a
+    STARTED mark while the read runs, so a read whose gate was killed is not made again. A read that failed, ran past its
+    time limit, found no blocker or could not run lets the push go; each is kept in the item's file, with the diff's hash
+    the read at the pushed head compares (dispatch_preread.read). A skipped one (`head` is not the checked-out HEAD, or no
+    diff) read nothing, so nothing is kept."""
     from tasks import dispatch_preread
     env = os.environ if env is None else env
     if not env.get(job_guard.SCRATCH_ENV):
         return 0, f"{SAY}: not the job's own push, so nothing is read"
-    if load(cfg, item) is not None:
-        return 0, f"{SAY}: the committed diff was read before an earlier push, so it is not read again"
+    had = load(cfg, item)
+    if had is not None:
+        ran = "started and did not end" if had.get("state") == STARTED else "made"
+        return 0, f"{SAY}: a read of the committed diff was {ran} before an earlier push, so it is not read again"
     rec = dispatch_state.on_disk(cfg.state_dir, {"item": item, "round": rnd})
     if rec is None:
         return 0, f"{SAY}: no record of {item} round {rnd}, so nothing is read"
-    got = dispatch_preread.read(cfg, rec, None, head, tree, run, client, before_push=True)
+    left = time_left(cfg, env, call_age() if age is None else age)
+    if left < LEAST_S:
+        return 0, f"{SAY}: this push call has no time left for a read, so nothing is read and the push goes on"
+    try:
+        _keep(cfg, item, _unread(STARTED, "started: the gate ended before the read did", head, item, rnd))
+    except OSError as exc:
+        return 0, f"{SAY}: the started mark cannot be kept ({exc}), so nothing is read and the push goes on"
+    got = dispatch_preread.read(cfg, rec, None, head, tree, run, client, before_push=True, limit_s=left)
+    if got["state"] == dispatch_preread.SKIPPED:
+        path(cfg, item).unlink(missing_ok=True)
+        return 0, f"{SAY}: {got['note']}; nothing is kept and the push goes on"
     blockers = [f for f in got.get("findings") or [] if f.get("severity") != dispatch_preread.CONCERN]
     kept = {**got, "item": item, "round": rnd, "branch": rec.get("branch"), "given": bool(blockers)}
     try:
@@ -123,6 +177,12 @@ def gate(cfg: Config, item: str, rnd: int, head: str, tree: Path, run: Callable 
     if blockers:
         return GAVE, message(blockers, got["model"], head)
     return 0, f"{SAY}: {got['note']}; the push goes on"
+
+
+def _unread(state: str, note: str, head: str, item: str, rnd: int) -> dict:
+    """The kept form of a before-push read that has no answer."""
+    return {"state": state, "note": note, "head": head, "item": item, "round": rnd, "findings": [], "cost": 0.0,
+            "given": False, "at": dispatch_state.stamp()}
 
 
 def fields(cfg: Config, rec: dict) -> dict:
@@ -153,11 +213,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception as exc:  # noqa: BLE001  # the read never holds the push
         why = " ".join(str(exc).split())[:200]
         code, said = 0, f"{SAY}: the read did not run ({why}), so the push goes on"
-        if cfg is not None and load(cfg, args.item) is None:
+        if cfg is not None and (load(cfg, args.item) or {"state": STARTED}).get("state") == STARTED:
             try:
-                _keep(cfg, args.item, {"state": "failed", "note": f"failed: {why}", "head": args.head, "item": args.item,
-                                       "round": args.round, "findings": [], "cost": 0.0, "given": False,
-                                       "at": dispatch_state.stamp()})
+                _keep(cfg, args.item, _unread("failed", f"failed: {why}", args.head, args.item, args.round))
             except OSError:
                 pass
     print(said, file=sys.stderr)
