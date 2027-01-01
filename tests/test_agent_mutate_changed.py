@@ -268,29 +268,38 @@ class DeviceTests(MutateCase):
 
 HOST = "u@h"
 PLACES = ("build.lock", "build-wsl.lock", "linux.lock", "build-remote.lock")
-REMOTE = {"kind": "ssh", "host_env": "HAVNE_LINUX_HOST", "fallback": "wsl", "src": "/srv/havne", "jobs": 6}
+LOCK = "$HOME/havne-turn.lock"
+FLOCK = f'flock -n -E 75 "{LOCK}" '
+REMOTE = {"kind": "ssh", "host_env": "HAVNE_LINUX_HOST", "fallback": "wsl", "src": "/srv/havne", "jobs": 6,
+          "lock_env": "HAVNE_SYNC_LOCK", "env": {"HAVNE_SYNC_LOCK": LOCK}}
 
 
 class FakeHost:
-    """ssh to the Linux host answering by what it runs: the probe, the device check, the run (the plan on its stdin,
-    the places held at that moment noted), the verdicts' copy."""
+    """ssh to the Linux host answering by what it runs: the probe, the device check, the check of the tree's lock, the
+    run (the plan on its stdin, the places held at that moment noted), the verdicts' copy, a parity build. A run lost
+    here (ssh's 255, the bound here) goes on there, `orphan`, holding the tree's lock: any command under it exits 75."""
 
     def __init__(self, case, probe=0, device=0, run=0, fetch=0, digest=None, during=None):
         self.case, self.codes, self.digest, self.during = case, {"probe": probe, "device": device, "run": run,
-                                                                 "fetch": fetch}, digest, during
-        self.calls, self.sent, self.held = [], b"", {}
+                                                                 "fetch": fetch, "tree": 0, "build": 0}, digest, during
+        self.calls, self.sent, self.held, self.orphan = [], b"", {}, False
 
     def __call__(self, argv, out=None, timeout=None, given=None):
         command = argv[-1]
-        kind = ("probe" if command == "true" else "fetch" if command.startswith("cat ") else
-                "run" if "mut_lines.py" in command else "device")
+        under = command.startswith(FLOCK)
+        kind = ("probe" if command == "true" else "tree" if command == FLOCK + "true" else "fetch" if
+                command.startswith("cat ") else "run" if "mut_lines.py" in command else "build" if under else "device")
         self.calls.append((kind, argv, timeout))
+        if under and self.orphan:
+            return 75
         if kind == "run":
             self.sent = given.read()
             self.held = {name: (self.case.state / name).is_dir() for name in PLACES}
             if self.during:
                 self.during()
-            out.write((self.digest or hashlib.sha256(self.sent).hexdigest()).encode() + b"  plan\nmutated\n")
+            out.write(b"Welcome to h\n" + (self.digest or hashlib.sha256(self.sent).hexdigest()).encode()
+                      + b"  .llmorch-mutate-plan.json\nmutated\n")
+            self.orphan = self.codes["run"] in (124, remote_slot.LOST)
         if kind == "fetch" and not self.codes["fetch"]:
             out.write(json.dumps(json.loads(self.case.ctl_file.read_text(encoding="utf-8"))["out"]).encode())
         return self.codes[kind]
@@ -312,41 +321,48 @@ class HostTests(MutateCase):
         self.assertEqual(self.names(), ["mut_gate", "mut_gate", "sync", "mut_gate"])
         sync = self.calls()[2]
         self.assertEqual(sync[2:], ["/srv/havne", HOST])
-        self.assertEqual([c[0] for c in ssh.calls], ["probe", "device", "run", "fetch"])
+        self.assertEqual([c[0] for c in ssh.calls], ["probe", "device", "tree", "run", "fetch"])
         self.assertEqual(ssh.held, {"build.lock": False, "build-wsl.lock": False, "linux.lock": False,
                                     "build-remote.lock": True})
         self.assertEqual(json.loads(ssh.sent), [{}, {}])
-        _, argv, timeout = ssh.calls[2]
+        _, argv, timeout = ssh.calls[3]
         self.assertNotIn("-n", argv)
         self.assertTrue(all("-n" in c[1] for c in ssh.calls if c[0] != "run"))
-        self.assertEqual(timeout, 4800 + 1800)
+        self.assertEqual(timeout, 4800 + 1800 + 60 + 10)
+        self.assertTrue(argv[-1].startswith(FLOCK + "timeout -k 60 6600 bash -lc "), argv[-1])
         self.assertIn('cd "/srv/havne" && rm -f .llmorch-mutate-out.json && cat > .llmorch-mutate-plan.json && '
-                      'sha256sum .llmorch-mutate-plan.json && ', argv[-1])
+                      'sha256sum .llmorch-mutate-plan.json && ', shlex.split(argv[-1])[-1])
         self.assertIn("--jobs 6 ", argv[-1])
         self.assertEqual([n for n in PLACES if (self.state / n).exists()], [])
 
     def test_a_host_that_cannot_take_the_run_leaves_it_to_wsl_at_once_and_never_fails_it(self):
         moved = lambda: git(self.root, "commit", "--allow-empty", "-qm", "moved")  # noqa: E731
+        ran = ["probe", "device", "tree", "run"]
         cases = [("unset", {}, "", [], "HAVNE_LINUX_HOST is not set"),
-                 ("busy", {}, HOST, [], "the remote build lock is busy with another run"),
+                 ("no lock on the host's tree", {"slots": {"lock_env": None}}, HOST, [],
+                  "turn.slots.remote has no lock_env"),
+                 ("busy", {}, HOST, ["probe"], "the remote build lock is busy with another run"),
                  ("unreachable", {"probe": 124}, HOST, ["probe"], f"{HOST} did not answer over ssh within 10 s"),
                  ("device down", {"device": 1}, HOST, ["probe", "device"], f"vcan0 is not up on {HOST}"),
-                 ("copy failed", {"host_sync": 1}, HOST, ["probe", "device"], f"the copy to {HOST} failed"),
-                 ("lost mid-run", {"run": 255}, HOST, ["probe", "device", "run"], "went quiet over ssh during the run"),
-                 ("timed out", {"run": 124}, HOST, ["probe", "device", "run"], "did not end inside 6600 s"),
-                 ("failed on the host", {"run": 2}, HOST, ["probe", "device", "run"], f"mut_lines exited 2 on {HOST}"),
-                 ("another plan", {"digest": "0" * 64}, HOST, ["probe", "device", "run"], "did not run this plan"),
-                 ("no verdicts back", {"fetch": 1}, HOST, ["probe", "device", "run", "fetch"],
-                  "verdicts did not come back"),
-                 ("the tree moved", {"during": moved}, HOST, ["probe", "device", "run", "fetch"],
-                  "the tree changed since the plan was made")]
+                 ("an earlier run still on the host", {"orphan": True}, HOST, ["probe", "device", "tree"],
+                  f"a run on {HOST} still holds {LOCK}, the lock on its copy of the tree"),
+                 ("copy failed", {"host_sync": 1}, HOST, ["probe", "device", "tree"], f"the copy to {HOST} failed"),
+                 ("lost mid-run", {"run": 255}, HOST, ran, "went quiet over ssh during the run"),
+                 ("timed out", {"run": 124}, HOST, ran, "did not end inside 6600 s"),
+                 ("failed on the host", {"run": 2}, HOST, ran, f"mut_lines exited 2 on {HOST}"),
+                 ("another plan", {"digest": "0" * 64}, HOST, ran, "did not run this plan"),
+                 ("no verdicts back", {"fetch": 1}, HOST, ran + ["fetch"], "verdicts did not come back"),
+                 ("the tree moved", {"during": moved}, HOST, ran + ["fetch"], "the tree changed since the plan was made")]
         for label, fake, host, asked, says in cases:
             with self.subTest(label):
                 self.ctl(**CLEAN | {k: v for k, v in fake.items() if k == "host_sync"})
                 self.calls_file.unlink(missing_ok=True)
+                self.slots = {**HostTests.slots, "remote": {k: v for k, v in REMOTE.items() if k not in fake.get("slots", {})}}
+                self.lanes()
                 other = self.hold_remote() if label == "busy" else None
                 try:
-                    ssh = FakeHost(self, **{k: v for k, v in fake.items() if k != "host_sync"})
+                    ssh = FakeHost(self, **{k: v for k, v in fake.items() if k not in ("host_sync", "slots", "orphan")})
+                    ssh.orphan = fake.get("orphan", False)
                     status, out, err = self.mutate_on(ssh, host)
                 finally:
                     if other is not None:
@@ -360,11 +376,49 @@ class HostTests(MutateCase):
                 self.assertEqual(next(c for c in self.calls() if c[0] == "mut_lines")[2], [True, True])
                 self.assertEqual([p.name for p in self.state.glob("build-remote*") if any(p.iterdir())], [])
 
-    def hold_remote(self):
+    def test_a_run_lost_mid_way_keeps_the_next_parity_build_and_mutation_run_off_the_host_tree_it_still_edits(self):
+        rule = build_slots.parse(self.slots, {"linux": {"slot": "wsl", "test": ["t"]}})["remote"]
+        for label, code in (("ssh lost", remote_slot.LOST), ("the bound here", 124)):
+            with self.subTest(label):
+                self.ctl(**CLEAN)
+                ssh = FakeHost(self, run=code)
+                self.assertEqual(self.mutate_on(ssh)[0], 0)
+                synced, lock = [], self.remote_lock(rule)
+                with self.assertRaises(remote_slot.Fallback) as got:
+                    self.parity_build(rule, ssh, lock, synced)
+                self.assertIn(f"still holds {LOCK}", str(got.exception))
+                self.calls_file.unlink(missing_ok=True)
+                status, _, err = self.mutate_on(ssh)
+                self.assertEqual(status, 0)
+                self.assertIn(f"still holds {LOCK}", err)
+                self.assertEqual((synced, [c[0] for c in ssh.calls].count("run"), [c[0] for c in ssh.calls[-2:]]),
+                                 ([], 1, ["device", "tree"]))
+                self.assertNotIn("build", [c[0] for c in ssh.calls])
+                self.assertEqual([c[3] for c in self.calls() if c[0] == "sync"], [""])
+
+    def test_a_parity_build_falls_back_at_once_when_a_mutation_run_holds_the_host_place(self):
+        rule = build_slots.parse(self.slots, {"linux": {"slot": "wsl", "test": ["t"]}})["remote"]
+        mutation = self.hold_remote(f"{remote_slot.MUTATION}remote")
+        self.addCleanup(mutation.drop)
+        ssh, synced, lock = FakeHost(self), [], self.remote_lock(rule)
+        with self.assertRaises(remote_slot.Fallback) as got:
+            self.parity_build(rule, ssh, lock, synced)
+        self.assertEqual(str(got.exception), "a mutation run holds the remote build lock")
+        self.assertEqual(([c[0] for c in ssh.calls], synced, lock.q.ticket, lock.q.held), (["probe"], [], None, None))
+
+    def remote_lock(self, rule):
+        return build_lock.BuildLock.of(test_lock.Queue(self.state, "remote", test_lock.who(str(self.dir))), 0.0, {}, rule)
+
+    def parity_build(self, rule, ssh, lock, synced):
+        return remote_slot.build(rule, {"HAVNE_LINUX_HOST": HOST}, ["sync"], "HAVNE_WSL_SRC", "make", str(self.root),
+                                 self.dir / "parity.log", self.dir / "report.json", lock, run=ssh,
+                                 sync_run=lambda *a: synced.append(a) or (0, ""), say=lambda *_: None)
+
+    def hold_remote(self, command="parity build"):
         self.state.mkdir(exist_ok=True)
         rule = build_slots.Rule("remote", kind="ssh", host_env="HAVNE_LINUX_HOST", fallback="wsl", src="/srv/havne")
         lock = build_lock.BuildLock.of(test_lock.Queue(self.state, "remote", test_lock.who(str(self.dir))), 0.0, {}, rule)
-        self.assertTrue(lock.take_now(False, "parity build", lambda *_: None))
+        self.assertTrue(lock.take_now(False, command, lambda *_: None))
         return lock
 
 
