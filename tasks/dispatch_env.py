@@ -138,7 +138,7 @@ def client_vars(cfg: Config, adapter_env: Iterable[str] = ()) -> dict:
     alone (tasks/dispatch_client_env.py)."""
     if not cfg.client_env:
         return {}
-    reserved = (*dispatch_iso.KEEP_ENV, *GH_TOKEN_VARS, JOB_VAR, test_lock.WAIT_DIR, test_lock.RELEASE_ENV, job_guard.BASES_ENV,
+    reserved = (*dispatch_iso.KEEP_ENV, *GH_TOKEN_VARS, JOB_VAR, test_lock.WAIT_DIR, test_lock.RELEASE_ENV, test_lock.FIX_ENV, job_guard.BASES_ENV,
                 precheck_hook.ROOT_ENV,
                 job_guard.SCRATCH_ENV, *(k for k, _ in cfg.state_env), *filter(None, [cfg.role_env]), *adapter_env)
     try:
@@ -206,6 +206,22 @@ def release_of(cfg: Config, rec: dict) -> str:
     """The current release a job works for: dispatch.release when the job's roadmap item carries its tag
     `release:<name>`, else empty (no release named, another release's item, or an untagged one)."""
     return cfg.release if cfg.release and rec.get("release") == cfg.release else ""
+
+
+def line_env(cfg: Config, rec: dict) -> dict:
+    """The variables that place a job's build and test tickets in line (agent_tools/test_lock.py `in_line`):
+    AGENT_TOOLS_TURN_RELEASE for a job of the current release (`release_of`), and AGENT_TOOLS_TURN_FIX, the round's
+    number, for a fix round of a project with dispatch.fix_first on; empty for new work."""
+    out = {test_lock.RELEASE_ENV: release} if (release := release_of(cfg, rec)) else {}
+    if cfg.fix_first and rec.get("kind") == "fix":
+        out[test_lock.FIX_ENV] = str(rec.get("round", 1))
+    return out
+
+
+def with_line(environ: dict, cfg: Config, rec: dict) -> dict:
+    """`environ` with the job's own line variables (`line_env`) in place of any it inherited."""
+    out = {k: v for k, v in environ.items() if k not in (test_lock.RELEASE_ENV, test_lock.FIX_ENV)}
+    return {**out, **line_env(cfg, rec)}
 
 
 def build(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Files:

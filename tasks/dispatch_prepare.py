@@ -10,10 +10,10 @@ import subprocess
 from pathlib import Path
 from typing import Callable, ContextManager, Optional
 
-from agent_tools import build_lock, test_lock, turn
+from agent_tools import build_lock, turn
 from tasks import dispatch_docs, dispatch_state, replace_retry
 from tasks.dispatch_config import Config
-from tasks.dispatch_env import main_root, process_env, release_of
+from tasks.dispatch_env import main_root, process_env, with_line
 from tasks.dispatch_job import JobError
 
 TAIL_CHARS = 600
@@ -41,11 +41,9 @@ def argv(cfg: Config, tree: Path, run: Callable = subprocess.run) -> list:
 
 
 def _slot(cfg: Config, proj, tree: Path, rec: dict) -> ContextManager:
-    """The build slot the prepare runs in; a job of the current release (`release_of`) takes it as a release run, ahead of later work,
-    as its client's verify turns do."""
-    environ = {k: v for k, v in os.environ.items() if k != test_lock.RELEASE_ENV}
-    if release := release_of(cfg, rec):
-        environ[test_lock.RELEASE_ENV] = release
+    """The build slot the prepare runs in; a job of the current release (`dispatch_env.release_of`) takes it as a release run, ahead of later work,
+    and a fix round under dispatch.fix_first as a fix round (`with_line`), as its client's verify turns do."""
+    environ = with_line(dict(os.environ), cfg, rec)
     lock = turn.project_build_lock(proj, str(tree), branch=rec["branch"], environ=environ) if proj else None
     return contextlib.nullcontext() if lock is None else lock.held(False, f"dispatch prepare {rec['item']}", build_lock.say_stderr)
 

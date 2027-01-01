@@ -16,10 +16,12 @@ from agent_tools import build_slots, lane_status
 POLL_S = 5.0
 WINDOWS = os.name == "nt"
 WINPID = re.compile(r"-w(\d+)-")
-TICKET = re.compile(r"^(0?)(\d+)-(?:r-)?(?:w\d+-)?(\d+)$")
-RANKED = re.compile(r"^(0?)(\d+)-(r-)?")
+TICKET = re.compile(r"^(0?)(\d+)-(?:[rf]-)?(?:w\d+-)?(\d+)$")
+RANKED = re.compile(r"^(0?)(\d+)-([rf]-)?")
 RELEASE_MARK = "r-"
+FIX_MARK = "f-"
 RELEASE_ENV = "AGENT_TOOLS_TURN_RELEASE"
+FIX_ENV = "AGENT_TOOLS_TURN_FIX"
 RELEASE_AGE_S = 30 * 60.0
 PS_ROW = re.compile(r"^\s*[A-Za-z]?\s*(\d+)\s+\d+\s+\d+\s+(\d+)\s")
 PS_PROGRAMS = ("ps", "C:/Program Files/Git/usr/bin/ps.exe")
@@ -79,28 +81,77 @@ def release_of(env: dict) -> bool:
     return bool(str(env.get(RELEASE_ENV, "")).strip())
 
 
+def line_of(env: dict) -> dict:
+    """The Queue fields of a run's class in line: `for_release` (`release_of`) and `for_fix`, set when the dispatcher
+    gave a fix round of a project with `dispatch.fix_first` on `AGENT_TOOLS_TURN_FIX`; a run with neither is new work."""
+    return {"for_release": release_of(env), "for_fix": bool(str(env.get(FIX_ENV, "")).strip())}
+
+
+def _rank(name: str, now: float, aged_s: float) -> tuple:
+    found = RANKED.match(name)
+    if found is None:
+        return 4, 0, name
+    stamp = int(found.group(2))
+    if found.group(1):
+        return 0, stamp, name
+    if found.group(3) == RELEASE_MARK or now - stamp / 1e9 >= aged_s:
+        return 1, stamp, name
+    return (2 if found.group(3) == FIX_MARK else 3), stamp, name
+
+
 def in_line(names: list[str], now: float, aged_s: float = RELEASE_AGE_S) -> list[str]:
-    """Tickets in the order a line serves them. With no release ticket (`r-` after the stamp) in line: sorted by
-    name, a priority ticket (leading 0) first, then by the time each joined, as before. With one: the priority tickets
-    first, then each release ticket and each plain ticket that has waited `aged_s` or more, by the time each joined, so
-    no plain run waits behind release runs for longer than that, then the other plain tickets; a name that does not
-    parse comes last."""
+    """Tickets in the order a line serves them. With no ranked ticket (`r-` for a release run or `f-` for a fix round
+    after the stamp) in line: sorted by name, a priority ticket (leading 0) first, then by the time each joined, as
+    before. With one: the priority tickets first, then each release ticket and each ticket that has waited `aged_s` or
+    more, then each fix-round ticket, then the other tickets (new work, and any ticket with no mark, an older version's
+    or a shell script's), each class by the time each joined, so no run waits behind ranked runs for longer than
+    `aged_s`; a name that does not parse comes last."""
     names = sorted(names)
     if not any((m := RANKED.match(n)) and m.group(3) for n in names):
         return names
+    return sorted(names, key=lambda name: _rank(name, now, aged_s))
 
-    def rank(name: str) -> tuple:
-        found = RANKED.match(name)
-        if found is None:
-            return 3, 0, name
-        stamp = int(found.group(2))
-        if found.group(1):
-            return 0, stamp, name
-        if found.group(3) or now - stamp / 1e9 >= aged_s:
-            return 1, stamp, name
-        return 2, stamp, name
 
-    return sorted(names, key=rank)
+def _kind(name: str) -> str:
+    found = RANKED.match(name)
+    if found is None:
+        return "run"
+    if found.group(1):
+        return "priority run"
+    return {RELEASE_MARK: "release run", FIX_MARK: "fix round"}.get(found.group(3) or "", "run of new work")
+
+
+def _count(n: int, what: str) -> str:
+    """`1 fix round`, `2 fix rounds`, `2 release runs`."""
+    if n == 1:
+        return f"{n} {what}"
+    return f"{n} {what.replace('run', 'runs', 1) if 'run' in what else what + 's'}"
+
+
+def place_why(names: list[str], mine: str, now: float, aged_s: float = RELEASE_AGE_S) -> str:
+    """Why the ticket `mine` stands where the line serves it (`in_line`), while a ranked ticket is in line and that
+    place is not the one it joined at: the later tickets that go first, by kind, the earlier ones it goes ahead of,
+    and the age bound that kept its place; empty otherwise."""
+    names = sorted(set(names) | {mine})
+    joined = {n: int(m.group(2)) for n in names if (m := RANKED.match(n))}
+    if mine not in joined or not any(RANKED.match(n).group(3) for n in joined):
+        return ""
+    order = in_line(names, now, aged_s)
+    at, stamp = order.index(mine), joined[mine]
+    later = [n for n in order[:at] if joined.get(n, 0) > stamp]
+    earlier = [n for n in order[at + 1:] if n in joined and joined[n] < stamp]
+    parts = []
+    if later:
+        kinds = [k for k in ("priority run", "release run", "fix round") if any(_kind(n) == k for n in later)]
+        verb = "goes" if len(later) == 1 else "go"
+        parts.append(" and ".join(_count(sum(_kind(n) == k for n in later), k) for k in kinds) + f" that joined later {verb} first")
+    if earlier:
+        parts.append(f"ahead of {_count(len(earlier), 'earlier run')} as a {_kind(mine)}")
+    unbound = float("inf")
+    if _rank(mine, now, aged_s)[0] < _rank(mine, now, unbound)[0] and any(
+            joined.get(n, 0) > stamp and _rank(n, now, unbound)[0] < _rank(mine, now, unbound)[0] for n in order[at + 1:]):
+        parts.append(f"waited {int(aged_s // 60)} minutes, so the later runs ranked ahead of its kind no longer go first")
+    return f"place {at + 1}: {'; '.join(parts)}" if parts else ""
 
 
 def pause(sleep, kind: str, environ: dict | None = None) -> None:
@@ -366,6 +417,7 @@ class Queue:
     seed: object = None
     for_release: bool = False
     environ: dict | None = None
+    for_fix: bool = False
 
     @property
     def lock(self) -> Path:
@@ -558,10 +610,10 @@ class Queue:
 
     def enter(self, priority: bool) -> None:
         """This run's ticket, written at the end of the line (a priority one ahead of the plain ones, a release one
-        marked `r-` after its stamp, `in_line`)."""
+        marked `r-` after its stamp and a fix round `f-`, a release fix round taking `r-`, `in_line`)."""
         self.queue.mkdir(parents=True, exist_ok=True)
         stamp = time.time_ns()
-        mark = RELEASE_MARK if self.for_release else ""
+        mark = RELEASE_MARK if self.for_release else FIX_MARK if self.for_fix else ""
         self.ticket = self.queue / f"{'0' if priority else ''}{stamp}-{mark}w{self.me.winpid}-{self.me.pid}"
         self.ticket.write_text(f"{self.me.tree}\n", encoding="utf-8")
 
@@ -587,8 +639,14 @@ class Queue:
 
     def waiting_text(self, detail: bool) -> str:
         line = len(set(self.listed(self.queue)) | set(self.listed(self.yields)))
-        why = self.gate.status() if self.gate is not None else ""
+        why = "; ".join(filter(None, [self.gate.status() if self.gate is not None else "", self.place_text()]))
         return f"{line} in line, held by {self.holder_text(detail)}{'; ' + why if why else ''}"
+
+    def place_text(self) -> str:
+        """Why this run's ticket stands where the line serves it (`place_why`), empty with no ticket."""
+        if self.ticket is None:
+            return ""
+        return place_why(self.listed(self.queue), self.ticket.name, self.clock())
 
     @property
     def marker(self) -> str:

@@ -256,7 +256,8 @@ class BuildLock:
         q = test_lock.Queue(tests.root, rule.line, tests.me, is_alive=tests.is_alive, clock=tests.clock,
                             sleep=tests.sleep, windows=tests.windows, table=tests.table,
                             room=lambda: rule.room(tests.clock(), rule.leveled and gpu().idle),
-                            start_of=tests.start_of, seed=tests.seed, for_release=tests.for_release, environ=tests.environ)
+                            start_of=tests.start_of, seed=tests.seed, for_release=tests.for_release, environ=tests.environ,
+                            for_fix=tests.for_fix)
         pool = cls.of(tests, 0.0, environ, pool_rule, **readers) if rule.counts_in and pool_rule else None
         return cls(q, min_free_gb, environ, rule=rule, pool=pool, **readers)
 
