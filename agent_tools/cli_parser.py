@@ -661,7 +661,13 @@ def _add_board_commands(sub) -> None:
     pc.add_argument("--reuse-only", action="store_true",
                     help="with --pre-push: exit 0 when a pass from the last 15 minutes holds these refs at this HEAD "
                          "and base, a push only of deletes, or a sha the project's passed_records name or --remote "
-                         "already holds, else 1; checks nothing")
+                         "already holds, else 1; checks nothing. It, --kept, --since and --remote without --pre-push "
+                         "exit 2 before any check, naming --last")
+    pc.add_argument("--last", action="store_true",
+                    help="print the kept verdict of the last finished precheck of this clean HEAD and base (the range's, "
+                         "else the pre-push run's), failures included, with its age, and exit as that run did; 2 and "
+                         "a none-kept line when there is none (an uncommitted change or another HEAD has none); runs "
+                         "no check")
     pc.add_argument("--remote", help="with --reuse-only: the remote git is pushing to; a branch whose remote-tracking "
                                      "ref already holds the pushed sha is not checked again")
     pc.add_argument("--kept", action="store_true",

@@ -283,8 +283,9 @@ class Prompt(unittest.TestCase):
         self.assertIn(other, out)
         self.assertTrue(out.endswith(dispatch_job.TOOL_RULES))
 
-    def test_the_foreground_rule_says_the_verify_queue_wait_is_not_budgeted_and_is_not_polled(self):
-        for part in ("queue wait does not count toward your wall or tool-call budget", "never poll it with sleep"):
+    def test_the_foreground_rule_says_the_verify_queue_wait_is_not_budgeted_is_not_polled_and_a_cut_verdict_is_read(self):
+        for part in ("queue wait does not count toward your wall or tool-call budget", "never poll it with sleep",
+                     "`agent_tools precheck --last`, which runs no check"):
             self.assertIn(part, dispatch_job.FOREGROUND)
 
     def test_the_tool_rules_the_state_folder_and_an_avoided_call_follow_the_brief(self):

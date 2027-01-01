@@ -71,7 +71,9 @@ FOREGROUND = ("Run every build and test in the foreground and wait for it in the
               "wall or tool-call budget, so wait in the one call and never poll it with sleep, which is refused past the tool limit. "
               "Give each such call, the precheck included, the shell tool's longest timeout (86400000 ms), so it is never moved "
               "to the background; one that was moved is waited on by running it again in the foreground, never by reading its "
-              ".output file in a sleep loop, which is refused.")
+              ".output file in a sleep loop, which is refused. A precheck's verdict cut from the output is read again with "
+              "`agent_tools precheck --last`, which runs no check: never run the precheck again at the same commit only "
+              "to read it; its verdict ends with the failed steps and their logs.")
 RULE_EDIT = scratch_run.EDIT_FIX + ", never sed -i, a python heredoc or a python -c script that rewrites them"
 RULE_RUN = scratch_run.RUN_FIX + " (in your scratch folder, with scratch-run), never an inline Python script"
 RULE_REPORT = ("send no SendMessage and fetch no web page (WebFetch): no one reads a message from a job, and your final "
