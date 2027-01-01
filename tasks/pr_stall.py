@@ -1,17 +1,19 @@
-"""Tells a healthy, a running and a stalled pr-watch service apart and reruns a stalled scheduled task once."""
+"""Tells a healthy, a running and a stalled pr-watch service apart and reruns a stalled scheduled task once, a silent pass's process tree ended first."""
 
 import json
 import os
 import subprocess
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional
 
 from agent_tools import schedule_os
-from tasks import pr_notify, pr_service, profile_pin
+from tasks import pr_notify, pr_service, profile_pin, service_restart
 from tasks.board import Board
 from tasks.projects import ProjectError, projects_path
 
+SERVICE = "pr-watch"
 OK, RUNNING, SILENT, STALLED, UNKNOWN = "ok", "running", "silent", "stalled", "unknown"
 RUNNING_MINUTES = 90
 SILENT_MINUTES = 20
@@ -103,29 +105,42 @@ def _rerun(run, name: str) -> tuple:
     return True, ""
 
 
-def _recorded(board: Board, project: str) -> Optional[str]:
+def _recorded(board: Board, project: str) -> dict:
     try:
-        return json.loads(state_path(board, project).read_text(encoding="utf-8"))["since"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+        got = json.loads(state_path(board, project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
 
 
-def _record(board: Board, project: str, since: str, now: datetime) -> None:
+def _record(board: Board, project: str, since: str, now: datetime, kept: Optional[int] = None) -> None:
     path = state_path(board, project)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"since": since, "at": now.isoformat(timespec="seconds")}),
-                    encoding="utf-8")
+    path.write_text(json.dumps({"since": since, "at": now.isoformat(timespec="seconds"),
+                                **({"not_ended": kept} if kept else {})}), encoding="utf-8")
+
+
+def _probes() -> service_restart.Probes:
+    """How the watchdog reads and ends a pass's process: the ones service-restart uses."""
+    return service_restart.Probes()
 
 
 def _recover(board: Board, project: str, name: str, since: str, now: datetime,
-             run, head: str) -> List[str]:
-    """Ends and runs the scheduled task once for this stall; returns the log
-    line and, when the project's session was told, that line too."""
-    _record(board, project, since, now)
-    started, why = _rerun(run, name)
-    said = f"{head}; "
-    said += (f"ended and reran scheduled task {name!r}" if started
-             else f"could not run scheduled task {name!r}: {why}")
+             run, head: str, old: Optional[service_restart.Own] = None,
+             probes: Optional[service_restart.Probes] = None,
+             sleep: Callable[[float], None] = time.sleep) -> List[str]:
+    """Ends the pass's old process tree, when the health file names one (service_restart.end_recorded: `schtasks /End`
+    ends the task's run but leaves its python child, which keeps the lock a new run needs), then ends and runs the
+    scheduled task once for this stall; a process that could not be ended is named and its task is not run again.
+    Returns the log line and, when the project's session was told, that line too."""
+    ended, go = ("", True) if old is None else service_restart.end_recorded(
+        SERVICE, old, probes or _probes(), sleep)
+    _record(board, project, since, now, None if go else old.pid)
+    said = f"{head}; {ended}" + ("; " if ended and go else "")
+    if go:
+        started, why = _rerun(run, name)
+        said += (f"ended and reran scheduled task {name!r}" if started
+                 else f"could not run scheduled task {name!r}: {why}")
     told = pr_notify.note(board, project, f"stall {since}", f"pr-watch {project}: {said}")
     return [f"stall: {said}"] + ([told] if told else [])
 
@@ -134,11 +149,12 @@ def check(board: Board, project: str, health: Optional[dict], now: datetime,
           stale_minutes: float = pr_service.STALE_MINUTES,
           running_minutes: float = RUNNING_MINUTES, run=subprocess.run,
           alive: Optional[Callable[[object], bool]] = None,
-          silent_minutes: float = SILENT_MINUTES) -> dict:
+          silent_minutes: float = SILENT_MINUTES, probes: Optional[service_restart.Probes] = None,
+          sleep: Callable[[float], None] = time.sleep) -> dict:
     """The state of the service with the problems it adds; a stalled service,
     or a silent pass (ADR-0106), gets its scheduled task ended and run again
-    once per stall or pass, logged and told to the project's session. A
-    running pass is only reported."""
+    once per stall or pass, a silent pass's process tree ended first, logged
+    and told to the project's session. A running pass is only reported."""
     out = classify(health, now, stale_minutes, alive, silent_minutes)
     out["problems"] = []
     if out["state"] == RUNNING:
@@ -148,14 +164,18 @@ def check(board: Board, project: str, health: Optional[dict], now: datetime,
     elif out["state"] == SILENT:
         head = (f"the pass started {out['started']} (pid {out['pid']}) has logged no step for "
                 f"{out['quiet_minutes']} minutes")
-        out["problems"] = _stalled(board, project, f"silent {out['started']}", now, run, head)
+        old = service_restart.Own(out["pid"], service_restart._when(out["started"]),
+                                  pr_service.paths(board, project).health)
+        out["problems"] = _stalled(board, project, f"silent {out['started']}", now, run, head, old, probes, sleep)
     elif out["state"] == STALLED:
         out["problems"] = _stalled(board, project, out["since"], now, run)
     return out
 
 
 def _stalled(board: Board, project: str, since: str, now: datetime, run,
-             head: Optional[str] = None) -> List[str]:
+             head: Optional[str] = None, old: Optional[service_restart.Own] = None,
+             probes: Optional[service_restart.Probes] = None,
+             sleep: Callable[[float], None] = time.sleep) -> List[str]:
     head = head or f"no pass has finished since {since} and no process runs one"
     try:
         name = task_name(board, project)
@@ -164,9 +184,13 @@ def _stalled(board: Board, project: str, since: str, now: datetime, run,
     if name is None:
         return [f"{head}; set watch_task in the project config to the scheduled job's name (a Windows task, "
                 "a systemd user timer, a crontab line or a launch agent) to have it rerun"]
-    if _recorded(board, project) == since:
+    recorded = _recorded(board, project)
+    if recorded.get("since") == since:
+        if recorded.get("not_ended"):
+            return [f"{head}; {SERVICE} pid {recorded['not_ended']} could not be ended for it, so scheduled task "
+                    f"{name!r} was not rerun"]
         return [f"{head}; scheduled task {name!r} was rerun for it and no pass has finished"]
-    lines = _recover(board, project, name, since, now, run, head)
+    lines = _recover(board, project, name, since, now, run, head, old, probes, sleep)
     stamp = now.isoformat(timespec="seconds")
     pr_service.append_log(pr_service.paths(board, project).log, [f"{stamp} {line}" for line in lines])
     return [lines[0][len("stall: "):]]
