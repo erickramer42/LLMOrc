@@ -13,6 +13,7 @@ from . import precheck
 MARKER = ": agent_tools precheck pre-push hook"
 LOCAL = "pre-push.local"
 ZERO = "0" * 40
+ROOT_ENV = "LLMORC_DIR"
 NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 DEFAULT_BASE = "origin/main"
 SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
