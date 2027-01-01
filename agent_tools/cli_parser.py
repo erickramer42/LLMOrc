@@ -92,6 +92,10 @@ def _add_log_commands(sub) -> None:
                    help="limit every --grep to these paths, as often as needed")
     w.add_argument("--cap", type=int, default=where_multi.DEFAULT_CAP,
                    help="the most lines printed for all answers, the cut named (default %(default)s)")
+    w.add_argument("--clangd", nargs="?", const="", default=None, metavar="DB",
+                   help="a C or C++ symbol's callers and tests from clangd's references, read from the working tree "
+                        "under compile_commands.json (DB: the file or its folder; default the checkout's own or the "
+                        "newest build*/ one); the index's answer with a note when there is no database or clangd")
     y = sub.add_parser("why", help="One line's history: its commit, pull request, recorded review and "
                                    "blockers, cited ADRs and later commits")
     y.add_argument("target", help="file:line, the file relative to the checkout")
