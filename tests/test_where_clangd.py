@@ -164,6 +164,7 @@ class Refine(unittest.TestCase):
 
         index = answer([hit("src/use.cpp", 7)])
         py = answer(definitions=[where.Hit("a.py", 1, "function", None, "def twice():")])
+        self.assertEqual(self.refine(index, given=None), (index, []), "without --clangd, no note")
         for name, a, kwargs, want in (
                 ("no C or C++ definition", py, {}, "clangd: no C or C++ definition to start from"),
                 ("no database", index, {"given": "build-none"}, "clangd: no compile_commands.json at build-none"),

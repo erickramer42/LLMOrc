@@ -1,4 +1,4 @@
-"""precheck's type check: the checkout's scripts/pyright_check.py on the range, its verdict as one result (ADR-0238)."""
+"""precheck's type check: the checkout's scripts/pyright_check.py on the range, its verdict as one result (ADR-0099)."""
 
 import json
 import sys

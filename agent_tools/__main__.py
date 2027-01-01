@@ -380,9 +380,7 @@ def where_command(args) -> int:
     if not (answer.definitions or answer.callers or answer.tests or answer.left_out):
         print(f"no {args.symbol[0]} in the code files at {answer.commit[:12]}", file=sys.stderr)
         return 1
-    notes = []
-    if args.clangd is not None:
-        answer, notes = where_clangd.refine(args.repo, answer, args.clangd)
+    answer, notes = where_clangd.refine(args.repo, answer, args.clangd)
     if args.json:
         return _json(where.as_json(answer) | {"digest": where.describe(answer) + notes, "clangd": notes}, status)
     print("\n".join(where.describe(answer) + notes))

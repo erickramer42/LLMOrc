@@ -234,11 +234,13 @@ def _read(repo: Path, path: str) -> Optional[str]:
         return None
 
 
-def refine(repo: str, answer: where.Answer, given: str = "", exe: Optional[str] = None,
+def refine(repo: str, answer: where.Answer, given: Optional[str] = "", exe: Optional[str] = None,
            timeout: float = TIMEOUT, popen: Callable = subprocess.Popen, head: Callable[[str], str] = _head
            ) -> Tuple[where.Answer, List[str]]:
     """(the answer, the notes for its digest): clangd's references in place of the C and C++ callers and tests, or the
-    index's answer unchanged with a note that says why clangd was not read."""
+    index's answer unchanged with a note that says why clangd was not read; `given` None is clangd off, no note."""
+    if given is None:
+        return answer, []
     definitions = [h for h in answer.definitions if is_code(h.path)]
     if not definitions:
         return answer, ["clangd: no C or C++ definition to start from: the index's answer"]

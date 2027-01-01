@@ -98,9 +98,7 @@ def symbol(repo: str, sha: str, name: str, clangd: Optional[str] = None) -> Sect
     answer = where.find(repo, name, sha)
     if not (answer.definitions or answer.callers or answer.tests or answer.left_out):
         return Section(f"where {name}: nothing in the code files at {answer.commit[:12]}", [], [], "lines", False)
-    notes: List[str] = []
-    if clangd is not None:
-        answer, notes = where_clangd.refine(repo, answer, clangd)
+    answer, notes = where_clangd.refine(repo, answer, clangd)
     digest = where.describe(answer) + [f"  {n}" for n in notes]
     return Section(digest[0], digest[1:], [""] * (len(digest) - 1), "lines", bool(answer.definitions))
 

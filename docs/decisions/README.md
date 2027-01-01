@@ -268,13 +268,6 @@ The `agent_tools` commands that dry-run a merge, plan and apply a pull request's
 - One Health Digest of Every Project Reaches an Inbox Only When It Changes (0155)
 - Agent Clutter Is Tidied by Age and Owner, and Kept Out of Repository Roots (0156)
 - A Shell Search for a Symbol Gets One Line Naming the Where Call That Answers It (0157)
-
-## [Agent Tools: Type and Symbol Checks](agent-tools-checks.md)
-
-How a compiler-accurate reader checks the changed Python's types and answers a C or C++ symbol's references.
-
-- Pyright Reads the Changed Python Against Its Base, No Rule Refuses Yet, and Where Takes C++ References From Clangd When Asked (0238)
-
 ## [Review Pipeline](review-pipeline.md)
 
 The two local agents, their models, and the deterministic adjudication over their replies: the judge rules, the input checks, the golden suite routing, the runaway diagnostic, how model calls reach a server and overlap, the prompt to test the premise after a repeated failure, the shape check on a start, a brief and a report, a UI flow's word budget, and a coordinator's pass of one of Takkel's own checks over a wrong refusal.
