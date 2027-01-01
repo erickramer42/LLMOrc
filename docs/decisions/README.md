@@ -115,6 +115,7 @@ The MCP server itself: package boundary, transports, tokens, audit log, durable 
 - Containers, Probes and Example Deployment (0014)
 - The Relay Checks What a Job's Branch Changes Before It Pushes (0225)
 - A Project Names Its Code Host, and a Plain Git Project Is Dispatched Only Behind a Guard (0229)
+- A Server Hook Counts as a Guard Only Once a Probe Saw the Remote Refuse (0230)
 
 ## [Web API, Installs and Sessions](mcp-web-and-deploy.md)
 

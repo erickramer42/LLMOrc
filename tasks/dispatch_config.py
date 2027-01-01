@@ -17,6 +17,7 @@ from tasks import (
     dispatch_quiet,
     dispatch_rerun,
     github_host,
+    hook_probe,
     profile_pin,
 )
 from tasks.board import records_dir
@@ -880,7 +881,8 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         run_in = dispatch_iso.parse(entry.get("run_in"))
         client_env = dispatch_client_env.parse(entry.get("client_env"), proj.root)
         checked = dispatch_paths.parse(entry.get("checked_writes"))
-        hosted = dispatch_config_host.check(entry, host, run_in, arm, method, lambda: dispatch_config_host.origin(proj))
+        hosted = dispatch_config_host.check(entry, host, run_in, arm, method, lambda: dispatch_config_host.origin(proj),
+                                            lambda: hook_probe.require(records, host.remote, name))
     except ValueError as exc:
         raise DispatchError(f"project {name!r}: {exc}") from None
     method = hosted.merge_method

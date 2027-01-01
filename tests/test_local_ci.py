@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tasks import change_record as cr
-from tasks import dispatch_iso, local_ci
+from tasks import dispatch_iso, hook_probe, local_ci
 from tasks.__main__ import main
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -157,7 +157,9 @@ class RunTable(LocalCiCase):
         rows = [("no test block", {"test": None}, "names no test command"),
                 ("a distro project", {"run_in": {"distro": {"wsl": "d", "user": "job"}}}, "no network is not proven"),
                 ("no run_in and no server hook", {"run_in": None, "host": {**HOST, "server_guard": "none"}},
-                 "only behind a server hook")]
+                 "only behind a server hook"),
+                ("no run_in behind a hook no probe has shown", {"run_in": None},
+                 "no probe record .* git-hook-probe --project demo")]
         for name, change, why in rows:
             with self.subTest(name):
                 self.setUp()
@@ -219,6 +221,8 @@ class HostPath(LocalCiCase):
             with self.subTest(name):
                 self.setUp()
                 self.write(run_in=None)
+                hook_probe.write(self.records, {"format": hook_probe.FORMAT, "remote": HOST["remote"], "passed": True,
+                                                "at": hook_probe.now().isoformat(timespec="seconds")})
                 self.record()
                 ran = self.host_run(after, code)
                 self.assertEqual(ran[0][0], ["make", "test"])

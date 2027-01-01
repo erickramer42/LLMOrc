@@ -40,9 +40,10 @@ class HostRead(NamedTuple):
 
 
 def check(entry: dict, host: code_host.Host, run_in: Optional[dispatch_iso.RunIn], arm: str, method: str,
-          origin) -> HostRead:
+          origin, probe) -> HostRead:
     """The host's kind, land and merge method for the dispatch block; ValueError naming the fix for one dispatch refuses.
-    origin() is the project root's origin remote, its fetch url and each push url, a ValueError when git cannot say."""
+    origin() is the project root's origin remote, its fetch url and each push url, a ValueError when git cannot say;
+    probe() raises a ValueError naming git-hook-probe unless a passing probe record of host.remote is kept (hook_probe)."""
     if host.kind == "github":
         return HostRead("github", "", method)
     if host.kind == "gitlab":
@@ -61,6 +62,8 @@ def check(entry: dict, host: code_host.Host, run_in: Optional[dispatch_iso.RunIn
     if host.server_guard == "none" and run_in is not None and run_in.secrets:
         raise ValueError("a git host with server_guard none gives the job no secret under dispatch.run_in, since any one may "
                          "be a push credential")
+    if host.server_guard == "hook":
+        probe()
     if arm != "hold":
         raise ValueError(f"a git host takes dispatch.arm hold, and it is {arm}")
     want = code_host.LAND_METHOD[host.land]
