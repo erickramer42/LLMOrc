@@ -172,9 +172,9 @@ def place(tree: Path, files: Dict[str, str], fresh: bool = False) -> None:
         target = tree.joinpath(*path.parts)
         if fresh and os.path.lexists(target):
             raise ProjectError(f"{rel} is in the tree at the head: only a new file is written")
-        target.parent.mkdir(parents=True, exist_ok=True)
         if fresh and tree.resolve() not in (target.parent.resolve(), *target.parent.resolve().parents):
             raise ProjectError(f"{rel} resolves outside the tree")
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
 
 

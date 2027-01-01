@@ -15,9 +15,9 @@ MAX_PATH = 200
 MAX_COMMAND = 1_000
 LOG_CHARS = 2_000
 SUPPORTS, BROKEN, UNREAD = "supports", "broken", "unread"
-ASSERTED = re.compile(r"^FAIL: |^AssertionError\b|\[  FAILED  \]", re.M)
-BROKE = re.compile(r"^ERROR: |^(SyntaxError|IndentationError|ImportError|ModuleNotFoundError)\b|^Ran 0 tests|"
-                   r"No tests were found", re.M)
+ASSERTED = re.compile(r"^FAIL: |^AssertionError\b|\[  FAILED  \]|^FAILED \S+ - (AssertionError\b|assert )", re.M)
+BROKE = re.compile(r"^ERROR:? |^E?\s*(SyntaxError|IndentationError|ImportError|ModuleNotFoundError)\b|^Ran 0 tests|"
+                   r"No tests were found|no tests ran in ", re.M)
 
 
 def normalize(value) -> Optional[dict]:

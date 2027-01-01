@@ -367,5 +367,35 @@ class StepsTests(RunnerCase):
         self.assertEqual(self.steps(["python sibling.py"], case="Suite.Named")["status"], repro_runner.FAILS)
 
 
+class FreshFileTests(unittest.TestCase):
+    """place(fresh=True), as a reader's test is written: only a new file inside the tree, never over the head's own."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tree, self.away = Path(tmp.name) / "tree", Path(tmp.name) / "away"
+        (self.tree / "src").mkdir(parents=True)
+        self.away.mkdir()
+        (self.tree / "src" / "a.py").write_text("HEAD\n", encoding="utf-8")
+
+    def test_a_file_the_head_has_is_refused_fresh_and_replaced_otherwise(self):
+        with self.assertRaisesRegex(ProjectError, "in the tree at the head"):
+            repro_runner.place(self.tree, {"src/a.py": "MINE\n"}, fresh=True)
+        self.assertEqual((self.tree / "src" / "a.py").read_text(encoding="utf-8"), "HEAD\n")
+        repro_runner.place(self.tree, {"tests/new/t.py": "NEW\n"}, fresh=True)
+        self.assertEqual((self.tree / "tests" / "new" / "t.py").read_text(encoding="utf-8"), "NEW\n")
+        repro_runner.place(self.tree, {"src/a.py": "MINE\n"})
+        self.assertEqual((self.tree / "src" / "a.py").read_text(encoding="utf-8"), "MINE\n")
+
+    def test_a_folder_that_leads_outside_the_tree_is_refused_before_anything_is_made(self):
+        try:
+            os.symlink(self.away, self.tree / "out", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this machine makes no symbolic link")
+        with self.assertRaisesRegex(ProjectError, "resolves outside the tree"):
+            repro_runner.place(self.tree, {"out/sub/t.py": "X\n"}, fresh=True)
+        self.assertEqual(list(self.away.iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

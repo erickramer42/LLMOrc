@@ -48,7 +48,7 @@ sentence, the fix, and its severity: "serious" when it holds against the code an
 work, stops a run or opens a permission; "minor" for the rest (a test that does not test what it says, wording, a docs claim).
 Answer with one JSON object and nothing else: {{"findings": [{{"file": "path/to/file.py", "line": 12, "claim": "...",
 "fix": "...", "severity": "serious"}}]}}, an empty list when you find nothing.
-
+{repro}
 The hand-check packet (`round --pr`):
 {packet}
 
@@ -57,6 +57,14 @@ Task:
 
 Diff against {trunk}:
 {diff}"""
+REPRO_BRIEF = """
+When a small test can show a defect you suspect, you may add "repro" to that finding: {{"path": "tests/test_x.py", "text":
+"<the whole file>", "command": "<one command, run from the worktree root>"}}. After you answer, each such test is written as
+a new file into a fresh worktree at this head (a path the head already has is refused) and its command is run there with no
+network, at most {most} of them in the order of the findings. A command must start with one of: {allow}. Write the test so that
+it fails on an assertion at this head only when the defect is real. A failing test supports its finding; a passing, broken
+or refused one takes nothing away, so keep the finding either way, and add no repro where no small test shows the defect.
+"""
 Client = dispatch_preread.Client
 Packet = Callable[[Config, int], str]
 Notify = Callable[[str, str], str]
@@ -196,6 +204,28 @@ def default_packet(cfg: Config, pr: int) -> str:
         return f"the packet was not read: {' '.join(str(exc).split())[:200]}"
 
 
+def repro_project(cfg: Config):
+    """The project whose repro rule (ADR-0105) runs a read's tests, loaded only when hand_read.repro_tests is on; None when
+    it is off or the project cannot be loaded, so no test is asked for."""
+    if not (cfg.hand_read and cfg.hand_read.repro_tests):
+        return None
+    from tasks.projects import ProjectError, load_project
+    try:
+        return load_project(cfg.project)
+    except (OSError, ValueError, KeyError, ProjectError):
+        return None
+
+
+def repro_brief(proj) -> str:
+    """The brief's lines inviting a test per suspected finding: empty, so the brief is unchanged, with no project or no rule."""
+    rule = getattr(proj, "repro", None)
+    if rule is None:
+        return ""
+    from tasks import reader_repro  # trap: the runner brings agent_tools and llmorch into every read's imports
+    return REPRO_BRIEF.format(most=min(reader_repro.MAX_TESTS, rule.per_head),
+                              allow="; ".join(f"`{' '.join(p)}`" for p in rule.allow))
+
+
 def argv(cfg: Config, hand: HandRead, settings: Path, tree: Optional[Path] = None) -> List[str]:
     """The pre-read's command line (dispatch_preread.READ_TOOLS, the client adapter's read_argv) with the read's model,
     effort and spend cap. RouteRefused when the project's routes block does not list the model on the client (tasks/routes.py),
@@ -270,8 +300,9 @@ def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: P
         return {**out, "state": SKIPPED, "note": f"skipped: no diff against origin/{cfg.trunk} could be read"}
     if len(diff) > DIFF_CHARS:
         diff = diff[:DIFF_CHARS] + "\n[the diff is cut here: read the rest of the changed files in the worktree]\n"
+    proj = repro_project(cfg)
     prompt = BRIEF.format(pr=pr, branch=rec.get("branch"), head=head, most=MAX_FINDINGS, task=rec.get("text") or "",
-                          trunk=cfg.trunk, diff=diff, packet=(packet or default_packet)(cfg, pr))
+                          trunk=cfg.trunk, diff=diff, packet=(packet or default_packet)(cfg, pr), repro=repro_brief(proj))
     started, cost, adapter = time.monotonic(), None, client_adapter.of(cfg)
     try:
         obj = dispatch_preread.reader(cfg, client)(argv(cfg, hand, settings, tree), prompt, tree, hand.timeout_min * 60.0)
@@ -281,15 +312,25 @@ def _in_tree(cfg: Config, rec: dict, pr: int, head: str, tree: Path, settings: P
         wrong = adapter.not_ran(obj, hand.model)
         if wrong:
             raise ValueError(wrong)
-        found, dropped = checked(dispatch_preread.parse(adapter.text(obj)))
+        raw = dispatch_preread.parse(adapter.text(obj))
+        found, dropped = checked(raw)
     except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError, TypeError) as exc:
         note = f"failed: {_words(exc)}"
         if cost is None and not isinstance(exc, OSError):
             cost, note = hand.max_cost_usd, f"{note} (cost not read: the cap ${hand.max_cost_usd:.2f} is counted)"
         return {**out, "state": FAILED, "cost": round(cost or 0.0, 4), "secs": round(time.monotonic() - started, 1), "note": note}
-    return {**out, "state": DONE, "findings": found, "dropped": dropped, "cost": round(cost, 4),
-            "secs": round(time.monotonic() - started, 1),
-            "note": f"{len(found)} finding(s) kept" if found else "no finding"}
+    got = {**out, "state": DONE, "findings": found, "dropped": dropped, "cost": round(cost, 4),
+           "secs": round(time.monotonic() - started, 1),
+           "note": f"{len(found)} finding(s) kept" if found else "no finding"}
+    return {**got, **repros(proj, head, raw)} if proj is not None else got
+
+
+def repros(proj, head: str, raw: list, runner: Optional[Callable] = None) -> dict:
+    """The read's tests (hand_read.repro_tests) run at the head: {"repros": rows, "repro_version"}, kept apart from the
+    findings, which stay as the read gave them, so no test, passing or failing, changes what hand_check or a count reads."""
+    from tasks import reader_repro
+    items = reader_repro.tests(raw, finding, MAX_FINDINGS)
+    return {"repros": reader_repro.run(proj, head, items, runner), "repro_version": reader_repro.VERSION}
 
 
 def keep(cfg: Config, rec: dict, pr: int, head: str, run: Callable = subprocess.run,
@@ -655,6 +696,9 @@ def show(cfg: Config, pr: int, head: Optional[str], say: Callable[[str], None]) 
         f"${float(mine.get('cost') or 0.0):.2f}), {mine.get('note') or ''}")
     for line in _lines(mine.get("findings") or []):
         say(line)
+    for row in [r for r in mine.get("repros") or [] if isinstance(r, dict)]:
+        say(f"  test of finding {row.get('finding')}: {row.get('reading')} ({row.get('path')}: `{row.get('command')}`)"
+            + (" - supports it" if row.get("supports") else ""))
     say("coordinator:")
     for line in _lines(theirs.get("findings") or []):
         say(line)

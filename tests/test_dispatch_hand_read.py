@@ -16,9 +16,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import client_adapter, dispatch, dispatch_config, dispatch_preread, dispatch_state  # noqa: E402
+from tasks import client_adapter, dispatch, dispatch_config, dispatch_preread, dispatch_state, projects, repro_runner  # noqa: E402
 from tasks import dispatch_hand_read as hr  # noqa: E402
 from tasks.dispatch_config import DispatchError, HandRead  # noqa: E402
+from tasks.projects import ReproRule  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 
 HEAD = "b" * 40
@@ -50,8 +51,8 @@ def git(where: Path, *args: str) -> str:
     return out.stdout.strip()
 
 
-def found(file="src/a.py", line=3, claim="x is set and never read.", fix="Read x in f.", severity="serious") -> dict:
-    return {"file": file, "line": line, "claim": claim, "fix": fix, "severity": severity}
+def found(file="src/a.py", line=3, claim="x is set and never read.", fix="Read x in f.", severity="serious", **extra) -> dict:
+    return {"file": file, "line": line, "claim": claim, "fix": fix, "severity": severity, **extra}
 
 
 def answer(findings, cost=1.25, **kw) -> dict:
@@ -107,14 +108,15 @@ class Base(unittest.TestCase):
 class ConfigBlock(Base):
     def test_the_block_is_off_by_default_and_refuses_bad_values(self):
         self.assertEqual(dispatch_config._hand_read({}, "demo"), HandRead(False, "opus", "high", 4.0, 60.0, 20, 21, 20, False, 20.0))
-        self.assertEqual(dispatch_config._hand_read({"after_sample": True, "weekly_cap_usd": 5}, "demo")[-2:], (True, 5.0))
+        got = dispatch_config._hand_read({"after_sample": True, "weekly_cap_usd": 5, "repro_tests": True}, "demo")
+        self.assertEqual((got.after_sample, got.weekly_cap_usd, got.repro_tests), (True, 5.0, True))
         self.assertIsNone(dispatch_config._hand_read(None, "demo"))
         self.assertIsNone(dispatch_config.Config._field_defaults["hand_read"])
         self.assertEqual(dispatch_config._hand_read({"on": True, "total_cap_usd": 30}, "demo").total_cap_usd, 30.0)
         for bad in ({"on": "yes"}, {"model": "Has Spaces"}, {"effort": 3}, {"max_cost_usd": 0}, {"total_cap_usd": -1},
                     {"max_pulls": 0}, {"days": True}, {"timeout_min": 1.5}, {"tools": ["Bash"]}, ["opus"],
                     {"after_sample": "yes"}, {"weekly_cap_usd": 0}, {"weekly_cap_usd": True},
-                    {"weekly_cap_usd": 3}, {"max_cost_usd": 25}):
+                    {"weekly_cap_usd": 3}, {"max_cost_usd": 25}, {"repro_tests": 1}, {"repro_tests": "yes"}):
             with self.subTest(bad=bad), self.assertRaises(DispatchError):
                 dispatch_config._hand_read(bad, "demo")
 
@@ -178,6 +180,68 @@ class Read(Base):
         with mock.patch("tasks.projects.load_project", return_value=object()), \
                 mock.patch("agent_tools.round_packet.build", side_effect=OSError("no gh")):
             self.assertIn("the packet was not read: no gh", hr.default_packet(self.cfg, 7))
+
+
+class ReaderTests(Base):
+    """hand_read.repro_tests: the brief's invitation, the tests run after the read and kept apart from its findings."""
+    REPRO = {"path": "tests/test_probe.py", "text": "import unittest\n", "command": "python -m unittest tests.test_probe"}
+
+    def proj(self):
+        return mock.Mock(repro=ReproRule(allow=(("python", "-m", "unittest"), ("make", "check")), per_head=2))
+
+    def read_with(self, findings, result, proj="rule"):
+        self.cfg = self.cfg._replace(hand_read=self.cfg.hand_read._replace(repro_tests=True))
+        runs = []
+
+        def runner(proj_, rule, head, command, **kw):
+            runs.append((head, command, kw))
+            return dict(result)
+        with mock.patch("tasks.projects.load_project", return_value=self.proj() if proj == "rule" else proj), \
+                mock.patch.object(repro_runner, "run", runner):
+            got, why, client = self.keep(answer(findings))
+        return got, client.calls[0][1], runs
+
+    def test_off_the_brief_is_the_one_before_and_no_test_runs(self):
+        self.assertIn("you find nothing.\n\nThe hand-check packet", hr.BRIEF.format(
+            pr=7, branch="b", head=HEAD, most=20, task="", trunk="dev", diff="", packet="", repro=""))
+        with mock.patch("tasks.projects.load_project") as load, mock.patch.object(repro_runner, "run") as run:
+            got, why, client = self.keep(answer([found(repro=self.REPRO)]))
+        self.assertEqual((set(got), load.call_count, run.call_count), (RECORD_KEYS, 0, 0))
+        self.assertNotIn('"repro"', client.calls[0][1])
+
+    def test_a_failing_test_sits_beside_its_finding_and_a_passing_one_clears_nothing(self):
+        fails = {"status": repro_runner.FAILS, "exit": 1, "log_tail": "FAIL: test_x\nAssertionError: 1 != 2\n", "wall_s": 0.3}
+        got, prompt, runs = self.read_with([found(), found(line=4, repro=self.REPRO)], fails)
+        self.assertIn('you may add "repro"', prompt)
+        self.assertIn("at most 2 of them", prompt)
+        self.assertIn("one of: `python -m unittest`; `make check`.", prompt)
+        self.assertEqual(runs, [(HEAD, self.REPRO["command"], {"files": {self.REPRO["path"]: self.REPRO["text"]}, "fresh": True,
+                                                                  "clock": mock.ANY})])
+        self.assertEqual(got["findings"], [found(), found(line=4)])
+        self.assertEqual([(r["finding"], r["reading"], r["supports"]) for r in got["repros"]], [(2, "supports", True)])
+        self.assertEqual((got["repro_version"], got["state"], got["note"]), ("rt1", "done", "2 finding(s) kept"))
+        self.assertEqual(json.loads(hr.read_path(self.cfg, 7, HEAD).read_text(encoding="utf-8")), got)
+        self.assertEqual(self.record(), 0)
+        self.said.clear()
+        hr.show(self.cfg, 7, HEAD, self.said.append)
+        self.assertIn("  test of finding 2: supports (tests/test_probe.py: `python -m unittest tests.test_probe`) - supports it",
+                      self.said)
+        shutil.rmtree(hr.reads_dir(self.cfg, 7))
+        got, _, _ = self.read_with([found(repro=self.REPRO)], {"status": repro_runner.PASSES, "exit": 0, "log_tail": "OK"})
+        self.assertEqual((got["findings"], got["repros"][0]["supports"]), ([found()], False))
+
+    def test_a_project_with_no_rule_or_none_asks_for_no_test_and_refuses_one_given(self):
+        for name, proj in (("no rule", mock.Mock(repro=None)), ("not loaded", projects.ProjectError("no project"))):
+            with self.subTest(name):
+                shutil.rmtree(hr.reads_dir(self.cfg, 7), ignore_errors=True)
+                if isinstance(proj, Exception):
+                    self.cfg = self.cfg._replace(hand_read=self.cfg.hand_read._replace(repro_tests=True))
+                    with mock.patch("tasks.projects.load_project", side_effect=proj):
+                        self.assertIsNone(hr.repro_project(self.cfg))
+                    continue
+                got, prompt, runs = self.read_with([found(repro=self.REPRO)], {}, proj=proj)
+                self.assertNotIn('"repro"', prompt)
+                self.assertEqual((runs, [r["status"] for r in got["repros"]]), ([], [repro_runner.REFUSED]))
 
 
 class OwnTree(unittest.TestCase):
