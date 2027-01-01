@@ -75,6 +75,8 @@ from tasks.projects import ProjectError, load_project
 
 ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", "pace", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
 Say = Callable[[str], None]
+DRY_RUN_ACTIONS = ("fill", "fix", "drop", "requeue", "pre-read", "safety-read")
+DRY_RUN_NAMES = "fill, fix, drop, requeue, pre-read, safety-read and stop --all"
 WAIT_TEXT = {"slot": "on the build slot", "memory": "for memory", "test": "in the test line", "quiet": "in quiet hours"}
 WAITING_NOW = {"slot": "the build slot, held by", "memory": "memory:", "test": "the test line, held by"}
 ENDED = ("running", "merged", "closed", "dropped", "stale", "reported", "done")
@@ -123,7 +125,7 @@ def add_parser(sub) -> None:
                         "crontab line, or a launchd plist), run nothing; with --apply, register it on this machine")
     d.add_argument("--os", choices=("windows", "linux", "macos"), help="resume-lost --install: the target OS (default: this one)")
     d.add_argument("--close", action="store_true", help="drop: also close the job's open pull request (without it the pull request stays open)")
-    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; pre-read: read and print the note, write and post nothing; drop, requeue: print what would change, write nothing; stop --all: name each job it would end, end none")
+    d.add_argument("--dry-run", action="store_true", help="fill: print the plan and the command lines, start nothing; fix: print the job it would start, start nothing; pre-read: read and print the note, write and post nothing; drop, requeue: print what would change, write nothing; stop --all: name each job it would end, end none; every other command refuses it with exit 2")
 
 
 def lines_of(cfg: Config) -> List[str]:
@@ -791,6 +793,9 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
     try:
         if getattr(args, "value", None) is not None and args.action != "set":
             raise DispatchError(f"dispatch {args.action} takes no second word ({args.value!r}); only `dispatch set <key> <JSON value>` does")
+        if getattr(args, "dry_run", False) and args.action not in DRY_RUN_ACTIONS and not (args.action == "stop" and getattr(args, "all", False)):
+            print(f"dispatch {args.action}: --dry-run is not honored here and nothing was run; it goes with {DRY_RUN_NAMES}", file=sys.stderr)
+            return 2
         if args.action == "stop" and getattr(args, "all", False):
             return stop_all_command(args, say)
         if not args.project:
