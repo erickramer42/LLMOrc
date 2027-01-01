@@ -71,7 +71,7 @@ from tasks.board import Board, records_dir
 from tasks.dispatch_config import Config, DispatchError
 from tasks.dispatch_hub import Hub, HubError
 from tasks.dispatch_notify import notifier
-from tasks.dispatch_scheduled import _run_queue
+from tasks.dispatch_scheduled import _run_queue, _trunk_watch
 from tasks.projects import ProjectError, load_project
 
 ACTIONS = ("plan", "fill", "status", "job", "fix", "drop", "requeue", "stop", "resume", "answer", "recheck", "mark", "m68", "nightly", "hold-arm", "hold-fill", "hold-text", "canary", "resume-lost", "prune", "safety-read", "pre-read", "read-list", "built-on", "saver", "pace", *dispatch_settings.ACTIONS, *dispatch_hand_read.ACTIONS)
@@ -184,6 +184,7 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
     the fill is paused, held by usage or has no free slot, then starts the items (_fill_items)."""
     if scheduled and not dry:
         _run_queue(cfg, say, queue_step)
+        _trunk_watch(cfg, say, notify, run)
     return _fill_items(cfg, say, dry, popen, run, free, hub, notify, machine, scheduled, admission)
 
 

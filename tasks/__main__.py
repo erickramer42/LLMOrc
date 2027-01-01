@@ -50,6 +50,7 @@ from tasks import (
     service_restart,
     services_install,
     stop_writes,
+    trunk_watch,
     worker_pool,
 )
 from tasks.board import Board, TaskError
@@ -76,6 +77,7 @@ def _parser() -> argparse.ArgumentParser:
     change_record.add_parser(sub)
     change_land.add_parser(sub)
     hook_probe.add_parser(sub)
+    trunk_watch.add_parser(sub)
     commit_freeze.add_parser(sub)
     scratch_run.add_parser(sub)
     run_queue.add_parser(sub)
@@ -777,7 +779,7 @@ def main(argv=None) -> int:
         return job_install.command(key, args.project, args.apply, args.os)
 
     board = Board()
-    for mod in (change_record, change_land, hook_probe):
+    for mod in (change_record, change_land, hook_probe, trunk_watch):
         if args.command in mod.COMMANDS:
             return mod.command(board, args)
     if args.command == "pr-watch":
