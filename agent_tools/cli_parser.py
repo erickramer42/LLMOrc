@@ -603,7 +603,7 @@ def _add_project_commands(sub) -> None:
 
 
 def _add_board_commands(sub) -> None:
-    """The board and precheck: the coordination table and local checks."""
+    """The board and precheck: the coordination table, then the local checks (_add_precheck_command)."""
     d = sub.add_parser("board", help="Edit the project's coordination table")
     d.nested = d.add_subparsers(dest="board_command")
     sr = d.nested.add_parser("set-row", help="Replace one row, found by its first cell, in place and print "
@@ -643,6 +643,11 @@ def _add_board_commands(sub) -> None:
                                                           "roadmap settles says so: rerun to drop the line")
     for p in (bc, bs, br, ba, bp):
         p.add_argument("--project", help="the projects.json project (default: the one with github)")
+    _add_precheck_command(sub)
+
+
+def _add_precheck_command(sub) -> None:
+    """precheck: the local checks, the pre-push hook run and its hook, the last kept verdict and the owner's skip."""
     pc = sub.add_parser("precheck", allow_abbrev=False, help="A project's cheap CI checks run locally on a git range, "
                                                              "and clang-tidy on its changed C++")
     pc.add_argument("range", nargs="?", default=None,

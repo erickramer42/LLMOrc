@@ -36,8 +36,9 @@ def refused(args) -> str:
     so without --pre-push they would be ignored and every check would run again; empty when they can."""
     given = [f"--{name.replace('_', '-')}" for name in PUSH_ONLY if getattr(args, name, None)]
     if given and not args.pre_push:
-        return (f"{', '.join(given)} only read pushed ref lines with --pre-push --reuse-only, and without --pre-push every "
-                "check would run again: to read the last precheck's verdict without a check, run precheck --last")
+        return (f"{', '.join(given)} {'is' if len(given) == 1 else 'are'} read only with --pre-push (the hook's pushed "
+                "ref lines), and without it every check would run again: to read the last precheck's verdict without a "
+                "check, run precheck --last")
     if getattr(args, "last", False) and (args.pre_push or args.install_hook):
         return "--last prints the last precheck's verdict and runs nothing: drop --pre-push and --install-hook"
     return ""
