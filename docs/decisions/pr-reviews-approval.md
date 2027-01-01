@@ -163,7 +163,12 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
 
 - **The listener** is `python -m tasks gh-webhook --project <name> [--port 8775] [--secret-env GH_WEBHOOK_SECRET]`, an HTTP
   server on 127.0.0.1 only (the MCP server takes 8765); a port in use stops it with a message naming `--port`. It answers
-  at once and works the hooks in one thread, one delivery at a time. It writes nothing to GitHub.
+  at once and works the hooks in one thread, one delivery at a time. A precheck of main (below) runs in a thread of
+  its own, one at a time, so the deliveries behind it (merge and CI lines) are worked meanwhile; one asked for while
+  another runs waits, a newer one asked for before it starts takes its place (logged `precheck of main <old> dropped for
+  the newer <new>`), so the next run checks the newest main, and a run that raises is one error line and the thread goes
+  on. The delivery that asked stays pending (the busy file stands, its id is unkept) until its precheck has run or been
+  replaced. It writes nothing to GitHub.
 - **The signature** (`X-Hub-Signature-256`, HMAC-SHA256 of the raw body) is checked with a constant-time compare when the
   secret variable is set, and a missing or wrong one is a 401; with no secret the listener takes unsigned bodies and says
   so (`signed: false`) when it starts. A body over 5 MiB is a 413, one with no JSON object or no `X-GitHub-Event` or
@@ -179,8 +184,11 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
   nothing more; the lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else
   the project's `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload
   whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
-  commit, which runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict hook (ADR-0078,
-  ADR-0084). A `push` to a branch other than `main` (not a delete or a tag) asks for a CI registration: when an open
+  commit, which runs `main_precheck.run` under the precheck lock `<name>.main_precheck.lock` with `main_conflicts.handle`
+  as its conflict hook (ADR-0078, ADR-0084). The `ci-watch` pass takes that lock too for its own precheck, inside the
+  main lock (`skipped: main precheck, ...` while another precheck holds it, tried again next pass); the listener's
+  `main_ci.poll` hands main's new commit to the precheck thread instead. A precheck that ran keeps its main as the one
+  prechecked in the main pass's state, unless a pass holds the main lock then. A `push` to a branch other than `main` (not a delete or a tag) asks for a CI registration: when an open
   pull request has that branch at the pushed commit, the hook adds the inbox of the lane whose worktree holds the branch
   (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the branch and commit, so a lane gets
   its CI result with no `ci-wait` call; each head has one registration whichever of hook and poll comes first. A push with

@@ -112,7 +112,9 @@ its REQUEST_CHANGES once a pull request has had two rounds, and which reviews di
 - **The owner's one stop is the merge.** When the head has the reviewer account's APPROVE, every check passed and
   GitHub's `auto_merge` on the pull request is empty, the action list gives that item to `owner` (merge it) and the
   notify push sends it once per head as `merge-ready`. An approved head with auto-merge set, or with a check not
-  passed, is on `checks` and sends nothing.
+  passed, is on `checks` and sends nothing. When the pass's arm on approval was refused (`not armed`, `not merged`),
+  pr-watch reads the pull request again first: one GitHub reads merged or closed then gets no `merge-ready`, since the
+  pass's open list can be older than the merge; one whose state cannot be read still does.
 
 The match is textual: a reply that names a concern by no line answers nothing. A COMMENT does not approve and earlier
 REQUEST_CHANGES stay, so the merge stays blocked. `review_rules` `r8`; `large_diff_read` `ld8` carries the paragraph on
