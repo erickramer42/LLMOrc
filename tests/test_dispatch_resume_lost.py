@@ -367,7 +367,7 @@ class PassEnd(Base):
                 finally:
                     held.pop()
 
-        def read(cfg, rec, pr, head, tree, run, client=None, web=""):
+        def read(cfg, rec, pr, head, tree, run, client=None, web="", before=None):
             seen.append((bool(held), dispatch_state.on_disk(cfg.state_dir, rec)["state"]))
             return {"state": "clean", "pr": pr, "head": head, "findings": [], "cost": 0.0}
         run, hub = self.end_run(), FakeHub(raw_pull(draft=True))

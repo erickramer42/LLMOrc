@@ -14,6 +14,7 @@ MARKER = ": dispatch push guard"
 FOLDER = "push-guard"
 GATE = "rerun-gate.sh"
 TABLE_GATE = "state-table-gate.sh"
+PRE_READ_GATE = "pre-read-gate.sh"
 BASE = "trunk-base"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 HOOK_NAMES = ("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
@@ -82,12 +83,15 @@ def base_lines(base: Path) -> List[str]:
 
 
 def guard_text(branch: str, hooks: Optional[Path], gate: Optional[Path] = None, table: Optional[Path] = None,
-               switch: Optional[Tuple[Path, str]] = None, base: Optional[Path] = None) -> str:
+               switch: Optional[Tuple[Path, str]] = None, base: Optional[Path] = None,
+               pre_read: Optional[Path] = None) -> str:
     """The pre-push guard: the stop-writes switch, when `switch` names its records folder and project, refuses every push
     while it is on; any pushed ref but refs/heads/<branch>, or a deletion, refuses the whole push; an empty branch
     refuses every push; a pushed commit without the trunk commit the `base` file names refuses it (base_lines); the `gate` script, when it is there at push time (a fix round's rerun of the tests CI failed),
     refuses it when it fails; so does the `table` script (a safety task's state-table check), run with the pushed and
-    the remote sha. The refs pass on unchanged to the repository's own pre-push hook, when `hooks` names its folder."""
+    the remote sha, and the `pre_read` script (dispatch_push_read, only when given: the first push's read, which refuses
+    it once when it gave blockers). The refs pass on unchanged to the repository's own pre-push hook, when `hooks` names
+    its folder."""
     clean = hook_env.NAME
     own = [f"OWN={shlex.quote((hooks / 'pre-push').as_posix())}"] if hooks else []
     chain = ['[ -x "$OWN" ] || exit 0',
@@ -119,6 +123,13 @@ def guard_text(branch: str, hooks: Optional[Path], gate: Optional[Path] = None, 
            "    done)",
            f'    {clean} sh "$TABLE" $PUSHED || exit 1',
            "fi"] if table else []),
+        *([f"PREREAD={shlex.quote(pre_read.as_posix())}",
+           'if [ -f "$PREREAD" ]; then',
+           '    PUSHED=$(printf "%s\\n" "$IN" | while read -r lref lsha rref rsha; do',
+           '        if [ -n "$lref$rref" ]; then printf "%s %s" "$lsha" "$rsha"; break; fi',
+           "    done)",
+           f'    {clean} sh "$PREREAD" $PUSHED || exit 1',
+           "fi"] if pre_read else []),
         *chain,
         ""])
 
@@ -134,16 +145,20 @@ def _write(path: Path, text: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def write(folder: Path, branch: str, hooks: Path, switch: Optional[Tuple[Path, str]] = None, sandboxed: bool = False) -> Path:
+def write(folder: Path, branch: str, hooks: Path, switch: Optional[Tuple[Path, str]] = None, sandboxed: bool = False,
+          pre_read: bool = False) -> Path:
     """The guard folder written fresh: the pre-push guard, and a forward for each other hook the repository has now. For a
     job under dispatch.run_in (`sandboxed`) the guard chains none of the repository's hooks and runs no rerun gate, since
-    each would run the job's committed code on the host as the owner; the relay runs the gate in the job's clone (ADR-0184)."""
+    each would run the job's committed code on the host as the owner; the relay runs the gate in the job's clone (ADR-0184).
+    With `pre_read` (dispatch_push_read.due) the guard runs the first push's pre-read gate; without it the guard's text is
+    as before."""
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.iterdir():
         if old.is_file():
             old.unlink()
     _write(folder / "pre-push", guard_text(branch, None if sandboxed else hooks, None if sandboxed else folder / GATE,
-                                           folder / TABLE_GATE, switch, folder / BASE))
+                                           folder / TABLE_GATE, switch, folder / BASE,
+                                           folder / PRE_READ_GATE if pre_read and not sandboxed else None))
     for name in () if sandboxed else HOOK_NAMES:
         if name != "pre-push" and (hooks / name).is_file():
             _write(folder / name, forward_text(name, hooks))

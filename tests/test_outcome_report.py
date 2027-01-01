@@ -194,9 +194,10 @@ class CostTest(unittest.TestCase):
     sessions = {"sessions": 2, "calls": 10, "buckets": {"cache_read": 900, "output": 100}, "cost": 20.0, "unpriced": {}, "why": ""}
 
     def test_job_cost_adds_the_pre_read_and_sessions_divide_by_every_merged_pull_request(self):
-        recs = [rec("a", pre_read={"cost": 0.5}), rec("a", 1, "fix", cost=2.0)]
+        recs = [rec("a", pre_read={"cost": 0.0, "state": "skipped"}, push_read={"cost": 0.5}),
+                rec("a", 1, "fix", cost=2.0, pre_read={"cost": 0.25})]
         part = calc.cost_part(calc.merged_rows(recs, [pr(7, 1)]), self.sessions, 4)
-        self.assertEqual(part["cost"]["median"], 3.5)
+        self.assertEqual(part["cost"]["median"], 3.75)
         self.assertEqual((part["sessions"]["cost_per_pr"], part["sessions"]["tokens_per_pr"]), (5.0, 250.0))
         self.assertEqual(part["left_out"], {})
 
