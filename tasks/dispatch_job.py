@@ -209,8 +209,7 @@ def gate_note(cfg: Config, now: Optional[datetime] = None) -> str:
 
 def route_check(cfg: Config, rec: dict, tree: Optional[Path] = None) -> None:
     """JobError, naming the line to add, when the project's routes block does not list the job's model on its client
-    (tasks/routes.py): a job's start and each fix round ask here before anything is sent, and the start again with `tree`,
-    its worktree, whose project and local settings files the client reads."""
+    (tasks/routes.py): a job's start and each fix round ask here before anything is sent, the start again with its `tree`."""
     try:
         routes.client_send(cfg, rec.get("model") or "", tree=tree)
     except routes.RouteRefused as exc:
