@@ -22,6 +22,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 | `pack_flow.py` | The lean pack's count-before-status and running-total facts ([ADR-0166](decisions/pr-reviews.md)) |
 | `local_reader.py` | The combined local-reader setting: lean facts, the class checklist and the comment-tolerant quote match, off by default ([ADR-0166](decisions/pr-reviews.md)) |
 | `ui_copy_prompt.py` | The UI-copy note at the end of the reviewer prompt, off by default (M-67) |
+| `ui_copy_read.py` | M-83's separate UI-copy read, and the review's run of it on a diff touching a UI-copy source, off by default ([ADR-0239](decisions/pr-reviews.md)) |
 | `data_fence.py` | The hash-marked data fence: a prompt's data section closes only on a line carrying the hash of its bytes ([ADR-0011](decisions/review-pipeline-checks.md)) |
 | `decisions.py` | A project's decided rules, read from a file or the board's Owner section, and the fenced data section every cold read carries ([ADR-0158](decisions/pr-reviews.md)) |
 | `reviewer_prompt.py`, `profiles.py`, `file_metadata.py` | Prompts and `PROMPT_VERSION`, project profiles, a path's layer |
@@ -55,7 +56,7 @@ Each module's docstring says its boundary; [design.md](design.md) says how the p
 `pack_facts`, then `reviewer_prompt` and
 `file_metadata`, then `config`, then `agent_client` and `adjudication`,
 then `retrieval`, then `thread_roles` (on `index_symbols`) and `blocker_gates`, then `debate`, then `golden_tests`, then
-`orchestrator`. `gpu_run` sits on `agent_client` and `eval_harness.raw_call`, under `orchestrator` and the
+`orchestrator`. `ui_copy_read` sits on `ui_copy_prompt`, and on `eval_harness.raw_call` when it reads, under `debate`. `gpu_run` sits on `agent_client` and `eval_harness.raw_call`, under `orchestrator` and the
 measurement runners. `indexer` sits on `index_python`, `index_symbols`,
 `profiles`, `retrieval` and `agent_client`, and only `orchestrator
 --index` and `tasks profile-init` import it. `eval_harness`, `tasks` and `agent_tools` sit on

@@ -16,7 +16,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple, Union
 
-from llmorch import blocker_gates, config, decisions, hosted_check, pack_facts, profiles, step_journal, ui_copy_prompt
+from llmorch import (
+    blocker_gates,
+    config,
+    decisions,
+    hosted_check,
+    pack_facts,
+    profiles,
+    step_journal,
+    ui_copy_prompt,
+    ui_copy_read,
+)
 from llmorch.adjudication import (
     AGENT_FAILURE_VERDICT,
     INPUT_TOO_LARGE_VERDICT,
@@ -402,12 +412,14 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
               interface: Optional[dict] = None,
               profile: Optional[Profile] = None,
               corpus_manifest: Optional[str] = None,
-              facts: Union[bool, str, None] = None) -> _Run:
+              facts: Union[bool, str, None] = None,
+              extra_outputs: Optional[dict] = None) -> _Run:
     """What every entry point shares: setup, the input check, the record.
     rounds_fn(setup) runs only on accepted input and returns (rounds, arms,
     agent_failures, verdict); refused input gets its verdict and no round.
     corpus_manifest, when given, is stamped as metadata.corpus_manifest;
-    facts is _prepare's."""
+    facts is _prepare's; extra_outputs, as rounds_fn leaves it, goes under
+    the record's outputs."""
     setup = _prepare(code_diff, code_context, header_artifact, index_path, profile, facts)
     check = _input_check(setup, proposal, code_diff, code_context)
     rounds, arms, failures, verdict = [], {}, [], check["verdict"]
@@ -423,6 +435,7 @@ def _run_mode(mode: str, record_id: str, max_rounds: int, rounds_fn,
         record_id, _record_inputs(setup, proposal, code_diff, code_context, header_artifact),
         verdict, rounds, settings, failures,
         round2_arms=arms if mode == PAIR_MODE else None, output_dir=records_dir,
+        extra_outputs=extra_outputs,
         prompt_version=setup.profile.prompt_version + pack_facts.prompt_suffix(setup.facts) + ui_copy_prompt.suffix()
         + (decisions.SUFFIX if setup.profile.decisions.text else ""))
     return _Run(setup, check, rounds, arms, failures, verdict, record)
@@ -526,20 +539,32 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
     Input that _input_check refuses gets its verdict without any round.
     facts is _prepare's: the MCP server and the tribunal worker pass
     pack_facts.ON_REQUEST.
+
+    With LLMORCH_UI_COPY_READ=1 and a diff touching one of the profile's
+    prose.ui_sources files, the separate UI-copy read (M-83) runs once
+    after the rounds; its record entry is outputs.ui_copy_read, and a read
+    that gave nits adds them as ui_copy_nits. They are nits: no blocker,
+    verdict or round changes, and a failed read leaves the result as it
+    was (ADR-0239).
     """
     if debate_id is None:
         debate_id = new_debate_id()
     elif not DEBATE_ID_PATTERN.fullmatch(debate_id):
         raise ValueError(f"not a debate id: {debate_id!r}")
+    extra: dict = {}
 
     def rounds_fn(setup: _Setup):
-        return _debate_rounds(setup, proposal, code_diff, resume_rounds,
-                              journal_path, on_progress, on_round)
+        out = _debate_rounds(setup, proposal, code_diff, resume_rounds,
+                             journal_path, on_progress, on_round)
+        read = ui_copy_read.review_read(code_diff, setup.profile.folder)
+        if read:
+            extra["ui_copy_read"] = read
+        return out
 
     run = _run_mode(DEBATE_MODE, debate_id, MAX_DEBATE_ROUNDS, rounds_fn, proposal,
                     code_diff, code_context, header_artifact, index_path,
                     records_dir=records_dir, interface=dict(interface or {"name": "cli"}),
-                    profile=profile, facts=facts)
+                    profile=profile, facts=facts, extra_outputs=extra)
     result = {
         "debate_id": debate_id,
         "final_verdict": run.verdict,
@@ -547,6 +572,9 @@ def run_debate(proposal: str, code_diff: str = "", code_context: str = "",
         "decision_record_path": str(run.record),
         "critique_summary": _critique_summary(run.rounds),
     }
+    read = extra.get("ui_copy_read") or {}
+    if read.get("status") == "read":
+        result["ui_copy_nits"] = read["nits"]
     return _with_diagnostics(result, run.agent_failures, run.setup, run.check)
 
 
@@ -887,11 +915,13 @@ def _save_decision_record(record_id: str, inputs: dict, verdict: str,
                            agent_failures: List[str],
                            round2_arms: Optional[dict] = None,
                            output_dir: Optional[Path] = None,
-                           prompt_version: str = PROMPT_VERSION) -> Path:
+                           prompt_version: str = PROMPT_VERSION,
+                           extra_outputs: Optional[dict] = None) -> Path:
     """ADR-style artifact for coach pipeline. A measurement is saved as
     measurement_<id>.json, so nothing reads it as a merge decision. All
     kinds keep the id under metadata.debate_id, so record readers need no
-    branch. round2_arms is the pair measurement's, under outputs."""
+    branch. round2_arms is the pair measurement's, under outputs, and so
+    are extra_outputs' keys (a debate's ui_copy_read)."""
     prefix, artifact_type, consumer = _RECORD_KINDS[run_settings["mode"]]
     record = {
         "metadata": {
@@ -906,7 +936,8 @@ def _save_decision_record(record_id: str, inputs: dict, verdict: str,
         "inputs": inputs,
         "outputs": {"final_verdict": verdict, "round_history": round_history,
                     "agent_failures": agent_failures,
-                    **({"round2_arms": round2_arms} if round2_arms is not None else {})},
+                    **({"round2_arms": round2_arms} if round2_arms is not None else {}),
+                    **(extra_outputs or {})},
         "audit_trail": {
             "artifact_type": artifact_type,
             "intended_consumer": consumer,

@@ -190,6 +190,7 @@ Flags per read: seeded 1.1 (inside 0.8 to 1.6), clean 0.2, real 0.56. Median wal
 Ship rule: seeded 12 of 20 with every seeded diff read meets 60% exactly, with no margin (one flag fewer misses); clean 1 of 20 with every control read meets at most 2. Both lines are met.
 
 Decision: the read goes forward: a pull request of its own adds it to reviews behind a setting off by default, the bug read and `PROMPT_VERSION` unchanged, and a further one turns it on. This entry changes no setting. The pass shows seeded value only: on real diffs the read finds 1 problem of 4 and raises 3 false flags in 23.
+Since 2027-01-01 a debate runs the read behind `LLMORCH_UI_COPY_READ=1`, off by default, as nits only ([ADR-0239](pr-reviews.md#adr-0239-a-review-runs-the-ui-copy-read-on-a-diff-that-touches-a-ui-copy-source-as-nits-off-by-default)); it takes about 13 s, the median above, not the 30 s the ship rule estimated.
 
 ## M-84: The Model Pre-Read on Havne's Dispatch Pull Requests
 

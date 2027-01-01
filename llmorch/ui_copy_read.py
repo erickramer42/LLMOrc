@@ -1,12 +1,16 @@
-"""M-83's separate UI-copy read (ui-copy-read1): the +ui-copy1 note and a JSON-list ask on the diff narrowed to prose.ui_sources, no reviewer template."""
+"""M-83's separate UI-copy read (ui-copy-read1) and a review's run of it behind LLMORCH_UI_COPY_READ (ADR-0239)."""
 
 import json
+import os
 import re
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from llmorch import ui_copy_prompt
 
+ENV = "LLMORCH_UI_COPY_READ"
+MODEL = "laguna-xs-2.1"
+ATTEMPTS = 3
 LABEL = "ui-copy-read1"
 ASK = "Reply with only a JSON list of these nits, each one a string; reply [] when there are none."
 SYSTEM = ui_copy_prompt.NOTE + "\n" + ASK
@@ -78,3 +82,50 @@ def parse(reply: str) -> Optional[List[str]]:
     if not isinstance(found, list):
         return None
     return [x if isinstance(x, str) else json.dumps(x, ensure_ascii=False) for x in found]
+
+
+Chat = Callable[[str, str], Tuple[str, dict]]
+
+
+def enabled() -> bool:
+    """The review's read is on only when LLMORCH_UI_COPY_READ is 1."""
+    return os.environ.get(ENV, "") == "1"
+
+
+def chat(system: str, user: str) -> Tuple[str, dict]:
+    """One read on the local Ollama as M-83 measured it (raw_call.chat: temperature 0.7, no JSON mode)."""
+    from eval_harness import raw_call
+    return raw_call.chat(MODEL, system, user, json_mode=False)
+
+
+def profile_globs(folder: Path) -> List[str]:
+    """The prose.ui_sources globs of the profile folder's lanes.json; empty when it has none or cannot be read."""
+    try:
+        return [g for g in ui_globs(Path(folder) / "lanes.json") if isinstance(g, str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def review_read(diff: str, folder: Path, send: Optional[Chat] = None) -> dict:
+    """The record entry of a review's UI-copy read, or {} when the setting is off or no file of the diff matches the
+    profile's prose.ui_sources. Up to ATTEMPTS calls, a failed or refused one retried, as M-83's runner; status is
+    "read" with the nits, or "failed" with none. Never raises: a call that raises is a failed read."""
+    if not enabled():
+        return {}
+    user = narrow(diff, profile_globs(folder))
+    if not user.strip():
+        return {}
+    calls: List[dict] = []
+    nits = None
+    try:
+        for attempt in range(ATTEMPTS):
+            reply, info = (send or chat)(SYSTEM, user)
+            calls.append({"attempt": attempt, "reply": reply, "info": info})
+            nits = None if info.get("error") else parse(reply)
+            if nits is not None:
+                break
+    except Exception as exc:  # noqa: BLE001  # the review matters more than its extra read
+        calls.append({"attempt": len(calls), "reply": "", "info": {"error": f"{type(exc).__name__}: {exc}"}})
+        nits = None
+    return {"label": LABEL, "model": MODEL, "status": "failed" if nits is None else "read",
+            "nits": nits or [], "calls": calls}
