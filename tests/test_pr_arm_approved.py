@@ -15,7 +15,18 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch_acts, dispatch_config, dispatch_hold, pr_github, pr_hand_check, pr_sweep_hold, pr_watch  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch_acts,
+    dispatch_config,
+    dispatch_hand_read,
+    dispatch_hold,
+    pr_arm_approved,
+    pr_github,
+    pr_hand_check,
+    pr_sweep_hold,
+    pr_watch,
+)
+from tasks.dispatch_config import HeadlessCheck  # noqa: E402
 from test_pr_review import FakeGh, PullTestCase, blocker  # noqa: E402
 
 SWEEP_BODY = "Nightly sweep branch `chore/llmorch-prune-tests-2026-12-29`.\n\n- test(recording): fold the cases"
@@ -361,6 +372,62 @@ class CleanMergeTests(ArmCase):
     def unmove(self, name):
         setattr(self.fake, name, None)
         self.fake.pull["head"]["sha"] = self.head
+
+
+class HandCheckCase(ArmCase):
+    """coordination.coordinator_hand_check on: an approval alone arms and merges nothing (Havne, 12-31: two approved
+    non-safety pull requests armed and merged with no hand check at their heads)."""
+
+    def setUp(self):
+        super().setUp()
+        self.configure(coordination={"lane_prefix": "lane", "coordinator": "lane1", "state_dir": str(self.tmp),
+                                     "coordinator_hand_check": True})
+        self.held = f"held: {pr_arm_approved.HAND_CHECK} {self.head[:12]} (pr-hand-check)"
+
+
+class HandCheckArmTests(HandCheckCase):
+
+    def test_an_approved_green_head_is_armed_only_once_a_hand_check_stands_at_that_head(self):
+        self.approved_not_armed()
+        for what, at in (("no hand check", None), ("a hand check at an older head", "f" * 40)):
+            with self.subTest(what):
+                if at:
+                    pr_hand_check.record(self.board, "owner/demo", 5, at, "read it", [])
+                self.never(f"; not armed: {self.held}")
+        pr_hand_check.record(self.board, "owner/demo", 5, self.head, "read it", [])
+        self.assertIn(f"; armed: auto-merge armed at {self.head[:12]} on approval", self.watch())
+        self.assertEqual(self.acts(), ["arm", "confirm"])
+
+
+class HandCheckMergeTests(HandCheckCase):
+
+    def setUp(self):
+        super().setUp()
+        self.fake = CleanGh(self.head, self.main_tip)
+        self.gh = pr_github.GitHub("owner/demo", token="t", run=self.fake)
+
+    def test_a_clean_refusal_merges_only_where_a_hosted_hand_read_at_that_head_counts_as_the_hand_check(self):
+        self.approved_not_armed()
+        cfg = dispatch_config.load("demo", self.projects)._replace(headless_check=HeadlessCheck("opus", one_in=5, first=0))
+        read = {"model": "opus", "state": "done", "findings": [], "dropped": 0, "pr": 5}
+        serious = [{"severity": dispatch_hand_read.SERIOUS, "claim": "it drops a row"}]
+        rows = [
+            ("no hand check", None, {}, f"no headless read at {self.head[:7]} yet"),
+            ("a hosted read at an older head", "f" * 40, {}, f"no headless read at {self.head[:7]} yet"),
+            ("a hosted read with a serious finding", self.head, {"findings": serious},
+             f"the read at {self.head[:7]} has 1 serious finding(s)"),
+        ]
+        with mock.patch.object(dispatch_config, "load", return_value=cfg):
+            for what, at, kw, why in rows:
+                with self.subTest(what):
+                    if at:
+                        dispatch_hand_read._write(dispatch_hand_read.read_path(cfg, 5, at), {**read, "head": at, **kw})
+                    self.never(f"; not armed: {self.held}; headless hand check: {why}")
+                    self.assertEqual((self.fake.merges, self.fake.pull["state"]), ([], "open"))
+            dispatch_hand_read._write(dispatch_hand_read.read_path(cfg, 5, self.head), {**read, "head": self.head})
+            line = self.watch()
+        self.assertIn(f"; merged: GitHub refused the arm as clean, so {self.head[:12]} merged now with squash", line)
+        self.assertEqual((len(self.fake.merges), self.acts(), self.fake.pull["state"]), (1, ["arm", "void", "merge"], "closed"))
 
 
 if __name__ == "__main__":
