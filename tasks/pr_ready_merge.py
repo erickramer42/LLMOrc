@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from agent_tools import build_lock, preland, turn
-from tasks import main_precheck, pr_ci, pr_notify
+from tasks import json_entries, main_precheck, pr_ci, pr_notify
 from tasks.board import Board, TaskError, _now
 from tasks.projects import Project, ProjectError
 
@@ -153,11 +153,26 @@ def fetched(proj: Project, sha: str) -> None:
             raise ProjectError(f"{sha[:7]} is not in the clone and could not be fetched: {exc}") from None
 
 
+def _separate_entries(where: Path, trunk: str, earlier: str, head: str, path: str) -> bool:
+    """Whether path is a .json file the two heads change in separate entries (json_entries.separate), each read against its
+    merge base with the trunk; False when a text cannot be read or is not JSON, so the conflict stands."""
+    if not path.lower().endswith(".json"):
+        return False
+    try:
+        texts = [tuple(main_precheck._git(where, "cat-file", "blob", f"{sha}:{path}")[1]
+                       for sha in (main_precheck._git(where, "merge-base", trunk, side)[1], side))
+                 for side in (earlier, head)]
+    except ProjectError:
+        return False
+    return json_entries.separate(*texts)
+
+
 def pair_conflicts(proj: Project, trunk: str, earlier: str, head: str) -> List[str]:
     """The conflicts the earlier pull request brings in: the files where head conflicts with the trunk once the earlier
     head has landed on it, as a squash lands it, less those where head conflicts with the trunk alone, which the earlier
-    one does not cause and the ready check reads (git merge-tree in a scratch repo over the clone's objects); empty when
-    the two merge clean on the trunk. ProjectError when that cannot be read: a commit the clone lacks, or an earlier
+    one does not cause and the ready check reads (git merge-tree in a scratch repo over the clone's objects), and less a
+    JSON file the two change in separate entries (by key path, or by id in a list of objects; _separate_entries); empty
+    when the two merge clean on the trunk. ProjectError when that cannot be read: a commit the clone lacks, or an earlier
     head that conflicts with the trunk, so what it lands as is not known yet."""
     with tempfile.TemporaryDirectory(prefix="ready_pair_", ignore_cleanup_errors=True) as tmp:
         where = Path(tmp)
@@ -167,7 +182,8 @@ def pair_conflicts(proj: Project, trunk: str, earlier: str, head: str) -> List[s
             raise ProjectError(f"{earlier[:7]} itself conflicts with the trunk at {trunk[:7]} in {conflicts[0]}")
         _, landed = main_precheck._git(where, "commit-tree", tree, "-p", trunk, "-m", "earlier landed")
         alone = set(_merge(where, trunk, head)[1])
-        return [f for f in _merge(where, landed, head)[1] if f not in alone]
+        return [f for f in _merge(where, landed, head)[1]
+                if f not in alone and not _separate_entries(where, trunk, earlier, head, f)]
 
 
 class _Busy(Exception):

@@ -239,6 +239,29 @@ class OverlapTests(unittest.TestCase):
         with mock.patch.object(pr_ready_merge.tempfile, "TemporaryDirectory", side_effect=OSError("no space left")):
             self.assertEqual(self.why({3: ["a.cpp"], 5: ["a.cpp"]}, {3: "clean"}), unread + "no space left" + reverse)
 
+    def test_a_json_file_changed_in_separate_entries_holds_nothing_and_a_shared_entry_or_one_that_does_not_parse_holds(self):
+        text = '{"limits": {"x": 1, "y": 2},\n "models": [\n  {"id": "a", "n": 1},\n  {"id": "b", "n": 2}\n ]}\n'
+        texts = {"cfg/m.json": text, "cfg/broken.json": "// not JSON\n" + text}
+        trunk = self.commit(self.root, texts)
+        last = '  {"id": "b", "n": 2}\n'
+        add_c, add_d = (last, last[:-1] + ',\n  {"id": "c", "n": 3}\n'), (last, last[:-1] + ',\n  {"id": "d", "n": 4}\n')
+        cases = [
+            ("separate ids appended to one list of objects", "cfg/m.json", add_c, add_d, False),
+            ("separate keys of one object on one line", "cfg/m.json", ('"x": 1', '"x": 5'), ('"y": 2', '"y": 6'), False),
+            ("one id changed by both", "cfg/m.json", ('"n": 1', '"n": 5'), ('"n": 1', '"n": 6'), True),
+            ("separate ids in a file that does not parse", "cfg/broken.json", add_c, add_d, True),
+        ]
+        for i, (name, path, theirs, mine, holds) in enumerate(cases):
+            with self.subTest(name):
+                shas = []
+                for side, (old, new) in (("theirs", theirs), ("mine", mine)):
+                    git(self.root, "checkout", "-q", "-b", f"json-{i}-{side}", trunk)
+                    shas.append(self.commit(self.root, {path: texts[path].replace(old, new)}))
+                git(self.root, "checkout", "-q", "dev")
+                got = self.why({3: [path], 5: [path]}, {3: shas[0], 5: shas[1]}, trunk=trunk)
+                hold = f"waits for #3, open before it and changing {path}, where the two conflict on dev at {trunk[:7]}"
+                self.assertEqual(got and got[:len(hold)], hold if holds else None)
+
     def test_the_dispatchers_arm_holds_on_an_overlap_by_the_same_rule(self):
         waits = "overlap: waits for #3, open before it and changing "
         cases = [

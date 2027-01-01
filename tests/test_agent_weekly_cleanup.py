@@ -211,6 +211,29 @@ class ApplyTests(Project):
         self.assertIn("tests/test_pins.py:1: old 'connectRow_1' is still here", data["body"])
         self.assertNotIn("DIAG_STATE_ANSWERED", data["body"].split("## Left for a hand fix")[1])
 
+    def test_a_python_pin_is_followed_only_where_the_scope_binds_each_name_the_new_text_reads_and_the_rest_is_left_over(self):
+        old, new = "retry {count} times before the cap", "retry {attempts} times before the cap"
+        lines = ['def test_unbound(count=3):', f'    check(f"{old}")', '', '',
+                 'def test_bound(attempts=3, count=3):', f'    check(f"{old}")', '', '',
+                 'def test_plain():', f'    check("{old}")', '', '',
+                 'def test_closure(attempts=3):', '    def inner(count=3):', f'        check(f"{old}")', '', '',
+                 'class TestCase:', '    attempts = 3', '', '    def test_method(self, count=3):', f'        check(f"{old}")', '']
+        pins = "\n".join(lines)
+        commit(self.root, {"tests/test_retry.py": pins, "src/retry.py": f'def go(count):\n    raise ValueError(f"{old}")\n'},
+               "feat(x): retry", when="2026-06-01T00:00:00")
+        commit(self.root, {"src/retry.py": f'def go(attempts):\n    raise ValueError(f"{new}")\n'}, "feat(x): rename")
+        code, out, err = self.run_cli("--apply", "--json")
+        self.assertEqual((code, err), (0, ""))
+        data = json.loads(out)
+        got = (Path(data["worktree"]) / "tests/test_retry.py").read_text(encoding="utf-8").split("\n")
+        self.assertEqual([n + 1 for n, (a, b) in enumerate(zip(lines, got)) if a != b], [6, 10, 15])
+        self.assertEqual(got[5], f'    check(f"{new}")')
+        refused = [f"`tests/test_retry.py:{n}` {old!r} to {new!r} left alone: it would read attempts, which the scope it "
+                   "lands in does not bind" for n in (2, 22)]
+        self.assertEqual(data["refused"], refused)
+        self.assertIn("### Refused replacements (2)\n\n- " + "\n- ".join(refused), data["body"])
+        self.assertIn(f"tests/test_retry.py:2: old {old!r} is still here", data["body"])
+
     def test_apply_without_a_mechanical_fix_makes_no_branch_and_removes_its_worktree(self):
         self.configure({**self.entry, "weekly_cleanup": {"trunk": "main", "exclude": ["tests/**"]}})
         commit(self.root, {"README.md": "# Doc\nA robust step.\n"}, "docs(x): plain")
