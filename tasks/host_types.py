@@ -1,7 +1,7 @@
 """The pull request, check and workflow run shapes every code host's client answers with."""
 
 from collections import Counter
-from typing import Dict, List, NamedTuple, Tuple
+from typing import Dict, List, NamedTuple, Sequence, Tuple
 
 from tasks import pr_intent
 from tasks.board import TaskError
@@ -15,6 +15,7 @@ class Checks(NamedTuple):
     pending: List[str]
     failed: List[str]
     excused: List[str]
+    advisory: Sequence[str] = ()
 
     @property
     def green(self) -> bool:
@@ -22,12 +23,16 @@ class Checks(NamedTuple):
 
     def passed_text(self) -> str:
         """A green head's checks line: the count passed, and by name only
-        those excused, which did not pass (ADR-0036)."""
+        those excused, which did not pass (ADR-0036); an advisory check
+        excused is named with its conclusion."""
         n = len(self.passed)
         out = f"every check at this head passed ({n} check{'s' * (n != 1)})"
         if self.excused:
             out += (f", apart from {', '.join(self.excused)}, canceled before a runner "
                     "took it")
+        if self.advisory:
+            out += (f"; excused as advisory (projects.json advisory_checks, not required by the "
+                    f"branch rules): {', '.join(self.advisory)}")
         return out
 
     def waiting(self) -> str:

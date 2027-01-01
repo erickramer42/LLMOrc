@@ -16,6 +16,7 @@ from tasks import (
     pr_escalate,
     pr_groups,
     pr_hand_check,
+    pr_head_checks,
     pr_hosted,
     pr_intent,
     pr_moves,
@@ -217,9 +218,10 @@ def recheck(board: Board, gh: GitHub, proj: Project, number: int, head: str, pat
         return _retract(gh, proj, number, head, path, record, matches)
     if not hold:
         return None
-    if gh.pull(number)["draft"]:
+    pull = gh.pull(number)
+    if pull["draft"]:
         return f"blocked: #{number} is a draft, which gets no approval, so none is posted again"
-    got = gh.checks(head, proj.unrun_cancels)
+    got = pr_head_checks.read(gh, proj, head, pull.get("base_ref"))
     if not got.green:
         raise NotGreen(head, got)
     held = pr_open_items.refusal(board, proj, gh, number, head)
@@ -833,7 +835,7 @@ def _review(board: Board, project: str, number: int, gh: GitHub,
     event, why, escalated = _escalated(board, proj.github, number, record,
                                        *_lowered(event, why, comment, pull["draft"] and approving))
     _known_readers(proj, number, view)
-    note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks)
+    note, why = _approval_note(gh, proj, number, head, event, why, until, require_checks, pull.get("base_ref"))
     show = _shower(proj, head)
     if record["review"] and not text_stand_in.unposted(record):
         record.setdefault("earlier", []).append(record["review"])
@@ -886,10 +888,10 @@ def _not_posted(path: Path, record: dict, before: Optional[dict], view: dict, wa
 
 
 def _approval_note(gh: GitHub, proj: Project, number: int, head: str, event: str, why: str,
-                   until: float, require_checks: bool) -> Tuple[str, str]:
+                   until: float, require_checks: bool, base_ref: Optional[str]) -> Tuple[str, str]:
     note = check_attribution(gh, proj, number) if event == APPROVE else ""
     if event == APPROVE and require_checks:
-        passed = _green(gh, head, until, proj.unrun_cancels).passed_text()
+        passed = _green(gh, proj, head, until, base_ref).passed_text()
         why = passed[0].upper() + passed[1:] + "."
     return note, why
 
@@ -969,11 +971,12 @@ def _note(record: dict, note: str, escalated: Optional[List[str]] = None,
         record.pop("attribution_note", None)
 
 
-def _green(gh: GitHub, head: str, until: float, unrun_cancels: Tuple[str, ...]) -> Checks:
+def _green(gh: GitHub, proj: Project, head: str, until: float, base_ref: Optional[str]) -> Checks:
     """The head's checks once all passed, polling until a deadline; NotGreen
-    as soon as one fails, or at the deadline while any is pending or none ran."""
+    as soon as one fails, or at the deadline while any is pending or none ran;
+    one the project's advisory_checks excuses apart (pr_head_checks)."""
     while True:
-        checks = gh.checks(head, unrun_cancels)
+        checks = pr_head_checks.read(gh, proj, head, base_ref)
         if checks.green:
             return checks
         if checks.failed or time.monotonic() >= until:

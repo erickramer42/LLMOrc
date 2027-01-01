@@ -98,10 +98,9 @@ head the new head descends from and refuses unless that review is an APPROVE. Ea
 
 **Checks.** `pr-review --require-checks` posts an APPROVE only once every status and check run at the head passed and at
 least one ran; within `--wait` it waits for pending checks and posts nothing when one failed, stays pending or none ran.
-A REQUEST_CHANGES or COMMENT does not wait. The approval says how many checks passed and names only the excused ones
-(ADR-0036).
+A REQUEST_CHANGES or COMMENT does not wait. The approval counts the checks passed and names the excused (ADR-0036).
 
-- A check run passes only with the conclusion `success`, `neutral` or `skipped`; no check run is excused by its name.
+- A check run passes only with the conclusion `success`, `neutral` or `skipped`; only the two lists below excuse by name.
 - Within each workflow only the check runs of its newest run count, so a canceled duplicate never holds an older green
   one and a newer failure holds a green one; within those, the newest check run of each app, workflow and name decides.
   A newest run that is unfinished or failed with no check run showing it (queued with no jobs, `startup_failure`) is
@@ -109,7 +108,8 @@ A REQUEST_CHANGES or COMMENT does not wait. The approval says how many checks pa
   `pull_request_target` run, only those runs count (ADR-0118).
 - `unrun_cancels` in `projects.json` lists check name prefixes. A check run so named, concluded `cancelled`, whose job
   has no runner name and no steps, is excused: it counts as neither passed nor failed, and at least one other check
-  must have passed.
+  must have passed. `advisory_checks` (prefixes, default empty) excuses so a failed, canceled or pending check unless
+  the base branch's rules require it or cannot be read; the approval names each with its conclusion (ADR-0231).
 
 **Attribution.** A project lists refused pull request text as `refuse_pr_text` (substrings matched in any case, from a
 word's start for an entry starting with a letter or digit: `Generated with` skips `regenerated with`; `^` anchors to a

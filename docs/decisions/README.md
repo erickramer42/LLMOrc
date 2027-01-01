@@ -90,6 +90,7 @@ When a pull request head gets a read and of what kind, what holds a review, and 
 - Full Reads Accumulate Coverage, and Files Left Unread Get a Follow-Up Read Before the Review Posts (0093)
 - A Signed Comment Approves One Head (0108)
 - Only Must-Fix Review Items Hold an APPROVE; Concerns Are Listed (0175)
+- A Project Names Its Advisory Checks, and a Required Check Is Never Excused (0231)
 
 ## [Pull Request Approval at Green](pr-reviews-approval.md)
 

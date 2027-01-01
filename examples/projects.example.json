@@ -18,6 +18,7 @@
       "worktrees": "../example-project-worktrees",
       "workers": [],
       "unrun_cancels": [],
+      "advisory_checks": [],
       "profile": "profiles/llmorch",
       "mistakes": {"min": 3, "trunk": "origin/main", "sources": ["hand_checks", "refutations", "ci", "commits", "followups"], "commit_pattern": "^(fix|revert)", "ignore_jobs": ["ci-result"], "checks": [{"match": "^clang-tidy", "check": "run clang-tidy on the changed files in the pre-push hook"}]},
       "claim_minutes": 60,

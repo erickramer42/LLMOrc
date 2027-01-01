@@ -68,10 +68,18 @@ class FakeGh:
                         "issues/5/timeline": []}
         self.dismiss_error = None
         self.review_threads = []
+        self.branch_rules = []
+        self.branch = {"protected": False}
 
     def __call__(self, args, input=None, capture_output=True, env=None, check=False, timeout=None):
         self.envs.append(env)
         self.paths.append(args[-1])
+        for part, key in (("/rules/branches/", "branch_rules"), ("/branches/", "branch")):
+            if part in args[-1]:
+                answer = getattr(self, key)
+                if answer is None:
+                    return SimpleNamespace(returncode=1, stdout=b"", stderr=b"HTTP 403: Forbidden")
+                return SimpleNamespace(returncode=0, stdout=json.dumps(answer).encode(), stderr=b"")
         if args[2] == "graphql" and "reviewThreads" in args[4]:
             return self._threads()
         if args[-1] == "-" and args[3] == "PUT":
