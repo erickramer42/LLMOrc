@@ -78,9 +78,7 @@ class Pool(NamedTuple):
 
 
 class PreRead(NamedTuple):
-    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread);
-    with `before_push` (off by default) the same read of a job's committed diff before its first push too, its blockers
-    given to the job once (dispatch_push_read)."""
+    """The dispatch block's pre_read: a read of each job pull request by `model` while its CI runs (dispatch_preread)."""
     on: bool = True
     model: str = "fable"
     max_cost_usd: float = 2.0
