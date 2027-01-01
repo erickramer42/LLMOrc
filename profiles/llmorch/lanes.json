@@ -6,7 +6,8 @@
     "ADR numbers: before you write an ADR run `adr-reserve` and use the number it prints, never the next one you see in docs/decisions; asking again gives the same number.",
     "Version bumps: a prompt, transcript template, layer note or pack-format change bumps PROMPT_VERSION (and PACK_FORMAT_VERSION for the pack); a judge, convergence or evidence-check change bumps JUDGE_VERSION, a diff_reader.code_like change both, and a SUMMARY_PROMPT change SUMMARY_PROMPT_VERSION.",
     "Model-facing text is data: no docs, spelling or character sweep touches a prompt, template, layer note, fixture snippet, MCP tool docstring or a test input copied from a record.",
-    "Each test pins behavior nothing else pins: fold near-duplicates into table-driven cases, and see a fix's test fail with the fix reverted."
+    "Each test pins behavior nothing else pins: fold near-duplicates into table-driven cases, and see a fix's test fail with the fix reverted.",
+    "Extend an existing case or table first: kill a mutant with an assertion in an existing case, and add a new case only where none fits."
   ],
   "context_size_warn": [100000, 160000],
   "board": {
