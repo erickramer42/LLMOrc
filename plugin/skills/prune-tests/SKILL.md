@@ -44,10 +44,12 @@ A new case states in its pull request what it pins that nothing else does. A fix
 
 ## A pass
 
+{cover_cmd} is the script that ranks the areas and gives the list of redundant cases; run it before step 1. {measure_cmd} and {slow_cmd} only measure and time.
+
 1. **Measure:** {measure_cmd}; record test lines, product lines, case count and seconds.
-2. **Budget:** lines to cut = test lines - {ratio} x product lines. Split it across areas by each area's share of test lines; write each target before cutting.
-3. **Time:** {slow_cmd} lists the slowest cases; take those no open branch owns. Fake the wait, fold or cut; record seconds before and after per case.
-4. **Cut an area:** {cover_cmd}, the ranking script, runs first and names the next area and its redundant cases; skip an area an open branch or lane owns. Coverage is the union over every test tier: a case outside the coverage run (another tier, a script test) that covers a line keeps it, and a case only those cover stays. Read each listed case before cutting it: coverage does not see what a case asserts. Up to three areas a run, one per pull request, each under the review cap; what is left goes in the report.
+2. **Budget:** lines to cut = test lines - {ratio} x product lines. Split it across the areas this run takes (the first up to three of the {cover_cmd} ranking that no open branch or lane owns) by each area's share of test lines; write each target before cutting. The areas past those go in the report as left for a later run.
+3. **Time:** {slow_cmd} only times the cases and lists the slowest; take those no open branch owns. Fake the wait, fold or cut; record seconds before and after per case.
+4. **Cut an area:** take the next area and its redundant cases from the {cover_cmd} list; skip an area an open branch or lane owns. Coverage is the union over every test tier: a case outside the coverage run (another tier, a script test) that covers a line keeps it, and a case only those cover stays. Read each listed case before cutting it: coverage does not see what a case asserts. Up to three areas a run, one per pull request, each under the review cap; what is left goes in the report.
 5. **Stop rule:** keep cutting and folding until the area meets its target, or every remaining case over the target has a written reason it cannot be folded (what it alone pins).
 6. **Gate:** the `llmorch-sweep-guardrails` gate; a failing cut goes back in, named in the report. Measure again.
 7. **Open the pull request** by the project's workflow. Never merge it.
