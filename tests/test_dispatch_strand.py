@@ -576,7 +576,6 @@ class Prune(Repos):
 
     def test_a_branch_gone_from_origin_after_the_first_fetch_is_pruned_and_only_dispatch_refs_of_origin_are(self):
         branch, tree = self.branch(back=True)
-        git(self.repo, "config", "fetch.prune", "true")
         git(self.repo, "push", "-q", "origin", "main:refs/heads/other/x")
         git(self.repo, "fetch", "-q", "origin")
         git(self.repo, "fetch", "-q", "backup")
@@ -594,6 +593,9 @@ class Prune(Repos):
 
         verdicts = dispatch_prune.apply(self.cfg, [self.record(branch, tree)], self.hub, self.said.append, run=run)
         self.assertEqual((verdicts, self.said, [c for c in calls if "--delete" in c]), ([], [], []))
+        self.assertEqual({k: tried(self.repo, "rev-parse", "--verify", "--quiet", v) for k, v in refs.items()}, {"origin": 1, "other": 0, "backup": 0})
+        git(self.repo, "config", "fetch.prune", "true")
+        self.assertEqual(dispatch_prune.plan(self.cfg, [], self.hub), [])
         self.assertEqual({k: tried(self.repo, "rev-parse", "--verify", "--quiet", v) for k, v in refs.items()}, {"origin": 1, "other": 0, "backup": 0})
 
     def test_a_failed_remote_delete_says_the_end_of_gits_error_behind_a_long_warning(self):
