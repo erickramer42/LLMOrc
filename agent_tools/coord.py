@@ -53,16 +53,19 @@ def tell_for(proj, projects_file=None):
 
 def hold_lines(proj, rule, session_id: str, projects_file=None) -> str:
     """From the ask on, and again from a confirmed save on (a Stop between them may have sent the held lines to the
-    session), the notifier's lines for the coordinator's inbox are held (tasks/coord_hold.py), a line of a kind in
-    notify.batch_now at most coordination.restart.batch_now_hold_min minutes. "" when held or the project has no inbox,
-    else why the hold did not open, which goes into the log and stops nothing."""
-    from tasks import coord_hold, notice_level, projects
+    session), the notifier's lines for the coordinator's inbox, and the dispatcher's for its named inbox when
+    dispatch.report_to names it (pipe_inbox.report_inbox), are held (tasks/coord_hold.py), a line of a kind in
+    notify.batch_now at most coordination.restart.batch_now_hold_min minutes. "" when held or the project has neither
+    inbox, else why the hold did not open, which goes into the log and stops nothing."""
+    from tasks import coord_hold, notice_level, pipe_inbox, projects
 
     try:
         board = Board(projects_file=projects_file)
-        inbox = pr_notify.inbox_file(board, proj.name)
-        if inbox is not None:
-            coord_hold.open_window(proj.name, rule.coordinator, inbox, session_id,
+        named = pipe_inbox.report_inbox(Path(board.projects_file or projects.projects_path()), proj.name,
+                                        rule.coordinator, Path.home())
+        inboxes = [b for b in (pr_notify.inbox_file(board, proj.name), named) if b is not None]
+        if inboxes:
+            coord_hold.open_window(proj.name, rule.coordinator, inboxes, session_id,
                                    notice_level.batch_now(pr_notify._entry(board, proj.name)),
                                    rule.restart.batch_now_hold_min)
         return ""
