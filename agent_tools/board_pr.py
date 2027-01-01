@@ -105,8 +105,9 @@ def merge_commit(repo: str, number: int, run, host: str = github_host.DEFAULT_HO
 
 def settle_roadmap(proj, number: int, sha: str, run=None) -> list[str]:
     """The roadmap lines the merged pull request finished settled: a markdown roadmap's line whose ready slug is one of the
-    merge's names marked done in place (a line that only cites the number is reported, not marked), a roadmap file's doing item marked done at the merge commit; the lines say what changed. Raises
-    when the roadmap cannot be read or written."""
+    merge's names marked done in place (a line that only cites the number is reported, not marked), a roadmap file's
+    doing item marked done at the merge commit; the lines say what changed. Raises when the roadmap cannot be read or
+    written."""
     cfg = followups.load_config(proj.name)
     records = roadmap_stale.records_of(proj.name)
     names = frozenset(r["item"] for r in records if r.get("pr") == number)

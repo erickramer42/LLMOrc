@@ -234,14 +234,20 @@ class DropTest(Case):
         self.assertIn(BOARD[10], lines)
         self.assertIn("board: no change", self.run_board("254", "--drop")[1])
 
-    def test_merged_drops_the_board_line_and_settles_the_roadmap_line(self):
-        status, out, err = self.run_board("254", "--merged")
+    def test_merged_drops_the_board_line_and_marks_the_roadmap_line_by_its_ready_slug_only(self):
+        self.roadmap.write_text("## Follow-ups\n- zero-row reads [ready: sonnet medium slug=zero-rows]\n"
+                                "- zero-row tests (#254)\n- something else (#300)\n", encoding="utf-8")
+        records = [{"item": "zero-rows", "pr": 254}]
+        with mock.patch.object(board_pr.roadmap_stale, "records_of", return_value=records):
+            status, out, err = self.run_board("254", "--merged")
         self.assertEqual((status, err), (0, ""))
         self.assertNotIn(BOARD[8], self.lines())
         roadmap = self.roadmap.read_text(encoding="utf-8")
-        self.assertIn("- zero-row reads (#254) [done as #254]", roadmap)
+        self.assertIn("- zero-row reads (ready: sonnet medium slug=zero-rows) [done as #254]\n", roadmap)
+        self.assertIn("- zero-row tests (#254)\n", roadmap)
         self.assertIn("- something else (#300)\n", roadmap)
         self.assertIn("line 2 marked [done as #254]", out)
+        self.assertIn("line 3 cites #254, not marked", out)
 
     def test_merged_refuses_an_open_or_unread_pull_request_and_changes_nothing(self):
         for gh, said in ((FakeGh("OPEN"), "is open on GitHub, not merged"), (FakeGh(fail=True), "the merge is not known")):
