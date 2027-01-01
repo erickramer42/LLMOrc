@@ -447,7 +447,8 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
         dispatch_job.keep_worktree(cfg, tree, run)
         return {}
     out: dict = {}
-    changes.update(dispatch_unfinished.open_draft(cfg, hub, {**rec, **changes}, changes["state"], tree, changes.get("note"), run))
+    drafted = dispatch_unfinished.open_draft(cfg, hub, {**rec, **changes}, tree, changes.get("note"), run)
+    changes.update(drafted)
     dispatch_unpushed.clear(tree, run)
     wip = dispatch_wip.save(cfg, rec, changes, tree, run)
     changes.update(wip)
@@ -477,7 +478,7 @@ def _kept(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Path, run: Call
         dispatch_job.release_worktree(cfg, tree, run)
     if changes.get("stopped_by") == dispatch_budget.SWITCH_BY:
         dispatch_job.keep_worktree(cfg, tree, run)
-    return {**wip, **out}
+    return {**drafted, **wip, **out}
 
 
 def switch_of(cfg: Config) -> Callable[[], Optional[str]]:

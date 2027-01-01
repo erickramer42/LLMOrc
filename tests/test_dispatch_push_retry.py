@@ -187,6 +187,8 @@ class Pushes(Base):
         self.launch.assert_not_called()
 
     def test_a_push_that_never_works_ends_blocked_with_the_reason_and_no_task_retry(self):
+        """The member's own checks passed before its push timed out; by the fills that pass is no longer held, so they push
+        nothing and start no round."""
         self.answers = ["timeout"] * 20
         out = self.finish()
         self.assertEqual(out["state"], "blocked")
@@ -195,7 +197,7 @@ class Pushes(Base):
         rec = member("b", "running", worktree=str(self.tree), base=BRANCH)
         rec.update(out)
         dispatch_state.write(self.cfg.state_dir, rec)
-        ran = len(self.pushes)
+        ran, self.passed = len(self.pushes), False
         self.retry_all([rec])
         got = self.disk()["b"]
         self.assertEqual((got["state"], got["round"], got.get("transient"), len(self.pushes)), ("blocked", 0, None, ran))

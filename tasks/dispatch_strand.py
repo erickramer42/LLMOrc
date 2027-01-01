@@ -270,7 +270,7 @@ def sweep(cfg: Config, records: List[dict], hub: Optional[Hub], say: Callable[[s
         head = _out(tree, run, "rev-parse", "HEAD")
         if not head or rec.get("rescue_seen") == head or rec.get("round_push_failed") == head:
             continue
-        changes = dispatch_unfinished.open_draft(cfg, hub, rec, rec["state"], tree, rec.get("note"), run)
+        changes = dispatch_unfinished.open_draft(cfg, hub, rec, tree, rec.get("note"), run)
         if changes.get("unfinished_pr"):
             say(f"{rec['item']}: draft #{changes['pr']} opened at {head[:7]} (the job was {rec['state']} and did not finish)")
         if rec["state"] == "lost":
