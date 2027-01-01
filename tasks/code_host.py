@@ -6,7 +6,8 @@ from typing import Dict, NamedTuple, Optional
 KINDS = ("github", "gitlab", "git")
 GUARDS = ("hook", "none")
 LANDS = ("ff", "squash", "merge", "handoff")
-GIT_KEYS = ("kind", "remote", "server_guard", "land")
+GIT_KEYS = ("kind", "remote", "server_guard", "land", "review_host")
+HANDOFF = "handoff"
 SCHEMES = ("https", "http", "ssh", "git", "file")
 LAND_METHOD: Dict[str, Optional[str]] = {"ff": "rebase", "squash": "squash", "merge": "merge", "handoff": None}
 
@@ -20,6 +21,7 @@ class Host(NamedTuple):
     remote: str = ""
     server_guard: str = ""
     land: str = ""
+    review_host: str = ""
 
 
 GITHUB = Host()
@@ -75,4 +77,9 @@ def parse(value: object, where: str) -> Host:
                              "not make) or none (the job holds no push credential, which needs dispatch.run_in)")
     if value.get("land") not in LANDS:
         raise HostBlockError(f"{where}: a git host block takes land {', '.join(LANDS)}")
-    return Host(kind, _remote(value.get("remote"), where), value["server_guard"], value["land"])
+    review = value.get("review_host", "")
+    if "review_host" in value and value["land"] != HANDOFF:
+        raise HostBlockError(f"{where}: host.review_host is taken only with land {HANDOFF}, and land is {value['land']}")
+    if not isinstance(review, str) or ("review_host" in value and not review.strip()):
+        raise HostBlockError(f"{where}: host.review_host takes text naming where a person sends a handed-off change")
+    return Host(kind, _remote(value.get("remote"), where), value["server_guard"], value["land"], review.strip())

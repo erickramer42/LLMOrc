@@ -15,11 +15,11 @@ for _p in (str(ROOT), str(Path(__file__).resolve().parent)):
 
 import main_pull  # noqa: E402
 
+from tasks import code_host, local_ci, pipe_inbox, pr_notify  # noqa: E402
 from tasks import land_queue as lq  # noqa: E402
-from tasks import local_ci, pipe_inbox, pr_notify  # noqa: E402
 from tasks.board import Board  # noqa: E402
 from tasks.pr_github import PASSED_CHECKS  # noqa: E402
-from tasks.projects import ProjectError  # noqa: E402
+from tasks.projects import ProjectError, load_project  # noqa: E402
 
 Refused = main_pull.Refused
 Run = main_pull.Run
@@ -119,8 +119,20 @@ class Lander:
         self.out(["git", "fetch", "origin", lq.TRUNK])
         return self.out(["git", "rev-parse", f"origin/{lq.TRUNK}"])
 
+    def refuse_handoff(self) -> None:
+        """Refused for a plain git project whose host block lands by hand-off: only a person's change-handoff at the tested
+        head moves its change out, so this lander never pushes, merges or queues it."""
+        try:
+            host = load_project(self.project, self.board.projects_file).host
+        except (ProjectError, OSError, ValueError):
+            return
+        if host.kind == "git" and host.land == code_host.HANDOFF:
+            raise Refused(f"project {self.project} lands by {code_host.HANDOFF}: this lander never lands it; a person hands "
+                          "the change off with change-handoff at its tested head")
+
     def step(self, head: dict) -> None:
         """Lands the head on dev, or merges dev into its branch; Refused says why not."""
+        self.refuse_handoff()
         branch, want = head["branch"], head["want"]
         at = self.remote_head(branch)
         if at != want:
@@ -205,6 +217,7 @@ class Lander:
         self.flush()
 
     def check(self, branch: str, sha: str, lane: str, lane_inbox: Optional[str], checked: str) -> None:
+        self.refuse_handoff()
         if branch in PROTECTED:
             raise Refused(f"{branch} is never landed by this step")
         if not SHA.match(sha):

@@ -114,6 +114,9 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
          "match": r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND + r"[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",
          "message": "no push of the trunk, a tag or a deletion: push only your dispatch branch"},
+        {"id": "job-no-review-push", "tools": ["shell"], "match": REVIEW_PUSH,
+         "message": "no push to a review host's refs/for/ or refs/changes/: a plain git project's change goes to review only "
+                    "by a person's change-handoff at its tested head; push only your dispatch branch"},
         {"id": "job-no-tag", "tools": ["shell"], "match": r"(?i)\bgit\b[^\n;&|]*?(?<![\w-])tag(?![\w-])(?!" + TAG_LIST + ")",
          "message": "no tag: a job never tags"},
         {"id": "job-no-tag-ref", "tools": ["shell"], "match": TAG_REF,
@@ -289,6 +292,7 @@ CONFIG_INDIRECTION = (
 END = r"(?=[\s;&|)'\"]|$)"
 FIRST_GIT_PUSH_IN_COMMAND = r"(?:^|[\n;&|])(?>[^\n;&|]*?\bgit\b)(?>[^\n;&|]*?(?<![\w/\\.:=-])push\b(?![/\\.:-]))"
 REPORT_PUSH = r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND
+REVIEW_PUSH = r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND + r"[^\n;&|]*\brefs[\\/]+(?:for|changes)[\\/]"
 
 
 def own_branch(branch: str) -> dict:

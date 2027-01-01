@@ -46,8 +46,8 @@ class FakeGit:
         return subprocess.CompletedProcess(argv, 0, out, "")
 
 
-def project(root: Path, kind: str = "git", land: str = "handoff") -> Project:
-    host = code_host.Host("git", "ssh://h/r.git", "none", land) if kind == "git" else code_host.GITHUB
+def project(root: Path, kind: str = "git", land: str = "handoff", review_host: str = "") -> Project:
+    host = code_host.Host("git", "ssh://h/r.git", "none", land, review_host) if kind == "git" else code_host.GITHUB
     return Project(name="plain", root=root, host=host, github=None if kind == "git" else "o/r")
 
 
@@ -129,9 +129,11 @@ class ApproveAndHandoffTests(unittest.TestCase):
             rec = case.verb("approve", H1)
             self.assertEqual((rec["state"], rec["approval"]["head"]), (cr.APPROVED, H1))
             self.assertTrue(cr.approved_at(rec, H1))
-            rec, text = cr.handoff(case.records, project(Path("clone")), 1, H1, case.git)
+            rec, text = cr.handoff(case.records, project(Path("clone"), review_host="Gerrit at review.example.org"), 1, H1,
+                                   case.git)
             self.assertEqual(rec["state"], cr.HANDED_OFF)
-            for words in (f"branch: {BRANCH}", f"sha: {H1}", "next: ", "pushed nothing"):
+            for words in (f"branch: {BRANCH}", f"sha: {H1}", "review host: Gerrit at review.example.org", "next: ",
+                          "pushed nothing"):
                 self.assertIn(words, text)
             self.assertEqual({c[0] for c in case.git.calls}, {"ls-remote", "rev-parse"})
 

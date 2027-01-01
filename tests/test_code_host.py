@@ -62,6 +62,10 @@ class LoadRefusals(Case):
             ("an unknown scheme", {"host": git_host(remote="gopher://h/r")}, "host.remote"),
             ("a git host naming a github repository", {"host": git_host(), "github": "acme/widget"}, "names no github"),
             ("a git host naming a github_host", {"host": git_host(), "github_host": "ghe.example.org"}, "names no github"),
+            ("a review_host on a block not in hand-off mode", {"host": git_host(land="ff", review_host="gerrit")},
+             "only with land handoff"),
+            ("a review_host that is no text", {"host": git_host(review_host=["gerrit"])}, "takes text"),
+            ("an empty review_host", {"host": git_host(review_host=" ")}, "takes text"),
         )
         for label, entry, says in rows:
             with self.subTest(label):
@@ -74,6 +78,8 @@ class LoadRefusals(Case):
     def test_a_missing_block_is_github_and_a_git_block_is_kept(self):
         self.assertEqual(self.load({"github": "acme/widget"}).host, code_host.GITHUB)
         self.assertEqual(self.load({"host": git_host()}).host, code_host.Host("git", SSH, "hook", "handoff"))
+        self.assertEqual(self.load({"host": git_host(review_host="Gerrit at review.example.org")}).host.review_host,
+                         "Gerrit at review.example.org")
 
     def test_a_remote_is_read_as_a_path_or_a_server_address(self):
         for url, path in (("file:///srv/r.git", True), ("FILE://C:/r.git", True), ("/srv/r.git", True), ("C:/r.git", True),

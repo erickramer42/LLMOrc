@@ -492,5 +492,31 @@ class HookTests(LandCase):
         self.assertEqual(fire.call_args.args[3], self.run_of())
 
 
+class HandoffTests(LandCase):
+    """A plain git project in hand-off mode is never landed: a person's change-handoff is its only way out."""
+
+    def handoff_mode(self):
+        (self.tmp / "projects.json").write_text(json.dumps({"projects": {"demo": {
+            "root": ".", "host": {"kind": "git", "remote": "ssh://git.example/r.git", "server_guard": "hook",
+                                  "land": "handoff", "review_host": "Gerrit"},
+            "notify": {"inbox_file": "coord.json"}}}}), encoding="utf-8")
+
+    def test_a_check_is_refused_and_a_head_queued_before_the_switch_is_not_pushed(self):
+        for name, before in (("a check", False), ("a head queued before", True)):
+            with self.subTest(name):
+                self.setUp()
+                if before:
+                    self.check()
+                self.handoff_mode()
+                rc, out = self.event("feat/a", A) if before else self.check()
+                self.assertEqual(self.git.pushes(), [])
+                self.assertEqual(self.git.pushes("refs/heads/feat/a"), [])
+                self.assertEqual(self.queue(), [])
+                text = out if not before else "\n".join(t for _, t in self.sent)
+                self.assertIn("lands by handoff", text)
+                if not before:
+                    self.assertEqual(rc, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

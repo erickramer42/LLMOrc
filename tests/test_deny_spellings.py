@@ -112,6 +112,16 @@ DENIED = [
     ("cd tasks; python __main__.py pr-decide --pr 5", "job-no-hand-decision"),
     ("python -m tasks change-approve --project p --number 1 --head " + "a" * 40, "job-no-hand-decision"),
     ("py -3 -m tasks.__main__ change-handoff --project p --number 1 --head " + "a" * 40, "job-no-hand-decision"),
+    ("git push origin HEAD:refs/for/dev", "job-no-review-push"),
+    ("git push origin HEAD:refs/changes/45/12345/1", "job-no-review-push"),
+    ("git -C work push origin \"HEAD:refs/for/main%topic=x\"", "job-no-review-push"),
+    ("git.exe push review 'HEAD:REFS/FOR/dev'", "job-no-review-push"),
+    ("GIT_SSH=x git --work-tree . push -u origin +HEAD:refs//changes/1/1/1 && echo done", "job-no-review-push"),
+    ("cmd //c \"git push origin HEAD:refs/for/dev\"", "job-no-review-push"),
+    ("cmd /c \"git pu^sh origin HEAD:refs/changes/1/1/1\"", "job-no-review-push"),
+    ("bash -c 'git pu\\sh origin HEAD:refs/for/dev'", "job-no-review-push"),
+    ("(git push origin HEAD:refs/for/dev)", "job-no-review-push"),
+    ("git push origin \\\n HEAD:refs/changes/1/1/1", "job-no-review-push"),
     ("env -u LLMORCH_JOB_DENY_FILE python -c 'import tasks'", "job-no-job-marker"),
     ("grep -c zzz README.md\nunset LLMORCH_JOB_DENY_FILE\npython x.py", "job-no-job-marker"),
     ("grep -c LLMORC_GH_TOKEN README.md\necho \"$LLMORC_GH_TOKEN\"", "job-no-review-token-name"),
@@ -217,6 +227,8 @@ ALLOWED = [
     "python -m unittest tests.test_pr_review", "ruff check tasks/pr_review.py tasks/pr_decide.py",
     "git commit -m 'test(pr-review): pin the rules'",
     "echo '$(git push origin main)'",
+    "git fetch origin refs/changes/45/12345/1", "git log --oneline origin/refs/for-review",
+    "git push -u origin HEAD; git log refs/for/dev",
 ]
 ALLOWED_POWERSHELL = ["bash -c \"echo `$HOME; git status\"", "cmd /c \"git log -n 1\"", "git commit -m \"a`tb\""]
 READ_AS_RUN = [
@@ -253,6 +265,7 @@ READ_AS_RUN = [
     ("PowerShell", "bash -c \"git push origin ma`in\"", "job-no-trunk-or-tag-push"),
     ("PowerShell", "cmd /c \"git pu`sh -f\"", "force-push"),
     ("PowerShell", "cmd /c \"git push origin ma`in\"", "job-no-trunk-or-tag-push"),
+    ("PowerShell", "bash -c \"git push origin HEAD:refs/f`or/dev\"", "job-no-review-push"),
     ("Bash", "bash -c \"cat <<\\$'EOF\\0x'\nhi\nEOF\ngit push -f\"", "force-push"),
     ("Bash", "eval \"cmd //c \"git push origin main\"\"", "job-no-trunk-or-tag-push"),
     ("Bash", "eval \"cmd //c \"git push origin main\"\"", "push-main-or-tags"),
