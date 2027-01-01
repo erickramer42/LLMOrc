@@ -318,11 +318,11 @@ class PlaceLevels(PlacesCase):
 
 
 class HavneProfile(unittest.TestCase):
-    def test_havne_builds_two_at_once_and_three_while_no_gpu_run_is_on_and_its_test_floor_waits(self):
+    def test_havne_builds_three_at_once_and_three_while_no_gpu_run_is_on_and_its_test_floor_waits(self):
         section = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))["turn"]
         rule = build_slots.parse(section["slots"], section["queues"])["build"]
         tests = section["queues"]["verify"]["tests"]
-        self.assertEqual((rule.count, rule.idle_count, tests["min_idle_pct"], "gpu_idle" in tests), (2, 3, 25, False))
+        self.assertEqual((rule.count, rule.idle_count, tests["min_idle_pct"], "gpu_idle" in tests), (3, 3, 25, False))
 
 
 if __name__ == "__main__":
