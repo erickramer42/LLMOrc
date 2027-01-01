@@ -279,7 +279,7 @@ def context_size(record: dict) -> Optional[int]:
 
 def log(project: str, coordinator: str, event: str, trigger: str, reason: str = "", confirmed_utc: Optional[str] = None,
         tokens: Optional[int] = None, when: Callable = now_utc, **fields) -> None:
-    """One JSON line per event of a coordinator's restart: asked, capped, saved, stale, refused, held, dropped and restarted (and
+    """One JSON line per event of a coordinator's restart: asked, capped, saved, stale, refused, held, dropped, cleared (a /clear by hand ended the save's session) and restarted (and
     a refused request's retry, and a notifier hold that failed to open), as {utc, confirmed_utc (the save's confirm,
     null before one), trigger (hook, run or sweep), event, reason, tokens (the session's context at the event)} and the
     event's own fields, so a trial counts them. A line that cannot be written is left out: it never stops a restart or

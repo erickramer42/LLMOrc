@@ -370,6 +370,37 @@ class HandoffAndRunTests(RunCase):
             self.assertIn("restarted", self.restart()[0])
 
 
+class ClearedByHandTests(RunCase):
+
+    def test_a_request_whose_session_was_cleared_by_hand_is_dropped_at_once_but_a_save_that_fails_in_its_session_is_refused(self):
+        """12-31: the save was confirmed for s1, /clear made s2, and the run refused twice with 'no confirmed save for
+        this session'. A save that fails to hold in its own session (a message after the confirm) keeps its refusal."""
+        for name, session, change, dropped in (
+                ("cleared by hand", "s2", lambda: None, True),
+                ("a message after the confirm in the same session", "s1",
+                 lambda: self.write([*saved(), person("u9", "wait")]), False)):
+            with self.subTest(name):
+                coord_save.write_json(coord_save.session_path(self.where),
+                                      {"session_id": session, "transcript_path": str(self.transcript)})
+                change()
+                self.request()
+                self.told.clear()
+                coord_save.log_path("demo", "coord1").unlink(missing_ok=True)
+                with mock.patch.object(coord_run.coord_hold, "release", return_value="") as release, \
+                        mock.patch.object(coord_checks, "never_while", return_value=None):
+                    lines = self.restart()
+                events = [json.loads(x) for x in coord_save.log_path("demo", "coord1").read_text("utf-8").splitlines()]
+                self.assertEqual((self.killed, self.opened, self.told), ([], [], []))
+                if dropped:
+                    self.assertEqual((lines, self.read("restart"), release.call_count), ([], {}, 1))
+                    self.assertEqual([(e["event"], e["reason"].split(":")[0]) for e in events],
+                                     [("cleared", "cleared by hand")])
+                else:
+                    self.assertIn("does not hold", lines[0])
+                    self.assertIn("does not hold", self.read("restart")["refused"])
+                    self.assertEqual(([e["event"] for e in events], release.call_count), (["refused"], 0))
+
+
 class SweepTests(RunCase):
 
     def sweep(self):
