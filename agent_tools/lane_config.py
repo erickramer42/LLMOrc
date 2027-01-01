@@ -78,7 +78,7 @@ def precheck(proj) -> dict:
     caps, fail (the default) or warn for the size-caps result, with caps_files, the project's file-length script (its LIMIT, exempt and BASELINE), and caps_functions, its function baseline, and checks, the {name, argv} commands that stand in for a repository's missing CI workflow, and passed_records, path
     templates with {sha} (under the main checkout, the git common directory's parent) whose file marks a commit another tool
     already verified, so a push of it skips the pre-push checks, and fix_rounds and first_pushes, each full (the default)
-    or quick, with fix_round_suites, fix_round_ci and fix_round_log, a dispatcher job's quick push (precheck_quick.py),
+    or quick, with fix_round_suites, fix_round_ci, fix_round_ci_local and fix_round_log, a dispatcher job's quick push (precheck_quick.py),
     and checks_off, the fix-cause checks the project turns off by name (precheck_checks.OFF)."""
     # trap: precheck imports this module and precheck_quick imports precheck, so a top-level import is a cycle
     from agent_tools import precheck_quick
