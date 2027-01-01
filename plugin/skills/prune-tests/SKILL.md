@@ -17,7 +17,7 @@ A case stays only if it earns its place: it pins behavior no other case pins, pr
 
 Kept without that proof:
 - **Fix proofs:** {fix_proofs} A fix proof may be folded into another case only if its mutant is rerun against the folded case and still dies; the commit message records the mutant and its result.
-- **Safety pins:** {safety_pins} A safety pin is folded or cut only with its mutant rerun against the case that keeps it, and the mutant and result recorded in the pull request body.
+- **Safety pins:** {safety_pins} A safety pin is folded or cut only with its mutant rerun against the case that keeps it, and the mutant and result recorded in the commit body, which becomes the pull request text.
 - **One end-to-end case per user-facing flow.**
 
 Fold second: a case the coverage run flags redundant but that stays (fix proof, safety pin, order or timing, ABI-null, table pin, mutant-proven) gets a fold attempt before it is kept. Move its assertions into the related case or a table row so every check survives while the case count and setup lines fall. A fix proof or safety pin folds only with the mutant rerun against the keeping case, recorded in the pull request body. A case kept after the attempt carries a written reason it cannot be folded (what it alone pins and why its assertions cannot join another case).
@@ -36,12 +36,18 @@ Order and timing suites (transports, threading, pacing): line coverage cannot se
 
 A new case states in its pull request what it pins that nothing else does. A fix adds at most the case that pins it, preferably as a table row. No fixed sleeps; no case over 1 s without a written reason.
 
+## Sweep rules
+
+- **Areas:** a run takes up to three areas, each on its own branch and pull request, in the order the script ranks them; an area an open branch or lane owns is passed over and named in the report.
+- **Off limits:** only the guardrails' never-touch list. No area is off limits by kind: write, flash and recovery code and their cases are in. A case or line that guards one (a safety pin) changes only when every mutant it kills still dies afterwards; name each mutant and its result in the commit body, which becomes the pull request text.
+- **Script first:** run the script this skill names before reading or searching anything yourself, and work from its list: no scan of your own beside it. A candidate you keep goes in the report with its reason.
+
 ## A pass
 
 1. **Measure:** {measure_cmd}; record test lines, product lines, case count and seconds.
 2. **Budget:** lines to cut = test lines - {ratio} x product lines. Split it across areas by each area's share of test lines; write each target before cutting.
 3. **Time:** {slow_cmd} lists the slowest cases; take those no open branch owns. Fake the wait, fold or cut; record seconds before and after per case.
-4. **Cut an area:** {cover_cmd} names the next area and its redundant cases; skip an area an open branch or lane owns. Coverage is the union over every test tier: a case outside the coverage run (another tier, a script test) that covers a line keeps it, and a case only those cover stays. One area per pull request, under the review cap; what is left goes in the report.
+4. **Cut an area:** {cover_cmd}, the ranking script, runs first and names the next area and its redundant cases; skip an area an open branch or lane owns. Coverage is the union over every test tier: a case outside the coverage run (another tier, a script test) that covers a line keeps it, and a case only those cover stays. Read each listed case before cutting it: coverage does not see what a case asserts. Up to three areas a run, one per pull request, each under the review cap; what is left goes in the report.
 5. **Stop rule:** keep cutting and folding until the area meets its target, or every remaining case over the target has a written reason it cannot be folded (what it alone pins).
 6. **Gate:** the `llmorch-sweep-guardrails` gate; a failing cut goes back in, named in the report. Measure again.
 7. **Open the pull request** by the project's workflow. Never merge it.

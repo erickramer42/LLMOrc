@@ -232,6 +232,21 @@ class ExclusiveTest(Case):
         self.assertEqual(out, f"lane havne3\ntask fix/x: leftovers\ntools {REPO_ROOT.as_posix()}\n")
 
 
+class LlmorchProfileTest(Case):
+    GROWTH = ("Extend an existing case or table first: kill a mutant with an assertion in an existing case, "
+              "and add a new case only where none fits.")
+
+    def test_the_job_brief_and_the_fix_brief_both_carry_the_test_growth_line_last(self):
+        self.write_template(json.loads((REPO_ROOT / "profiles" / "llmorch" / "lanes.json").read_text(encoding="utf-8"))["template"])
+        task = self.dir / "t.txt"
+        task.write_text("fix/x: leftovers\n", encoding="utf-8")
+        for kind, argv in (("job", ("--task-file", str(task))), ("fix", ())):
+            with self.subTest(kind=kind):
+                status, out, err, _ = self.brief(*argv)
+                self.assertEqual((status, err), (0, ""))
+                self.assertEqual(out.splitlines()[-1], self.GROWTH)
+
+
 class ProfileTest(unittest.TestCase):
     def test_the_havne_template_prechecks_before_landing_and_keeps_the_silent_terminal_text(self):
         config = json.loads((REPO_ROOT / "profiles" / "havne" / "lanes.json").read_text(encoding="utf-8"))
