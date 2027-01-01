@@ -1,7 +1,12 @@
 """The ready check (ADR-0193) on real git merges, with a fake step runner, build slot and fix route."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import json
+import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -15,7 +20,17 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from tasks import dispatch, dispatch_config, dispatch_m68, dispatch_notify, pr_ci, pr_notify, pr_ready_merge  # noqa: E402
+from agent_tools import build_lock, build_slots, test_lock  # noqa: E402
+from tasks import (  # noqa: E402
+    dispatch,
+    dispatch_config,
+    dispatch_m68,
+    dispatch_notify,
+    pr_ci,
+    pr_notify,
+    pr_ready_host,
+    pr_ready_merge,
+)
 from tasks.board import TaskError  # noqa: E402
 from tasks.projects import ProjectError  # noqa: E402
 
@@ -23,6 +38,14 @@ FILE = "src/tests.txt"
 SECTION = {"on": True, "steps": [{"name": "test-registration", "run": ["check-reg", "{tree}", "{trunk}"]},
                                  {"name": "abi", "run": ["abi-check"], "build": True}],
            "fail_patterns": ["^FAILED: "]}
+HOST = "u@h"
+LOCK = "$HOME/havne-turn.lock"
+HOST_STEP = {"name": "abi", "run": ["abi-check"], "build": True, "host": "abi-check --jobs {jobs} {head}"}
+HOST_SETTING = {"sync": ["sync-tree", "{tree}"], "src_env": "HAVNE_WSL_SRC", "check": "test -x ~/venv"}
+HOST_SECTION = {**SECTION, "steps": [SECTION["steps"][0], HOST_STEP], "host": HOST_SETTING, "slot": "wsl"}
+REMOTE = {"kind": "ssh", "host_env": "HAVNE_LINUX_HOST", "fallback": "wsl", "src": "$HOME/src/havne", "jobs": 6,
+          "lock_env": "HAVNE_SYNC_LOCK", "env": {"HAVNE_LINUX_JOBS": "{jobs}", "HAVNE_SYNC_LOCK": LOCK}}
+TURN = {"queues": {"verify": {"test": ["t"]}, "linux": {"slot": "wsl", "test": ["t"]}}, "slots": {"remote": REMOTE}}
 
 
 def git(root, *args):
@@ -58,7 +81,8 @@ class Slot:
         return {**env, "SLOT": "held" if self.holding else "dropped"}
 
 
-class ReadyCheck(unittest.TestCase):
+class MergedCase(unittest.TestCase):
+    """A clone with a topic head and a moved trunk, a profile, a fake step runner and fix route."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -115,6 +139,9 @@ class ReadyCheck(unittest.TestCase):
         pull = {"number": 5, "head": head or self.head, "base_ref": "main"}
         return pr_ready_merge.refusal(self.board, self.proj, pull, trunk_of=lambda proj, base: trunk or self.trunk,
                                       step=self.step, build_of=lambda proj, where, cfg: self.slot, fix=self.fix)
+
+
+class ReadyCheck(MergedCase):
 
     def test_the_setting_off_runs_nothing_and_holds_nothing(self):
         for section in (None, {"on": False, "steps": [{"name": "x", "run": ["x"]}]}):
@@ -258,7 +285,14 @@ class ReadyCheck(unittest.TestCase):
                                ({"on": True, "steps": [{"name": "x", "run": ["x"], "build": "yes"}]}, "build is true"),
                                ({"on": "yes", "steps": []}, "on is true or false"),
                                ({**SECTION, "timeout_s": pr_ready_merge.MAX_TIMEOUT + 1},
-                                f"at most {pr_ready_merge.MAX_TIMEOUT}")):
+                                f"at most {pr_ready_merge.MAX_TIMEOUT}"),
+                               ({"on": True, "steps": [{"name": "x", "run": ["x"], "host": "make"}]},
+                                "steps[0].host is the step's command run by bash in the ssh slot's copy"),
+                               ({"on": True, "steps": [HOST_STEP]}, "host is needed by a step's host command"),
+                               ({**HOST_SECTION, "host": {**HOST_SETTING, "check": "sudo -n ip link"}}, "runs sudo"),
+                               ({**HOST_SECTION, "host": {"sync": ["sync"]}}, "host.src_env is the variable"),
+                               ({"on": True, "steps": [{**HOST_STEP, "host": "make -C {tree}"}], "host": HOST_SETTING},
+                                "names {tree} in a command run on the host")):
             self.setting(section)
             self.assertIn(words, self.check())
         self.assertEqual(self.ran, [])
@@ -302,6 +336,151 @@ class ReadyCheck(unittest.TestCase):
             why = self.check()
         self.assertIn("the ready check's state", why)
         self.assertIn("disk gone", why)
+
+
+class FakeHost:
+    """ssh to the host: each call's kind (probe, check, tree, step) and command kept, each kind's exit given."""
+
+    def __init__(self, said="ok\n", **codes):
+        self.said, self.codes, self.calls = said, {"probe": 0, "check": 0, "tree": 0, "step": 0, **codes}, []
+
+    def __call__(self, argv, out=None, timeout=None, given=None):
+        cmd = argv[-1]
+        kind = "probe" if cmd == "true" else "tree" if cmd.endswith(" true") else "step" if "timeout -k" in cmd \
+            else "check"
+        self.calls.append((kind, cmd))
+        if kind == "step" and out is not None:
+            out.write(self.said.encode("utf-8"))
+        return self.codes[kind]
+
+    def kinds(self):
+        return [k for k, _ in self.calls]
+
+
+class HostSteps(MergedCase):
+    """A build step with a host command on the ssh slot's host (ADR-0168) when its place is free now, with the real
+    place and a fake ssh and copy; every other outcome leaves it to the build slot here, and neither slot is waited
+    for."""
+
+    turn = TURN
+
+    def setUp(self):
+        super().setUp()
+        self.state = self.tmp / "state-dir"
+        self.setting(HOST_SECTION)
+        self.ssh, self.synced, self.sync_code = FakeHost(), [], 0
+        self.environ = {"HAVNE_LINUX_HOST": HOST}
+
+    def setting(self, section):
+        data = {"ready_check": section, "status": {"verify_dir": str(self.tmp / "state-dir")}}
+        (self.profile / "lanes.json").write_text(json.dumps({**data, "turn": self.turn} if self.turn else data),
+                                                 encoding="utf-8")
+
+    def sync(self, argv, cwd, env, timeout):
+        self.synced.append((argv, cwd, env))
+        return self.sync_code, "copied\n"
+
+    def run(self):
+        """check(), with what it said on stderr."""
+        err = io.StringIO()
+        with mock.patch.object(pr_ready_host.remote_slot, "run_ssh", self.ssh), \
+                mock.patch.object(pr_ready_host.preland, "run_step", self.sync), \
+                mock.patch.dict(os.environ, self.environ), contextlib.redirect_stderr(err):
+            if "HAVNE_LINUX_HOST" not in self.environ:
+                os.environ.pop("HAVNE_LINUX_HOST", None)
+            return self.check(), err.getvalue()
+
+    def hold_remote(self):
+        rule = build_slots.parse(TURN["slots"], TURN["queues"])["remote"]
+        lock = build_lock.BuildLock.of(test_lock.Queue(self.state, "remote", test_lock.who(str(self.tmp))), 0.0, {},
+                                       rule)
+        self.assertTrue(lock.take_now(False, "parity build on remote", lambda *_: None))
+        self.addCleanup(lock.drop)
+        return lock
+
+    def remote_held(self):
+        return [p.name for p in self.state.glob("build-remote*") if p.is_dir() and any(p.iterdir())]
+
+    def test_a_free_host_runs_the_build_step_there_holding_no_build_slot_here(self):
+        """The wsl slot is taken all along: the host's place frees the pass from it. A failure there fails the check
+        as one here does and is not run again here."""
+        for said, code, why in (("ok\n", 0, None), ("FAILED: abidiff found a change\n", 1, "failed: abi")):
+            with self.subTest(code=code):
+                pr_ready_merge.state_path(self.board, "demo").unlink(missing_ok=True)
+                self.ran, self.fixes, self.synced, self.slot = [], [], [], Slot(free=False)
+                self.ssh = FakeHost(said, step=code)
+                got, err = self.run()
+                self.assertEqual(got is None, why is None, got)
+                if why:
+                    self.assertIn(why, got)
+                    self.assertIn("  FAILED: abidiff found a change", self.fixes[0])
+                self.assertEqual([argv[0] for argv, _, _ in self.ran], ["check-reg"])
+                self.assertEqual((self.slot.taken, self.ssh.kinds()), ([], ["probe", "check", "tree", "step"]))
+                (argv, cwd, env), = self.synced
+                self.assertEqual(argv, ["sync-tree", Path(cwd).as_posix()])
+                self.assertEqual({k: env[k] for k in ("HAVNE_LINUX_HOST", "HAVNE_WSL_SRC", "HAVNE_SYNC_LOCK",
+                                                      "HAVNE_LINUX_JOBS")}, {"HAVNE_LINUX_HOST": HOST,
+                                 "HAVNE_WSL_SRC": "$HOME/src/havne", "HAVNE_SYNC_LOCK": LOCK, "HAVNE_LINUX_JOBS": "6"})
+                step = self.ssh.calls[-1][1]
+                self.assertRegex(step, rf'^flock -n -E 75 "{re.escape(LOCK)}" timeout -k 30 \d+ bash -lc ')
+                self.assertEqual(shlex.split(step)[-1], f'cd "$HOME/src/havne" && ( abi-check --jobs 6 {self.head} )')
+                self.assertEqual(self.ssh.calls[1][1], "bash -lc 'test -x ~/venv'")
+                self.assertEqual((err, self.remote_held()), ("", []))
+        self.run()
+        self.assertEqual(len(self.ran), 1)
+
+    def test_a_busy_host_or_one_lost_leaves_the_step_to_the_build_slot_here_at_once(self):
+        asked = ["probe", "check", "tree"]
+        cases = [("the host unset", {}, {}, [], "HAVNE_LINUX_HOST is not set"),
+                 ("the place busy", {}, {"hold": True}, [], "the remote build lock is busy with another run"),
+                 ("no answer", {"probe": 124}, {}, ["probe"], f"{HOST} did not answer over ssh within 10 s"),
+                 ("the host check fails", {"check": 1}, {}, asked[:2], f"the ready check's host check failed on {HOST}"),
+                 ("a run on the host holds its tree", {"tree": 75}, {}, asked,
+                  f"a run on {HOST} still holds {LOCK}, the lock on its copy of the tree"),
+                 ("the copy fails", {}, {"sync": 1}, asked, f"the copy to {HOST} failed: copied"),
+                 ("the connection lost during the step", {"step": 255}, {}, asked + ["step"],
+                  f"{HOST} went quiet over ssh during abi"),
+                 ("the host's lock taken first", {"step": 75}, {}, asked + ["step"],
+                  f"a run on {HOST} took {LOCK} before abi")]
+        for label, codes, how, kinds, why in cases:
+            with self.subTest(label):
+                pr_ready_merge.state_path(self.board, "demo").unlink(missing_ok=True)
+                self.ran, self.slot, self.sync_code = [], Slot(), how.get("sync", 0)
+                self.ssh = FakeHost(**codes)
+                self.environ = {} if label == "the host unset" else {"HAVNE_LINUX_HOST": HOST}
+                other = self.hold_remote() if how.get("hold") else None
+                got, err = self.run()
+                if other is not None:
+                    other.drop()
+                self.assertIsNone(got)
+                self.assertEqual(self.ssh.kinds(), kinds)
+                self.assertEqual([(argv[0], slot) for argv, _, slot in self.ran], [("check-reg", None),
+                                                                                  ("abi-check", "held")])
+                self.assertEqual(self.slot.taken, ["abi-check"])
+                self.assertIn(f"ready check: {why}: abi runs on this machine's build slot instead\n", err)
+                self.assertEqual(self.remote_held(), [])
+
+    def test_with_both_slots_busy_the_check_waits_for_neither_and_is_left_to_a_later_pass(self):
+        self.slot = Slot(free=False)
+        self.hold_remote()
+        got, _ = self.run()
+        self.assertEqual(got, "the ready check waits for the build slot (slot wsl, held by another build); it runs "
+                              "at a later pass")
+        self.assertEqual((self.ran, self.ssh.calls, self.fixes), ([], [], []))
+        self.assertFalse(pr_ready_merge.state_path(self.board, "demo").exists())
+
+    def test_no_ssh_slot_for_the_checks_slot_runs_the_build_step_here_and_asks_no_host(self):
+        for label, turn, section in (("no ssh slot", {**TURN, "slots": {}}, HOST_SECTION),
+                                     ("no turn section", None, HOST_SECTION),
+                                     ("the check's slot has none", TURN, {**HOST_SECTION, "slot": "build"})):
+            with self.subTest(label):
+                pr_ready_merge.state_path(self.board, "demo").unlink(missing_ok=True)
+                self.turn, self.ran, self.slot = turn, [], Slot()
+                self.setting(section)
+                self.assertEqual(self.run(), (None, ""))
+                self.assertEqual(self.ssh.calls + self.synced, [])
+                self.assertEqual([(argv[0], slot) for argv, _, slot in self.ran], [("check-reg", None),
+                                                                                  ("abi-check", "held")])
 
 
 class Routes(unittest.TestCase):
