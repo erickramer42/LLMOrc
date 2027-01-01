@@ -162,14 +162,19 @@ def worktree(proj: Project, head: str) -> Iterator[Tuple[str, Path]]:
         _discard(proj, tree)
 
 
-def place(tree: Path, files: Dict[str, str]) -> None:
-    """Writes each file at its path inside the tree; a path outside it is a ProjectError."""
+def place(tree: Path, files: Dict[str, str], fresh: bool = False) -> None:
+    """Writes each file at its path inside the tree; a path outside it is a ProjectError. With fresh, so is a path the tree
+    already has, or whose folder resolves outside the tree, so a written file never replaces the head's own code."""
     for rel, text in files.items():
         path = PurePosixPath(rel)
         if not rel or "\\" in rel or ":" in rel or path.is_absolute() or ".." in path.parts:
             raise ProjectError(f"no file {rel!r} inside the tree")
         target = tree.joinpath(*path.parts)
+        if fresh and os.path.lexists(target):
+            raise ProjectError(f"{rel} is in the tree at the head: only a new file is written")
         target.parent.mkdir(parents=True, exist_ok=True)
+        if fresh and tree.resolve() not in (target.parent.resolve(), *target.parent.resolve().parents):
+            raise ProjectError(f"{rel} resolves outside the tree")
         target.write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -187,14 +192,15 @@ def read_back(tree: Path, names: Tuple[str, ...]) -> Dict[str, Optional[str]]:
 def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", *,
         timeout_s: Optional[int] = None, guarded: Optional[Callable[[], ContextManager]] = None,
         clock: Callable[[], float] = time.monotonic, files: Optional[Dict[str, str]] = None,
-        read: Tuple[str, ...] = ()) -> dict:
+        read: Tuple[str, ...] = (), fresh: bool = False) -> dict:
     """{status, exit, log_tail, wall_s, network, build, head, read?, reason?, retry?}: the
     command run at head in a worktree made for it and removed after. refused:
     not allowed by the rule, or a build command with the GPU not quiet (retry
     true); error: the runner could not run it; timeout: killed at timeout_s; fails:
     it exited nonzero; passes: it exited 0. files are written into the worktree
-    first, each at its path; read names files (paths inside the tree) whose text is taken from the
-    tree after the command, as read[name], None for one that is not there. Never raises."""
+    first, each at its path, with fresh only as new files (place); read names files (paths
+    inside the tree) whose text is taken from the tree after the command, as read[name], None
+    for one that is not there. Never raises."""
     started = clock()
     out = {"status": ERROR, "exit": None, "log_tail": "", "head": head, "build": False,
            "network": "netns" if _unshare() else "env"}
@@ -205,7 +211,7 @@ def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", 
         else:
             out["build"] = rule.builds(argv)
             out.update(_in_tree(proj, head, host_argv(rule, proj, argv), cwd, timeout_s or rule.timeout_s,
-                                guarded or _guarded, out["build"], files or {}, read))
+                                guarded or _guarded, out["build"], files or {}, read, fresh))
     except Exception as exc:  # noqa: BLE001
         out.update(status=ERROR, reason=f"{type(exc).__name__}: {exc}"[:300])
     return {**out, "wall_s": round(clock() - started, 3)}
@@ -213,11 +219,11 @@ def run(proj: Project, rule: ReproRule, head: str, command: str, cwd: str = "", 
 
 def _in_tree(proj: Project, head: str, argv: List[str], cwd: str, timeout_s: int,
              guarded: Callable[[], ContextManager], build: bool, files: Dict[str, str],
-             read: Tuple[str, ...] = ()) -> dict:
+             read: Tuple[str, ...] = (), fresh: bool = False) -> dict:
     try:
         with _machine_build(proj, build), guarded() if build else contextlib.nullcontext(), \
                 worktree(proj, head) as (sha, tree):
-            place(tree, files)
+            place(tree, files, fresh)
             out = {"head": sha, **_execute(argv, tree, cwd, timeout_s)}
             return {**out, "read": read_back(tree, read)} if read else out
     except gpu_guard.NotQuiet as exc:
