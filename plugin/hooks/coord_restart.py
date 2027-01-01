@@ -20,7 +20,9 @@ def run(ns, data: dict, environ=os.environ, owns=None, handoff_env=None) -> str:
     On a Stop with a confirmed save that holds, the handoff to the detached run (coord_run.handoff), then return. An
     ask opens the hold on the coordinator's notifier lines (coord.hold_lines, which a hold that cannot open only logs,
     so the ask still goes out), as `coord saved` does again on its confirm; a Stop that neither asks nor hands off sends
-    them to this session, and one of a session other than the hold's sends them to it once its inbox is new.
+    them to this session, and one of a session other than the hold's sends them to it once its inbox is new; a Stop of
+    the hold's session first sends the lines of a batch_now kind past their limit (coord_run.release_due). At
+    max_per_day on_stop asks nothing and drops a confirmed save, so this Stop sends the held lines at once.
     Every lane runs this hook, so the variable comes first, then the rule, and only past both the heavy imports."""
     where = environ.get(RECORD_ENV)
     if not where or not Path(where).is_file():
@@ -57,6 +59,8 @@ def run(ns, data: dict, environ=os.environ, owns=None, handoff_env=None) -> str:
     if shut.get("session_id") not in (None, record["session_id"]):
         coord_run.release(proj, rule, make(proj, rule, common.projects_file(ns)), fresh=True)
         shut = coord_hold.window(proj.name, rule.coordinator)
+    elif shut.get("session_id"):
+        coord_run.release_due(proj, rule, make(proj, rule, common.projects_file(ns)))
     if reason:
         coord.hold_lines(proj, rule, record["session_id"], common.projects_file(ns))
     elif kept.get("confirmed_utc"):

@@ -133,6 +133,20 @@ def fixed_tokens(proj, rule, text: str) -> int:
     return context_cost.tokens(sum(x.size for x in lines) + extra, cfg.get("bytes_per_token", 4))
 
 
+def capped(proj, rule, env: Env) -> Optional[datetime]:
+    """The time a restart may run again while max_per_day restarts fall in the last day, else None."""
+    return coord_save.cap_free_at(coord_save.read_json(path_of(proj, rule, "done")).get("utc"), env.now(),
+                                  rule.restart.max_per_day)
+
+
+def release_due(proj, rule, env: Env) -> str:
+    """The held lines of a batch_now kind past batch_now_hold_min to the old session (coord_hold.release_due)."""
+    try:
+        return coord_hold.release_due(proj.name, rule.coordinator, env.deliver)
+    except (TimeoutError, OSError) as exc:
+        return str(exc)
+
+
 def check(proj, rule, record: dict, save: dict, env: Env) -> Optional[str]:
     """None when the restart may run: no hold, the save holds, the caps pass and no never-while condition holds."""
     cfg = rule.restart
@@ -145,8 +159,7 @@ def check(proj, rule, record: dict, save: dict, env: Env) -> Optional[str]:
     turns = context_warn.advance(coord_save.session_of(record))[0]
     if turns < cfg.min_turns:
         return f"the session has {turns} turns, under min_turns {cfg.min_turns}"
-    stamps = [_parse(t) for t in coord_save.read_json(path_of(proj, rule, "done")).get("utc") or []]
-    if sum(1 for t in stamps if t and env.now() - t < DAY) >= cfg.max_per_day:
+    if capped(proj, rule, env):
         return f"{cfg.max_per_day} restarts in the last day, max_per_day"
     try:
         size = env.fixed(start_text(proj, rule, save))
@@ -207,7 +220,8 @@ def _hold(proj, rule, env: Env, cause: Cause, why: str, **more) -> list:
 def run(proj, rule, env: Env, trigger: str = "run") -> list:
     """The detached run (trigger "run"; the sweep's own call of it says "sweep"): waits until idle_s and input_idle_s have passed since the confirm, reads every check again,
     stops only the recorded pid with its start time, opens the fresh session once that pid no longer runs, and watches
-    it start; a refusal marks the request, a stop that does not take or a failed start sets the hold."""
+    it start; a refusal marks the request (at max_per_day it drops the request and sends the held lines to the old
+    session, as no retry could run before the cap frees), a stop that does not take or a failed start sets the hold."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     request = coord_save.read_json(path)
     if not request:
@@ -230,6 +244,11 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
                      f"{rule.coordinator}: the restart was refused twice for the same reason: {why}")
         coord_save.write_json(path, {**request, "refused": why, "run_pid": None, **({"told": why} if again else {})})
         _log(proj, rule, env, cause, "refused", why, condition=condition(why), retries=request.get("retries", 0))
+        if condition(why) == "max_per_day":
+            path.unlink(missing_ok=True)
+            left = release(proj, rule, env)
+            return [f"{rule.coordinator}: restart refused: {why}; the request is dropped and the held lines sent"] + (
+                [f"{rule.coordinator}: held lines wait: {left}"] if left else [])
         return [f"{rule.coordinator}: restart refused: {why}"]
     readers, sid = env.readers, record["session_id"]
     if lane_open.same_session(record, readers.is_alive, readers.start_of):
@@ -272,7 +291,8 @@ def sweep(proj, rule, env: Env) -> list:
     """The 10-minute sweep: retries a refused request while its save holds, at most max_retries times, and carries out
     a request whose run died before it refused, counting no retry, or a confirmed save whose handoff never ran; a save
     a restart already carried out (the done file's confirmed_utc) is not run again; past the size with no such save it
-    tells a person once per crossing and stops nothing."""
+    tells a person once per crossing and stops nothing. Held lines of a batch_now kind that waited batch_now_hold_min
+    go to the old session first (release_due)."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     if coord_save.read_json(path_of(proj, rule, "hold")):
         left = release(proj, rule, env)
@@ -286,6 +306,8 @@ def sweep(proj, rule, env: Env) -> list:
             now_sid = None
         if now_sid and now_sid != shut["session_id"]:
             release(proj, rule, env, fresh=True)
+        else:
+            release_due(proj, rule, env)
     request, save_at = coord_save.read_json(path), coord_save.save_path(proj.name, rule.coordinator)
     save = coord_save.read_json(save_at)
     if request:
