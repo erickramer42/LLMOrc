@@ -120,8 +120,9 @@ class Lander:
         return self.out(["git", "rev-parse", f"origin/{lq.TRUNK}"])
 
     def refuse_handoff(self) -> None:
-        """Refused for a plain git project whose host block lands by hand-off: only a person's change-handoff at the tested
-        head moves its change out, so this lander never pushes, merges or queues it. A projects file that cannot be read
+        """Refused for a plain git project: one that lands by hand-off moves its change out only by a person's change-handoff,
+        and one that lands by ff, squash or merge only by a person's change-land under a lease on the trunk tip it read, so
+        this lander never pushes, merges or queues either. A projects file that cannot be read
         refuses too, for every project kind, since the kind is not known then."""
         try:
             host = load_project(self.project, self.board.projects_file).host
@@ -131,6 +132,9 @@ class Lander:
         if host.kind == "git" and host.land == code_host.HANDOFF:
             raise Refused(f"project {self.project} lands by {code_host.HANDOFF}: this lander never lands it; a person hands "
                           "the change off with change-handoff at its tested head")
+        if host.kind == "git":
+            raise Refused(f"project {self.project} is a plain git project: this lander never lands it, since its push "
+                          "names no lease; a person lands an approved change with change-land at its tested head")
 
     def step(self, head: dict) -> None:
         """Lands the head on dev, or merges dev into its branch; Refused says why not."""

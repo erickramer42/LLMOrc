@@ -112,6 +112,7 @@ DENIED = [
     ("cd tasks; python __main__.py pr-decide --pr 5", "job-no-hand-decision"),
     ("python -m tasks change-approve --project p --number 1 --head " + "a" * 40, "job-no-hand-decision"),
     ("py -3 -m tasks.__main__ change-handoff --project p --number 1 --head " + "a" * 40, "job-no-hand-decision"),
+    ("python -m tasks change-land --project p --number 1 --head " + "a" * 40, "job-no-hand-decision"),
     ("git push origin HEAD:refs/for/dev", "job-no-review-push"),
     ("git push origin HEAD:refs/changes/45/12345/1", "job-no-review-push"),
     ("git -C work push origin \"HEAD:refs/for/main%topic=x\"", "job-no-review-push"),
