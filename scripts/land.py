@@ -121,11 +121,13 @@ class Lander:
 
     def refuse_handoff(self) -> None:
         """Refused for a plain git project whose host block lands by hand-off: only a person's change-handoff at the tested
-        head moves its change out, so this lander never pushes, merges or queues it."""
+        head moves its change out, so this lander never pushes, merges or queues it. A projects file that cannot be read
+        refuses too, for every project kind, since the kind is not known then."""
         try:
             host = load_project(self.project, self.board.projects_file).host
-        except (ProjectError, OSError, ValueError):
-            return
+        except (ProjectError, OSError, ValueError) as exc:
+            raise Refused(f"project {self.project}: {self.board.projects_file} cannot be read ({exc}), so whether it "
+                          "lands by hand-off is not known: nothing lands until it reads") from None
         if host.kind == "git" and host.land == code_host.HANDOFF:
             raise Refused(f"project {self.project} lands by {code_host.HANDOFF}: this lander never lands it; a person hands "
                           "the change off with change-handoff at its tested head")

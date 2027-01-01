@@ -501,19 +501,25 @@ class HandoffTests(LandCase):
                                   "land": "handoff", "review_host": "Gerrit"},
             "notify": {"inbox_file": "coord.json"}}}}), encoding="utf-8")
 
+    def unreadable(self):
+        (self.tmp / "projects.json").write_text("{not json", encoding="utf-8")
+
     def test_a_check_is_refused_and_a_head_queued_before_the_switch_is_not_pushed(self):
-        for name, before in (("a check", False), ("a head queued before", True)):
+        for name, before, switch, want in (("a check", False, self.handoff_mode, "lands by handoff"),
+                                           ("a head queued before", True, self.handoff_mode, "lands by handoff"),
+                                           ("a head queued before an unreadable projects file", True,
+                                            self.unreadable, "{projects} cannot be read")):
             with self.subTest(name):
                 self.setUp()
                 if before:
                     self.check()
-                self.handoff_mode()
+                switch()
                 rc, out = self.event("feat/a", A) if before else self.check()
                 self.assertEqual(self.git.pushes(), [])
                 self.assertEqual(self.git.pushes("refs/heads/feat/a"), [])
                 self.assertEqual(self.queue(), [])
                 text = out if not before else "\n".join(t for _, t in self.sent)
-                self.assertIn("lands by handoff", text)
+                self.assertIn(want.format(projects=self.tmp / "projects.json"), text)
                 if not before:
                     self.assertEqual(rc, 1)
 
