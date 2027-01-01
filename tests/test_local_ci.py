@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -107,7 +108,8 @@ class RunTable(LocalCiCase):
             ("head moves during the run", {"after": (H2, T2)}, T1, "error", "red", f"HEAD was {H2} after"),
             ("the clone's tree is another", {"before": (H1, T2)}, T1, "error", "red", f"tree was {T2} before"),
             ("the record's tree is another", {}, T2, "error", "pending", "the record's tree"),
-            ("a timeout", {"hang": True}, T1, "error", "red", "over 60 seconds"),
+            ("the command over its limit", {"exit": 124}, T1, "error", "red", "over 60 seconds"),
+            ("the container past the backstop", {"hang": True}, T1, "error", "red", "the container ran over 660 seconds"),
         ]
         for name, change, tree, status, state, reason in rows:
             with self.subTest(name):
@@ -179,10 +181,35 @@ class RunTable(LocalCiCase):
         for flag in ("-e", "--env", "--mount", "-v", "--volume", "--env-file", "--privileged"):
             self.assertNotIn(flag, argv)
         self.assertEqual(argv[argv.index("--entrypoint") + 2:argv.index("--entrypoint") + 4], ["job:1", "-c"])
-        self.assertEqual(argv[-2:], ["make", "test"])
+        self.assertEqual(argv[-3:], ["60", "make", "test"])
+        self.assertNotIn("60", argv[argv.index("-c") + 1])
         env = next(kw["env"] for a, kw in self.box.calls if a[:2] == ["docker", "run"])
         self.assertFalse(set(env) - {k.upper() for k in dispatch_iso.KEEP_ENV} - set(dispatch_iso.KEEP_ENV))
         self.assertEqual(self.kept()["image"], "job:1")
+
+
+@unittest.skipUnless(all(shutil.which(p) for p in ("sh", "git", "timeout")), "needs sh, git and timeout")
+class RealScript(LocalCiCase):
+    def test_a_command_past_its_limit_that_exits_0_does_not_pass(self):
+        repo = self.tmp / "repo"
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*git, "init", "-q"], check=True, capture_output=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], check=True, capture_output=True)
+        head, tree = subprocess.run([*git, "rev-parse", "HEAD", "HEAD^{tree}"], check=True, capture_output=True,
+                                    text=True).stdout.split()
+        self.write({"argv": ["sh", "-c", "sleep 4; exit 0"], "timeout_s": 1})
+        cr.create(self.records, "demo", BRANCH, "main", BASE, head, tree, "t", "b")
+
+        def run(argv, **kw):
+            if argv[:2] == ["docker", "run"]:
+                return subprocess.run(["sh", *argv[argv.index("--entrypoint") + 3:]], **kw)
+            if argv[:2] == ["docker", "image"]:
+                return done(0, "sha256:1\n")
+            return subprocess.run(argv, **kw)
+        got = local_ci.run(self.cfg(), head, run=run)
+        self.assertEqual((got["status"], got["exit"], got.get("reason")), ("error", 124, "over 1 seconds"), got)
+        git_proj = local_ci.git_project(self.projects, "demo")
+        self.assertEqual(local_ci.verdict(self.records, git_proj[0], git_proj[1], BRANCH, head)[0], "red")
 
 
 class HostPath(LocalCiCase):

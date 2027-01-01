@@ -23,16 +23,19 @@ LOG_TAIL = 4_000
 POLL_S = 15.0
 CI_REF = "refs/llmorc-ci/"
 CLONE_FAILED = 97
+TIMED_OUT = 124
 # trap: the command's output goes to a log file and the marks carry a nonce read from stdin, so no line it prints passes for one
+# trap: the command runs under timeout(1) at $2, never written here; 124 is over it, and no timeout program is 127, a fail
 SCRIPT = r"""set -u
 IFS= read -r n || exit 97
 d=$(mktemp -d) || exit 97
 cat > "$d/ci.bundle" || exit 97
 ref=$1
-shift
+t=$2
+shift 2
 { git init -q "$d/w" && cd "$d/w" && git fetch -q "$d/ci.bundle" "$ref" && git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD; } >/dev/null 2>&1 || { echo "$n clone-failed"; exit 97; }
 echo "$n before $(git rev-parse HEAD) $(git rev-parse 'HEAD^{tree}')"
-"$@" >"$d/log" 2>&1 </dev/null
+timeout -k 10 "$t" "$@" >"$d/log" 2>&1 </dev/null
 c=$?
 echo "$n after $(git rev-parse HEAD) $(git rev-parse 'HEAD^{tree}')"
 echo "$n exit $c"
@@ -93,12 +96,13 @@ def _text(value) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
 
 
-def docker_argv(run_in: dispatch_iso.RunIn, image: str, name: str, ref: str, argv: Tuple[str, ...]) -> List[str]:
+def docker_argv(run_in: dispatch_iso.RunIn, image: str, name: str, ref: str, timeout_s: int,
+                argv: Tuple[str, ...]) -> List[str]:
     """`docker run` of the fresh clone and the command: no network, no mount, no variable passed, the image's non-root user
-    with no capabilities, the bundle on stdin."""
+    with no capabilities, the bundle on stdin, the command under timeout(1) at timeout_s."""
     return [*dispatch_iso._host(run_in), "docker", "run", "--rm", "-i", "--name", name, "--network", "none",
             "--user", f"{run_in.uid}:{run_in.uid}", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--entrypoint", "sh", image, "-c", SCRIPT, "llmorc-ci", ref, *argv]
+            "--entrypoint", "sh", image, "-c", SCRIPT, "llmorc-ci", ref, str(int(timeout_s)), *argv]
 
 
 def _bundle(root: Path, head: str, run: Callable) -> Tuple[str, bytes]:
@@ -157,7 +161,7 @@ def _docker(cfg, root: Path, test: TestRule, head: str, tree: str, run: Callable
     ref, data = _bundle(root, head, run)
     nonce = secrets.token_hex(16)
     name = f"llmorc-ci-{cfg.project}-{head[:12]}-{nonce[:6]}"
-    argv = docker_argv(run_in, image, name, ref, test.argv)
+    argv = docker_argv(run_in, image, name, ref, test.timeout_s, test.argv)
     out = {"image": image, "image_id": _image_id(run_in, image, env, run)}
     try:
         done = run(argv, input=nonce.encode("ascii") + b"\n" + data, capture_output=True, check=False, env=env,
@@ -168,14 +172,19 @@ def _docker(cfg, root: Path, test: TestRule, head: str, tree: str, run: Callable
                 timeout=dispatch_iso.STOP_S)
         except (OSError, subprocess.TimeoutExpired):
             pass
-        return {**out, "status": ERROR, "exit": None, "log_tail": "", "reason": f"over {test.timeout_s} seconds; killed"}
+        return {**out, "status": ERROR, "exit": None, "log_tail": "",
+                "reason": f"the container ran over {test.timeout_s + CLONE_S} seconds (the command's {test.timeout_s} and "
+                          f"the clone's {CLONE_S}); killed"}
     except OSError as exc:
         return {**out, "status": ERROR, "exit": None, "log_tail": "", "reason": f"docker cannot start: {exc}"}
     marks, tail = read_marks(_text(done.stdout), nonce)
     if "clone-failed" in marks or done.returncode != 0:
         why = "the fresh clone could not take the bundle" if "clone-failed" in marks else f"the container exited {done.returncode}"
         return {**out, "status": ERROR, "exit": None, "log_tail": (tail or _text(done.stderr))[-LOG_TAIL:], "reason": why}
-    return {**out, **_judged(head, tree, marks.get("before", []), marks.get("after", []), marks.get("exit"), tail)}
+    got = _judged(head, tree, marks.get("before", []), marks.get("after", []), marks.get("exit"), tail)
+    if got.get("exit") == TIMED_OUT:
+        got = {**got, "status": ERROR, "reason": f"over {test.timeout_s} seconds"}
+    return {**out, **got}
 
 
 def _judged(head: str, tree: str, before: List[str], after: List[str], code: Optional[List[str]], tail: str) -> dict:
