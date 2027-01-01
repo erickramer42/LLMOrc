@@ -206,6 +206,7 @@ class Config(NamedTuple):
     hand_read: Optional[HandRead] = None
     headless_check: Optional[HeadlessCheck] = None
     release: str = ""
+    fix_first: bool = False
     saver: Optional[Saver] = None
     pace: Pace = Pace()
     github_host: str = github_host.DEFAULT_HOST
@@ -857,7 +858,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "checked_writes", "safety_read", "state_table",
             "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "fix_model_arm", "end_at_push", "test_claims", "premise_check", "cost_pause",
-            "fresh_context", "release", "saver", "pace")
+            "fresh_context", "release", "fix_first", "saver", "pace")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
         raise DispatchError(f"project {name!r}: dispatch takes client, settings_flag, worktree_root and optional {', '.join(k for k in keys if k not in ('worktree_root', 'client', 'settings_flag'))}")
@@ -899,6 +900,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         run_in=run_in, adapter=_adapter(entry, name), client_env=client_env, checked_writes=checked, safety_read=_safety_read(entry.get("safety_read"), name), pre_read=_pre_read(entry.get("pre_read"), name),
         hand_read=hand_read, headless_check=_headless_check(entry.get("headless_check"), hand_read, arm, name),
         release=_release(entry.get("release"), name), saver=_saver(entry.get("saver"), name), pace=_pace(entry.get("pace"), name),
+        fix_first=_switch(entry, "fix_first", name, "true (a fix round's build and test tickets go ahead of waiting new work, after the current release's runs, with the same 30-minute age bound) or false (the default)"),
         state_table=state_table, state_table_body=state_table_body, web_guard=_web(entry, name), usage_hold=_usage(entry, name),
         usage_holds=_usage_windows(entry, name),
         done_when=done_when, max_size=max_size, fix_models=_models(entry.get("fix_models"), name),
