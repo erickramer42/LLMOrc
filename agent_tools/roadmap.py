@@ -12,6 +12,7 @@ from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from agent_tools import VERSION, lane_status, review, stale_lock
+from agent_tools.report_fields import same_title
 from tasks import dispatch_queue, dispatch_suggest, profile_pin, replace_retry
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -597,13 +598,6 @@ def slug(title: str) -> str:
     while words and re.fullmatch(r"\d+[a-z]?", words[0]):
         words.pop(0)
     return "-".join(words[:SLUG_WORDS])
-
-
-def same_title(title: str) -> str:
-    words = re.findall(r"[a-z0-9]+", title.lower())
-    while words and re.fullmatch(r"\d+[a-z]?", words[0]):
-        words.pop(0)
-    return " ".join(words)
 
 
 def intake(cfg: Config, title: str, size: str, tags: list, detail: str = "", key: str = "", rank: int = 0, extra: dict | None = None,

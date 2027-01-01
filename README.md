@@ -120,6 +120,14 @@ python -m tasks dispatch plan --project <name>
 python orchestrator.py --proposal "Describe the change" --diff path/to/change.diff
 ```
 
+## Report a defect
+
+Run `python -m agent_tools report-bug --export --title T --command C --expected E --actual A`.
+It writes a file on your machine with paths, names, remotes, emails and private addresses
+replaced, refuses a token, and prints the whole file with the tracker's link. Read it, then
+paste it into the [issue form](https://github.com/erickramer42/LLMOrc/issues/new?template=bug.yml).
+A security defect goes to [private vulnerability reporting](https://github.com/erickramer42/LLMOrc/security/advisories/new).
+
 ## Limitations
 
 - Only 2 of the 20 Havne items in M-70 finished unattended, and merges still
