@@ -13,6 +13,7 @@ from typing import Callable, List, Optional, Tuple
 
 from agent_tools import pr_create, prose_tells
 from tasks import (
+    change_record,
     ci_block,
     dispatch_env,
     dispatch_iso,
@@ -25,6 +26,7 @@ from tasks import (
     dispatch_state_table,
     stop_writes,
 )
+from tasks.dispatch_hub import HubError
 from tasks.dispatch_unpushed import BODY_FILE
 from tasks.pr_github import TOKEN_VAR
 
@@ -143,6 +145,7 @@ class Relay:
         self._lock = threading.Lock()
         self._inside_lock = threading.Lock()
         self._skipped = ""
+        self._pushed: set = set()
 
     def _step(self, step: str, *args: str, data: Optional[bytes] = None, timeout: float = STEP_S):
         argv = dispatch_iso.entry(self.cfg.run_in, self.job.clone, f"{self.job.name}-{step}", step, *args, interactive=data is not None)
@@ -223,8 +226,86 @@ class Relay:
         """The push guard's one refusal for every way out (a request, the wall push, the end), empty when a push may go."""
         if self.rec.get("report"):
             return "this job pushes nothing: it is a report job"
-        why = stop_writes.reason(project=self.cfg.project, repo=self.cfg.github)
+        why = stop_writes.reason(**self._stop_key())
         return f"writes are stopped ({why}): nothing is pushed while the switch is on" if why else ""
+
+    def _git_mode(self) -> bool:
+        return self.cfg.host_kind == "git"
+
+    def _stop_key(self) -> dict:
+        """The stop-writes switch's key: a plain git project's name, which is also its change records' key, or a GitHub
+        project's name and repository."""
+        if self._git_mode():
+            return {"project": self.cfg.project}
+        return {"project": self.cfg.project, "repo": self.cfg.github}
+
+    def _local_hub(self) -> change_record.LocalHub:
+        """The plain git project's change records (tasks/change_record.py), in place of a GitHub login."""
+        if self.cfg.records is None:
+            raise Refused("no records folder is set for the change records, so no change record is written")
+        try:
+            return change_record.LocalHub(self.cfg.records, self.cfg.project, self.cfg.repo, acts=self.cfg.state_dir, run=self.run)
+        except change_record.RecordError as exc:
+            raise Refused(str(exc)) from None
+
+    def _own_head(self) -> str:
+        """The host tree's head when this relay pushed it and origin's branch is still there: the one head a plain git
+        project's change record is written or tested at, read from the runner's own push and never from the job's words.
+        A Refused otherwise, so a head the runner did not check and push gets no record and no result."""
+        head, branch = dispatch_readback.head_of(self.tree, self.run), self.rec["branch"]
+        if not head or head not in self._pushed:
+            raise Refused(f"the runner has pushed no commit of this job at {head[:7] or 'the head'}, so no change record is "
+                          f"written or tested there: commit on {branch} in the clone and ask again")
+        remote = change_record.remote_head(self.tree, branch, self.run)
+        if remote != head:
+            raise Refused(f"origin's {branch} is at {remote[:7] or 'no one commit'}, not {head[:7]}, the head the runner "
+                          "pushed: nothing is written or tested")
+        return head
+
+    def _record_at(self, hub: change_record.LocalHub, head: str) -> Optional[int]:
+        """The number of the branch's one live change record, moved to head (set_head voids the approval and the result
+        of an older head), or None when there is none; a Refused for two, or for one that does not read at head."""
+        branch = self.rec["branch"]
+        found = hub.for_branch(branch)
+        if len(found) > 1:
+            raise Refused(f"{len(found)} open change records name {branch}, not one: nothing is written")
+        if not found:
+            return None
+        at = hub.view(found[0])["head"]
+        if at != head:
+            raise Refused(f"change {found[0]} is at {at[:7]}, not {head[:7]}, the head the runner pushed: nothing is written")
+        return found[0]
+
+    def _record_text(self, note: str, title: str, body: str) -> str:
+        """A plain git project's text request: the change record at the head the runner pushed written once, then its title
+        and body updated, through LocalHub."""
+        try:
+            head = self._own_head()
+            hub = self._local_hub()
+            number = self._record_at(hub, head)
+            if number is not None:
+                hub.edit_text(number, title, body)
+                return f"{note}; the text of change {number} is updated at {head[:7]}"
+            number = hub.create(self.rec["branch"], title, body, self.cfg.trunk, [])
+            return f"{note}; change {number} is written as a draft at {head[:7]}"
+        except HubError as exc:
+            raise Refused(" ".join(str(exc).split())[:600]) from None
+
+    def _local_ci(self) -> str:
+        """A plain git project's wait: the branch's change record moved to the head the runner pushed, then the project's own
+        test command run there (tasks/local_ci.py), whose result in the record ci-wait reads; the head."""
+        from tasks import local_ci
+        try:
+            head = self._own_head()
+            if self._record_at(self._local_hub(), head) is None:
+                raise Refused(f"no change record names {self.rec['branch']}: ask for text first")
+        except HubError as exc:
+            raise Refused(" ".join(str(exc).split())[:600]) from None
+        try:
+            local_ci.run(self.cfg, head, run=self.run)
+        except (local_ci.LocalCiError, ValueError) as exc:
+            raise Refused(f"local CI at {head[:7]} did not run: {exc}") from None
+        return head
 
     def unpushed(self) -> str:
         """Empty, or the note for commits the host tree took from the clone that origin's branch still lacks."""
@@ -236,13 +317,13 @@ class Relay:
     def text(self, args: List[str]) -> str:
         """The branch pushed, then its pull request opened as a draft or its text edited, from the title asked for and the body
         file in the clone, under the host's login; the host's text checks and the docs map check, run in the clone, refuse what
-        they refuse."""
+        they refuse. A plain git project's change record is written or updated in its place (_record_text)."""
         rec = self.rec
         if len(args) != 1 or not args[0].strip() or len(args[0]) > TITLE_MAX:
             raise Refused(f"text takes the pull request's title, one line of 1 to {TITLE_MAX} characters, with the body in {BODY_FILE}")
         if rec["safety"] or rec.get("batch") or rec["kind"] == "fix":
             raise Refused("the runner opens and updates this job's pull request itself: ask for a push only")
-        if self.hub is None:
+        if self.hub is None and not self._git_mode():
             raise Refused("the runner has no GitHub access for a pull request here")
         body = self._body()
         known = self._known()
@@ -255,6 +336,8 @@ class Relay:
         if docs:
             raise Refused("; ".join(docs))
         branch, title = rec["branch"], args[0].strip()
+        if self._git_mode():
+            return self._record_text(note, title, body)
         found = self.hub.for_branch(branch)
         if found:
             self.hub.edit_text(found[0], title, body)
@@ -273,16 +356,10 @@ class Relay:
 
     def wait(self) -> str:
         """The branch pushed, then the host's CI wait on its head (exit 0 green, 1 red, 2 not finished in time, 3 no run for a conflicted pull request);
-        for a plain git project the project's own test command is run at the head first (tasks/local_ci.py), and ci-wait reads
-        the change record's result it keeps."""
+        for a plain git project the branch's change record is moved to the head the runner pushed and the project's own test
+        command run there first (_local_ci), and ci-wait reads the change record's result it keeps."""
         note = self._sync()
-        head = dispatch_readback.head_of(self.tree, self.run)
-        if self.cfg.host_kind == "git":
-            from tasks import local_ci
-            try:
-                local_ci.run(self.cfg, head, run=self.run)
-            except (local_ci.LocalCiError, ValueError) as exc:
-                raise Refused(f"local CI at {head[:7]} did not run: {exc}") from None
+        head = self._local_ci() if self._git_mode() else dispatch_readback.head_of(self.tree, self.run)
         argv = [sys.executable, str(dispatch_env.REPO_ROOT / "scripts" / "run_tasks.py"), "ci-wait", "--project", self.cfg.project,
                 "--branch", self.rec["branch"], "--sha", head, "--block"]
         try:
@@ -328,7 +405,7 @@ class Relay:
             self.gate(quick)
             self._table_body()
             try:
-                stop_writes.check("dispatch relay push", project=self.cfg.project, repo=self.cfg.github)
+                stop_writes.check("dispatch relay push", **self._stop_key())
             except stop_writes.WritesStopped as exc:
                 raise Refused(f"writes are stopped ({exc}): nothing is pushed while the switch is on") from None
             limit = dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
@@ -337,6 +414,7 @@ class Relay:
                 _, failed = dispatch_push.push(tree, argv, branch, head, limit, self.run, tries=1)
             if failed:
                 raise Refused(f"the push of {head[:7]} was refused: {failed[:600]}")
+            self._pushed.add(head)
             return f"pushed {head[:7]} to {branch}"
         finally:
             self._lock.release()
