@@ -104,6 +104,25 @@ def held_back(rec: dict, tree: Path, run: Callable = subprocess.run) -> bool:
     return bool(kept) and _git(tree, run, "merge-base", "--is-ancestor", kept, f"origin/{rec['branch']}").returncode != 0
 
 
+def keep_before(rec: dict, records: List[dict]) -> None:
+    """A round that could not start, before it had a worktree of its own (dispatch_run._round), keeps the earlier round's
+    worktree it would have taken on its record while that folder is there, so `dispatch resume` and a later round find it,
+    and with it the newest commit an earlier round of the item left refused by the hook there (`round_push_failed`, or the
+    `kept_push` that round took) as its `kept_push`: the sweep reads only an item's latest record, and held_back keeps that
+    commit off origin past the hook while origin lacks it."""
+    if rec.get("worktree") or not rec.get("prev_worktree") or not Path(rec["prev_worktree"]).is_dir():
+        return
+    rec["worktree"] = rec["prev_worktree"]
+    if rec.get("kept_push"):
+        return
+    refused = [r for r in records if r["item"] == rec["item"] and r["round"] < rec["round"]
+               and r.get("worktree") == rec.get("worktree") and (r.get("round_push_failed") or r.get("kept_push"))]
+    last = max(refused, key=lambda r: r["round"], default=None)
+    if last:
+        rec.update(kept_push=last.get("round_push_failed") or last["kept_push"],
+                   kept_push_note=last.get("round_push_note") or last.get("kept_push_note") or "")
+
+
 def made(rec: dict, head: str) -> bool:
     """Whether the round moved its worktree's HEAD off the head it started at, `start_head`, which the runner records just
     before the client starts (a fix round's pull request head, the earlier round's head for a retry, answer or resume, the

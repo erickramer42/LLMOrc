@@ -650,16 +650,9 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
                                          fresh=dispatch_pause.fresh_for(cfg, rec, dispatch_state.read_all(cfg.state_dir)), **(iso.client_args() if iso else {"popen": popen}))
     except UNRUN as exc:
         if tree is None:
-            _keep_before(rec)
+            dispatch_strand.keep_before(rec, dispatch_state.read_all(cfg.state_dir))
         return _close(cfg, rec, _ending(cfg, hub, rec, _unrun(cfg, exc, tree, run), tree, run), started, notify, fill, hub, popen)
     return _end_round(cfg, proj, hub, rec, tree, log, client, notify, run, popen, fill, started, pause, iso)
-
-
-def _keep_before(rec: dict) -> None:
-    """A round that could not start, before it had a worktree of its own, keeps the earlier round's worktree it would have
-    taken on its record while that folder is there, so `dispatch resume` and a later round find it."""
-    if not rec.get("worktree") and rec.get("prev_worktree") and Path(rec["prev_worktree"]).is_dir():
-        rec["worktree"] = rec["prev_worktree"]
 
 
 def _unrun(cfg: Config, exc: Exception, tree: Optional[Path], run: Callable) -> dict:

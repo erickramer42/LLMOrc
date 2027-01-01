@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tasks import dispatch_budget, dispatch_job, dispatch_run, dispatch_state, dispatch_usage  # noqa: E402
+from tasks import dispatch_budget, dispatch_job, dispatch_run, dispatch_state, dispatch_strand, dispatch_usage  # noqa: E402
 from tests.dispatch_fakes import FakeHub, raw_pull, result  # noqa: E402
 from tests.test_dispatch_owns import job  # noqa: E402
 from tests.test_dispatch_strand import BRANCH, Repos, git  # noqa: E402
@@ -221,8 +221,8 @@ class TakeRefused(RoundEnd):
                 if name == "the hook still refuses":
                     self.assertEqual((out["state"], out.get("round_push_failed")), ("blocked", refused))
 
-    def test_a_fix_round_that_could_not_start_keeps_the_earlier_worktree_on_its_record(self):
-        hub, head, _, _ = self.refused_round()
+    def test_a_fix_round_that_could_not_start_keeps_the_earlier_worktree_and_its_refused_commit_off_origin(self):
+        hub, head, refused, _ = self.refused_round()
         self.commit(self.wt, "w2.txt")
         rec = self.next_fix(head)
         with mock.patch("tasks.dispatch_run.dispatch_env.build", return_value=mock.Mock()), \
@@ -232,6 +232,10 @@ class TakeRefused(RoundEnd):
         disk = dispatch_state.on_disk(self.cfg.state_dir, rec)
         self.assertEqual((disk["state"], disk["worktree"]), ("blocked", str(self.wt)))
         self.assertIn("is locked", disk["note"])
+        self.assertEqual(disk.get("kept_push"), refused)
+        said = []
+        dispatch_strand.sweep(self.cfg, dispatch_state.read_all(self.cfg.state_dir), hub, said.append)
+        self.assertEqual((self.holds(self.origin), said), (head, []))
 
 
 if __name__ == "__main__":
