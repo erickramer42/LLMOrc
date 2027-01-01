@@ -23,18 +23,19 @@ def host(rule, env: dict) -> str:
     return (env.get(rule.host_env) or "").strip()
 
 
-def ssh(rule, where: str, command: str) -> list:
-    """ssh with stdin from /dev/null (-n), a key and never a password prompt, a bound on the connect and on a host that
-    goes quiet (ServerAlive), so a host switched off ends the call instead of holding it."""
-    return ["ssh", "-n", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={rule.connect_timeout_s}",
+def ssh(rule, where: str, command: str, stdin: bool = False) -> list:
+    """ssh with stdin from /dev/null (-n; passed on with `stdin`, for a file sent to the host), a key and never a
+    password prompt, a bound on the connect and on a host that goes quiet (ServerAlive), so a host switched off ends
+    the call instead of holding it."""
+    return ["ssh", *([] if stdin else ["-n"]), "-o", "BatchMode=yes", "-o", f"ConnectTimeout={rule.connect_timeout_s}",
             "-o", f"ServerAliveInterval={ALIVE_S}", "-o", f"ServerAliveCountMax={ALIVE_COUNT}", where, command]
 
 
-def run_ssh(argv: list, out=None, timeout: float | None = None) -> int:
-    """The exit of argv run with stdin from /dev/null and its output to `out` (an open file; dropped without one); 124
-    on a timeout, 127 when there is no ssh."""
+def run_ssh(argv: list, out=None, timeout: float | None = None, given=None) -> int:
+    """The exit of argv run with stdin from `given` (an open file; /dev/null without one) and its output to `out` (an
+    open file; dropped without one); 124 on a timeout, 127 when there is no ssh."""
     try:
-        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=out or subprocess.DEVNULL,
+        return subprocess.run(argv, stdin=given or subprocess.DEVNULL, stdout=out or subprocess.DEVNULL,
                               stderr=subprocess.STDOUT, timeout=timeout, check=False).returncode
     except FileNotFoundError:
         return 127

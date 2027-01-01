@@ -26,7 +26,8 @@ class Rule:
     """One slot: `count` builds at once and `env` on each build until `until` (always, without one); one build and no env after.
     With `counts_in`, each of its builds also takes a place in that slot, the pool, or waits for one. A `kind` of ssh
     runs its builds on the Linux host the `host_env` variable names, in its `src` copy of the tree, and serves only the
-    parity build of the slot named `fallback`, which takes the build whenever the host does not answer (ADR-0168).
+    parity build (ADR-0168) and the mutation run (ADR-0234) of the slot named `fallback`, which takes them whenever the
+    host cannot.
     With `idle_count` (lanes.json's `gpu_idle.count`), that count replaces `count` while no GPU run is on."""
     name: str = DEFAULT
     count: int = 1
@@ -158,7 +159,7 @@ def parse(section, queues: dict) -> dict:
         if remote and entry["kind"] != SSH:
             _rule(name, entry)
         if remote and name in named:
-            raise SlotError(f"turn.slots.{name} is an ssh slot, which takes only the parity build and never a queue's "
+            raise SlotError(f"turn.slots.{name} is an ssh slot, which takes only the parity build and the mutation run and never a queue's "
                             f"build or a whole lane: name it in no turn.queues.<q>.slot")
         if not remote and name not in named:
             raise SlotError(f"turn.slots.{name} is no slot a queue names: the slots are {', '.join(sorted(named))}")

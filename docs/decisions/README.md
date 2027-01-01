@@ -234,6 +234,7 @@ The `agent_tools` commands that read a pull request's CI, its open review items,
 - Build Slots Have Places and Names, and a Scoped Turn Takes the First Free Slot That Can Serve It (0168)
 - A Turn Takes the Build Slot, Its Memory Floor and the Test Lock Together, Never One While It Waits on Another (0170)
 - One Command Pairs a Project With a Backup Git Host, and a Rerun Changes Nothing (0171)
+- A Mutation Run Goes to the Linux Host When Its Place Is Free, and Holds No Build Slot Here There (0234)
 - A Range That Deletes a Test Case or Loosens an Assertion Is a Warning in Precheck (0140)
 - A Range That Touches a Generated File's Inputs Runs the Project's Own Check for It in Precheck (0141)
 - A Push Goes Out Only When What CI Checks First Passed Locally: Suites With Coverage, the Diff-Coverage Judge, the Mutation Gate (0142)

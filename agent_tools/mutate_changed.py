@@ -11,7 +11,18 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import VERSION, build_home, build_lock, build_slots, lane_config, precheck, quiet_hold, test_lock, turn
+from agent_tools import (
+    VERSION,
+    build_home,
+    build_lock,
+    build_slots,
+    lane_config,
+    mutate_host,
+    precheck,
+    quiet_hold,
+    test_lock,
+    turn,
+)
 
 REQUIRED = ("queue", "src_env", "sync", "wsl", "vcan_check", "vcan_fix")
 STRINGS = ("queue", "src_env", "vcan_check", "vcan_fix", "python", "base", "scripts", "device")
@@ -251,18 +262,47 @@ def _judge(cfg: Config, top: str, plan: Path, out: Path, planned: int, over: lis
     return Report(planned, lines, survivors, verdict, code, unjudged)
 
 
+def _state(top: str) -> str:
+    """HEAD and the tracked files' status: what a plan was made from."""
+    return "\n".join(_git(top, *args)[1] for args in (("rev-parse", "HEAD"), ("status", "--porcelain", "-uno")))
+
+
+def _on_host(cfg: Config, root: Path, tplan, top: str, where: dict, env: dict, plan: Path, out: Path, log: Path,
+             planned: str) -> bool:
+    """Whether the ssh slot that falls back to the queue's slot ran the plan (ADR-0234), its verdicts in `out`; False,
+    with one line on stderr when the project has such a slot, so WSL runs it as before."""
+    rule = build_slots.plan_remote(tplan)
+    if rule is None:
+        return False
+    try:
+        why = mutate_host.serve(cfg, rule, root, tplan, top, [turn.expand(w, where) for w in cfg.sync], env, plan, out,
+                                log, planned, lambda: _state(top))
+    except (turn.TurnError, OSError) as exc:
+        out.unlink(missing_ok=True)
+        why = f"the {rule.label()} cannot run ({exc})"
+    if why:
+        build_lock.say_stderr(f"mutate: {why}: the run goes to WSL on the {tplan.rule.label()} instead")
+        return False
+    build_lock.say_stderr(f"mutate: ran on the {rule.label()}")
+    return True
+
+
 def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
     base = args.base or cfg.base
     plan, out, log = work / "plan.json", work / "mut-gate.json", work / "mut-lines.log"
-    count, over = _plan(cfg, top, _range(top, base), plan)
+    merge_base = _range(top, base)
+    planned = _state(top)
+    count, over = _plan(cfg, top, merge_base, plan)
     if count == 0:
         return Report(0, over, [], "", 0, [])
     root, tplan = turn.load(proj, cfg.queue)
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
-    env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()},
-           **build_slots.local_env(tplan)}
+    env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()}}
     if cfg.src_env not in tplan.env:
         raise MutateError(f"turn.queues.{cfg.queue}.env has no {cfg.src_env}: the WSL tree's path")
+    if _on_host(cfg, root, tplan, top, where, env, plan, out, log, planned):
+        return _judge(cfg, top, plan, out, count, over)
+    env = {**env, **build_slots.local_env(tplan)}
     skipped = [] if _vcan(cfg, top, where, env) else without_device(cfg, plan)
     fix = turn.expand(cfg.vcan_fix, where)
     if len(skipped) == count:

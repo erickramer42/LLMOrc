@@ -91,15 +91,17 @@ class Routing(unittest.TestCase):
         self.assertEqual(build_slots.local_env(SimpleNamespace(rules=rules, rule=rules["wsl"])), {"HAVNE_LINUX_HOST": ""})
         self.assertEqual(build_slots.local_env(SimpleNamespace(rules=rules, rule=rules["build"])), {})
 
-    def test_a_mutation_run_stays_in_wsl_and_its_copy_never_goes_to_the_host(self):
+    def test_a_mutation_run_the_host_does_not_take_runs_in_wsl_and_its_copy_never_goes_to_the_host(self):
         rules = build_slots.parse(SLOTS, QUEUES)
         plan = SimpleNamespace(env={"HAVNE_WSL_SRC": "$HOME/src/{tree}"}, rules=rules, rule=rules["wsl"], queue="linux")
         cfg = SimpleNamespace(base="origin/main", queue="linux", src_env="HAVNE_WSL_SRC", vcan_fix="fix", python="python3",
-                              scripts="scripts", timeout=60, jobs=2, stop_after=10, wsl=["wsl.exe", "-e", "bash", "-lc"])
+                              scripts="scripts", timeout=60, jobs=2, stop_after=10, wsl=["wsl.exe", "-e", "bash", "-lc"],
+                              sync=["bash", "linux.sh", "sync"])
         seen = {}
         with mock.patch.dict(os.environ, {"HAVNE_LINUX_HOST": HOST}), \
                 mock.patch.object(mutate_changed, "_plan", return_value=(1, [])), \
                 mock.patch.object(mutate_changed, "_range", return_value="b"), \
+                mock.patch.object(mutate_changed.mutate_host, "serve", return_value="busy"), \
                 mock.patch.object(mutate_changed.turn, "load", return_value=(Path("/state"), plan)), \
                 mock.patch.object(mutate_changed.turn, "main_tree", return_value="/main"), \
                 mock.patch.object(mutate_changed, "_vcan", return_value=True), \
