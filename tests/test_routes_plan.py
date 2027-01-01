@@ -173,7 +173,6 @@ SITES = {
     ("tasks/escape_label.py", "run"): ("escape labeler",),
     ("tasks/pr_shadow.py", "lumo_step"): ("lumo shadow",),
     ("tasks/pr_shadow.py", "local_step"): ("local shadow",),
-    # run by hand on the job client: covered while fix_models or the queue names both its models, else refused before a client starts
     ("tasks/replay_pilot.py", "attempt"): ("dispatch client", "queue"),
     ("tasks/verify_run.py", "cli_worker"): ("verifier", "m63 repro"),
     ("tasks/worker_pool.py", "route_refused"): ("pool",),
