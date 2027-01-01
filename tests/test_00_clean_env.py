@@ -29,8 +29,8 @@ FIX = "a test module imports config before the test package scrubs; the earliest
 
 class CleanEnvironmentTests(unittest.TestCase):
 
-    def run_python(self, *args):
-        return subprocess.run([sys.executable, *args], cwd=REPO_ROOT, capture_output=True,
+    def run_python(self, *args, cwd=REPO_ROOT):
+        return subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True,
                               text=True, env={**os.environ, **LEAK})
 
     def test_discovery_loads_config_from_a_clean_environment(self):
@@ -62,9 +62,12 @@ class CleanEnvironmentTests(unittest.TestCase):
                          + ", ".join(bad))
 
     def test_a_targeted_run_starts_from_a_clean_environment(self):
-        for form in ("tests.probe_clean_env", "tests/probe_clean_env.py"):
-            with self.subTest(form=form):
-                done = self.run_python("-m", "unittest", form)
+        from_tests = "import clean_env, unittest; unittest.main('probe_clean_env')"
+        for folder, args in ((REPO_ROOT, ("-m", "unittest", "tests.probe_clean_env")),
+                             (REPO_ROOT, ("-m", "unittest", "tests/probe_clean_env.py")),
+                             (REPO_ROOT / "tests", ("-c", from_tests))):
+            with self.subTest(folder=folder.name, args=args):
+                done = self.run_python(*args, cwd=folder)
                 self.assertEqual(done.returncode, 0, FIX + done.stderr)
 
 

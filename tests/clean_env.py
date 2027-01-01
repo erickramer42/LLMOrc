@@ -1,4 +1,4 @@
-"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults, then allows every model route (route_default) and removes the client adapter's address variables, so a run of one test module has all three."""
+"""Removes the LLMORCH_ and LLMORC_ variables from the environment so config reads its defaults, puts the repository's root on the import path (a run from tests/ has only that folder), then allows every model route (route_default) and removes the client adapter's address variables, so a run of one test module has all three."""
 
 import os
 import sys
@@ -26,6 +26,10 @@ def stop_log_state(path=STOP_LOG):
 
 
 STOP_LOG_AT_START = stop_log_state()
+
+REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 import route_default  # noqa: E402, F401
 from tasks import client_adapter  # noqa: E402
