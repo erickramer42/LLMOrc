@@ -23,6 +23,7 @@ from tasks import (
     dispatch_readback,
     dispatch_scrub,
     dispatch_secrets,
+    dispatch_state,
     dispatch_state_table,
     stop_writes,
 )
@@ -47,6 +48,7 @@ INCOMING = "refs/incoming/head"
 OUT_MAX = 4000
 INSIDE_SPARE_S = 20
 PYTHON = "python3"
+PUSHED = dispatch_state.PUSHED
 
 
 class Refused(Exception):
@@ -145,7 +147,6 @@ class Relay:
         self._lock = threading.Lock()
         self._inside_lock = threading.Lock()
         self._skipped = ""
-        self._pushed: set = set()
 
     def _step(self, step: str, *args: str, data: Optional[bytes] = None, timeout: float = STEP_S):
         argv = dispatch_iso.entry(self.cfg.run_in, self.job.clone, f"{self.job.name}-{step}", step, *args, interactive=data is not None)
@@ -248,12 +249,36 @@ class Relay:
         except change_record.RecordError as exc:
             raise Refused(str(exc)) from None
 
+    def _tried(self, head: str) -> None:
+        """head added to the job record's PUSHED and the record written to its file, the marks another process set there kept
+        (dispatch_state.keep_marks), before the runner's push of it is tried, so a push reported failed that still reached
+        origin, a runner that dies before its next write, and a later round's relay (its record carries the list,
+        dispatch_state.carry) find it there (_own_head). A Refused, the list as it was, when the write fails, so no head
+        reaches origin untracked. The record is the runner's own dict, so its writes keep the list, and dispatch_state.write
+        takes one write of the process at a time."""
+        kept = list(self.rec.get(PUSHED) or [])
+        if head in kept:
+            return
+        self.rec[PUSHED] = [*kept, head]
+        try:
+            dispatch_state.keep_marks(self.cfg.state_dir, self.rec)
+            dispatch_state.write(self.cfg.state_dir, self.rec)
+        except OSError as exc:
+            if kept:
+                self.rec[PUSHED] = kept
+            else:
+                self.rec.pop(PUSHED, None)
+            raise Refused(f"the job record could not be written before the push of {head[:7]} ({type(exc).__name__}: {exc}): "
+                          "nothing is pushed") from None
+
     def _own_head(self) -> str:
-        """The host tree's head when this relay pushed it and origin's branch is still there: the one head a plain git
-        project's change record is written or tested at, read from the runner's own push and never from the job's words.
-        A Refused otherwise, so a head the runner did not check and push gets no record and no result."""
+        """The host tree's head when the runner took it and tried to push it (the job record's PUSHED, kept by this relay
+        or an earlier one on the record) and origin's branch reads as it: the one head a plain git project's change record
+        is written or tested at, read from the runner's own take and push and never from the job's words. A Refused
+        otherwise, so a head the runner did not check and push, one on origin pushed by another hand included, gets no
+        record and no result."""
         head, branch = dispatch_readback.head_of(self.tree, self.run), self.rec["branch"]
-        if not head or head not in self._pushed:
+        if not head or head not in (self.rec.get(PUSHED) or []):
             raise Refused(f"the runner has pushed no commit of this job at {head[:7] or 'the head'}, so no change record is "
                           f"written or tested there: commit on {branch} in the clone and ask again")
         remote = change_record.remote_head(self.tree, branch, self.run)
@@ -409,12 +434,12 @@ class Relay:
             except stop_writes.WritesStopped as exc:
                 raise Refused(f"writes are stopped ({exc}): nothing is pushed while the switch is on") from None
             limit = dispatch_push.PUSH_S if quick else dispatch_push.limit_in(tree, self.run)
+            self._tried(head)
             with _hooks_or_none(self.hooks) as hooks:
                 argv = host_git(tree, hooks, "push", "--no-recurse-submodules", "origin", f"HEAD:refs/heads/{branch}")
                 _, failed = dispatch_push.push(tree, argv, branch, head, limit, self.run, tries=1)
             if failed:
                 raise Refused(f"the push of {head[:7]} was refused: {failed[:600]}")
-            self._pushed.add(head)
             return f"pushed {head[:7]} to {branch}"
         finally:
             self._lock.release()

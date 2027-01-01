@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from collections import Counter
 from datetime import datetime
@@ -36,6 +37,8 @@ PIDLESS_GRACE_S = 300.0
 STREAM_TAIL = 400_000
 CALL_CHARS = 100
 ROUND_CAP = "round_cap"
+PUSHED = "relay_pushed"
+_WRITING = threading.Lock()
 
 
 def alive_pid(pid: int) -> bool:
@@ -93,20 +96,23 @@ def is_docs(rec: dict) -> bool:
 
 
 def write(state_dir: Path, rec: dict, sleep: Callable[[float], None] = time.sleep) -> None:
-    """The record moved into place whole, through a temp file in the same folder."""
+    """The record moved into place whole, through a temp file in the same folder named for the process and the thread, one
+    write of the process at a time: a relay's thread (dispatch_relay.Relay._tried) writes the record its runner writes, so
+    neither takes the other's temp file and the one written last holds the shared record's fields as they are then."""
     path = record_path(state_dir, rec)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, indent=1, sort_keys=True), encoding="utf-8")
-    for attempt in range(REPLACE_TRIES):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            # trap: Windows refuses the replace while a reader has the target open
-            if attempt == REPLACE_TRIES - 1:
-                raise
-            sleep(REPLACE_WAIT_S)
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    with _WRITING:
+        tmp.write_text(json.dumps(dict(rec), indent=1, sort_keys=True), encoding="utf-8")
+        for attempt in range(REPLACE_TRIES):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                # trap: Windows refuses the replace while a reader has the target open
+                if attempt == REPLACE_TRIES - 1:
+                    raise
+                sleep(REPLACE_WAIT_S)
 
 
 def on_disk(state_dir: Path, rec: dict) -> Optional[dict]:
@@ -270,8 +276,12 @@ def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read, dispatch.job_lookup and
     dispatch.fix_model_arm arms, or an arm's absence, of `lineage` (the round before of the round's own item, `rec` unless a
     fold member's round names it; only round 0 draws one, ADR-0216, ADR-0219, ADR-0220), with the sign that moved
-    a fix model arm's lineage up."""
+    a fix model arm's lineage up, and the heads the runner took and tried to push on that branch (PUSHED), so a later round's
+    relay admits a head an earlier round pushed."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
+    new.pop(PUSHED, None)
+    if rec.get(PUSHED) and new["branch"] == rec.get("branch"):
+        new[PUSHED] = list(rec[PUSHED])
     arm = rec if lineage is None else lineage
     for field in ("light_start", "multi_read", "job_lookup", "fix_model_arm", "fix_model_sign"):
         new.pop(field, None)
