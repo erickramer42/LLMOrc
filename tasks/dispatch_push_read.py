@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from tasks import dispatch_state, job_guard
+from tasks import dispatch_state, job_guard, replace_retry
 from tasks.dispatch_config import Config
 from tasks.dispatch_push_guard import PRE_READ_GATE
 
@@ -54,7 +54,7 @@ def _keep(cfg: Config, item: str, got: dict) -> None:
     where.parent.mkdir(parents=True, exist_ok=True)
     tmp = where.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(got, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, where)
+    replace_retry.replace(tmp, where)
 
 
 def diff_sha(diff: str) -> str:
