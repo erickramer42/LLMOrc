@@ -33,6 +33,9 @@ from tasks import (
     routes,
     scratch_run,
 )
+from tasks.dispatch_beat import Beat as Beat
+from tasks.dispatch_beat import empty_log as empty_log
+from tasks.dispatch_beat import touch as touch
 from tasks.dispatch_config import Config
 from tasks.dispatch_env import Files
 from tasks.dispatch_memory import free_gb as free_gb
@@ -396,6 +399,10 @@ def _retire(cfg: Config, rec: dict, before: str, run: Callable) -> Optional[Path
     return None
 
 
+AREA_LOCK = "areas/{area}.lock"
+AREA_WAIT_S = 120.0
+
+
 def area_path(cfg: Config, area: str) -> Path:
     """The fixed path of an area's kept worktree; the dot, which no item id holds, keeps it apart from every job's own."""
     return cfg.worktree_root / f"{cfg.lane_name}-area.{area}"
@@ -440,19 +447,39 @@ def _take_area(cfg: Config, rec: dict, tree: Path, run: Callable) -> str:
     return ""
 
 
-def _area_start(cfg: Config, rec: dict, path: Path, run: Callable) -> Tuple[Path, bool]:
-    """Where a new task job's worktree goes and whether it is already made: the area's kept worktree taken when the project
-    keeps one per area and it can be taken, its fixed path when it does not exist yet, else the job's own path, the reason
-    said on stderr and kept in the record's `area_tree`."""
+def _claim_area(cfg: Config, rec: dict, kept: Path, start: str, run: Callable) -> str:
+    """The area's kept worktree made at `start` when it does not exist yet, else taken (_take_area), and the record written
+    naming it; the reason it cannot be had, else an empty string. Runs under the area's claim lock (_area_start)."""
+    if kept.exists():
+        why = _take_area(cfg, rec, kept, run)
+        if why:
+            return why
+        rec["area_tree"] = "reused"
+    else:
+        _git(cfg.repo, "worktree", "add", "-b", rec["branch"], str(kept), start, run=run)
+        rec["area_tree"] = "made"
+    rec["worktree"] = str(kept)
+    dispatch_state.write(cfg.state_dir, rec)
+    return ""
+
+
+def _area_start(cfg: Config, rec: dict, path: Path, start: str, run: Callable) -> Tuple[Path, bool]:
+    """Where a new task job's worktree goes and whether it is already made: the area's kept worktree, made or taken, when
+    the project keeps one per area and it can be had, else the job's own path, the reason said on stderr and kept in the
+    record's `area_tree`. Each runner of a fill starts on its own, so the check and the take run under the area's claim
+    lock (AREA_LOCK in the state folder, an operating-system lock), and the record names the kept worktree before the lock
+    is let go: a second start of the area reads that record (_area_holder) and gets a fresh worktree instead of moving the
+    first job's HEAD, and one that cannot have the lock within AREA_WAIT_S gets a fresh worktree too."""
     if not cfg.area_trees or not rec.get("area") or rec.get("report"):
         return path, False
     kept = area_path(cfg, rec["area"])
-    if not kept.exists():
-        rec["area_tree"] = "made"
-        return kept, False
-    why = _take_area(cfg, rec, kept, run)
+    try:
+        with dispatch_state.os_lock(cfg.state_dir / AREA_LOCK.format(area=rec["area"]), AREA_WAIT_S,
+                                    "another start of the area is taking its worktree"):
+            why = _claim_area(cfg, rec, kept, start, run)
+    except TimeoutError:
+        why = f"is being taken by another start of the area, which held its claim lock past {AREA_WAIT_S:g} s"
     if not why:
-        rec["area_tree"] = "reused"
         return kept, True
     rec["area_tree"] = f"fresh: {kept} {why}"
     print(f"dispatch: the area worktree {kept} {why}: a fresh worktree is made", file=sys.stderr)
@@ -568,8 +595,8 @@ def make_worktree(cfg: Config, rec: dict, run: Callable = subprocess.run) -> Pat
         _add(cfg, path, start, "-B", rec["branch"], run=run)
     else:
         fetch(cfg, run=run)
-        path, taken = _area_start(cfg, rec, path, run)
-        pooled = None if taken or rec.get("area_tree") == "made" else _pool_start(cfg, rec, start, run)
+        path, taken = _area_start(cfg, rec, path, start, run)
+        pooled = None if taken else _pool_start(cfg, rec, start, run)
         if pooled:
             return pooled
         if not taken:
@@ -892,49 +919,6 @@ def _watch(cfg: Config, proc, lines: "queue.Queue", out: BinaryIO, monitor: disp
         near = monitor.pause_due(clock()) if pause else None
         if near:
             pause.arm(near)
-
-
-def touch(log: Path) -> None:
-    """The stream log's change time set to now, the log made empty when it is not there yet: the runner's sign of life."""
-    with contextlib.suppress(OSError):
-        try:
-            os.utime(log)
-        except FileNotFoundError:
-            log.parent.mkdir(parents=True, exist_ok=True)
-            log.open("ab").close()
-
-
-def empty_log(log: Path) -> None:
-    """The stream log made empty, its folder made when missing: a new round's log at its claim, so a log of the same name
-    that an earlier job of the item left (a requeued item that starts at its round again) is not read as this round's."""
-    with contextlib.suppress(OSError):
-        log.parent.mkdir(parents=True, exist_ok=True)
-        log.open("wb").close()
-
-
-class Beat:
-    """The round's stream log touched at once and every BEAT_S on a thread of its own from the runner's claim of the round
-    to its close, whatever the runner does meanwhile: the steps before the client, the client's run, the end check, a
-    pre-read of up to its timeout, the arm, and a pass end's whole run, whose log is the lost round's. So
-    dispatch_state.runner_alive reads a runner whose pid the caller may not open as live for the whole round (ADR-0143)."""
-
-    def __init__(self, log: Path, period: Optional[float] = None):
-        self.log, self.period = log, dispatch_state.BEAT_S if period is None else period
-        self._done = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-
-    def _run(self) -> None:
-        while not self._done.wait(self.period):
-            touch(self.log)
-
-    def __enter__(self) -> "Beat":
-        touch(self.log)
-        self._thread.start()
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self._done.set()
-        self._thread.join(timeout=WAIT_S)
 
 
 def _end(proc, kill: Callable) -> None:

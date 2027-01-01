@@ -628,7 +628,7 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
         tree = dispatch_job.make_worktree(cfg, rec, run)
         rec.update(worktree=str(tree), log=str(log))
         dispatch_state.write(cfg.state_dir, rec)
-        dispatch_env.guard(cfg, tree, dispatch_quick.with_mode(cfg, proj, rec, hub, files, tree), run)
+        dispatch_env.guard(cfg, tree, dispatch_quick.with_mode(cfg, proj, rec, hub, files, tree), run, rec)
         said = dispatch_leave.rebase(cfg, rec, tree, dispatch_state.read_all(cfg.state_dir), run)
         if said:
             dispatch_state.write(cfg.state_dir, rec)

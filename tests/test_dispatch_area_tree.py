@@ -6,6 +6,7 @@ import io
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import dispatch_config, dispatch_job, dispatch_state  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
+
+SYNC_S = 1.0
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -98,6 +101,51 @@ class AreaTree(unittest.TestCase):
         self.assertNotEqual(self.start(nxt), self.kept)
         self.assertIn("still the worktree of one", nxt["area_tree"])
         self.assertEqual(git(self.kept, "rev-parse", "--abbrev-ref", "HEAD"), "dispatch/one")
+
+    def race(self, *items: str) -> dict:
+        """Two starts of the area run at once, as one fill's runners do: each holds at its git call that moves the kept
+        tree until the other reaches its own, or SYNC_S passes; their records are written first, as the fill's launch does."""
+        recs = {i: task(i, state="running") for i in items}
+        for rec in recs.values():
+            dispatch_state.write(self.cfg.state_dir, rec)
+        at = {i: threading.Event() for i in items}
+        errors = []
+
+        def start(rec):
+            def run(args, **kw):
+                if "-b" in args and str(self.kept) in args:
+                    at[rec["item"]].set()
+                    next(e for i, e in at.items() if i != rec["item"]).wait(SYNC_S)
+                return subprocess.run(args, **kw)
+            try:
+                rec["worktree"] = str(dispatch_job.make_worktree(self.cfg, rec, run))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            threads = [threading.Thread(target=start, args=(rec,)) for rec in recs.values()]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
+        return recs
+
+    def test_two_starts_of_one_area_in_one_fill_give_the_kept_tree_to_one_job_and_a_fresh_one_to_the_other(self):
+        for items, how in ((("one", "two"), "made"), (("three", "four"), "reused")):
+            with self.subTest(how):
+                recs = self.race(*items)
+                won = [r for r in recs.values() if Path(r["worktree"]) == self.kept]
+                self.assertEqual(len(won), 1, [r.get("area_tree") for r in recs.values()])
+                lost = next(r for r in recs.values() if r is not won[0])
+                self.assertEqual(won[0]["area_tree"], how)
+                self.assertIn(f"still the worktree of {won[0]['item']}", lost["area_tree"])
+                self.assertEqual(git(self.kept, "rev-parse", "--abbrev-ref", "HEAD"), won[0]["branch"])
+                self.assertEqual(git(Path(lost["worktree"]), "rev-parse", "--abbrev-ref", "HEAD"), lost["branch"])
+                for rec in recs.values():
+                    rec["state"] = "merged"
+                    dispatch_job.remove_worktree(self.cfg, rec)
+                    dispatch_state.write(self.cfg.state_dir, rec)
 
     def test_a_done_job_with_no_pull_request_leaves_the_kept_tree_free(self):
         rec = self.first()

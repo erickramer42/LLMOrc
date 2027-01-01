@@ -265,7 +265,8 @@ def resumed(rec: dict) -> bool:
 
 
 def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
-    """A later round of the same job keeps its branch, its batch, the branch it was cut from, and the batch it left with the
+    """A later round of the same job keeps its branch, its batch, the branch it was cut from, the trunk commit it was cut
+    from (`trunk_base`, which its push guard holds, dispatch_env.guard), and the batch it left with the
     head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read, dispatch.job_lookup and
     dispatch.fix_model_arm arms, or an arm's absence, of `lineage` (the round before of the round's own item, `rec` unless a
     fold member's round names it; only round 0 draws one, ADR-0216, ADR-0219, ADR-0220), with the sign that moved
@@ -282,6 +283,8 @@ def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
         new["release"] = rec["release"]
     if rec.get("docs_turned"):
         new["docs_turned"] = True
+    if rec.get("trunk_base"):
+        new["trunk_base"] = rec["trunk_base"]
     if rec.get("late_notes"):
         new["told_notes"] = list(rec["late_notes"])
     if rec.get("left_batch"):
