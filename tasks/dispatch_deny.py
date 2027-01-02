@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List
 
 from plugin.hooks import deny_rules
-from tasks import dispatch_sleep, profile_pin
+from tasks import dispatch_sleep, profile_pin, scratch_run
 from tasks.dispatch_config import Config
 from tasks.pr_github import JOB_VAR, TOKEN_VAR
 
@@ -48,6 +48,17 @@ OWNER_SKIP_TOLD = ("never set the owner's precheck skip (precheck --owner-skip) 
                    "in the git directory): a person decides when local verify is waived; precheck --owner-skip-clear is "
                    "allowed")
 STOP = "a dispatcher job opens a draft pull request and stops; the dispatcher arms and readies it after its checks"
+PY_HEAD = r"(?:^|(?<=[;&(\n{`])(?<!\|&)|(?<=\|\|))"
+PY_WORD = r"[^\s;&|<>()]"
+PY_BARE = (r"(?m)" + PY_HEAD + r"[ \t]*(?:(?:env|command|exec|time|nohup)[ \t]+|[A-Za-z_]\w*=" + PY_WORD + r"*[ \t]+)*"
+           r"(?:" + PY_WORD + r"*[/\\])?python(?:3(?:\.\d+)?)?(?:\.exe)?(?:[ \t]+-[IuBEsSOqPbdivR]+)*"
+           r"(?:[ \t]+-(?=[\s;&|)}`]|$)(?:[ \t]+(?![\d&]*>)" + PY_WORD + r"+)*)?"
+           r"(?:[ \t]+(?:\d*>>?|&>>?)[ \t]*(?:&\d|" + PY_WORD + r"+)|[ \t]+0?<[ \t]*/dev/null)*[ \t]*(?:$|[;&|)}`])")
+PY_PIPED = (r"(?<!\|)\|&?[ \t]*(?:(?:env|command|exec|time|nohup)[ \t]+|[A-Za-z_]\w*=" + PY_WORD + r"*[ \t]+)*"
+            r"(?:" + PY_WORD + r"*[/\\])?python")
+PY_BARE_TOLD = ("no python or python3 with no script (a lone - or nothing) that no heredoc, here-string or pipe feeds: it "
+                "waits on stdin for ever, < /dev/null included in Git Bash, until max_tool_min stops the job; "
+                + scratch_run.RUN_FIX)
 
 
 def pr_verb(verbs: str) -> str:
@@ -110,6 +121,8 @@ def builtin(trunk: str, folders: List[str] = ()) -> List[dict]:
          "message": f"no gh api call naming merge or ready: {STOP}"},
         {"id": "job-no-graphql", "tools": ["shell"], "match": r"(?is)\bgh(?:\.exe)?\b.*\bgraphql\b",
          "message": f"no gh graphql call (it is how a pull request is readied or armed): {STOP}"},
+        {"id": "job-python-stdin-bare", "tools": ["shell"], "match": PY_BARE, "unless": PY_PIPED,
+         "message": PY_BARE_TOLD},
         {"id": "job-no-trunk-or-tag-push", "tools": ["shell"],
          "match": r"(?i)" + FIRST_GIT_PUSH_IN_COMMAND + r"[^\n;&|]*(?:(?:^|[\s:+])(?:refs/heads/)?(?:origin/)?(?:" + names
                   + r")(?=\s|$|[;&|)`'\"])|--tags\b|--follow-tags\b|--mirror\b|--all\b|--prune\b|--delete\b|\s-d\b|refs/tags/|\s:\S)",

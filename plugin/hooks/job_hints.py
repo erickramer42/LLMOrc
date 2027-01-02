@@ -56,7 +56,7 @@ def main_checkout(data: dict) -> str:
 
 
 HINTS: Dict[str, Callable[[dict], str]] = {
-    "script-in-shell-string": script, "verify-and-ctest": verify, "sed-in-place": sed, "job-no-main-checkout-git": main_checkout,
+    "script-in-shell-string": script, "job-python-stdin-bare": script, "verify-and-ctest": verify, "sed-in-place": sed, "job-no-main-checkout-git": main_checkout,
 }
 
 
