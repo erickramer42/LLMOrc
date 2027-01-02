@@ -346,17 +346,26 @@ class RoadmapTests(NotesSweepCase):
         out = self.sweep(facts(), apply=False)
         self.assertEqual((self.read("roadmap.md"), out.lines), (text, ["would move roadmap.md:1 to old/ [done as #3]: - a [done as #3]"]))
 
-    def test_the_projects_done_mark_is_read_from_followups_only_when_a_notes_file_is_a_roadmap(self):
+    def test_the_projects_done_mark_and_item_pattern_are_read_from_followups_only_when_a_notes_file_is_a_roadmap(self):
         from agent_tools import followups, md_roadmap
-        self.assertEqual(notes_sweep.DONE_MARK, md_roadmap.DEFAULT_MARK)
-        text = "- a (landed #3)\n- b [done as #4]\n"
-        self.put(text, "roadmap.md")
-        with mock.patch.object(followups, "load_config", return_value={"done_mark": "(landed #{n})"}):
-            got = notes_sweep.for_project("demo", self.projects, apply=True, now=NOW, facts=facts())
-        self.assertEqual((got.moved, self.read("roadmap.md")), (1, "- b [done as #4]\n"))
+        top = {"settle_item": r"^- "}
+        nested = md_roadmap.settle("- parent [ready: sonnet slug=fix]\n  - child\n- b\n", [md_roadmap.Merge(3, frozenset({"fix"}))],
+                                   md_roadmap.settings(top)).text
+        self.assertEqual(nested, "- parent (ready: sonnet slug=fix)\n  - child [done as #3]\n- b\n")
+        cases = [
+            ("the project's mark", {"done_mark": "(landed #{n})"}, "- a (landed #3)\n- b [done as #4]\n", "- b [done as #4]\n"),
+            ("md_roadmap's mark on the last nested line of a top-level item", top, nested, "- b\n"),
+        ]
+        for label, cfg, text, left in cases:
+            with self.subTest(label):
+                self.put(text, "roadmap.md")
+                with mock.patch.object(followups, "load_config", return_value=cfg):
+                    got = notes_sweep.for_project("demo", self.projects, apply=True, now=NOW, facts=facts())
+                self.assertEqual((got.moved, self.read("roadmap.md")), (1, left))
         with mock.patch.object(followups, "load_config", return_value={"done_mark": "no number"}):
             with self.assertRaises(projects.ProjectError):
                 notes_sweep.for_project("demo", self.projects, now=NOW, facts=facts())
+        self.assertEqual((notes_sweep.DONE_MARK, notes_sweep.SETTLE_ITEM.pattern), (md_roadmap.DEFAULT_MARK, md_roadmap.DEFAULT_ITEM))
 
     def test_a_project_that_lists_no_roadmap_keeps_its_output(self):
         from agent_tools import followups

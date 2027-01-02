@@ -32,6 +32,7 @@ GH_SECS = 15
 SHOWN = 60
 FINISHED = ("MERGED", "CLOSED")
 DONE_MARK = "[done as #{n}]"
+SETTLE_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
 
 class Pending(Exception):
@@ -176,9 +177,9 @@ def hint(text: str, facts: Facts) -> Optional[str]:
 
 
 def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: datetime, apply: bool, out: Result,
-               before_write: Optional[Callable[[], None]] = None, mark: str = DONE_MARK) -> None:
-    """One notes file: its finished tagged blocks (and, in a roadmap, its items that end with the done mark `mark`) moved (or,
-    without apply, named), then its roadmap findings, hints and limit findings."""
+               before_write: Optional[Callable[[], None]] = None, mark: str = DONE_MARK, item: re.Pattern = SETTLE_ITEM) -> None:
+    """One notes file: its finished tagged blocks (and, in a roadmap, its items, read with the settle_item `item`, that end
+    with the done mark `mark`) moved (or, without apply, named), then its roadmap findings, hints and limit findings."""
     path = root / note.path
     try:
         raw, stat = path.read_bytes(), path.stat()
@@ -199,7 +200,7 @@ def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: d
     said: List[Tuple[int, str]] = []
     if note.roadmap is not None:
         from agent_tools import notes_roadmap
-        done, said = notes_roadmap.scan(lines, note.roadmap, mark, facts.tagged, now, taken)
+        done, said = notes_roadmap.scan(lines, note.roadmap, mark, facts.tagged, now, taken, item)
         take = sorted(take + done)
         taken.update(i for start, end, _ in done for i in range(start, end))
     for start, _, label in take:
@@ -272,23 +273,24 @@ def _move(root: Path, note: NotesFile, path: Path, raw: bytes, stat: os.stat_res
 
 
 def sweep(rule: CoordinationRule, facts: Facts, now: Optional[datetime] = None, apply: bool = False,
-          before_write: Optional[Callable[[], None]] = None, mark: str = DONE_MARK) -> Result:
+          before_write: Optional[Callable[[], None]] = None, mark: str = DONE_MARK, item: re.Pattern = SETTLE_ITEM) -> Result:
     """Every notes file of the rule swept: the moves (made only with apply), the roadmap findings, the hints and the limit findings."""
     now, out = now or datetime.now(), Result()
     for note in rule.notes_files():
-        sweep_file(rule.state_dir, note, rule.byte_cap(note.path), facts, now, apply, out, before_write, mark)
+        sweep_file(rule.state_dir, note, rule.byte_cap(note.path), facts, now, apply, out, before_write, mark, item)
     return out
 
 
-def done_mark(name: str) -> str:
-    """The project's done mark: followups.json's done_mark read through md_roadmap's settings; the default with no followups.json."""
+def roadmap_settings(name: str):
+    """The project's md_roadmap settings (its done mark and settle_item among them), read from followups.json; the defaults
+    with no followups.json."""
     from agent_tools import md_roadmap
     try:
         cfg = followups.load_config(name)
     except followups.FollowupsError:
         cfg = {}
     try:
-        return md_roadmap.settings(cfg).mark
+        return md_roadmap.settings(cfg)
     except followups.FollowupsError as exc:
         raise ProjectError(str(exc)) from None
 
@@ -352,8 +354,12 @@ def for_project(name: str, projects_file: Optional[Path] = None, apply: bool = F
     proj = projects.load_project(name, projects_file) if projects_file else projects.load_project(name)
     if proj.coordination is None:
         return None
-    mark = done_mark(name) if any(n.roadmap for n in proj.coordination.notes_files()) else DONE_MARK
-    return sweep(proj.coordination, facts or live_facts(name, proj.github, proj.github_host, proj.root), now, apply, mark=mark)
+    mark, item = DONE_MARK, SETTLE_ITEM
+    if any(n.roadmap for n in proj.coordination.notes_files()):
+        settings = roadmap_settings(name)
+        mark, item = settings.mark, settings.item
+    return sweep(proj.coordination, facts or live_facts(name, proj.github, proj.github_host, proj.root), now, apply, mark=mark,
+                 item=item)
 
 
 def main(args) -> int:
