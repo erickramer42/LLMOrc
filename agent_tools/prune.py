@@ -16,6 +16,9 @@ LEFTOVERS = ("board-claim-", "agent-")
 ALWAYS_KEPT = ("main", "master")
 TAG_PREFIX = "prune/"
 NO_PULL = "no pull request on this branch"
+THROUGH = "landed through"
+BUNDLED = "its tip's own patches are not proven on the trunk, so its commits are bundled first"
+DISPATCH = "dispatch/"
 BOARD_PR = re.compile(r"board-pr(\d+)-")
 REMOTE = "origin"
 
@@ -55,6 +58,7 @@ class Plan:
     copies: tidy_copies.Copies | None = None
     orphans: list[tidy_copies.Orphan] = field(default_factory=list)
     copy_notes: list[str] = field(default_factory=list)
+    bundle_base: str = ""
 
 
 @dataclass
@@ -161,10 +165,14 @@ def _exit(root, args: list[str], run) -> int:
 class Landing:
     """Whether the trunk holds a branch no pull request names (ADR-0104), and whether a doing roadmap item or a lane keeps it."""
 
-    def __init__(self, proj, root, top: str | None, marks: dict, holders: dict, run, remote: bool, auto: Auto | None = None):
+    def __init__(self, proj, root, top: str | None, marks: dict, holders: dict, run, remote: bool, auto: Auto | None = None,
+                 pulls: list[dict] | None = None):
         self.proj, self.root, self.top, self.run, self.remote = proj, root, top, run, remote
         self.marks, self.holders, self.auto = marks, holders, auto
+        self.pulls = {p["number"]: str(p["state"]).upper() for p in pulls or []}
         self._doing: tuple[list[str], list[str]] | None = None
+        self._items: list[dict] | None = None
+        self._records: list[dict] | None = None
 
     def held(self, tip: str) -> str:
         """How the trunk holds the tip, or an empty string: it is an ancestor, or git cherry finds every patch there."""
@@ -181,17 +189,62 @@ class Landing:
     def doing(self) -> tuple[list[str], list[str]]:
         """The lanes and ids of the roadmap's doing items; none for a project with no roadmap block, a refusal when its file cannot be read."""
         if self._doing is None:
+            items = [i for i in self.items() if i.get("state") == "doing"]
+            self._doing = ([str(i.get("lane", "")) for i in items], [str(i.get("id", "")) for i in items])
+        return self._doing
+
+    def items(self) -> list[dict]:
+        """The roadmap's items; none for a project with no roadmap block, a refusal when its file cannot be read."""
+        if self._items is None:
             try:
                 cfg = roadmap.config(self.proj)
             except roadmap.RoadmapError:
-                self._doing = ([], [])
-                return self._doing
+                self._items = []
+                return self._items
             try:
-                items = [i for i in roadmap.read(cfg.file) if i.get("state") == "doing"]
+                self._items = [i for i in roadmap.read(cfg.file) if isinstance(i, dict)]
             except roadmap.RoadmapError as exc:
                 raise PruneError(f"cannot read the roadmap, so no doing item is known: {exc}") from None
-            self._doing = ([str(i.get("lane", "")) for i in items], [str(i.get("id", "")) for i in items])
-        return self._doing
+        return self._items
+
+    def records(self) -> list[dict]:
+        """The project's dispatch job records; none when it has no dispatcher or they cannot be read, so no branch counts as landed by them."""
+        if self._records is None:
+            from tasks import dispatch_config, dispatch_state
+            try:
+                self._records = dispatch_state.read_all(dispatch_config.load(self.proj.name).state_dir)
+            except (dispatch_config.DispatchError, OSError):
+                self._records = []
+        return self._records
+
+    def through(self, name: str) -> tuple[bool, str]:
+        """(landed, reason) for a dispatch branch the trunk does not hold, from the job records of the item whose record names
+        this exact branch: one of them names a merged pull request, or the roadmap has the item done at a commit on the trunk.
+        A running job, an open or doing item, or a record of the item that cannot be read keeps it; no such landing is NO_PULL."""
+        if not name.startswith(DISPATCH):
+            return False, NO_PULL
+        recs = self.records()
+        own = [r for r in recs if r.get("branch") == name]
+        if not own:
+            return False, NO_PULL
+        key = max(own, key=lambda r: (r.get("started") or "", r.get("round", 0)))["item"]
+        mine = [r for r in recs if r.get("item") == key]
+        merged = sorted({r["pr"] for r in mine if isinstance(r.get("pr"), int) and self.pulls.get(
+            r["pr"], "MERGED" if r.get("state") == "merged" else "") == "MERGED"})
+        entry = next((i for i in self.items() if i.get("id") == key), {})
+        sha = str(entry.get("sha") or "") if entry.get("state") == "done" else ""
+        on_trunk = bool(sha and self.top) and _exit(self.root, ["merge-base", "--is-ancestor", sha, self.top], self.run) == 0
+        if not merged and not on_trunk:
+            return False, NO_PULL
+        if any(r.get("state") == "unreadable" for r in mine):
+            return False, f"{NO_PULL}; a dispatch record of the item {key} cannot be read"
+        if any(r.get("state") == "running" for r in mine):
+            return False, f"{NO_PULL}; the dispatch item {key} has a running job"
+        if entry.get("state") in ("open", "doing"):
+            return False, f"{NO_PULL}; the roadmap item {key} is {entry['state']}"
+        how = (f"#{merged[-1]}, the merged pull request of the dispatch item {key}" if merged
+               else f"the dispatch item {key}, done at {sha[:12]} on the trunk")
+        return True, f"{THROUGH} {how}; {BUNDLED}"
 
     def keeps(self, name: str, tree=None) -> str:
         """A reason the branch stays though the trunk holds it: its lane has a doing roadmap item, or its name holds that item's id."""
@@ -206,23 +259,34 @@ class Landing:
         return ""
 
     def verdict(self, name: str, tip: str, tree=None) -> tuple[bool, str, str]:
-        """(removable, reason, the origin tip to delete) for a branch with no pull request."""
+        """(removable, reason, the origin tip to delete) for a branch with no pull request; a branch landed through its dispatch
+        item's pull request (through) is removable with its commits bundled first, its origin branch with it only at that tip."""
         how = self.held(tip)
         if not how:
-            return False, NO_PULL, ""
+            landed, why = self.through(name)
+            kept = self.keeps(name, tree) if landed else ""
+            if kept or not landed:
+                return False, kept or why, ""
+            far = self.far(name) if self.remote else ""
+            if far and far != tip:
+                return True, f"{why}; {REMOTE}/{name} kept, its tip is not the bundled one", ""
+            return True, why, far
         kept = self.keeps(name, tree)
         if kept:
             return False, kept, ""
         reason = f"{NO_PULL}, {how}"
         if not self.remote:
             return True, reason, ""
-        far = _git(self.root, ["for-each-ref", "--format=%(objectname)", f"refs/remotes/{REMOTE}/{name}"], self.run).strip()
+        far = self.far(name)
         if not far:
             return True, reason, ""
         if not self.held(far):
             return True, f"{reason}; {REMOTE}/{name} kept, its tip is not on the trunk", ""
         return True, reason, far
 
+    def far(self, name: str) -> str:
+        """The tip of the branch's origin copy as this clone last fetched it, or an empty string."""
+        return _git(self.root, ["for-each-ref", "--format=%(objectname)", f"refs/remotes/{REMOTE}/{name}"], self.run).strip()
 
     def idle(self, tip: str) -> tuple[float, bool]:
         """The days since the tip's commit and whether that is past the limit, under auto."""
@@ -296,7 +360,9 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
     answer = Plan(proj.name, root, worktrees=max(len(trees) - 1, 0), pulls=len(found))
     if len(found) >= MAX_PULLS:
         answer.note = f"gh returned {MAX_PULLS} pull requests, the limit: older branches count as having none"
-    landing = Landing(proj, root, trunk, raw, holders, run, remote, rule)
+    landing = Landing(proj, root, trunk, raw, holders, run, remote, rule, found)
+    top = lane_status.trunk_name(root, run, trunk) if trunk else ""
+    answer.bundle_base = f"refs/remotes/{top}" if top else ""
     if rule:
         answer.archive_dir = folder or records_dir() / "prune" / "archive" / proj.name
     for tree in trees[1:]:
@@ -324,15 +390,15 @@ def plan(proj, run=None, now: float | None = None, only: str | None = None, pull
 
 def _worktree(tree, grouped, found, protected, marks, holders, root, day, run, landing, rows=()) -> Item:
     label = tree.branch or Path(tree.path).name
-    far, ref = "", ""
+    far, ref, through = "", "", False
     auto = landing.auto
 
     def verdict(act: bool, reason: str, pull: dict | None = None, dirty: str = "") -> Item:
         tag = ""
-        if act and not ref and _unpushed(root, tree.head, pull, run):
+        if act and not ref and not through and _unpushed(root, tree.head, pull, run):
             tag = _tag(label, day)
         return Item("worktree", label, tree.path, tree.branch, tree.head, act, reason, tag,
-                    remote=far if act else "", archive=dirty if act else "", ref=ref if act else "")
+                    remote=far if act else "", archive=dirty if act else "", ref=ref if act else "", bundle=act and through)
 
     if tree.prunable:
         return verdict(False, "its folder is gone: git worktree prune clears it")
@@ -357,6 +423,7 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run, l
             return verdict(False, f"the Sessions row {named} names it")
         if state == "none":
             landed, why, far = landing.verdict(tree.branch, tree.head, tree)
+            through = landed and why.startswith(THROUGH)
             if not landed and auto and why == NO_PULL:
                 days, old = landing.idle(tree.head)
                 why = f"{NO_PULL}, {days:.0f} days old"
@@ -382,7 +449,7 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run, l
                 return verdict(False, f"pull request #{pull['number']} is open at its head")
             why = "a detached leftover with no open pull request"
     dirty = _dirty(tree.path, run)
-    if dirty and auto and not dirty.startswith("status unreadable"):
+    if dirty and auto and not through and not dirty.startswith("status unreadable"):
         ref = _archive_ref(root, label, tree.head, day, run)
         return verdict(True, why, pull, dirty)
     if dirty:
@@ -393,9 +460,9 @@ def _worktree(tree, grouped, found, protected, marks, holders, root, day, run, l
 
 
 def _branch(name, head, grouped, protected, rows, root, day, run, landing) -> Item:
-    def verdict(act: bool, reason: str, pull: dict | None = None, far: str = "") -> Item:
-        tag = _tag(name, day) if act and _unpushed(root, head, pull, run) else ""
-        return Item("branch", name, None, name, head, act, reason, tag, remote=far)
+    def verdict(act: bool, reason: str, pull: dict | None = None, far: str = "", bundle: bool = False) -> Item:
+        tag = _tag(name, day) if act and not bundle and _unpushed(root, head, pull, run) else ""
+        return Item("branch", name, None, name, head, act, reason, tag, remote=far, bundle=act and bundle)
 
     if name in protected:
         return verdict(False, "the default, main or a pull request's base")
@@ -412,7 +479,7 @@ def _branch(name, head, grouped, protected, rows, root, day, run, landing) -> It
             why = f"{NO_PULL}, {days:.0f} days old"
             ref = _archive_ref(root, name, head, day, run) if old else ""
             return Item("branch", name, None, name, head, old, why, ref=ref)
-        return verdict(landed, why, far=far)
+        return verdict(landed, why, far=far, bundle=why.startswith(THROUGH))
     return verdict(True, f"pull request #{pull['number']} is {state}", pull)
 
 
@@ -422,7 +489,7 @@ def line(item: Item) -> str:
     tag += f"; {item.archive}: its changes are saved first" if item.archive else ""
     tag += f"; tip kept as {item.ref}" if item.ref else ""
     tag += "; any uncommitted files go with it" if item.force else ""
-    tag += "; its commits are saved to a git bundle and restored from it first" if item.bundle else ""
+    tag += "; its commits are saved to a git bundle and restored from it first" if item.bundle and BUNDLED not in item.reason else ""
     far = f"; also delete {REMOTE}/{item.branch} at {item.remote[:8]}" if item.remote else ""
     verb = "remove" if item.act else "keep"
     return f"{verb} {item.kind} {item.name}{where}: {item.reason}{tag}{far}"
@@ -483,8 +550,21 @@ def _save(item: Item, answer: Plan, run) -> str:
     return f"saved the changes of {item.path} to {target}"
 
 
+def _bundle(item: Item, answer: Plan, run) -> str:
+    """The saved bundle's line for an item marked bundle, an empty string for any other; ArchiveError when the bundle cannot
+    be written or does not restore the tip, or when there is no trunk to bundle against."""
+    if not item.bundle:
+        return ""
+    base = answer.bundle_base or prune_archive.BUNDLE_BASE
+    if _exit(answer.root, ["merge-base", "--is-ancestor", item.head, base], run) == 0:
+        return f"kept no bundle of {item.branch}: its tip {item.head[:8]} is on {base}"
+    folder = (answer.archive_dir or records_dir() / "prune" / "archive" / answer.project) / "bundles"
+    target = prune_archive.bundle_branches(run, answer.root, folder, {item.branch: item.head}, base)
+    return f"saved branch {item.branch} at {item.head[:8]} to {target}, its tip restored from it"
+
+
 def apply(answer: Plan, run=None) -> tuple[list[str], int]:
-    """Saves a dirty tree's changes, keeps the ref, tags, removes each tree and deletes each branch plan() marked, git's own checks on (no force); a tree not dirty at the plan is read clean again first; the result lines and the number that failed."""
+    """Saves a dirty tree's changes or a bundle item's commits, keeps the ref, tags, removes each tree and deletes each branch plan() marked, git's own checks on (no force); a tree not dirty at the plan is read clean again first; the result lines and the number that failed."""
     stop_writes.check("prune apply", answer.project)
     run = run or subprocess.run
     done, failed = [], 0
@@ -495,7 +575,7 @@ def apply(answer: Plan, run=None) -> tuple[list[str], int]:
             failed += 1
             continue
         try:
-            saved = _save(item, answer, run)
+            saved = _save(item, answer, run) or _bundle(item, answer, run)
         except prune_archive.ArchiveError as exc:
             done.append(f"failed {item.kind} {item.name}: {exc}; kept")
             failed += 1

@@ -21,7 +21,8 @@ if str(REPO_ROOT) not in sys.path:
 
 import git_template  # noqa: E402
 from agent_tools import __main__ as cli  # noqa: E402
-from agent_tools import prune, prune_install  # noqa: E402
+from agent_tools import prune, prune_install, start_notes  # noqa: E402
+from tasks import dispatch_state  # noqa: E402
 
 REAL_RUN = subprocess.run
 NOW = 1797300000.0
@@ -536,6 +537,8 @@ class AutoTests(Case):
 
 
 class CommandTests(Case):
+    maxDiff = None
+
     def setUp(self):
         super().setUp()
         config = json.loads((self.profile / "lanes.json").read_text(encoding="utf-8"))
@@ -579,6 +582,61 @@ class CommandTests(Case):
         self.assertTrue(self.origin_has("feat/a"))
         status, out, _ = self.call("--remote", "--apply")
         self.assertEqual((status, self.origin_has("feat/a")), (0, False))
+
+    def test_a_dispatch_branch_landed_through_its_items_merged_pull_request_is_bundled_then_removed(self):
+        state = self.dir / "dispatch-state"
+        (self.dir / "projects.json").write_text(json.dumps({"projects": {"havne": {
+            "root": str(self.root), "github": "o/p", "profile": str(self.profile), "roadmap": {"file": "roadmap.json"},
+            "dispatch": {"client": "agent", "settings_flag": "--settings", "worktree_root": str(self.dir / "jobs"),
+                         "state_dir": str(state)}}}}), encoding="utf-8")
+        trunk = git(self.root, "rev-parse", "main")
+        (self.root / "roadmap.json").write_text(json.dumps({"version": 1, "items": [
+            {"id": "a", "state": "done", "sha": "0" * 40}, {"id": "b", "state": "open"},
+            {"id": "d", "state": "done", "sha": trunk}, {"id": "h", "state": "done", "sha": "0" * 40}]}), encoding="utf-8")
+        records = {"a": ("dispatch/a", "stale", 5), "a2": ("dispatch/a-2", "merged", 5), "w": ("dispatch/w", "batched", 6),
+                   "b": ("dispatch/b", "merged", 7), "c": ("dispatch/c", "running", 8), "d": ("dispatch/d", "done", None),
+                   "e": ("dispatch/e", "merged", 5), "f": ("dispatch/f", "merged", 5), "g": ("dispatch/g", "merged", 5),
+                   "h": ("dispatch/h", "closed", 9)}
+        for key, (branch, status, number) in records.items():
+            item = "a" if key == "a2" else key
+            dispatch_state.write(state, {**dispatch_state.new_record(item, "task", item, "m", "low", False, None),
+                                         "round": int(key == "a2"), "branch": branch, "state": status, "pr": number})
+        (dispatch_state.jobs_dir(state) / "g-1.json").write_text("{", encoding="utf-8")
+        self.pulls = [pull(5, "dispatch/batch", "MERGED", "0" * 40), pull(6, "dispatch/batch", "MERGED", "0" * 40),
+                      pull(7, "dispatch/b-2", "MERGED"), pull(8, "dispatch/c-2", "MERGED"), pull(9, "dispatch/h-2", "CLOSED")]
+        tips = {name: self.branch(name, tree=name in ("dispatch/w", "dispatch/f"))[1]
+                for name in ("dispatch/a", "dispatch/w", "dispatch/b", "dispatch/c", "dispatch/d", "dispatch/e-3",
+                             "dispatch/f", "dispatch/g", "dispatch/h")}
+        (self.dir / "dispatch-f" / "scratch.txt").write_text("x", encoding="utf-8")
+        status, out, _ = self.call("--remote")
+        self.assertEqual(status, 0)
+        lines = {row.split()[2].rstrip(":"): row.partition(": ")[2] for row in out.splitlines()[1:]}
+        through = "; its tip's own patches are not proven on the trunk, so its commits are bundled first"
+        self.assertEqual(lines, {
+            "dispatch/a": "landed through #5, the merged pull request of the dispatch item a" + through
+                          + f"; also delete origin/dispatch/a at {tips['dispatch/a'][:8]}",
+            "dispatch/w": "landed through #6, the merged pull request of the dispatch item w" + through
+                          + f"; also delete origin/dispatch/w at {tips['dispatch/w'][:8]}",
+            "dispatch/d": "landed through the dispatch item d, done at " + trunk[:12] + " on the trunk" + through
+                          + f"; also delete origin/dispatch/d at {tips['dispatch/d'][:8]}",
+            "dispatch/b": "no pull request on this branch; the roadmap item b is open",
+            "dispatch/c": "no pull request on this branch; the dispatch item c has a running job",
+            "dispatch/e-3": "no pull request on this branch, 0 days old",
+            "dispatch/f": "1 uncommitted path",
+            "dispatch/g": "no pull request on this branch; a dispatch record of the item g cannot be read",
+            "dispatch/h": "no pull request on this branch, 0 days old"})
+        status, out, _ = self.call("--remote", "--apply")
+        self.assertEqual(status, 0, out)
+        gone = {"dispatch/a", "dispatch/w", "dispatch/d"}
+        left = set(git(self.root, "branch", "--format=%(refname:short)").split())
+        self.assertEqual(left, set(tips) - gone | {"main"})
+        self.assertEqual({n for n in tips if self.origin_has(n)}, set(tips) - gone)
+        bundles = sorted((self.dir / "records" / "prune" / "archive" / "havne" / "bundles").glob("*.bundle"))
+        heads = {git(self.root, "bundle", "list-heads", str(b)) for b in bundles}
+        self.assertEqual(heads, {f"{tips[n]} refs/heads/{n}" for n in gone})
+        self.assertEqual(self.worktrees(), 2)
+        named = {s.claim for s in start_notes.unnamed("nothing here", self.root, "refs/remotes/origin/main") if s.kind == "branch"}
+        self.assertEqual(named, set(tips) - gone)
 
     def test_gh_failing_is_2_and_removes_nothing(self):
         self.branch("feat/a")

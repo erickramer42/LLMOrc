@@ -5,13 +5,14 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent_tools import tidy_schedule  # noqa: E402
+from agent_tools import prune, tidy_schedule  # noqa: E402
 from test_agent_prune import git, pull  # noqa: E402
 from test_agent_tidy import DAY, LATER  # noqa: E402
 from test_agent_tidy_schedule import NONE, ScheduleCase  # noqa: E402
@@ -82,6 +83,15 @@ class SaveTests(BundleCase):
         self.assertTrue(self.origin_has("feat/bare"))
         self.assertIn("saved 2 branches", "\n".join(lines))
         self.assertIn("scheduled remove branch feat/ended", self.log_text())
+
+    def test_a_dispatch_worktree_landed_through_its_items_pull_request_is_bundled_before_its_tree_goes(self):
+        folder, head = self.branch("dispatch/w")
+        self.pulls.append(pull(3, "dispatch/batch", "MERGED", FAR))
+        rec = {"item": "w", "round": 0, "state": "batched", "branch": "dispatch/w", "pr": 3}
+        with mock.patch.object(prune.Landing, "records", return_value=[rec]):
+            lines, failed = self.go()
+        self.assertEqual((failed, self.local_has("dispatch/w"), folder.exists()), (0, False, False), lines)
+        self.assertEqual([self.heads(b) for b in self.bundles()], [{"refs/heads/dispatch/w": head}])
 
     def test_the_bundle_leaves_out_what_origin_dev_holds_and_a_tip_on_dev_is_no_failed_backup(self):
         on_dev = self.bare("feat/ondev")
