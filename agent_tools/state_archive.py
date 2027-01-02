@@ -66,12 +66,14 @@ def _files_under(path: Path) -> Iterator[Path]:
             yield Path(folder, name)
 
 
-def select(root: Path, include: Sequence[str], exclude: Sequence[str]) -> List[Entry]:
-    """Every file the include paths and globs name, less the exclude globs (matched on the archive name), sorted and once each."""
+def select(root: Path, include: Sequence[str], exclude: Sequence[str], extra: Sequence[Path] = ()) -> List[Entry]:
+    """Every file the include paths and globs name, and each `extra` file that exists (hosts.json, ADR-0242), less the exclude
+    globs (matched on the archive name), sorted and once each."""
     blocked = [_glob(g) for g in exclude]
     found = {}
-    for pattern in include:
-        for match in glob.glob(pattern, root_dir=str(root), recursive=True, include_hidden=True):
+    named = [glob.glob(p, root_dir=str(root), recursive=True, include_hidden=True) for p in include]
+    for matches in named + [[str(p)] for p in extra if Path(p).is_file()]:
+        for match in matches:
             for path in _files_under(Path(root, match)):
                 arc = arcname(path, root)
                 if arc in found or any(b.fullmatch(arc) for b in blocked):

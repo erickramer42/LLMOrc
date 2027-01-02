@@ -213,6 +213,11 @@ def _add_range_commands(sub) -> None:
     sr.add_argument("--to", metavar="DIR", help="restore into this new or empty folder (default archive: the newest state archive)")
     sr.add_argument("--name", help="with --to, the archive or transcript to restore")
     sr.add_argument("--key", help="with --to and a transcript, the private key file kept offline")
+    hs = sub.add_parser("hosts", help="The registry of machines, read only: hosts.json beside projects.json and the hosts today's keys imply (ADR-0242)")
+    hs.nested = hs.add_subparsers(dest="hosts_cmd", required=True)
+    hs.nested.add_parser("list", help="one line per host from the file and the places folder, an implied host marked with the key it is read from; no network call")
+    hc = hs.nested.add_parser("check", help="probe each host read only (up, free memory, src and lock there, tools found); exit 1 when the named host is down")
+    hc.add_argument("name", nargs="?", help="the one host to probe (default: every host, exit 0)")
 
 
 def _add_pr_commands(sub) -> None:

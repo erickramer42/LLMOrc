@@ -95,6 +95,10 @@ class StateBackupTest(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"FAKE_SSH_HOME": self.home.as_posix(), "FAKE_SSH_BASH": BASH})
         patch.start()
         self.addCleanup(patch.stop)
+        self.hosts_file = self.root / "hosts.json"
+        hosts_patch = mock.patch.object(state_backup.hosts, "hosts_path", return_value=self.hosts_file)
+        hosts_patch.start()
+        self.addCleanup(hosts_patch.stop)
         self.cfg = parse(block(transcripts={"root": str(self.sessions), "public_key": str(self.base / "pub.pem")}), "demo", self.root)
         self.host = Host(SshTransport("user@backup-host", (sys.executable, str(FAKE))), "backups/demo")
 
@@ -110,16 +114,21 @@ class StateBackupTest(unittest.TestCase):
         return self.home / "backups/demo" / kind
 
     def test_select_takes_the_includes_less_the_excludes_once_each_in_order(self):
-        arcs = [e.arc for e in state_archive.select(self.root, self.cfg.include, self.cfg.exclude)]
-        self.assertEqual(arcs, [".client/settings.json", ".env", "leak.txt", "mcp_records/a.json",
+        self.put(self.hosts_file, '{"hosts": {}}')
+        extra = (self.hosts_file, self.root / "absent.json", self.root / "projects.json")
+        arcs = [e.arc for e in state_archive.select(self.root, self.cfg.include, self.cfg.exclude, extra)]
+        self.assertEqual(arcs, [".client/settings.json", ".env", "hosts.json", "leak.txt", "mcp_records/a.json",
                                 "mcp_records/tasks/board.json", "notes.txt", "projects.json"])
 
     def test_dry_run_reads_everything_and_writes_nothing_on_the_host(self):
         code, lines = self.run_apply(apply=False)
+        self.assertIn("state: 5 files", "\n".join(lines))
+        self.put(self.hosts_file, '{"hosts": {}}')
+        code, lines = self.run_apply(apply=False)
         text = "\n".join(lines)
         self.assertEqual(code, 0)
         self.assertIn("dry run", text)
-        self.assertIn("state: 5 files", text)
+        self.assertIn("state: 6 files", text)
         self.assertIn("2 refused", text)
         self.assertIn("refused .env: a credential file name (.env)", text)
         self.assertIn("refused leak.txt: holds a GitHub token", text)

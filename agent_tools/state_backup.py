@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from agent_tools import state_archive, state_backup_record, state_retention, state_transcripts
+from agent_tools import hosts, state_archive, state_backup_record, state_retention, state_transcripts
 from agent_tools.state_backup_config import Config, StateBackupError, load
 from agent_tools.state_backup_host import Host, SshTransport
 from tasks import job_install
@@ -83,7 +83,7 @@ def _send_transcripts(cfg: Config, host: Host, items, now: datetime, records: Pa
 def execute(cfg: Config, apply: bool, host: Host, records: Path, now: datetime,
             encrypt=state_transcripts.openssl_encrypt) -> Tuple[int, List[str]]:
     """(exit code, report lines): 0 when every set copied or the dry run read, 1 when one failed or the disk guard refused."""
-    entries = state_archive.select(cfg.root, cfg.include, cfg.exclude)
+    entries = state_archive.select(cfg.root, cfg.include, cfg.exclude, (hosts.hosts_path(),))
     manifest = state_backup_record.read(state_backup_record.manifest_path(records, cfg.project))
     listing, used = _used(host)
     where = f"{cfg.host}:{cfg.folder}"
