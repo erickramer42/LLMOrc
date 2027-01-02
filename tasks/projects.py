@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional, Tuple
 
-from tasks import code_host, github_host, profile_pin, route_rules, router, skills_config, sweeps_rule
+from tasks import code_host, github_host, profile_pin, projects_local, route_rules, router, skills_config, sweeps_rule
 from tasks import lane_docs as lane_docs_rule
 from tasks.projects_coordination import CoordinationRule, _coordination_rule
 from tasks.route_rules import RouteRule
@@ -174,7 +174,7 @@ def projects_path() -> Path:
     main = _main_checkout(REPO_ROOT)
     if main is not None and (main / "projects.json").exists():
         return main / "projects.json"
-    return here
+    return projects_local.repo_local(Path.cwd()) or here
 
 
 def profile_dir(project: str) -> Path:

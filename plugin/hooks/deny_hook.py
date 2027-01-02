@@ -74,8 +74,8 @@ def plain_read(command: str, powershell: bool = False) -> bool:
 
 HOOK_MODULES = ("plugin/__init__.py", "plugin/hooks/__init__.py", "plugin/hooks/common.py", "plugin/hooks/deny_hook.py",
                 "plugin/hooks/deny_rules.py", "plugin/hooks/dispatch_live.py", "plugin/hooks/last_good.py", "plugin/hooks/notice_cmd.py", "plugin/hooks/pr_text_ok.py", "plugin/hooks/shell_code.py", "plugin/hooks/shell_commands.py", "plugin/hooks/shell_scan.py", "plugin/hooks/shell_text.py", "plugin/hooks/web_mark.py", "tasks/__init__.py", "tasks/code_host.py", "tasks/coord_restart_config.py", "tasks/github_host.py", "tasks/lane_docs.py",
-                "tasks/profile_pin.py", "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/route_rules.py",
-                "tasks/router.py", "tasks/skills_config.py", "tasks/sweeps_rule.py")
+                "tasks/profile_pin.py", "tasks/projects.py", "tasks/projects_ask.py", "tasks/projects_coordination.py", "tasks/projects_local.py",
+                "tasks/route_rules.py", "tasks/router.py", "tasks/skills_config.py", "tasks/sweeps_rule.py")
 
 
 def _module_paths() -> List[Path]:

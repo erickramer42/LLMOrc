@@ -200,6 +200,72 @@ jobs:
       - name: Check the install through its entry points, no model
         working-directory: ${{ runner.temp }}/toy
         run: python "$GITHUB_WORKSPACE/plugin" check .
+  package:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build the wheel
+        run: pip wheel --no-deps -w dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*.whl
+          if-no-files-found: error
+  package-install:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: '3.13'
+      - name: Install the README's way from the built wheel, with no checkout
+        env:
+          PIPX_DEFAULT_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: |
+          pipx install dist/*.whl
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
+      - name: A small fixture repository with one test, on a branch off main
+        run: |
+          mkdir -p "$RUNNER_TEMP/fixture" && cd "$RUNNER_TEMP/fixture"
+          git init -q -b main
+          printf 'def add(a, b):\n    return a + b\n' > calc.py
+          printf 'import unittest\n\nfrom calc import add\n\n\nclass AddTests(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n' > test_calc.py
+          git add -A
+          git -c user.email=ci@example.invalid -c user.name=ci commit -qm fixture
+          git switch -q -c change
+          printf '\n\ndef sub(a, b):\n    return a - b\n' >> calc.py
+          git -c user.email=ci@example.invalid -c user.name=ci commit -qam "feat(calc): add sub"
+          cp .git/info/exclude "$RUNNER_TEMP/exclude.before"
+      - name: Set up, run the precheck and uninstall, leaving no file
+        working-directory: ${{ runner.temp }}/fixture
+        run: |
+          llmorch-plugin setup . --dry-run
+          test -z "$(git status --porcelain --ignored)"
+          llmorch-plugin setup . --yes
+          llmorch-tools precheck --project fixture --repo .
+          llmorch-plugin setup . --uninstall --yes
+          git status --porcelain --ignored
+          test -z "$(git status --porcelain --ignored)" || { echo "::error::setup --uninstall left the files above: fix plugin/setup_repo.py"; exit 1; }
+          cmp .git/info/exclude "$RUNNER_TEMP/exclude.before" || { echo "::error::setup --uninstall changed .git/info/exclude: fix plugin/setup_repo.py"; exit 1; }
   image:
     needs: changes
     if: needs.changes.outputs.image == 'true'
@@ -260,7 +326,7 @@ jobs:
           python scripts/pyright_check.py check "$BASE" HEAD --require
 
   ci-ok:
-    needs: [changes, core, macos, docs, comments, mcp-server, plugin, image, dashboard, types]
+    needs: [changes, core, macos, docs, comments, mcp-server, plugin, package, package-install, image, dashboard, types]
     if: always()
     runs-on: ubuntu-latest
     steps:

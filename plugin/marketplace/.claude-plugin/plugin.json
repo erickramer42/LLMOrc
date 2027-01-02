@@ -1,0 +1,6 @@
+{
+  "name": "llmorch-setup",
+  "version": "1.0.0",
+  "description": "Installs the llmorch tools from this repository's git URL and sets them up in the repository you work in, asking before each file.",
+  "license": "MIT"
+}
