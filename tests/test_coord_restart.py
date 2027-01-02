@@ -447,7 +447,7 @@ class HandoffAndRunTests(RunCase):
     def test_after_a_refusal_for_typing_the_run_reads_every_check_each_poll_until_a_pass_a_stale_save_or_its_end(self):
         """2027-01-02: a save refused for typing at 02:16 was read again only by the sweep, at 02:17 and 02:27. Now the
         detached run reads every check again each typing_poll_s for up to 10 minutes, counting no retry and logging
-        one line; a newer save's request ends it without a write."""
+        one line; a newer save's request ends it without a write, and a /clear by hand drops the request."""
         newer = "2027-01-15T08:30:00Z"
         for name, at, change, want, polls, events in (
                 ("a pass inside the polling window", 3, lambda: setattr(self, "idle", 10_000.0), "restarted;", 3,
@@ -456,12 +456,17 @@ class HandoffAndRunTests(RunCase):
                  "does not hold", 2, [("refused", None, None)]),
                 ("a newer save's request during the polling", 2, lambda: self.request(confirmed_utc=newer),
                  "a newer save's request", 2, []),
+                ("a /clear by hand during the polling", 2, lambda: coord_save.write_json(coord_save.session_path(
+                    self.where), {"session_id": "s2", "transcript_path": str(self.transcript)}), None, 2,
+                 [("cleared", None, None)]),
                 ("the polling's end", None, None, "has the focus and its input has been idle 5 s, under 30 s", 30,
                  [("refused", "focused", 5)])):
             with self.subTest(name):
                 self.fg, self.idle, self.alive, self.opened, slept = 50, 5.0, {100, 101}, [], []
                 self.write(saved())
                 coord_save.write_json(self.where, self.record)
+                coord_save.write_json(coord_save.session_path(self.where),
+                                      {"session_id": "s1", "transcript_path": str(self.transcript)})
                 coord_save.log_path("demo", "coord1").unlink(missing_ok=True)
                 coord_run.path_of(self.proj, self.rule, "done").unlink(missing_ok=True)
                 self.request()
@@ -472,14 +477,17 @@ class HandoffAndRunTests(RunCase):
                         change()
 
                 lines = coord_run.run(self.proj, self.rule, self.env()._replace(sleep=sleep))
-                self.assertIn(want, lines[0])
+                self.assertTrue(lines == [] if want is None else want in lines[0], lines)
                 self.assertEqual(slept.count(20), polls)
                 rows = [json.loads(x) for x in coord_save.log_path("demo", "coord1").read_text("utf-8").splitlines()] \
                     if coord_save.log_path("demo", "coord1").exists() else []
                 self.assertEqual([(r["event"], r.get("window"), r.get("input_idle")) for r in rows], events)
-                self.assertEqual([r["polls"] for r in rows], [polls] * len(rows))
+                self.assertEqual([r.get("polls") for r in rows if r["event"] != "cleared"],
+                                 [polls] * len([r for r in rows if r["event"] != "cleared"]))
                 left = self.read("restart")
-                if name.startswith("a newer"):
+                if name.startswith("a /clear"):
+                    self.assertEqual(left, {})
+                elif name.startswith("a newer"):
                     self.assertEqual((left["confirmed_utc"], "refused" in left), (newer, False))
                 elif events[0][0] == "refused":
                     self.assertEqual((left["retries"], want in left["refused"]), (0, True), "no poll uses up a retry")
