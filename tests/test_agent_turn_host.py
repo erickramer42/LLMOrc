@@ -123,22 +123,30 @@ class Served(SlotCase, ProjectCase):
         return sorted(p.name for p in self.root.glob("build-remote*.lock") if p.is_dir() and any(p.iterdir()))
 
     def test_a_free_host_builds_and_tests_the_run_there_and_it_reads_as_a_local_run(self):
-        run = self.serve(extra=("-R", "Qml|Core"))
-        self.assertEqual((run.mode, run.rc, run.steps),
-                         ("split", 0, ["bash linux.sh build app rc=0", "bash linux.sh test app -R Qml|Core rc=0"]))
-        self.assertEqual(self.ssh.kinds(), ["probe", "check", "tree", "build", "list", "test"])
-        self.assertEqual(self.ssh.calls[-2][1], 'cd "$HOME/src/havne" && ( ctest --test-dir build -N -R \'Qml|Core\' )')
-        self.assertEqual(self.ssh.calls[-1][1],
-                         'cd "$HOME/src/havne" && ( ctest --test-dir build -j 6 -R \'Qml|Core\' )')
-        self.assertEqual(self.ssh.calls[3][1], 'cd "$HOME/src/havne" && ( cmake --build build -j 6 )')
-        (argv, senv), = self.synced
-        self.assertEqual((argv, senv["LINUX_HOST"], senv["WSL_SRC"], senv["SYNC_LOCK"]),
-                         (["sync-tree", "job"], HOST, "$HOME/src/havne", LOCK))
-        self.assertEqual(self.shown, ["built\n100% tests passed\n"])
-        self.assertEqual((self.holding, self.remote_held()), (["build-remote.lock"], []))
-        self.assertTrue(self.wsl.is_dir())
-        self.assertEqual(self.said, ["turn: the wsl build lock had no free place: this run was built and tested on "
-                                     "the remote build lock's host"])
+        cases = [("a regex", ("-R", "Qml|Core"), " -R 'Qml|Core'"),
+                 ("a regex in the queue script's second quotes", ("-R", "'Qml|Core'"), " -R 'Qml|Core'"),
+                 ("a regex in double quotes", ("-R", '"^(Qml|Core)\\."'), " -R '^(Qml|Core)\\.'"),
+                 ("the long form", ("--tests-regex=Qml",), " --tests-regex=Qml")]
+        for label, extra, args in cases:
+            with self.subTest(label):
+                self.said, self.shown, self.synced = [], [], []
+                run = self.serve(extra=extra)
+                self.assertEqual((run.mode, run.rc, run.steps),
+                                 ("split", 0, ["bash linux.sh build app rc=0",
+                                               f"bash linux.sh test app {' '.join(extra)} rc=0"]))
+                self.assertEqual(self.ssh.kinds(), ["probe", "check", "tree", "build", "list", "test"])
+                self.assertEqual(self.ssh.calls[-2][1], f'cd "$HOME/src/havne" && ( ctest --test-dir build -N{args} )')
+                self.assertEqual(self.ssh.calls[-1][1],
+                                 f'cd "$HOME/src/havne" && ( ctest --test-dir build -j 6{args} )')
+                self.assertEqual(self.ssh.calls[3][1], 'cd "$HOME/src/havne" && ( cmake --build build -j 6 )')
+                (argv, senv), = self.synced
+                self.assertEqual((argv, senv["LINUX_HOST"], senv["WSL_SRC"], senv["SYNC_LOCK"]),
+                                 (["sync-tree", "job"], HOST, "$HOME/src/havne", LOCK))
+                self.assertEqual(self.shown, ["built\n100% tests passed\n"])
+                self.assertEqual((self.holding, self.remote_held()), (["build-remote.lock"], []))
+                self.assertTrue(self.wsl.is_dir())
+                self.assertEqual(self.said, ["turn: the wsl build lock had no free place: this run was built and "
+                                             "tested on the remote build lock's host"])
 
     def test_a_red_on_the_host_is_the_runs_red_and_is_not_run_again_here(self):
         for label, codes, steps in (("the build", {"build": 2}, ["bash linux.sh build app rc=2"]),
@@ -168,6 +176,8 @@ class Served(SlotCase, ProjectCase):
                                                                                    "lock's host exited 1"),
                  ("a local test listed", {}, {"listed": "  Test #4: SocketCanBusTest.x\n"}, asked + ["build", "list"],
                   "SocketCanBusTest.x runs here only (turn.queues.linux.host.local_tests)"),
+                 ("an empty listing", {}, {"listed": "\nTotal Tests: 0\n"}, asked + ["build", "list"],
+                  "names no test these arguments select"),
                  ("the connection lost in the tests", {"test": 255}, {}, asked + ["build", "list", "test"],
                   f"{HOST} went quiet over ssh during the tests"),
                  ("no test named", {}, {"extra": ()}, [], "it names no tests with -R")]

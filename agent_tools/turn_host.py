@@ -82,6 +82,13 @@ def _local(cfg: Section, text: str) -> str:
     return next((n for n in names if any(re.search(p, n) for p in cfg.local_tests)), "")
 
 
+def _unwrap(arg: str) -> str:
+    """The argument without one matching pair of single or double quotes around it: a queue script that passes its
+    arguments through a shell unquoted documents a regex with ( | ) in a second pair, which the host's bash command
+    quotes itself."""
+    return arg[1:-1] if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in "'\"" else arg
+
+
 def _show(text: str) -> None:
     sys.stdout.write(text)
     sys.stdout.flush()
@@ -103,7 +110,7 @@ def serve(proj, q, plan: turn.Plan, mode: str, extra: list, top: str, branch: st
     if slot.q.held is not None or slot.passes_through() or not _busy(slot):
         return None
     back = f": this run goes back to the {slot.rule.label()}"
-    if cfg.local_tests and not any(a in SELECTS or a.startswith("-R") for a in extra):
+    if cfg.local_tests and not any(a in SELECTS or a.startswith(("-R", "--tests-regex=")) for a in extra):
         say(f"turn: it names no tests with -R, so it runs tests turn.queues.{plan.queue}.host.local_tests keeps "
             f"here{back}")
         return None
@@ -125,7 +132,7 @@ def serve(proj, q, plan: turn.Plan, mode: str, extra: list, top: str, branch: st
 def _on_host(cfg: Section, plan: turn.Plan, host, extra: list, show) -> turn.Run | str:
     """The run, or why the host did not take it to an end. The output is shown once the run's exit is known, so a run
     that goes back shows only its own."""
-    args = "".join(f" {shlex.quote(a)}" for a in extra)
+    args = "".join(f" {shlex.quote(_unwrap(a))}" for a in extra)
     if not host.open(cfg.timeout_s):
         return host.off
     run = turn.Run("split")
@@ -143,6 +150,8 @@ def _on_host(cfg: Section, plan: turn.Plan, host, extra: list, show) -> turn.Run
             return host.off
         if listed[0]:
             return f"the test list on the {host.label()}'s host exited {listed[0]}"
+        if not any(map(NAMED.match, listed[1].splitlines())):
+            return f"the test list on the {host.label()}'s host names no test these arguments select"
         kept = _local(cfg, listed[1])
         if kept:
             return f"{kept} runs here only (turn.queues.{plan.queue}.host.local_tests)"
