@@ -522,7 +522,8 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     """The state of a ready or armed job pull request: armed only after the head, safety, overlap (overlap_why) and body
     checks; a coordinator's pass of the overlap at this head (pr_check_pass, ADR-0204) skips that hold and is named in the note.
     A pre-read that could not run, or whose blocker at this head waits on a fix round not yet run (dispatch_preread.held),
-    holds it and disarms it unless its owner armed it."""
+    holds it and disarms it unless its owner armed it; so does an earlier record's such blocker when `rec` is a round that
+    ended blocked or failed without a pre-read of its own (dispatch_preread.state_held), as it may have done no work."""
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
@@ -530,6 +531,8 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     unread = (dispatch_preread.unavailable(rec)
               or dispatch_preread.held(rec, pull["head"],
                                        lambda: dispatch_preread.hand_check(Board(), cfg.github, pull["number"], pull["head"]))
+              or (dispatch_preread.state_held(cfg.state_dir, Board(), cfg.github, pull["number"], pull["head"])
+                  if not rec.get("pre_read") and rec.get("state") in dispatch_preread.NOT_RAN_ENDS else None)
               or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
               or dispatch_list_check.held(rec, pull["head"]))
     if unread:
