@@ -14,7 +14,7 @@ from typing import Callable, List, Optional, Tuple
 from tasks import client_adapter, dispatch_hand_read, dispatch_job, dispatch_preread, dispatch_state, routes
 from tasks import replay_pilot as rp
 
-GAIA_URL, PIN, TASKS_FILE = "https://github.com/amd/gaia.git", "b5f57fdba35d6b0b3c3d3f3fa1bf89f60868a78e", "eval/tasks/tasks.json"
+PIN, TASKS_FILE = "b5f57fdba35d6b0b3c3d3f3fa1bf89f60868a78e", "eval/tasks/tasks.json"
 SUITE, EASY, RESERVE_SUITE = "gaia-fixes", "gaia-fixes-easy", "gaia-features"
 CHOSEN = ("gf-6985", "gf-6844", "gf-7575", "gf-6607", "gf-8165", "gf-7025", "gf-8103", "gf-8291", "gf-8069", "gf-8210")
 SEED, MODEL, EFFORT = "M-96", "opus", "high"
@@ -175,6 +175,7 @@ class Step:
         cap, wall = self.room()
         settings, log = self.tree.parent / f"{name}.settings.json", self.logs / f"{self.stem}-{name}.jsonl"
         settings.write_text(json.dumps({"permissions": {"deny": list(no_tools)}}), encoding="utf-8")
+        routes.client_send(self.cfg, MODEL, tree=self.tree)
         argv = self.adapter.job_argv(self.cfg.client, MODEL, EFFORT, (self.cfg.settings_flag, settings), None, tools, no_tools,
                                      cap, tools) + list(extra)
         code = self.client(argv, prompt, self.tree, log, self.env, wall)
@@ -197,6 +198,7 @@ class Step:
             return [], "no room left in the attempt"
         settings = self.tree.parent / f"{name}.settings.json"
         settings.write_text(json.dumps({"permissions": {"deny": list(READ_NO_TOOLS)}}), encoding="utf-8")
+        routes.client_send(self.cfg, MODEL, read=True, tree=self.tree)
         argv = self.adapter.read_argv(self.cfg.client, MODEL, READ_TOOLS, READ_NO_TOOLS, cap, (self.cfg.settings_flag, settings),
                                       EFFORT)
         try:
