@@ -119,6 +119,10 @@ async def _run(code: BoardCode, step):
             return step(loaded)
         except (loaded.board_module.TaskError, loaded.projects_module.ProjectError) as exc:
             raise ToolError(str(exc)) from None
+        except Exception as exc:  # noqa: BLE001
+            # trap: the client sees only "Error executing tool"; the audit row keeps what raised
+            note_audit(exception=f"{type(exc).__name__}: {str(exc)[:200]}")
+            raise
     return await anyio.to_thread.run_sync(call)
 
 

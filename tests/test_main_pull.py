@@ -367,9 +367,8 @@ class MainPullTests(unittest.TestCase):
     def test_restart_files_are_what_the_server_imports_and_does_not_reload(self):
         done = subprocess.run([sys.executable, "-c", SERVER_IMPORTS], cwd=ROOT, capture_output=True,
                               text=True, encoding="utf-8", check=True)
-        from mcp_server import board_code
-        reloaded = {name.replace(".", "/") + ".py" for name in board_code.MODULES
-                    if name.startswith("tasks.")}
+        # trap: a reload follows only a change in the hashed files, so the others still need a restart
+        reloaded = {path for path in main_pull.BOARD_CODE if path.startswith("tasks/")}
         self.assertEqual(sorted(set(done.stdout.split()) - reloaded),
                          sorted(main_pull.RESTART_FILES))
 
