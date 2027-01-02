@@ -399,11 +399,19 @@ def tidy_targets(repo: str, files: List[str], dirs: Tuple[str, ...], database: D
     return list(dict.fromkeys(run)), missing, notes
 
 
-def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_db: str = "", soft: bool = False
-               ) -> Result:
+class Tidied(NamedTuple):
+    """What clang-tidy's run on one machine gave: the result, and whether that machine could run it at all (a
+    clang-tidy found, at CI's pin or newer, and a compile database)."""
+    result: Result
+    ran: bool = True
+
+
+def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_db: str = "", soft: bool = False,
+               lanes: Optional[Path] = None, project: str = "") -> Result:
+    """clang-tidy on the range's changed C++; with lanes.json's `hosts.steps.tidy`, on a hosts.json host first (or,
+    with prefer local, only when this machine cannot run it), this machine taking it when no host does (ADR-0242)."""
     name = "clang-tidy"
     files = changed_files(run, repo, base, head)
-    cannot = "skipped" if soft else "fail"
     try:
         dirs = tidy_dirs(_read(repo, TIDY_SCRIPT))
     except PrecheckError as exc:
@@ -411,34 +419,65 @@ def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_
     covered = [f for f in files if f.split("/", 1)[0] in dirs and f.endswith(SOURCE_EXT + HEADER_EXT)]
     if not covered:
         return Result(name, "skipped", [f"no changed C or C++ under {', '.join(d + '/' for d in dirs)}"])
-    binary = _tidy_binary(repo, env, run)
-    pin = tidy_pin(_read(repo, TIDY_PIN))
-    if not binary:
-        return _not_run(repo, run, soft, _install_hint("clang-tidy is not installed"), "fail")
+    from agent_tools import precheck_tidy_host
+    placement, said = precheck_tidy_host.placement(lanes, env, project)
+    if placement is not None and placement.spec.prefer == "remote":
+        got = precheck_tidy_host.serve(placement, repo, base, head, files, dirs, covered, run, env, project, said)
+        if got is not None:
+            return got
+    here = _tidy_here(repo, base, head, run, env, compile_db, soft, files, dirs, covered)
+    if placement is not None and placement.spec.prefer == "local" and not here.ran:
+        got = precheck_tidy_host.serve(placement, repo, base, head, files, dirs, covered, run, env, project, said)
+        if got is not None:
+            return got
+    return here.result._replace(detail=said + here.result.detail) if said else here.result
+
+
+def tidy_admit(binary: str, run: Runner, repo: str, pin: str, env: dict, cannot: str,
+               hint: Callable[[str], str] = lambda why: why, shown: str = "") -> Tuple[Optional[Result], List[str]]:
+    """(the refusal when the binary cannot judge the range, else None; the warning for one newer than CI's pin);
+    `shown` names where the binary is, the binary itself by default."""
     code, out = run([binary, "--version"], repo, None)
     version = re.search(r"version ([0-9.]+)", out)
     if code != 0 or not version:
-        return Result(name, "fail", [f"{binary} does not run: {out.strip()[:120]}"])
-    warning = []
+        return Result("clang-tidy", "fail", [f"{shown or binary} does not run: {out.strip()[:120]}"]), []
     if version.group(1) != pin and env.get("CLANG_TIDY_ANY") != "1":
         if _major(version.group(1)) <= _major(pin):
-            return Result(name, cannot, [_install_hint(f"clang-tidy at {binary} is {version.group(1)}; CI pins {pin}")])
-        warning = [f"warning: clang-tidy {version.group(1)} is newer than CI's {pin}: a pass here is not "
-                   "proof CI passes"]
+            return Result("clang-tidy", cannot,
+                          [hint(f"clang-tidy at {shown or binary} is {version.group(1)}; CI pins {pin}")]), []
+        return None, [f"warning: clang-tidy {version.group(1)} is newer than CI's {pin}: a pass here is not "
+                      "proof CI passes"]
+    return None, []
+
+
+def tidy_notes(repo: str, covered: List[str]) -> List[str]:
+    if not precheck_tidy.has_ratchet(repo):
+        return []
+    return [f"{h}: a header's size baseline lines are judged by an unsharded tidy run alone: left to CI"
+            for h in covered if h.endswith(HEADER_EXT)]
+
+
+def _tidy_here(repo: str, base: str, head: str, run: Runner, env: dict, compile_db: str, soft: bool, files: List[str],
+               dirs: Tuple[str, ...], covered: List[str]) -> Tidied:
+    cannot = "skipped" if soft else "fail"
+    binary = _tidy_binary(repo, env, run)
+    pin = tidy_pin(_read(repo, TIDY_PIN))
+    if not binary:
+        return Tidied(_not_run(repo, run, soft, _install_hint("clang-tidy is not installed"), "fail"), False)
+    refused, warning = tidy_admit(binary, run, repo, pin, env, cannot, _install_hint)
+    if refused is not None:
+        return Tidied(refused, False)
     database, borrowed = _external_database(repo, compile_db) if compile_db else _database(repo), []
     if not database and not compile_db:
         database, borrowed = _main_database(repo, run)
     if not database:
-        return _not_run(repo, run, soft, _no_database(repo, compile_db), "skipped")
+        return Tidied(_not_run(repo, run, soft, _no_database(repo, compile_db), "skipped"), False)
     if soft:
         precheck_tidy.reset(_common_dir(run, repo))
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
-    if precheck_tidy.has_ratchet(repo):
-        notes += [f"{h}: a header's size baseline lines are judged by an unsharded tidy run alone: left to CI"
-                  for h in covered if h.endswith(HEADER_EXT)]
     changed = changed_lines(run, repo, base, head) if warning else None
-    return _run_tidy(repo, binary, database, targets, missing, warning + borrowed + notes, run, changed,
-                     bool(borrowed))
+    return Tidied(_run_tidy(repo, binary, database, targets, missing, warning + borrowed + notes + tidy_notes(repo, covered),
+                            run, changed, bool(borrowed)))
 
 
 def _not_run(repo: str, run: Runner, soft: bool, reason: str, status: str) -> Result:
@@ -595,10 +634,12 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
           compile_db: str = "", soft: bool = False, test_paths: Tuple[str, ...] = (),
           generated: Optional[dict] = None, checks: Optional[List[dict]] = None,
           ui_sources: Optional[List[dict]] = None, ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None, caps: Optional[dict] = None,
-          trunk: str = "", host: str = github_host.DEFAULT_HOST) -> List[Result]:
+          trunk: str = "", host: str = github_host.DEFAULT_HOST, lanes: Optional[Path] = None,
+          project: str = "") -> List[Result]:
     """Each cheap check of the range; `trunk` is the ref of the project's dispatch trunk (see trunk_ref), which the ADR
     check reads as `--trunk` and the prose result reads to tell the branch's own commits and lines from landed ones;
-    `host` is the project's github_host, the server its pull request text is read from."""
+    `host` is the project's github_host, the server its pull request text is read from; `lanes` the project's
+    lanes.json, whose `hosts.steps.tidy` may put clang-tidy on a hosts.json host."""
     env = dict(os.environ) if env is None else env
     base, head, notes = resolve_range(run, repo, spec)
     workflow = _read(repo, WORKFLOW)
@@ -635,7 +676,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
     if types:
         results.append(types)
     if tidy and _read(repo, TIDY_SCRIPT):
-        results.append(tidy_check(repo, base, head, run, env, compile_db, soft))
+        results.append(tidy_check(repo, base, head, run, env, compile_db, soft, lanes, project))
     if tidy:
         syntax = precheck_syntax.check(repo, changed_files(run, repo, base, head), _databases(repo, compile_db), run,
                                        env, Result)

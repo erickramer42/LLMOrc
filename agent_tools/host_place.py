@@ -242,6 +242,20 @@ def reach(step: str, lanes: Path | None, environ: dict, say=build_lock.say_stder
     return Reached(None, "", tuple(tried))
 
 
+def tree_targets(step: str, lanes: Path | None, environ: dict, project: str, say=build_lock.say_stderr
+                 ) -> Placement | None:
+    """The hosts of a step whose tree is sent into the host's copy as a bundle (tidy; ADR-0242 step 6): hosts.json's
+    that fit it in file order and run sh (not windows), each reached by its own address variable. None when
+    lanes.json's hosts.steps leaves the step out (or the registry cannot be read, said in one line), so the step runs
+    on this machine as before; an old key implies no host for it."""
+    spec, filed = _config(step, SimpleNamespace(source=lanes), say)
+    if spec is None:
+        return None
+    out = [Target(h, as_rule(h, None, "", project), environ, h.name) for h in filed
+           if fits(h, step, spec) and h.os != "windows"]
+    return Placement(step, spec, out, _here(filed))
+
+
 def place_lock(host: Host, folder: Path, top: str, environ: dict) -> build_lock.BuildLock:
     """The host's places, shared by every project of this machine: `host-<name>.lock`, `.2` and on to max_jobs."""
     q = test_lock.Queue(folder, f"host-{host.name}", test_lock.who(top, env=environ), room=lambda: host.max_jobs,

@@ -96,7 +96,7 @@ def precheck_command(args) -> int:
                                       generated=generated, checks=section.get("checks"), ui_sources=ui, ui_flows=flows,
                                       screens=section.get("screens"), caps=precheck_caps.options(section),
                                       trunk=precheck.trunk_ref(precheck.run_process, repo, trunk_branch(proj, "")),
-                                      host=proj.github_host if proj else github_host.DEFAULT_HOST)
+                                      host=proj.github_host if proj else github_host.DEFAULT_HOST, **tidy_hosts(proj))
             results += extra(repo, spec, results) if extra else []
             results += precheck_adr.results(repo, spec, trunk=trunk_branch(proj, ""))
             results += open_claims.precheck_results(
@@ -207,9 +207,16 @@ def pre_push_check(proj, repo: str, compile_db: str | None = None):
         return precheck_hook.pre_push(repo, pushed, compile_db, test_paths=tuple(section.get("test_paths", ())),
                                       generated=generated, checks=section.get("checks"), extra=with_adr(extra, trunk_branch(proj, "")), ui_sources=ui,
                                       ui_flows=flows, screens=section.get("screens"), caps=precheck_caps.options(section),
-                                      trunk=trunk_branch(proj, ""))
+                                      trunk=trunk_branch(proj, ""), **tidy_hosts(proj))
 
     return scope, checked
+
+
+def tidy_hosts(proj) -> dict:
+    """The check's lanes and project when the project has a lanes.json, whose hosts.steps.tidy may put clang-tidy on
+    a hosts.json host; none without one."""
+    path = proj.profile / "lanes.json" if proj is not None and getattr(proj, "profile", None) is not None else None
+    return {"lanes": path, "project": proj.name} if path is not None and path.is_file() else {}
 
 
 def trunk_branch(proj, default: str = "main") -> str:
