@@ -161,7 +161,6 @@ The measurements from M-80: each prediction as registered, the result and the de
 - Two Quote Arms on the Combined Local Reader Against a Fresh Control on Corpus v2 (M-80)
 - The Computed Facts Rerun at Ten Reads per Corpus v2 Fixture (M-81)
 - Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items (M-85)
-- A Headless Hand Check Beside the Coordinator's (M-86)
 
 ## [Measurements 82 and after](measurements-82-on.md)
 
@@ -175,9 +174,10 @@ The measurements from M-82: each prediction as registered, the result and the de
 
 ## [Measurements 95 and after, with M-84](measurements-95-on.md)
 
-The measurements from M-95, and M-84, moved here from measurements-82-on.md for room: each prediction as registered, the result and the decision.
+The measurements from M-95, M-84 moved here from measurements-82-on.md and M-86 moved here from measurements-80-on.md, for room: each prediction as registered, the result and the decision.
 
 - The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
+- A Headless Hand Check Beside the Coordinator's (M-86)
 - Sonnet on M-89's Non-Safety Reference Heads and Ten Controls, One Read Each (M-95)
 - A Plan and One Read of It Before Any Code, Against No Plan, on llmorch's Items of Size M or Tagged Safety (M-96)
 - A Plain Agent, pstack and Takkel on Ten of amd/gaia's Public Fix Tasks (M-97)

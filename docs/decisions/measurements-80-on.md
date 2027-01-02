@@ -219,7 +219,8 @@ The numbers are on corpus v2, tuned-on evidence; corpus v3 stays unopened.
 
 ## M-85: Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items
 
-Status: Registered 2026-12-28, before any sample. No result yet.
+Status: Recorded 2027-01-02 on 20 items an arm; the ship rule fails on cost (the `sonnet` mean is 5 to 7% lower, 30% needed), so
+`opus` stays the default for these items. The findings were not labeled.
 Registered: 704a7f9a77be345754ae63a7dc10913166fb931d
 
 Question: dispatcher items of size S-M and M go to `opus high` by habit. In the job records at registration a finished `opus high` item
@@ -253,48 +254,46 @@ Ship rule, with at least 15 items in each arm (fewer: undecided): Sonnet at effo
 mean cost per item is at least 30% lower than Opus's and its serious findings per item exceed Opus's by at most 0.2. Else Opus stays.
 Twenty items an arm show only a large quality gap, so the result gives the interval on both differences beside the decision.
 
-## M-86: A Headless Hand Check Beside the Coordinator's
+Result: 40 items, 20 an arm (`sonnet` 20, `opus` 20), each counted until its pull request merged or closed. The roadmap source text
+of `fix-round-model-arm` calls it M-85's 40th item (an `opus` item) while the notes give `ui-copy-read-in-reviews`, so both 40ths
+are run: the table's first `opus` column takes `ui-copy-read-in-reviews`, the second `fix-round-model-arm`. The `sonnet` column is
+the same in both. Cost is the sum of `cost` over an item's job records, pre-reads included, and every sum was rechecked against the
+job records before this entry: all 41 items' round costs, pre-read costs and totals equal the records' sums.
 
-Status: Recorded 2026-12-28 on the registered 20 pull requests; the ship rule fails (the headless read missed 3 of the coordinator's
-serious findings, at most 1 allowed) and its cost condition cannot be judged: the headless read is not proposed as the hand check.
-Registered: 704a7f9a77be345754ae63a7dc10913166fb931d
+| Per item | `sonnet` high | `opus` high (ui-copy) | `opus` high (alternative 40th) |
+|---|---|---|---|
+| Total cost, USD | 142.26 | 149.70 | 153.52 |
+| Mean cost, USD | 7.11 | 7.49 | 7.68 |
+| Median cost, USD | 6.37 | 7.57 | 7.67 |
+| Mean cost lower than the `opus` mean | | 5.0% | 7.3% |
+| Fix rounds | 2.05 | 1.50 | 1.55 |
+| Rounds | 3.45 | 2.80 | 2.85 |
 
-Question: every pull request into dev is hand-checked by the coordinator's session, whose context is large by the time it reads a diff.
-Does a headless read with a fixed input (the `round --pr` packet, the task, the diff and read-only access to the worktree) find what
-the coordinator's hand check finds, at a lower cost?
+Interval on the mean cost difference (`sonnet` minus `opus`, 95%, Welch with 33 degrees of freedom; a 20,000-draw bootstrap with
+seed 85 in brackets): with the ui-copy 40th -0.37 USD (-2.72 to +1.98; [-2.55 to +1.94]), which is -36% to +26% of the `opus` mean;
+with the alternative 40th -0.56 USD (-2.89 to +1.76; [-2.68 to +1.73]), -38% to +23%. Both intervals hold a 30% cut (2.25 and 2.30
+USD), so this sample cannot exclude it, and both hold no difference; the decision follows the observed means, as the rule reads. The
+prediction of a 50% lower mean (80% range 30% to 65%) is outside the result. Fix rounds per item are 0.55 higher on `sonnet` (0.50
+with the alternative), against 0.4 predicted; reported with no line.
 
-Sample: the first 20 non-safety pull requests of LLMOrchestrator dispatcher jobs that are ready for a hand check once the headless read
-is built and on. Both reads are of the same head, after the pre-read and its fix round. The headless read (`opus high`)
-writes a sealed record: the coordinator sees only that it exists until its own findings are recorded, and then both lists are open.
-Findings of either go to the job as today. The headless record arms nothing and holds nothing during the sample.
+Findings: not labeled. The rule needs a mean cost at least 30% lower and the serious-findings line; the cost condition is missed by
+25 points, and no label of the findings could change the decision, so the shuffled list was not built. The serious-findings
+interval is not given.
 
-Counted: each finding of either read is checked against the code and labeled valid or not, and serious or minor as in M-85, from a merged
-and shuffled list with its source left out. Reported per read: valid serious findings, valid minor findings, false findings, and cost
-(the headless run's `cost`; for the coordinator the tokens of its session's messages from its first read of the diff to its recorded
-answer, priced as the client prices them).
+Decision: the cost line is missed with either 40th item, so `opus` at effort high stays the default for these items; `sonnet` is
+not proposed as the default.
 
-Stop: 20 pull requests, 21 days or 60 USD of headless reads, whichever comes first.
+Deviations from the registration, each listed in the items' `eligibility_doubts` field:
 
-Prediction: the headless read finds 80% of the valid serious findings of the two reads together and the coordinator 75%, at a third of the
-coordinator's cost.
-
-Ship rule, with at least 15 pull requests (fewer: undecided): the headless read is proposed as the hand check when it misses at most one
-valid serious finding the coordinator made, at most 30% of its findings are false, and it costs at most half as much. A sample with fewer
-than 3 valid serious findings from both reads together is undecided whatever the counts. The rule only makes the proposal: whether a
-headless record may arm a pull request is decided after the result, and until then the coordinator's hand check stays.
-
-Result (2026-12-28): 20 pull requests, both reads of the same head, labeled by one blind reader in one pass. Per read:
-
-| Read | Valid serious | Valid minor | False | Cost |
-|---|---|---|---|---|
-| Headless (`opus high`) | 10 | 35 | 1 | 13.24 USD (0.66 a pull request) |
-| Coordinator | 3 | 5 | 1 | not recorded |
-
-The reads hold 13 valid serious findings, none in common: the headless read has 77% (10 of 13) and the coordinator 23% (3 of 13),
-against a prediction of 80% and 75%. False findings: 1 of 46 for the headless read (2%), 1 of 9 for the coordinator (11%).
-
-Ship rule: 20 pull requests meet the 15 and 13 serious findings the 3; 2% false meets the 30%. The 3 serious misses exceed the 1
-allowed: fails. The cost bar cannot be judged: the coordinator's session cost was not recorded.
-
-Decision: the headless read is not proposed as the hand check; either read alone leaves the other's serious findings unfound. The
-headless read ended at its 20 pull requests; the coordinator's hand check stays and no headless record arms or holds a pull request.
+- Fix rounds did not keep the item's model or effort. Fix rounds ran on `opus` at effort xhigh for 12 `sonnet`-arm items (19
+  rounds), and 9 `opus`-arm items had fix rounds at xhigh (11 rounds) or medium (1); that is 21 items with a doubt of this kind, 22
+  with `ci-green-by-code`, whose first round ran at medium. Most sit in the cheaper arm, whose fix rounds ran on the stronger model at
+  a higher effort, so the cost of the cheaper model alone is not isolated: the `sonnet` mean above holds those `opus` rounds.
+- Items 26 to 38 are ordered by reconstruction (start order plus the hash digit), with low confidence, and 16 more items looked
+  eligible by the registration's rule. The 40th is given two ways (above).
+- The lost round's cost is missing: `stuck-pr-fix-start-0` ended unfinished with the fault `lost` and a cost of 0.00 in its record.
+  Seven more records (`check-skip-logged-0` and `-3`, `release-first-slots-0`, `coord-restart-run-0` and `-1`,
+  `one-list-per-head-1`, `blockers-only-fix-round-2`) carry an estimated cost; of the records' costs checked against their stream
+  logs, 119 equal the stream total and 9 have no total in the log.
+- No stored pre-read for `coord-restart-run`, `one-list-per-head` and `notes-until-tags`; `m89-replay-runner` is tagged
+  `measurement`, which the sample excludes, and stays in.
