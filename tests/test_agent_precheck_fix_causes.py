@@ -1,4 +1,4 @@
-"""The fix-cause precheck checks (doc-links, amendment-cites, script-modes), each first case a fix round's own defect, and checks_off turning one off."""
+"""The fix-cause precheck checks (doc-links, amendment-cites, script-modes, false-docs), each first case a fix round's own defect, and checks_off turning one off."""
 
 import clean_env  # noqa: F401  # isort: skip
 import subprocess
@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import doc_claims, precheck, precheck_checks  # noqa: E402
+from agent_tools import doc_claims, false_docs, precheck, precheck_checks  # noqa: E402
 
 M80 = ("## M-80: Two Quote Arms\n\nStatus: Registered 2026-12-26, before any sample, and amended 2026-12-28, also before "
        "any sample.\n{extra}Registered: d4374dcbc4ca97672443d5f9198ea39da0aa69d6\n"
@@ -107,20 +107,19 @@ class ScriptModes(unittest.TestCase):
                 self.assertEqual(precheck_checks.loose_scripts(modes, heads), want)
 
 
-class OnARange(unittest.TestCase):
-    def setUp(self):
+class Repo(unittest.TestCase):
+    def commit(self, base, head, remove=()):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.repo = Path(self.dir.name)
         self.git("init", "-q", "-b", "main")
-        self.write({"README.md": "# r\n", "docs/decisions/measurements-80-on.md": m80()})
+        self.write(base)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "base")
-        self.write({"README.md": "# r\n[gone](docs/gone.md)\n", "scripts/ci_changes.sh": "#!/bin/sh\necho\n",
-                    "docs/decisions/measurements-80-on.md": m80("Amendment 2026-12-29, before any sample.\n")})
+        for rel in remove:
+            (self.repo / rel).unlink()
+        self.write(head)
         self.git("add", "-A")
-        self.git("update-index", "--chmod=-x", "scripts/ci_changes.sh")
-        self.git("commit", "-q", "-m", "change")
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
@@ -131,13 +130,25 @@ class OnARange(unittest.TestCase):
             (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / rel).write_text(text, encoding="utf-8", newline="\n")
 
-    def names(self, off=()):
-        results = precheck.check(str(self.repo), "HEAD~1..HEAD", tidy=False, caps={"mode": "warn", "off": off})
+
+class OnARange(Repo):
+    def setUp(self):
+        self.commit({"README.md": "# r\n", "docs/decisions/measurements-80-on.md": m80(),
+                     "docs/tool.md": "run `python -m tool --old`\n", "tool/cli.py": 'p.add_argument("--old")\n'},
+                    {"README.md": "# r\n[gone](docs/gone.md)\n", "scripts/ci_changes.sh": "#!/bin/sh\necho\n",
+                     "docs/decisions/measurements-80-on.md": m80("Amendment 2026-12-29, before any sample.\n"),
+                     "tool/cli.py": 'p.add_argument("--new")\n'})
+        self.git("update-index", "--chmod=-x", "scripts/ci_changes.sh")
+        self.git("commit", "-q", "-m", "change")
+
+    def names(self, off=(), replay=None):
+        results = precheck.check(str(self.repo), "HEAD~1..HEAD", tidy=False, caps={"mode": "warn", "off": off, "false_docs": replay})
         return {r.name: r.status for r in results if r.name in precheck_checks.OFF}
 
     def test_each_check_fails_the_range_and_the_project_turns_one_off_by_name(self):
-        self.assertEqual(self.names(), {"doc-links": "fail", "amendment-cites": "fail", "script-modes": "fail"})
-        self.assertEqual(self.names(("script-modes", "amendment-cites")), {"doc-links": "fail"})
+        self.assertEqual(self.names(), {"doc-links": "fail", "amendment-cites": "fail", "script-modes": "fail", "false-docs": "warn"})
+        self.assertEqual(self.names(("script-modes", "amendment-cites", "false-docs")), {"doc-links": "fail"})
+        self.assertEqual(self.names(replay={"commits": 200, "hits": 40, "false_hits": 2})["false-docs"], "fail")
 
     def test_doc_links_reads_the_head_commit_not_the_checkout(self):
         self.write({"README.md": "# r\nnew first line\n[gone](docs/gone.md)\n", "docs/gone.md": "# untracked\n"})
@@ -147,8 +158,71 @@ class OnARange(unittest.TestCase):
                          [["README.md:2: link `docs/gone.md`: no such file: fix: remove the link or restore the file"]])
 
     def test_checks_off_takes_only_the_check_names(self):
-        self.assertEqual(precheck_checks.off_problem({"checks_off": ["doc-links"]}), "")
-        self.assertIn("doc-links, amendment-cites, script-modes", precheck_checks.off_problem({"checks_off": ["prose"]}))
+        self.assertEqual(precheck_checks.off_problem({"checks_off": ["doc-links", "false-docs"]}), "")
+        self.assertIn("doc-links, amendment-cites, script-modes, false-docs", precheck_checks.off_problem({"checks_off": ["prose"]}))
+
+
+CLI = ('import argparse\nLIMIT = 400\nOLD_CAP = 3\n\n\ndef parse_rows(text):\n    return text\n\n\ndef keep_me():\n    return 1\n'
+       '\n\ndef merge(rows):\n    return rows\n\n\ndef main():\n    sub.add_parser("sweep")\n    p.add_argument("--dry-run")\n')
+GUIDE = ["# Guide", "Set `LIMIT` to 400 lines.", "`OLD_CAP` caps it.", "Call `parse_rows()` first.",
+         "Run `python tool/cli.py sweep` nightly.", "Pass `--dry-run` to look.", "`ecuio_old_call` returns 0.",
+         "At most `ECUIO_MAX_ROWS` (256).", "`retry_count` in settings.", "Build with `-DTOOL_WITH_GUI=OFF`.",
+         "See `scripts/run.sh`.", "`keep_me` still works.", "`parse_rows` was replaced by the reader.",
+         "`parse_rows` is now `read_rows`.", "Use `sweep` daily.", "Then parse_rows runs.", "Run `merge` on rows.",
+         "Call `cli.merge()`.", "```", "rows = parse_rows(text)", "```", "`LIMIT` went from 400 to 500."]
+
+
+class FalseDocs(Repo):
+    def test_each_kind_the_range_makes_false_names_the_line_the_old_and_the_new(self):
+        self.commit({"tool/cli.py": CLI, "tool/other.py": "X = 1\n", "core/api.h": "int ecuio_old_call(int x);\n#define ECUIO_MAX_ROWS 256\n",
+                     "config/settings.json": '{\n  "retry_count": 3,\n  "mode": "x"\n}\n', "CMakeLists.txt": 'option(TOOL_WITH_GUI "gui" ON)\n',
+                     "scripts/run.sh": "echo run the tool and its steps\n", "docs/guide.md": "\n".join(GUIDE) + "\n",
+                     "docs/mapped.md": "# Mapped\nThen parse_rows runs.\n", "CHANGELOG.md": "- `parse_rows` added.\n",
+                     "docs/notes-2026-12-01.md": "`parse_rows` ran.\n",
+                     "scripts/docs_map.json": '{"entries": [{"paths": ["tool/cli.py"], "docs": ["docs/mapped.md#mapped"]}]}\n'},
+                    {"tool/cli.py": CLI.replace("400", "500").replace("OLD_CAP = 3\n", "").replace("parse_rows", "read_rows")
+                     .replace("def keep_me():\n    return 1\n", "").replace("def merge(rows):\n    return rows\n", "")
+                     .replace('    sub.add_parser("sweep")\n', "").replace("--dry-run", "--check"),
+                     "tool/other.py": "X = 1\n\n\ndef keep_me():\n    return 1\n", "core/api.h": "#define ECUIO_MAX_ROWS 1024\n",
+                     "config/settings.json": '{\n  "mode": "x"\n}\n', "CMakeLists.txt": "project(t)\n",
+                     "scripts/start.sh": "echo run the tool and its steps\n"}, remove=("scripts/run.sh",))
+        self.git("commit", "-q", "-m", "change")
+        self.assertEqual(false_docs.findings(str(self.repo), "HEAD~1", "HEAD", precheck.run_process), [
+            "docs/guide.md:2: constant `LIMIT` is 500 now, not 400 (tool/cli.py): fix: write 500",
+            "docs/guide.md:3: constant `OLD_CAP` is gone (tool/cli.py): fix: remove the claim or name what replaced it",
+            "docs/guide.md:4: name `parse_rows` is `read_rows` now (tool/cli.py): fix: write `read_rows`",
+            "docs/guide.md:5: command `sweep` is gone (tool/cli.py): fix: remove the claim or name what replaced it",
+            "docs/guide.md:6: flag `--dry-run` is `--check` now (tool/cli.py): fix: write `--check`",
+            "docs/guide.md:7: function `ecuio_old_call` is gone (core/api.h): fix: remove the claim or name what replaced it",
+            "docs/guide.md:8: constant `ECUIO_MAX_ROWS` is 1024 now, not 256 (core/api.h): fix: write 1024",
+            "docs/guide.md:9: config key `retry_count` is gone (config/settings.json): fix: remove the claim or name what replaced it",
+            "docs/guide.md:10: build option `TOOL_WITH_GUI` is gone (CMakeLists.txt): fix: remove the claim or name what replaced it",
+            "docs/guide.md:11: path `scripts/run.sh` is `scripts/start.sh` now (scripts/run.sh): fix: write `scripts/start.sh`",
+            "docs/guide.md:18: name `merge` is gone (tool/cli.py): fix: remove the claim or name what replaced it",
+            "docs/guide.md:20: name `parse_rows` is `read_rows` now (tool/cli.py): fix: write `read_rows`",
+            "docs/mapped.md:2: name `parse_rows` is `read_rows` now (tool/cli.py): fix: write `read_rows`"])
+
+    def test_a_range_that_removes_nothing_reads_no_docs(self):
+        runs = []
+        self.commit({"a.py": "X = 1\n", "d.md": "`X`\n"}, {"a.py": "X = 1\nY = 2\n"})
+        self.git("commit", "-q", "-m", "change")
+        record = lambda argv, cwd, env: runs.append(argv) or precheck.run_process(argv, cwd, env)
+        self.assertEqual(false_docs.findings(str(self.repo), "HEAD~1", "HEAD", record), [])
+        self.assertFalse([a for a in runs if "grep" in a])
+
+    def test_replay_numbers_let_the_check_refuse_only_at_five_percent_over_200_commits(self):
+        cases = {"no replay": (None, False, ""), "200 commits, 1 false in 20": ({"commits": 200, "hits": 20, "false_hits": 1}, True, ""),
+                 "2 false in 20": ({"commits": 200, "hits": 20, "false_hits": 2}, False, ""),
+                 "199 commits": ({"commits": 199, "hits": 20, "false_hits": 0}, False, ""),
+                 "no hits": ({"commits": 200, "hits": 0, "false_hits": 0}, False, ""),
+                 "more false than hits": ({"commits": 200, "hits": 1, "false_hits": 2}, False, "false_hits at most hits"),
+                 "a missing number": ({"commits": 200, "hits": 1}, False, "{commits, hits, false_hits}"),
+                 "a true for a number": ({"commits": 200, "hits": True, "false_hits": 0}, False, "whole numbers")}
+        for name, (replay, refuses, bad) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(false_docs.refuses(replay), refuses)
+                got = false_docs.problem({} if replay is None else {"false_docs": replay})
+                self.assertIn(bad, got) if bad else self.assertEqual(got, "")
 
 
 if __name__ == "__main__":

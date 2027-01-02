@@ -1,15 +1,15 @@
-"""The checks a repository without a CI workflow runs in its place (lanes.json precheck.checks, unslop on the range), the prose check every repository gets, and the fix-cause checks (doc-links, amendment-cites, script-modes) a project's precheck.checks_off turns off by name."""
+"""The checks a repository without a CI workflow runs in its place (lanes.json precheck.checks, unslop on the range), the prose check every repository gets, and the fix-cause checks (doc-links, amendment-cites, script-modes, false-docs) a project's precheck.checks_off turns off by name."""
 
 import re
 import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
-from agent_tools import doc_claims, prose_check, prose_tells, ui_flows, unslop, where
+from agent_tools import doc_claims, false_docs, prose_check, prose_tells, ui_flows, unslop, where
 from tasks import github_host
 
 CHANGED = "{changed_py}"
-OFF = ("doc-links", "amendment-cites", "script-modes")
+OFF = ("doc-links", "amendment-cites", "script-modes", false_docs.NAME)
 MEASUREMENTS = re.compile(r"^docs/decisions/measurements-[^/]*\.md$")
 M_ENTRY = re.compile(r"^## (M-\d{2,}): ", re.MULTILINE)
 AMEND_DATE = re.compile(r"\bamend(?:ed|ment)\b(?:\s+(?:of|on))?\s+(\d{4}-\d{2}-\d{2})|(\d{4}-\d{2}-\d{2})\s+amendment\b",
@@ -201,9 +201,10 @@ def _modes(run: Callable, repo: str, head: str, files: List[str]) -> Dict[str, s
 
 
 def fix_cause_results(repo: str, base: str, head: str, run: Callable, make: Callable, off,
-                      added: Dict[str, Set[int]], files: List[str]) -> List[object]:
+                      added: Dict[str, Set[int]], files: List[str], replay: Optional[dict] = None) -> List[object]:
     """A failure per check that finds something on the range (doc-links, amendment-cites, script-modes), the checks
-    `off` names left out; each reads the head commit through git, never the checkout, so uncommitted edits and a head
+    `off` names left out, and the false-docs result (a warning until `replay`, the project's precheck.false_docs
+    numbers, passes); each reads the head commit through git, never the checkout, so uncommitted edits and a head
     other than the checked-out one leave the added line numbers matching the text they are read on."""
     found = {}
     if "doc-links" not in off and any(p.endswith(".md") for p in added):
@@ -222,5 +223,6 @@ def fix_cause_results(repo: str, base: str, head: str, run: Callable, make: Call
         modes = _modes(run, repo, head, files)
         heads = {p: (_git_text(run, repo, "show", f"{head}:{p}") or "")[:2] for p in modes}
         found["script-modes"] = loose_scripts(modes, heads)
+    made = false_docs.result(repo, base, head, run, make, replay) if false_docs.NAME not in off else None
     return [make(name, "fail", lines[:12] + ([f"... {len(lines) - 12} more"] if len(lines) > 12 else []))
-            for name, lines in found.items() if lines]
+            for name, lines in found.items() if lines] + ([made] if made else [])
