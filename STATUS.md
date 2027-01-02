@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-30.
+Last updated: 2027-01-01.
 
 The current state in one page. The system is in [design.md](docs/design.md),
 the numbers in [results.md](docs/results.md), every measurement in
@@ -14,9 +14,9 @@ file in [file-map.md](docs/file-map.md).
 | Shipped prompt | `v11.4-marked-intent+diff-facts2` for the local reader (debate fingerprint `42df9935cc8074a3`); `v11.4-marked-intent` (`f37872e446c5a8f8`) with `LLMORCH_PACK_FACTS=0` and for the MCP server, the tribunal worker and the golden suite |
 | Judge | `j36-hosted-refuted-demotes` ([review-pipeline-checks.md](docs/decisions/review-pipeline-checks.md)) |
 | Context-pack format | `f6-diff-facts` for the local reader, computed facts on by default ([ADR-0069](docs/decisions/pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader)); `f3-diff-authoritative` with the facts off |
-| Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
+| Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server, Ollama's `/v1` endpoint included; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
 | Tests | over 7200 regression tests and 115 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
-| MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
+| MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; 272 pull requests read by 2026-12-16 ([scorecard](docs/results.md#pull-request-reviews-in-production)) |
 
 **Headline numbers (round-1 samples, hand-labeled):** on the bridge
@@ -30,7 +30,7 @@ carry comments that name the bug.
 
 Open measurements only, one line each; the entry holds the rest, and a measurement leaves once its result is in it.
 
-- [M-97](docs/decisions/measurements-95-on.md#m-97-a-plain-agent-pstack-and-takkel-on-ten-of-amdgaias-public-fix-tasks) plain agent, pstack and Takkel on ten gaia fixes: registered, kit built, no attempt; next pstack's pin, then 30 attempts, 100 USD at most.
+- [M-97](docs/decisions/measurements-95-on.md#m-97-a-plain-agent-pstack-and-takkel-on-ten-of-amdgaias-public-fix-tasks) three arms on ten gaia tasks: registered; next pstack's pin.
 - [M-96](docs/decisions/measurements-95-on.md#m-96-a-plan-and-one-read-of-it-before-any-code-against-no-plan-on-llmorchs-items-of-size-m-or-tagged-safety) plan first and one read of it, M or safety items: registered, key off; next the comparison script, then the key at one_in 2.
 - [M-95](docs/decisions/measurements-95-on.md#m-95-sonnet-on-m-89s-non-safety-reference-heads-and-ten-controls-one-read-each) Sonnet on M-89's 33 heads: registered, no read; next the run, 30 USD at most.
 - [M-92](docs/decisions/measurements-82-on.md#m-92-four-local-reviewer-models-on-corpus-v4-held-out) four local reviewer models on held-out corpus v4: 469 GPU reads running (about 44 h); Opus baseline 55 of 67 read, unscored; next its second run, the 12 left.
