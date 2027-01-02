@@ -5,6 +5,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from tasks import (
     dispatch_acts,
+    dispatch_preread,
     dispatch_state,
     pr_check_pass,
     pr_open_items,
@@ -67,6 +68,14 @@ def held_marks(board: Board, proj: Project) -> Callable[[], set]:
         where = dispatch_acts.state_dir(proj.name, board.projects_file)
         return set() if where is None else dispatch_state.held_for_order(dispatch_state.read_all(where))
     return read
+
+
+def pre_read_why(board: Board, proj: Project, number: int, head: str) -> Optional[str]:
+    """Why a pre-read blocker at the head holds the pull request (dispatch_preread.state_held on the project's dispatcher
+    records), or None; a project with no dispatcher holds none, and DispatchError for a dispatch block that does not load,
+    which step refuses the ready on."""
+    where = dispatch_acts.state_dir(proj.name, board.projects_file)
+    return None if where is None else dispatch_preread.state_held(where, board, proj.github, number, head)
 
 
 def overlap_why(gh: GitHub, proj: Project, pull: dict,
@@ -165,7 +174,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     user's own login once the writes switch is off, the light checks passed, no earlier open pull
     request that shares a changed file with it brings in a conflict with it or changes a file the draft
     also changes and an order_bound glob names (overlap_why; one the dispatcher holds for merge order is skipped and named
-    in the line, ADR-0143) and no must-fix item is open at the head
+    in the line, ADR-0143), no dispatcher pre-read blocker at the head waits on its fix round (pre_read_why) and no
+    must-fix item is open at the head
     (pr_open_items.refusal; a safety or abi pull request is made ready too, its owner arms it) and, with the project's
     ready_check on, the head merged with the trunk passes its commands (pr_ready_merge.refusal); a coordinator's pass of
     the overlap or the ready check at this head (pr_check_pass, ADR-0204) skips that one; the ready is recorded so it is
@@ -192,7 +202,7 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return f"; not ready: {text}" + "".join(f"; {line}" for line in skipped)
     try:
         stop_writes.check("pr ready", proj.name, proj.github)
-        why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull)
+        why = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull) or pre_read_why(board, proj, number, head)
         if why:
             return stopped(why)
         why = light_why(gh.checks(head, proj.unrun_cancels), proj.light_checks)

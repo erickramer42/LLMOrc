@@ -501,8 +501,14 @@ class DraftFlowTests(PullTestCase):
             return fake(args, **kw)
         self.gh._run = run
         self.read_answered()
+        job = {**dispatch_state.new_record("x", "task", "do it", "sonnet", "high", False, None), "state": "ready", "pr": 5,
+               "head": self.head, "pre_read": {"state": "findings", "head": self.head,
+                                               "findings": [{"file": "src/a.py", "line": 3, "severity": "blocker"}]}}
+        dispatch_state.write(state, job)
         with mock.patch.dict("os.environ", {"GH_TOKEN": "t", pr_github.TOKEN_VAR: "t"}), \
                 mock.patch.object(dispatch_acts, "state_dir", return_value=state):
+            self.assertIn("not ready: held: the pre-read at", self.watch()[0])
+            dispatch_state.write(state, {**job, "state": "dropped"})
             self.assertIn("ready: made ready", self.watch()[0])
         graphql = [env for what, env in seen if what == "ready"]
         self.assertEqual(len(graphql), 1)
