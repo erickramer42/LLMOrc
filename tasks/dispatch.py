@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from agent_tools import brief_pr, capacity, followups, roadmap_stale
+from agent_tools import brief_pr, capacity, followups, hosts_state, roadmap_stale
 from tasks import (
     dispatch_admit,
     dispatch_batch,
@@ -518,6 +518,8 @@ def status(cfg: Config, say: Say, alive: Callable = dispatch_state.alive_pid, ev
     slots = dispatch_gate.slots_line(cfg)
     if slots:
         say(slots)
+    for line in hosts_state.run_lines(cfg.project):
+        say(line)
     for line in dispatch_hold.lines(cfg) + dispatch_saver.lines(cfg) + dispatch_settings.lines(cfg) + dispatch_hand_read.lines(cfg):
         say(line)
     for line in dispatch_fill_holds.lines(cfg) + dispatch_hold_text.lines(cfg) + dispatch_usage.lines(cfg) + dispatch_pace.lines(cfg):

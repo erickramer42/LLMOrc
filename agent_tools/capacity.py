@@ -1,4 +1,4 @@
-"""The capacity line of `agent_tools round` and the two numbers `dispatch nightly` adds: build slots in use, free memory against the floor, CPU idle, running dispatch jobs and the wait of queued CI runs; read only, each reader injected."""
+"""The capacity line of `agent_tools round` and the two numbers `dispatch nightly` adds: build slots in use, free memory against the floor, CPU idle, hosts.json's places in use, running dispatch jobs and the wait of queued CI runs; read only, each reader injected."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from agent_tools import build_busy, build_lock, ci, lane_config, posix_ps, turn
+from agent_tools import build_busy, build_lock, ci, hosts, hosts_state, lane_config, posix_ps, turn
 from tasks import dispatch_config, dispatch_state
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -33,10 +33,12 @@ class Machine:
 
 @dataclass
 class Readers:
-    """What the line reads: the machine, each project's running jobs, each repository's queued-run wait in minutes (None for one not read)."""
+    """What the line reads: the machine, each project's running jobs, each repository's queued-run wait in minutes (None for one not read), and
+    the hosts' part (`hosts linux1 1/1, laptop1 drained`, empty with no hosts.json)."""
     machine: Callable[[], Machine]
     jobs: Callable[[], dict]
     queue: Callable[[], dict]
+    hosts: Callable[[], str] = lambda: ""
 
 
 def machine_text(m: Machine) -> list[str]:
@@ -53,14 +55,23 @@ def _each(label: str, found: dict, unit: str = "") -> str:
     return f"{label} " + ", ".join(f"{k} {UNREAD if v is None else format(v, 'g') + unit}" for k, v in sorted(found.items()))
 
 
-def line(m: Machine, jobs: dict, queue: dict) -> str:
-    """One line: `build slots 1 of 2; free RAM 14.2 GB (floor 8 GB); cpu idle 63%; jobs havne 1, llmorch 0; ci queue o/havne 12 min`."""
+def line(m: Machine, jobs: dict, queue: dict, hosts: str = "") -> str:
+    """One line: `build slots 1 of 2; free RAM 14.2 GB (floor 8 GB); cpu idle 63%; hosts linux1 1/1, laptop1 drained; jobs havne 1, llmorch 0;
+    ci queue o/havne 12 min`, the hosts' part only with a hosts.json."""
     queue = {k: None if v is None else round(v) for k, v in queue.items()}
-    return "; ".join([*machine_text(m), _each("jobs", jobs), _each("ci queue", queue, " min")])
+    return "; ".join([*machine_text(m), *filter(None, [hosts]), _each("jobs", jobs), _each("ci queue", queue, " min")])
 
 
 def lines(readers: Readers) -> list[str]:
-    return [line(readers.machine(), readers.jobs(), readers.queue())]
+    return [line(readers.machine(), readers.jobs(), readers.queue(), readers.hosts())]
+
+
+def host_part(path: Optional[Path] = None, folder: Optional[Path] = None, now: Optional[float] = None) -> str:
+    """The hosts' part from hosts.json and the places folder, no network call; `hosts unread` for a hosts.json that cannot be used."""
+    try:
+        return hosts_state.capacity(hosts.load(path or hosts.hosts_path()), folder, now)
+    except hosts.HostsError:
+        return f"hosts {UNREAD}"
 
 
 def places(rules: dict, now: float) -> dict:
@@ -209,7 +220,7 @@ def live_readers(proj, run=None, clock: Callable[[], float] = time.time) -> Read
 
     def queue() -> dict:
         return {repo: ci_queue(ci.Gh(repo, run), clock()) for repo in dict.fromkeys(repos().values())}
-    return Readers(machine, jobs, queue)
+    return Readers(machine, jobs, queue, lambda: host_part(now=clock()))
 
 
 @dataclass

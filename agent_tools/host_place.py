@@ -3,11 +3,10 @@
 import json
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from agent_tools import build_lock, build_slots, test_lock
+from agent_tools import build_lock, build_slots, hosts_state, test_lock
 from agent_tools.hosts import OSES, ROLES, TOOL, Host, HostsError, _strings, hosts_path, load, places_dir
 
 STEPS = ("parity", "verify", "overflow", "mutation", "tidy", "gpu", "review", "mirror", "backup", "agent")
@@ -15,7 +14,6 @@ STEP_KEYS = ("role", "os", "tools", "prefer")
 PREFER = ("remote", "local")
 LOCKED = ("verify", "mutation")
 LOCK_ENV = "LLMORCH_HOST_LOCK"
-DOWN_S = 600
 HERE = "this machine"
 NONE = "no host takes it"
 
@@ -184,33 +182,17 @@ def overflow_targets(plan, cfg, environ: dict, project: str, say=build_lock.say_
     return Placement("overflow", spec, out, _here(filed))
 
 
-def _down(folder: Path, name: str) -> Path:
-    return folder / f"down-{name}"
-
-
 def admit(host: Host, environ: dict, folder: Path, clock: Callable[[], float] = time.time) -> str:
     """Empty when this machine may try the host now, else why not: drained, marked down after a lost run, or its
     address variable unset. Read with no network call; the step's own probe asks the host."""
-    if (folder / f"drain-{host.name}").exists():
+    if hosts_state.drained(host.name, folder):
         return "drained"
-    try:
-        since = float(_down(folder, host.name).read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        since = None
-    if since is not None and clock() - since < DOWN_S:
-        return f"down since {datetime.fromtimestamp(since).strftime('%H:%M')}, after a run lost there"
+    since = hosts_state.down_since(host.name, folder, clock())
+    if since is not None:
+        return f"{hosts_state.down_text(since)}, after a run lost there"
     if not (environ.get(host.address_env) or "").strip():
         return f"{host.address_env} is not set"
     return ""
-
-
-def mark_down(host: Host, folder: Path, clock: Callable[[], float] = time.time) -> None:
-    """The host skipped with no probe for DOWN_S seconds."""
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        _down(folder, host.name).write_text(f"{clock():.0f}\n", encoding="utf-8")
-    except OSError:
-        pass
 
 
 def place_lock(host: Host, folder: Path, top: str, environ: dict) -> build_lock.BuildLock:
@@ -221,12 +203,14 @@ def place_lock(host: Host, folder: Path, top: str, environ: dict) -> build_lock.
 
 
 def serve(placement: Placement, attempt: Callable[[Target], Outcome], say, project: str, top: str,
-          folder: Path | None = None, clock: Callable[[], float] = time.time) -> Outcome:
+          folder: Path | None = None, clock: Callable[[], float] = time.time,
+          head: Callable[[str], str] = hosts_state.tree_head) -> Outcome:
     """The first try that ran the step, in the placement's order; else an Outcome with the last try's why, after one
-    `host:` line when hosts.json named a host for it. A run lost in mid-run marks its host down and the step goes on
-    to the next host; Red on a second loss."""
+    `host:` line when hosts.json named a host for it. A place is labeled `<project> <step> <short head>`, which
+    `hosts list` and `dispatch status` show. A run lost in mid-run marks its host down and the step goes on to the
+    next host; Red on a second loss."""
     folder = folder or places_dir()
-    tried, lost, last = [], [], Outcome(why=NONE)
+    tried, lost, last, label = [], [], Outcome(why=NONE), None
     for target in placement.targets:
         host, place = target.host, None
         if host is not None:
@@ -234,7 +218,8 @@ def serve(placement: Placement, attempt: Callable[[Target], Outcome], say, proje
             if not why:
                 folder.mkdir(parents=True, exist_ok=True)
                 place = place_lock(host, folder, top, target.env)
-                if not place.take_now(False, f"{project} {placement.step}", say):
+                label = label if label is not None else " ".join(filter(None, (project, placement.step, head(top))))
+                if not place.take_now(False, label, say):
                     why, place = f"places {host.max_jobs}/{host.max_jobs} taken", None
             if why:
                 tried.append(f"{host.name}: {why}")
@@ -249,7 +234,7 @@ def serve(placement: Placement, attempt: Callable[[Target], Outcome], say, proje
         tried.append(f"{target.name}: {last.why}")
         if last.lost:
             if host is not None:
-                mark_down(host, folder, clock)
+                hosts_state.mark_down(host.name, folder, clock())
             lost.append(tried[-1])
             if len(lost) == 2:
                 raise Red(f"host: {placement.step} lost in mid-run twice, so it ends red: {lost[0]}; {lost[1]}")
