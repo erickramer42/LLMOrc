@@ -95,6 +95,24 @@ class Suggest(unittest.TestCase):
             self.assertIn(": opus high area=ui -> starts", said[0])
             self.assertEqual(said[1], "  suggestion (the tag stands): sonnet low: 2 of 2 merged short jobs in area ui, median 10 min")
 
+    def test_the_has_a_job_line_counts_the_items_and_names_them_only_when_asked(self):
+        done = [past(item=f"job-{n}") for n in range(300)]
+        lines = [f"- {SHORT} [ready: opus high area=ui]"]
+        for label, names, want in (("plan names them", True, f"has a job: 300 ({', '.join(sorted(r['item'] for r in done))})"),
+                                   ("fill counts them", False, "has a job: 300")):
+            for route in ("show_plan", "fill"):
+                with self.subTest(label, route=route), tempfile.TemporaryDirectory() as tmp:
+                    cfg = make_config(Path(tmp))
+                    said = []
+                    with mock.patch.object(dispatch, "lines_of", return_value=lines):
+                        if route == "show_plan":
+                            dispatch.show_plan(cfg, done, said.append, None, names=names)
+                        else:
+                            (cfg.state_dir).mkdir(parents=True)
+                            with mock.patch.object(dispatch.dispatch_state, "read_all", return_value=done):
+                                dispatch.fill(cfg, said.append, True, free=lambda: 64.0, verbose=names)
+                    self.assertEqual([s for s in said if s.startswith("has a job")], [want])
+
 
 if __name__ == "__main__":
     unittest.main()
