@@ -354,6 +354,12 @@
         "env": {
           "HAVNE_VS_DIR": "${HAVNE_VS_DIR:-C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools}"
         },
+        "touched": {
+          "test": [
+            "-R",
+            "{ctest}"
+          ]
+        },
         "tests": {
           "count": 2,
           "min_idle_pct": 25,

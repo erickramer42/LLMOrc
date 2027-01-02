@@ -28,6 +28,7 @@ from agent_tools import (
     test_lock,
     test_places,
     turn_locks,
+    turn_touched,
 )
 
 KEYS = ("build", "test", "whole", "before_test", "list")
@@ -67,6 +68,7 @@ class Plan:
     overflow: dict | None = None
     source: Path | None = None
     host: dict | None = None
+    touched: turn_touched.Config | None = None
 
 
 def guard_paths(section: dict) -> tuple:
@@ -145,7 +147,8 @@ def parse(proj, queue: str | None) -> tuple[Path | None, Plan]:
         rules = build_slots.parse(section.get("slots"), queues)
         globs = build_paths.parse(section.get("build_paths"))
         test_places.rule_of(queues, name)
-    except (build_slots.SlotError, build_paths.PathsError) as exc:
+        touched = turn_touched.parse(entry.get("touched"), name)
+    except (build_slots.SlotError, build_paths.PathsError, turn_touched.TouchedError) as exc:
         raise TurnError(str(exc)) from None
     kept = section.get("batch_pass_s", precheck_pass.WINDOW)
     if isinstance(kept, bool) or not isinstance(kept, (int, float)) or kept <= 0:
@@ -154,7 +157,7 @@ def parse(proj, queue: str | None) -> tuple[Path | None, Plan]:
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
                       entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"), path,
-                      entry.get("host"))
+                      entry.get("host"), touched)
 
 
 def slot_rules(proj) -> dict:
@@ -539,6 +542,13 @@ def command(args, proj, route=None) -> int:
     where = places(top, main_tree(top), tempfile.gettempdir())
     plan.commands = {k: [expand(w, where) for w in v] for k, v in plan.commands.items()}
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
+    narrowed = turn_touched.narrow(plan.touched, mode, extra, top, env, plan.build_paths, say=build_lock.say_stderr)
+    if narrowed is not None:
+        build_lock.say_stderr(narrowed.plan)
+        build_lock.say_stderr(narrowed.left)
+        plan.commands = {k: v + (narrowed.build if k == "build" else narrowed.test if k == "test" else [])
+                         for k, v in plan.commands.items()}
+        extra = []
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
     q = test_lock.Queue(root, plan.queue, test_lock.who(top, plan.stale_hours), **test_lock.line_of(env),
                         environ=env)
@@ -551,7 +561,7 @@ def command(args, proj, route=None) -> int:
     skip = build_paths.skip_line(top, plan.build_paths) \
         if mode in SKIPPABLE and "build" in plan.commands and os.environ.get(ALWAYS_BUILD) != "1" else ""
     if skip and mode == "split" and "list" in plan.commands:
-        again = build_paths.holds(top, plan.commands["list"], extra)
+        again = build_paths.holds(top, plan.commands["list"], narrowed.test if narrowed else extra)
         if again:
             build_lock.say_stderr(again)
             skip = ""
@@ -576,6 +586,8 @@ def command(args, proj, route=None) -> int:
         slot.drop()
         if args.result:
             write_result(args.result, top, run)
+        if narrowed is not None:
+            build_lock.say_stderr(narrowed.left)
     shown = "batch" if run.batch else run.mode
     if args.json:
         print(json.dumps({"queue": plan.queue, "mode": shown, "rc": run.rc, "steps": run.steps, "version": VERSION}
