@@ -70,10 +70,13 @@ class HostsFileTest(unittest.TestCase):
         found = hosts.parse({"hosts": {
             "laptop1": {**SSH, "address_env": "LAPTOP1_HOST", "os": "windows", "src": "C:/src/{project}",
                         "limits": {"max_jobs": 2, "hours": "08-23", "min_free_gb": 4}, "agent_ok": "2027-01-31"},
-            "desk": {"transport": "local", "os": "windows", "gpu_gb": 16, "roles": ["gpu", "build"], "on": False}}})
+            "desk": {"transport": "local", "os": "windows", "gpu_gb": 16, "roles": ["gpu", "build", "review_read"], "on": False,
+                     "model_url_env": "DESK_MODEL_URL"}}})
         self.assertEqual([h.name for h in found], ["laptop1", "desk"])
-        self.assertEqual((found[0].max_jobs, found[0].hours, found[0].min_free_gb, found[0].src), (2, "08-23", 4, "C:/src/{project}"))
-        self.assertEqual((found[1].on, found[1].roles, found[1].implied), (False, ("gpu", "build"), False))
+        self.assertEqual((found[0].max_jobs, found[0].hours, found[0].min_free_gb, found[0].src, found[0].model_url_env),
+                         (2, "08-23", 4, "C:/src/{project}", ""))
+        self.assertEqual((found[1].on, found[1].roles, found[1].implied, found[1].model_url_env),
+                         (False, ("gpu", "build", "review_read"), False, "DESK_MODEL_URL"))
 
     def test_no_file_reads_as_no_hosts_and_a_broken_one_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

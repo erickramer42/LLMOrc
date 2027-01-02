@@ -21,7 +21,7 @@ TRANSPORTS = ("local", "wsl", "docker", "ssh")
 OSES = ("windows", "linux", "macos")
 ROLES = ("build", "test", "mutation", "tidy", "gpu", "review_read", "mirror", "backup", "agent")
 KEYS = ("transport", "on", "distro", "image", "address_env", "os", "cores", "memory_gb", "gpu_gb", "tools", "roles", "src",
-        "lock", "connect_timeout_s", "limits", "agent_ok")
+        "lock", "connect_timeout_s", "limits", "agent_ok", "model_url_env")
 LIMITS = ("max_jobs", "hours", "min_free_gb")
 ONLY = {"distro": "wsl", "image": "docker", "address_env": "ssh"}
 CONNECT_S = 10
@@ -58,6 +58,7 @@ class Host:
     agent_ok: str = ""
     source: str = ""
     projects: tuple = ()
+    model_url_env: str = ""
 
     @property
     def implied(self) -> bool:
@@ -119,6 +120,18 @@ def _address_env(at: str, value) -> str:
                          f"like LINUX1_HOST, and set that variable; no address is written in hosts.json")
     if not (isinstance(value, str) and VARIABLE.match(value)):
         raise HostsError(f"{at}.address_env is the name of the variable that holds user@host, like LINUX1_HOST")
+    return value
+
+
+def _model_url_env(at: str, value, roles: tuple) -> str:
+    if isinstance(value, str) and re.search(r"[@.:/]", value):
+        raise HostsError(f"{at}.model_url_env holds a URL: write the name of the variable that holds the model server's "
+                         f"chat URL, like GPU1_MODEL_URL, and set that variable; no URL is written in hosts.json")
+    if not (isinstance(value, str) and VARIABLE.match(value)):
+        raise HostsError(f"{at}.model_url_env is the name of the variable that holds the model server's chat URL, like "
+                         f"GPU1_MODEL_URL")
+    if "review_read" not in roles:
+        raise HostsError(f"{at}.model_url_env is for a host with the review_read role: add the role or drop the key")
     return value
 
 
@@ -207,7 +220,8 @@ def parse_host(name: str, entry) -> Host:
                 roles, _path(at, "src", entry["src"]) if "src" in entry else "", "",
                 _path(at, "lock", entry["lock"]) if "lock" in entry else "", entry.get("connect_timeout_s", CONNECT_S),
                 limits["max_jobs"], limits["hours"], limits["min_free_gb"],
-                _agent_ok(at, entry["agent_ok"]) if "agent_ok" in entry else "")
+                _agent_ok(at, entry["agent_ok"]) if "agent_ok" in entry else "",
+                model_url_env=_model_url_env(at, entry["model_url_env"], roles) if "model_url_env" in entry else "")
 
 
 def parse(data) -> list[Host]:

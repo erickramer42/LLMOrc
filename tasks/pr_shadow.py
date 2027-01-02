@@ -1,11 +1,13 @@
 """Shadow checks of each blocker the hosted check saw (ADR-0097): the same blocker on Lumo, as a board read held for stdio workers, and on the local model through the GPU guard after the review posts, kept beside the hosted rows in the head's record; no shadow changes or delays a verdict, a hold or a post."""
 
+import contextlib
 import json
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, ContextManager, List, Optional
 
+from agent_tools import host_place
 from llmorch import agent_client, config, gpu_guard, gpu_run, hosted_check
 from tasks import routes as model_routes
 from tasks.board import STAMP, TaskError
@@ -20,6 +22,7 @@ INPUT_LIMIT_CHARS = int((config.NUM_CTX - config.NUM_PREDICT) * config.CHARS_PER
 SEND_BACK_CHARS = 2000
 TOO_LARGE = "the diff and the finding alone exceed the local model's input limit"
 GPU_BUSY = "GPU not quiet"
+HOST_STEP = "review"
 MATERIAL = (OSError, KeyError, ValueError, TaskError, ProjectError)
 
 
@@ -46,14 +49,16 @@ def _answer_shape(parsed):
     return None, "verdict must be supported, refuted or unclear"
 
 
-def local_runner(model: str, left: Optional[Callable[[], float]] = None) -> hosted_check.Runner:
+def local_runner(model: str, left: Optional[Callable[[], float]] = None,
+                 url: Optional[str] = None) -> hosted_check.Runner:
     """A hosted_check runner on the local model, its reply in the CLI's shape at no cost;
     with left, each call's attempts, waits and pauses end within the seconds left gives as
-    the call starts, so a model that never answers costs the step no more than its budget."""
+    the call starts, so a model that never answers costs the step no more than its budget;
+    with url, the calls go to that model server (agent_client.call_agent)."""
     def run(system: str, user: str) -> dict:
         timeout = None if left is None else max(0.0, left())
         out = agent_client.call_agent(model, system, user, config.TEMPERATURE_RETRY, _answer_shape,
-                                      timeout_s=timeout)
+                                      timeout_s=timeout, url=url)
         if "failure_reason" in out:
             return {"is_error": True, "subtype": "error", "result": out["failure_reason"],
                     "total_cost_usd": 0.0}
@@ -65,6 +70,17 @@ def local_runner(model: str, left: Optional[Callable[[], float]] = None) -> host
 def local_route(model: str) -> str:
     """The route the local runner sends the model's calls on: local@<host> of its provider's URL (agent_client)."""
     return model_routes.local_route(agent_client.PROVIDERS[agent_client.provider_for(model)]["url"])
+
+
+def server_refused(model: str) -> Callable[[str], str]:
+    """The route check of a registry host's model server for the model: why the project's routes block refuses the
+    send there, naming no part of the URL, else empty."""
+    def check(url: str) -> str:
+        if not model_routes.refused(model_routes.current(), model_routes.local_route(url), model):
+            return ""
+        return (f"the project's routes.allow does not list its model server for {model}: add "
+                f"local:{model}@<the host its URL names> there")
+    return check
 
 
 def _guarded() -> ContextManager:
@@ -146,30 +162,51 @@ def _local_row(checker: hosted_check.Checker, item: dict, source) -> dict:
 def local_step(entry: dict, items: List[dict], source, save: Callable[[], None],
                runner: Optional[hosted_check.Runner] = None,
                guarded: Optional[Callable[[], ContextManager]] = None,
-               clock: Callable[[], float] = time.monotonic, budget_s: Optional[float] = None) -> None:
+               clock: Callable[[], float] = time.monotonic, budget_s: Optional[float] = None,
+               server: Optional[Callable[[Callable[[str], str]], Optional[host_place.Reached]]] = None) -> None:
     """Checks each hosted row's blocker, as the hosted check saw it, with no
     local row or a row to retry, on the local model, new blockers first,
     inside the GPU guard; no blocker starts once budget_s is spent, and the
     local runner's model calls end when it is. A GPU not quiet gives each
-    new blocker a skipped row and costs no try."""
+    new blocker a skipped row and costs no try. server, given the route check
+    of a host's model server (server_refused), gives the registry host whose
+    server takes the check (host_place.model_server), holding its place until
+    the step ends: this machine's GPU guard is kept for a host on this
+    machine and left out for an ssh one, and each row keeps the `host:` line."""
     todo = [i for i in items if due(_row(entry, i["finding"], LOCAL))]
     if not todo:
         return
-    budget = config.SHADOW_STEP_BUDGET_S if budget_s is None else budget_s
     model = config.SHADOW_LOCAL_MODEL
-    refused = model_routes.refused(model_routes.current(), local_route(model), model)
+    found = server(server_refused(model)) if server is not None else None
+    try:
+        _local_rows(entry, todo, source, save, runner, guarded, clock, budget_s, model, found)
+    finally:
+        if found is not None and found.place is not None:
+            found.place.drop()
+
+
+def _local_rows(entry: dict, todo: List[dict], source, save: Callable[[], None],
+                runner: Optional[hosted_check.Runner], guarded: Optional[Callable[[], ContextManager]],
+                clock: Callable[[], float], budget_s: Optional[float], model: str,
+                found: Optional[host_place.Reached]) -> None:
+    budget = config.SHADOW_STEP_BUDGET_S if budget_s is None else budget_s
+    placed = found.host if found is not None else None
+    host = {"host": found.line(HOST_STEP, found.here)} if found is not None else {}
+    refused = "" if placed else model_routes.refused(model_routes.current(), local_route(model), model)
     if refused:
         for item in todo:
             prior = _row(entry, item["finding"], LOCAL)
-            _put(entry, prior, {"finding": item["finding"], "route": LOCAL, "model": model,
+            _put(entry, prior, {"finding": item["finding"], "route": LOCAL, "model": model, **host,
                                 **hosted_check.skipped(item["blocker"], refused), "attempts": (prior or {}).get("attempts", 0)})
         save()
         return
+    if guarded is None:
+        guarded = contextlib.nullcontext if placed is not None and placed.transport == "ssh" else _guarded
     started = clock()
     try:
-        with (guarded or _guarded)():
+        with guarded():
             checker = hosted_check.Checker(float("inf"), runner or local_runner(
-                model, lambda: budget - (clock() - started)))
+                model, lambda: budget - (clock() - started), found.address if placed else None))
             for item in sorted(todo, key=lambda i: _row(entry, i["finding"], LOCAL) is not None):
                 if clock() - started >= budget:
                     break
@@ -178,13 +215,13 @@ def local_step(entry: dict, items: List[dict], source, save: Callable[[], None],
                 if prior is not None:
                     for k in ("calls", "cost_usd", "secs"):
                         row[k] = round(prior.get(k, 0) + row[k], 6)
-                _put(entry, prior, {"finding": item["finding"], "route": LOCAL, "model": model,
+                _put(entry, prior, {"finding": item["finding"], "route": LOCAL, "model": model, **host,
                                     **row, "attempts": (prior or {}).get("attempts", 0) + 1})
                 save()
     except gpu_guard.NotQuiet as exc:
         for item in todo:
             if _row(entry, item["finding"], LOCAL) is None:
-                _put(entry, None, {"finding": item["finding"], "route": LOCAL, "model": model,
+                _put(entry, None, {"finding": item["finding"], "route": LOCAL, "model": model, **host,
                                    **hosted_check.skipped(item["blocker"], f"{GPU_BUSY}: {exc}"),
                                    "attempts": 0})
         save()

@@ -62,6 +62,9 @@ ROWS = [
     ("shadow_command", "a route it does not know", ROOT, {"LLMORCH_SHADOW_CHECKERS": "bogus"}, UNKNOWN, "does not know", "LLMORCH_SHADOW_CHECKERS"),
     ("shadow_command", "shadow readers whose host the file does not say", {**ROOT, "shadow_readers": ["w"]}, {}, UNKNOWN, "model host",
      "shadow_readers"),
+    ("review_host", "no profile", ROOT, {}, OFF, "no profile", "hosts.steps.review"),
+    ("review_host", "a profile and no projects file to find it from", {**ROOT, "profile": "p"}, {}, UNKNOWN, "no projects file",
+     "model_url_env"),
     ("verify_command", "no command", ROOT, {}, OFF, "no command", "LLMORCH_VERIFY_COMMAND"),
     ("verify_command", "a command and the hosts it reaches, a user left off", ROOT,
      {"LLMORCH_VERIFY_COMMAND": '["bash","v.sh","{system_file}"]', "LLMORCH_VERIFY_PASS_HOSTS": "me@box.lan, nas.lan"}, ON,
@@ -108,7 +111,7 @@ class EgressRowTests(unittest.TestCase):
 
     def test_every_route_has_a_case_in_each_state_it_reports(self):
         routes = [r.route for r in egress_report.report(ROOT, {})]
-        self.assertEqual(len(routes), 13)
+        self.assertEqual(len(routes), 14)
         self.assertEqual(set(routes), {case[0] for case in ROWS})
         for name in routes:
             states = {case[4] for case in ROWS if case[0] == name}
@@ -128,7 +131,7 @@ class EgressRowTests(unittest.TestCase):
     def test_a_project_with_only_a_root_reports_only_the_client_and_the_code_host(self):
         rows = egress_report.report(ROOT, {})
         self.assertEqual({r.route: r.state for r in rows if r.state != OFF}, {"client": UNKNOWN, "code_host": UNKNOWN})
-        self.assertEqual(sum(r.state == OFF for r in rows), 11)
+        self.assertEqual(sum(r.state == OFF for r in rows), 12)
 
 
 class EgressCommandTests(unittest.TestCase):
@@ -170,7 +173,7 @@ class EgressCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         states = {line.split()[0]: line.split()[1] for line in out.splitlines()[1:]}
         self.assertEqual({k: v for k, v in states.items() if v != OFF}, {"client": UNKNOWN, "code_host": UNKNOWN})
-        self.assertEqual(len(states), 13)
+        self.assertEqual(len(states), 14)
 
     def test_no_credential_reaches_the_output(self):
         env = {"GH_HOST": f"https://me:{SECRET}@ghe.example.com", "LLMORCH_OLLAMA_URL": f"http://me:{SECRET}@gpu.lan:11434",
@@ -183,6 +186,36 @@ class EgressCommandTests(unittest.TestCase):
             self.assertIn(host, out)
         self.assertNotIn(SECRET, out + err)
         self.assertNotIn("me@", out + err)
+
+    def test_a_review_hosts_model_server_off_loopback_is_on_by_its_host_alone(self):
+        (self.projects.parent / "p").mkdir()
+        review = {"hosts": {"steps": {"review": {"role": "review_read"}}}}
+        gpu = {"transport": "ssh", "address_env": "GPU1_HOST", "os": "linux", "roles": ["review_read"], "model_url_env": "GPU1_MODEL_URL"}
+        both = {"hosts": {"gpu1": gpu, "builder": {**gpu, "address_env": "B_HOST", "os": "windows", "model_url_env": "B_MODEL_URL"}}}
+        url = {"GPU1_MODEL_URL": f"http://me:{SECRET}@review.lan:11434/api/chat", "B_MODEL_URL": "http://b.lan:11434/api/chat"}
+        cases = [("a host's server off loopback", review, both, url, 1, "review_host       on       gpu1 at review.lan"),
+                 ("a server on loopback", review, both, {"GPU1_MODEL_URL": "http://127.0.0.1:11434/api/chat"}, 0, "off loopback"),
+                 ("its variable unset", review, both, {}, 0, "review_host       off"),
+                 ("a URL it cannot read", review, both, {"GPU1_MODEL_URL": "http://"}, 0, "GPU1_MODEL_URL holds a URL this check"),
+                 ("a host the step's os leaves out", {"hosts": {"steps": {"review": {"role": "review_read", "os": ["windows"]}}}},
+                  both, url, 1, "review_host       on       builder at b.lan\n"),
+                 ("no review step", {}, both, url, 0, "names no review step"),
+                 ("a hosts.json that cannot be read", review, "{", url, 0, "this check cannot read"),
+                 ("no lanes.json", None, both, url, 0, "has no lanes.json")]
+        for label, lanes, registry, env, code, fragment in cases:
+            with self.subTest(label):
+                path = self.projects.parent / "p" / "lanes.json"
+                if lanes is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_text(json.dumps(lanes), encoding="utf-8")
+                (self.projects.parent / "hosts.json").write_text(registry if isinstance(registry, str) else json.dumps(registry),
+                                                                 encoding="utf-8")
+                got, out, err = self.run_check({"demo": {**ROOT, "profile": "p", "local_only": True}}, env)
+                self.assertEqual(got, code, out + err)
+                self.assertIn(fragment, out)
+                self.assertNotIn(SECRET, out + err)
+                self.assertNotIn("11434", out + err)
 
     def test_only_the_named_projects_are_reported_and_a_missing_one_cannot_run(self):
         projects = {"quiet": {**ROOT, "local_only": True}, "loud": {**ROOT, **JOB, "local_only": True}}
@@ -227,7 +260,7 @@ class EgressCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([p["project"] for p in body["projects"]], ["demo"])
         self.assertTrue(body["projects"][0]["local_only"])
-        self.assertEqual(len(body["projects"][0]["routes"]), 13)
+        self.assertEqual(len(body["projects"][0]["routes"]), 14)
 
 
 class LocalOnlyFieldTests(unittest.TestCase):

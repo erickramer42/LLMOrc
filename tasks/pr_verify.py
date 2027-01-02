@@ -2,6 +2,7 @@
 
 import functools
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -256,10 +257,24 @@ def lumo(board: Board, proj: Project, record: dict) -> pr_shadow.Lumo:
 def shadows_after(board: Board, proj: Project, record: dict, save: Callable[[], None],
                   budget_s: float) -> None:
     """A reviewed head's shadow work (pr_shadow.after_post), within budget_s, its sends made for the project
-    (routes.sending_for)."""
+    (routes.sending_for), the local check on the registry host whose model server the profile's lanes.json
+    hosts.steps.review names it for (review_server)."""
     with routes.sending_for(proj.name):
         pr_shadow.after_post(record, functools.partial(_hosted_source, board, proj, record), save,
-                             lumo(board, proj, record), budget_s=budget_s)
+                             lumo(board, proj, record), budget_s=budget_s, server=review_server(proj, record))
+
+
+def review_server(proj: Project, record: dict) -> Optional[Callable]:
+    """pr_shadow.local_step's server for the project's profile: host_place.model_server of the review step from its
+    lanes.json, the place labeled `<project> review <short head>`; None when the profile has no lanes.json."""
+    from agent_tools import host_place
+
+    lanes = proj.profile / "lanes.json" if getattr(proj, "profile", None) is not None else None
+    if lanes is None or not lanes.is_file():
+        return None
+    label = " ".join(filter(None, (proj.name, pr_shadow.HOST_STEP, str(record.get("head") or "")[:7])))
+    return lambda refused: host_place.model_server(pr_shadow.HOST_STEP, lanes, dict(os.environ), refused, label,
+                                                   str(proj.root))
 
 
 def _late(until_utc: str) -> bool:

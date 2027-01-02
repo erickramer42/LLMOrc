@@ -152,6 +152,44 @@ def hosted(entry: Entry, env: Env) -> Row:
     return _command_row("hosted_command", "LLMORCH_HOSTED_CHECK_COMMAND", env)
 
 
+REVIEW_SETTING = "lanes.json hosts.steps.review, hosts.json model_url_env"
+
+
+def review_host(entry: Entry, env: Env, projects: Optional[Path] = None) -> Row:
+    """The model servers of the hosts.json hosts the profile's lanes.json hosts.steps.review may send the local check
+    to (ADR-0242 step 6), by the variable each model_url_env names: any host that is not loopback is on."""
+    profile = entry.get("profile")
+    if not isinstance(profile, str) or not profile.strip():
+        return Row("review_host", OFF, "no profile, so no lanes.json names the review step", REVIEW_SETTING)
+    if projects is None:
+        return Row("review_host", UNKNOWN, "no projects file to find the profile from", REVIEW_SETTING)
+    from agent_tools import host_place, hosts
+
+    try:
+        data = json.loads((projects.parent / profile / "lanes.json").read_text(encoding="utf-8"))
+        spec = host_place.steps(data.get("hosts") if isinstance(data, dict) else None).get("review")
+        filed = hosts.load(projects.parent / hosts.FILE) if spec is not None else []
+    except FileNotFoundError:
+        return Row("review_host", OFF, "the profile has no lanes.json", REVIEW_SETTING)
+    except (OSError, ValueError):
+        return Row("review_host", UNKNOWN, "a lanes.json or hosts.json this check cannot read", REVIEW_SETTING)
+    if spec is None:
+        return Row("review_host", OFF, "lanes.json names no review step", REVIEW_SETTING)
+    found, unknown = [], []
+    for host in filed:
+        value = (env.get(host.model_url_env) or "").strip() if host.model_url_env and host_place.holds(host, spec) else ""
+        name = host_of(value) if value else ""
+        if name is None:
+            unknown.append(host.model_url_env)
+        elif name and not loopback(name):
+            found.append(f"{host.name} at {name}")
+    if found:
+        return Row("review_host", ON, ", ".join(found), REVIEW_SETTING)
+    if unknown:
+        return Row("review_host", UNKNOWN, f"{', '.join(unknown)} holds a URL this check cannot read", REVIEW_SETTING)
+    return Row("review_host", OFF, "no review host's model server off loopback", REVIEW_SETTING)
+
+
 def verify(entry: Entry, env: Env) -> Row:
     return _command_row("verify_command", "LLMORCH_VERIFY_COMMAND", env, env.get("LLMORCH_VERIFY_PASS_HOSTS", ""))
 
@@ -233,8 +271,11 @@ ROUTES: Tuple[Callable[[Entry, Env], Row], ...] = (client, models, code_host, re
                                                    webhook, web_tools, arm, telemetry)
 
 
-def report(entry: Entry, env: Env) -> List[Row]:
-    return [route(entry, env) for route in ROUTES]
+def report(entry: Entry, env: Env, projects: Optional[Path] = None) -> List[Row]:
+    """Each route's row, and the review host's after the shadow check's, its profile found beside `projects`."""
+    rows = [route(entry, env) for route in ROUTES]
+    at = ROUTES.index(shadow) + 1
+    return rows[:at] + [review_host(entry, env, projects)] + rows[at:]
 
 
 def local_only(entry: Entry) -> bool:
@@ -294,7 +335,7 @@ def main(args, env: Optional[Env] = None, projects: Optional[Path] = None) -> in
         if problem:
             print(f"cannot read the egress routes: {n} does not load: {problem}", file=sys.stderr)
             return 2
-    found = {n: report(entries[n], env) for n in names}
+    found = {n: report(entries[n], env, path) for n in names}
     failed = [n for n in names if breaches(entries[n], found[n])]
     if getattr(args, "json", False):
         print(json.dumps({"projects": [{"project": n, "local_only": local_only(entries[n]),
