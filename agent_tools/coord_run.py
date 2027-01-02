@@ -286,13 +286,10 @@ def _poll_typing(proj, rule, env: Env, cause: Cause, request: dict, save: dict, 
 
 
 def run(proj, rule, env: Env, trigger: str = "run") -> list:
-    """The detached run (trigger "run"; the sweep's own call of it says "sweep"): waits coord_checks.first_wait since
-    the confirm, reads every check again (the detached run polls a refusal for typing, _poll_typing), stops only the
-    recorded pid with its start time, opens the fresh session once that pid no longer runs, and watches it start; a
-    refusal marks the request (at max_per_day it drops the request and sends the held lines to the old session), a
-    stop that does not take or a failed start sets the hold. A live session other than the save's (a /clear by hand)
-    drops the request at once (_cleared). A save on the owner's word waits out only the Stop hook's chain (_wait_out)
-    and reads and counts no max_per_day."""
+    """The detached run (trigger "run", else "sweep"): waits coord_checks.first_wait since the confirm, reads every check
+    again (_poll_typing), stops only the recorded pid with its start time, opens the fresh session once it no longer
+    runs and watches it start; a refusal marks the request (max_per_day drops it), a stop that does not take or a failed
+    start holds, a /clear by hand drops it (_cleared), and a save on the owner's word waits out only _wait_out."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     request = coord_save.read_json(path)
     if not request:
