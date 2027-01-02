@@ -16,7 +16,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import cli_precheck, lane_config, parity, precheck, precheck_pass, precheck_quick  # noqa: E402
+from agent_tools import (  # noqa: E402
+    affected,
+    cli_precheck,
+    lane_config,
+    parity,
+    precheck,
+    precheck_once,
+    precheck_pass,
+    precheck_quick,
+)
 from tasks import dispatch_deny, dispatch_push_guard, dispatch_quick, dispatch_state  # noqa: E402
 from tasks.dispatch_hub import HubError, Pull  # noqa: E402
 
@@ -183,7 +192,8 @@ class Push(Base):
         self.mode_file().write_text(json.dumps({"mode": "quick", "pr": 7, "branch": "dispatch/x", "since": self.since,
                                                 "safety_globs": ["core/src/**"]}), encoding="utf-8")
 
-    def run_extra(self, body, steps_seen, suites_rc=0, push=True, prior=(), found=None, **more):
+    def run_extra(self, body, steps_seen, suites_rc=0, push=True, prior=(), found=None, specs=None, **more):
+        """`found` is the affected answer, or a function of the range that gives it; `specs` collects the steps' ranges."""
         calls = []
 
         def run(argv, cwd, env=None):
@@ -194,10 +204,12 @@ class Push(Base):
 
         def by_steps(r, spec, prior, steps):
             steps_seen.append(list(steps))
+            (specs if specs is not None else []).append(spec)
             return [precheck.Result("affected-suites", "pass", []), precheck.Result("diff-coverage", "pass", [])]
 
-        found = found or SimpleNamespace(ctest=[], pytest=["tests/test_c.py"])
-        with mock.patch.object(precheck_quick.affected, "find", return_value=found):
+        found = found or SimpleNamespace(files=[], ctest=[], pytest=["tests/test_c.py"])
+        answer = found if callable(found) else lambda repo, spec: found
+        with mock.patch.object(precheck_quick.affected, "find", side_effect=answer):
             got = precheck_quick.extra(body, str(self.repo), by_steps, run, iter([0.0, 30.0]).__next__, push=push,
                                        **more)(str(self.repo), "main..HEAD", list(prior))
         return got, calls
@@ -311,6 +323,50 @@ class Push(Base):
                                            "dispatcher job)")
         entry = json.loads(self.log.read_text(encoding="utf-8"))
         self.assertEqual((entry["kind"], entry["s"]), ("full", 30.0))
+
+    def test_a_quick_push_runs_its_suites_and_steps_once_per_head_and_again_only_on_what_changed(self):
+        """A quick push, a change, the same push again: what the second one runs, over which range, and how many checks
+        it says it kept or narrowed. A failed check keeps no verdict; a safety path or no mode file runs every step."""
+        body = section(self.log, parity={**PARITY, "mutate_reuse": {"no_code": [r"\.md$"]}})
+        folder = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) / precheck_pass.FOLDER
+        pytest = [sys.executable, "-m", "pytest"]
+        own = SimpleNamespace(files=[affected.FileMap("tests/test_d.py", "A", [], ["a pytest file"], None)], ctest=[],
+                              pytest=["tests/test_d.py"])
+        code = SimpleNamespace(files=[affected.FileMap("c.py", "A", [], [], None)], ctest=[], pytest=["tests/test_c.py"])
+
+        def add(path):
+            def made():
+                (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.repo / path).write_text("x", encoding="utf-8")
+                git(self.repo, "add", path)
+                git(self.repo, "commit", "-q", "-m", path)
+            return made
+
+        cases = [("the same head", lambda: None, 0, code, [], [], 2),
+                 ("a docs-only commit", add("a.md"), 0, code, [], [], 2),
+                 ("a tests-only commit", add("tests/test_d.py"), 0, own, [["mutate"]], [pytest + ["tests/test_d.py"]], 2),
+                 ("a code commit", add("c.py"), 0, code, [["mutate"]], [pytest + ["tests/test_c.py"]], 0),
+                 ("a failed round suite", lambda: None, 1, code, [], [pytest + ["tests/test_c.py"]], 1),
+                 ("a safety path", add("core/src/b.cpp"), 0, code, [["coverage", "mutate"]], [], 0),
+                 ("no mode file", lambda: self.mode_file().unlink(), 0, code, [["coverage", "mutate"]], [], 0)]
+        for name, between, first_rc, later, want_steps, want_calls, notes in cases:
+            with self.subTest(name):
+                git(self.repo, "reset", "-q", "--hard", self.head)
+                shutil.rmtree(folder, ignore_errors=True)
+                self.quick_mode()
+                self.run_extra(body, [], suites_rc=first_rc)
+                between()
+                head = git(self.repo, "rev-parse", "HEAD")
+                first = SimpleNamespace(files=[], ctest=[], pytest=["tests/test_c.py"])
+                steps, specs = [], []
+
+                def find(repo, spec, first=first, later=later):
+                    return first if spec.startswith(self.since) else later
+                got, calls = self.run_extra(body, steps, specs=specs, found=find)
+                self.assertEqual((steps, calls), (want_steps, want_calls))
+                self.assertEqual(len([r for r in got if r.name == precheck_once.NAME]), notes)
+                if name == "a tests-only commit":
+                    self.assertEqual(specs, [f"{self.head}..{head}"])
 
 
 class Default(Base):

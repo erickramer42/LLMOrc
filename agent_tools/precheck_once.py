@@ -95,7 +95,7 @@ def once(repo: str, name: str, base: str, head: str, config: object, fresh: Fres
         said = f"{name}: passed at {old[:12]}, and the commits since change only docs or comments; not run again"
         results = [Result(NAME, "note", [said])] + judged[1]
     elif old and narrow and tests_only(repo, old, head):
-        said = f"{name}: passed at {old[:12]}, and the commits since change only tests; ran only the suites they name"
+        said = f"{name}: passed at {old[:12]}, and the commits since change only tests; ran on those commits alone"
         results = [Result(NAME, "note", [said])] + narrow(old)
     else:
         results = fresh()
