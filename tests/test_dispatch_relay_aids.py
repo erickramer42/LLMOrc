@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +22,7 @@ from tasks import (  # noqa: E402
     dispatch_multi_read,
     dispatch_preread,
     dispatch_push_read,
+    dispatch_relay,
     dispatch_run,
     dispatch_state,
     job_guard,
@@ -92,8 +94,10 @@ class Aids(Relaying):
         self.make(pre_read=PreRead(model="fable", before_push=True))
         dispatch_state.write(self.cfg.state_dir, self.rec)
         self.findings = [BLOCKER]
+        self.during_read = lambda: None
 
         def read(cfg, rec, pr, head, *a, **kw):
+            self.during_read()
             return {"state": dispatch_preread.FINDINGS, "findings": self.findings, "model": "fable", "note": "read", "cost": 0.1,
                     "head": head}
         patch = mock.patch.object(dispatch_preread, "read", side_effect=read)
@@ -107,6 +111,8 @@ class Aids(Relaying):
         self.assertEqual((code, self.origin_head(), self.reads.call_count), (1, "", 1))
         self.assertIn("names 1 blocker(s). This push is refused once", said)
         self.assertIn("1. src/a.py:3:", said)
+        self.assertNotIn("told", dispatch_push_read.load(self.cfg, "x"))
+        self.assertFalse(self.relay.serve_once())
         kept = dispatch_push_read.load(self.cfg, "x")
         self.assertEqual((kept["given"], kept["told"], kept["head"]), (True, True, tip))
         self.assertEqual(dispatch_push_read.fields(self.cfg, self.rec), {"push_read": kept})
@@ -118,9 +124,55 @@ class Aids(Relaying):
         code, said = self.asked("push")
         self.assertEqual((code, self.origin_head()), (1, ""))
         self.assertIn("1. src/a.py:3:", said)
-        self.assertTrue(dispatch_push_read.load(self.cfg, "x")["told"])
         code, said = self.asked("push")
         self.assertEqual((code, self.origin_head(), self.reads.call_count), (0, tip, 1))
+
+    def request(self, rid):
+        """A push request left in the clone as ask leaves it, with no ask waiting on its answer."""
+        (self.clone / ".git" / "llmorc").mkdir(parents=True, exist_ok=True)
+        (self.clone / ".git" / "llmorc" / "request").write_bytes(f"{rid}\npush\n".encode())
+
+    def test_the_reads_time_is_what_the_jobs_own_wait_has_left_since_it_wrote_the_request(self):
+        self.read_kept()
+        self.commit()
+        now, env = float(int(time.time())), self.relay.job.env
+        self.relay.clock = lambda: now
+        for label, wait, rid, left in (("the wait unset", None, f"{int(now) - 100}-1", 7200 - 100),
+                                       ("a shorter wait", "600", f"{int(now) - 100}-1", 600 - 100),
+                                       ("an id in the future", "600", f"{int(now) + 50}-1", 600),
+                                       ("an id that does not parse", "600", "x1-1", 600)):
+            with self.subTest(label):
+                self.relay.job = self.relay.job._replace(env={**env, **({} if wait is None else {dispatch_relay.ASK_WAIT_VAR: wait})})
+                dispatch_push_read.path(self.cfg, "x").unlink(missing_ok=True)
+                self.request(rid)
+                self.assertTrue(self.relay.serve_once())
+                self.assertEqual(self.reads.call_args.kwargs["limit_s"], left - dispatch_push_read.SPARE_S)
+                self.assertEqual(self.origin_head(), "")
+
+    def test_an_answer_the_job_never_read_leaves_the_read_untold_and_its_next_request_is_blocked_again(self):
+        self.read_kept()
+        tip, real, shift = self.commit(), time.time, [0.0]
+        self.relay.clock = lambda: real() + shift[0]
+        past = 7200 + dispatch_relay.ANSWER_GRACE_S + 1
+        for label in ("the read ran past the ask's wait", "the answer was left unread past the wait"):
+            with self.subTest(label):
+                if label.startswith("the read"):
+                    self.during_read = lambda: shift.__setitem__(0, past)
+                self.request(f"{int(real())}-1")
+                self.assertTrue(self.relay.serve_once())
+                shift[0] = past
+                self.assertFalse(self.relay.serve_once())
+                self.assertFalse(dispatch_push_read.load(self.cfg, "x").get("told"))
+                shift[0] = 0.0
+                code, said = self.asked("push")
+                self.assertEqual((code, self.origin_head(), self.reads.call_count), (1, "", 1))
+                self.assertIn("1. src/a.py:3:", said)
+                self.assertFalse(self.relay.serve_once())
+                kept = dispatch_push_read.load(self.cfg, "x")
+                self.assertTrue(kept["told"])
+                dispatch_push_read._keep(self.cfg, "x", {**kept, "told": False})
+        dispatch_push_read._keep(self.cfg, "x", kept)
+        self.assertEqual((self.asked("push")[0], self.origin_head()), (0, tip))
 
     def test_a_read_with_no_blocker_the_key_unset_or_the_runners_own_push_lets_the_push_go(self):
         self.read_kept()

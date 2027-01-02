@@ -9,7 +9,7 @@ from tasks.dispatch_config import Config
 
 FIELD = "multi_read"
 ENV = job_guard.MULTI_READ_ENV
-NOTE = ("To search or read in one call, run `python {root}/agent_tools where [<symbol> ...] --grep <regex> [--grep <regex> ...] "
+NOTE = ("To search or read in one call, run `{python} {root}/agent_tools where [<symbol> ...] --grep <regex> [--grep <regex> ...] "
         "--read <path>:<first>-<last> [--read <path> ...]`: it prints each symbol's definitions, callers and tests, read at HEAD, "
         "and each search's matching lines (`--in <path>` limits the searches) and each file range from your working tree, in at most {cap} lines "
         "(`--cap <n>` changes that), and names what it cut. Use it in place of a run of single searches and reads.")
@@ -38,6 +38,6 @@ def env(armed: Optional[bool]) -> dict:
     return {ENV: "1"} if armed else {}
 
 
-def note(rec: dict, root: str) -> str:
-    """The brief's line naming the command, for an armed job; none for any other."""
-    return NOTE.format(root=root, cap=where_multi.DEFAULT_CAP) if rec.get(FIELD) else ""
+def note(rec: dict, root: str, python: str = "python") -> str:
+    """The brief's line naming the command run by `python` (a run_in clone's python3), for an armed job; none for any other."""
+    return NOTE.format(python=python, root=root, cap=where_multi.DEFAULT_CAP) if rec.get(FIELD) else ""

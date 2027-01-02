@@ -153,8 +153,8 @@ class Job(unittest.TestCase):
             with self.subTest(mode=run_in.mode):
                 sandbox = cfg._replace(run_in=run_in)
                 unarmed = dispatch_run.job_notes(sandbox, rec, tree)
-                self.assertEqual(dispatch_run.job_notes(sandbox, {**rec, dispatch_multi_read.FIELD: True}, tree),
-                                 unarmed + "\n\n" + dispatch_multi_read.note({dispatch_multi_read.FIELD: True}, f"{top}/.git/llmorc/aids/tools"))
+                line = armed.split("\n\n")[-1].replace(f"`python {dispatch_env.REPO_ROOT.as_posix()}/", f"`python3 {top}/.git/llmorc/aids/tools/")
+                self.assertEqual(dispatch_run.job_notes(sandbox, {**rec, dispatch_multi_read.FIELD: True}, tree), unarmed + "\n\n" + line)
                 self.assertNotIn("agent_tools where", unarmed)
 
 

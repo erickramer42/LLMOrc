@@ -52,6 +52,9 @@ INSIDE_SPARE_S = 20
 PYTHON = "python3"
 PUSHED = dispatch_state.PUSHED
 ASK_WAIT_S = 7200
+ASK_WAIT_VAR = "LLMORC_ASK_WAIT_S"
+ANSWERS = ".git/llmorc"
+ANSWER_GRACE_S = 10
 
 
 class Refused(Exception):
@@ -59,12 +62,28 @@ class Refused(Exception):
 
 
 class Blocked(Refused):
-    """The push refused for the blockers of the read before the first push (dispatch_push_read); once the answer naming
-    them is in the clone, the item's read is marked told (serve_once)."""
+    """The push refused for the blockers of the read before the first push (dispatch_push_read); once the job's ask has
+    read the answer naming them, the item's read is marked told (Relay.settle)."""
 
 
 def _text(value) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
+
+
+def ask_wait(env: Optional[dict]) -> float:
+    """The seconds the job's ask waits for its answer (deploy/llmorc-job.sh): the LLMORC_ASK_WAIT_S the job runs with, or
+    ASK_WAIT_S when it is unset or not a whole number."""
+    raw = str((env or {}).get(ASK_WAIT_VAR) or "").strip()
+    return float(int(raw)) if raw.isascii() and raw.isdigit() else float(ASK_WAIT_S)
+
+
+def written_at(rid: str, taken: float) -> float:
+    """The epoch second the job wrote request `rid`, which its id starts with (ask's `<epoch>-<pid>`); `taken`, when the
+    relay took it, for an id that does not parse or lies in the future."""
+    head = rid.split("-", 1)[0]
+    if head.isascii() and head.isdigit() and int(head) <= taken:
+        return float(int(head))
+    return taken
 
 
 def safe_env(base: Optional[dict] = None) -> dict:
@@ -155,7 +174,9 @@ class Relay:
         self._lock = threading.Lock()
         self._inside_lock = threading.Lock()
         self._skipped = ""
-        self._asked: Optional[float] = None
+        self._written: Optional[float] = None
+        self._unread: Optional[Tuple[str, float]] = None
+        self.clock: Callable[[], float] = time.time
 
     def _step(self, step: str, *args: str, data: Optional[bytes] = None, timeout: float = STEP_S):
         argv = dispatch_iso.entry(self.cfg.run_in, self.job.clone, f"{self.job.name}-{step}", step, *args, interactive=data is not None)
@@ -194,8 +215,33 @@ class Relay:
     def _answer(self, rid: str, ok: bool, message: str) -> None:
         self._step("answer", rid, data=f"{'ok' if ok else 'refused'}\n{message}\n".encode("utf-8"))
 
+    def _deadline(self) -> float:
+        """When the job's ask for the request taken gives up on its answer: its writing plus the job's wait."""
+        written = self.clock() if self._written is None else self._written
+        return written + ask_wait(self.job.env)
+
+    def settle(self) -> None:
+        """The answer of a Blocked, once the job's ask has read it (the ask removes answer.<id> then), marks the item's read
+        told; one the ask cannot have read, being still there or gone past its wait and ANSWER_GRACE_S, leaves it untold, so
+        the job's next request is answered with the blockers again. One look a poll, so the loop never waits on it."""
+        if self._unread is None:
+            return
+        rid, deadline = self._unread
+        if self.clock() > deadline + ANSWER_GRACE_S:
+            self._unread = None
+            return
+        try:
+            out = self._step("body", f"{ANSWERS}/answer.{rid}")
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        if out.returncode == 0 and not _text(out.stdout).strip():
+            self._unread = None
+            dispatch_push_read.tell(self.cfg, self.rec["item"])
+
     def serve_once(self) -> bool:
-        """The request the job left, answered; false when there is none or it cannot be read as one."""
+        """The request the job left, answered; false when there is none or it cannot be read as one. A Blocked answer
+        waiting to be read is looked at first (settle)."""
+        self.settle()
         try:
             out = self._step("request")
         except (OSError, subprocess.TimeoutExpired):
@@ -208,12 +254,13 @@ class Relay:
             self._skipped = text
             return False
         rid, kind, args = lines[0], lines[1], lines[2:]
-        self._asked = time.monotonic()
+        self._written = written_at(rid, self.clock())
         try:
             self._answer(rid, True, self.handle(kind, args))
         except Blocked as why:
             self._answer(rid, False, str(why))
-            dispatch_push_read.tell(self.cfg, self.rec["item"])
+            deadline = self._deadline()
+            self._unread = (rid, deadline) if self.clock() <= deadline else None
         except Refused as why:
             self._answer(rid, False, str(why))
         except (OSError, subprocess.SubprocessError) as exc:
@@ -467,7 +514,8 @@ class Relay:
         answer tells the job. No push goes, first or not, while the item's read gave blockers the job has not been told of
         (dispatch_push_read.untold): the job's next request is answered with them, and any other push is refused. Else a
         push that is not the first (origin holds the branch) is not read, nor is the runner's wall or end push, as on the host. The read's
-        time is what the job's ask has left of ASK_WAIT_S since the relay took the request, under the client's ceiling."""
+        time is what the job's ask has left of its wait (ask_wait) since it wrote the request (written_at), under the
+        client's ceiling."""
         cfg, item = self.cfg, self.rec["item"]
         if not dispatch_push_read.relayed(cfg, self.rec):
             return
@@ -479,9 +527,10 @@ class Relay:
                           f"pushed: {' '.join(untold.split())[:600]}")
         if not asked or change_record.remote_head(self.tree, self.rec["branch"], self.run):
             return
-        elapsed = time.monotonic() - self._asked if self._asked is not None else 0.0
-        left_of = lambda: min(ASK_WAIT_S - elapsed - dispatch_push_read.SPARE_S,  # noqa: E731
-                              dispatch_push_read.time_left(cfg, {}, elapsed))
+        written = self.clock() if self._written is None else self._written
+        deadline = written + ask_wait(self.job.env)
+        left_of = lambda: min(deadline - self.clock() - dispatch_push_read.SPARE_S,  # noqa: E731
+                              dispatch_push_read.time_left(cfg, {}, self.clock() - written))
         code, said = dispatch_push_read.read_first(cfg, item, self.rec["round"], head, self.tree, left_of, self.run)
         if code == dispatch_push_read.GAVE:
             raise Blocked(said)
