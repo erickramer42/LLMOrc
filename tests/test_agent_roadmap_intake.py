@@ -257,12 +257,21 @@ class CommandTests(RoadmapCase):
         self.assertEqual(self.items(), before)
 
     def test_the_source_and_moves_fields_are_stored_apart_from_the_text(self):
-        status, _, _ = self.add("--detail", "Done when: x.", "--source", "Owner 12-28 via havne1", "--moves", "defects: fewer")
+        status, _, _ = self.add("--detail", "Done when: x.", "--source", "Owner 12-28 via havne1", "--moves", "defects: fewer",
+                                "--inputs", "X:/records/m1", "--inputs", " X:/records/m2 ", "--inputs", "X:/records/m1")
         self.assertEqual(status, 0)
         saved = self.by_id()["new"]
-        self.assertEqual((saved["source"], saved["moves"], saved["detail"]), ("Owner 12-28 via havne1", "defects: fewer", "Done when: x."))
+        self.assertEqual((saved["source"], saved["moves"], saved["detail"], saved["inputs"]),
+                         ("Owner 12-28 via havne1", "defects: fewer", "Done when: x.", ["X:/records/m1", "X:/records/m2"]))
         self.assertEqual(roadmap.text(saved), "Change a thing Done when: x.")
         self.assertEqual(self.run_cmd("check")[0], 0)
+        self.assertNotIn("inputs", self.by_id()["one"])
+        status, _, err = self.run_cmd("ready", "one", "sonnet low", "--coordinator", "--moves", "refusals", "--inputs", " ")
+        self.assertEqual((status, "inputs" in self.by_id()["one"]), (1, False))
+        self.assertIn("--inputs names a file or folder", err)
+        self.assertEqual(self.run_cmd("ready", "one", "sonnet low", "--moves", "refusals", "--inputs", "X:/records/m3")[0], 1)
+        self.assertEqual(self.run_cmd("ready", "one", "sonnet low", "--coordinator", "--moves", "refusals", "--inputs", "X:/records/m3")[0], 0)
+        self.assertEqual(self.by_id()["one"]["inputs"], ["X:/records/m3"])
 
     def test_a_blank_source_in_the_file_is_a_shape_problem(self):
         problems = roadmap.shape_problems([item("a", 1, source=" ")])

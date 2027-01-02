@@ -225,7 +225,8 @@ class Close(Base):
         self.assertEqual(list(dispatch_fill_holds.read(self.cfg)), ["canary"])
 
     def test_one_draft_pull_request_opens_for_the_members_when_the_batch_closes(self):
-        records = [member("a", body="feat(x): first thing\n\nWhat a did."), member("b", minute=1, base=BRANCH)]
+        records = [member("a", body="feat(x): first thing\n\nWhat a did.", inputs=["X:/records/m1", "X:/records/m2"]),
+                   member("b", minute=1, base=BRANCH, inputs=["X:/records/m2", "X:/records/m3"])]
         hub = FakeHub()
         self.settle(records, hub)
         self.assertEqual(hub.calls, [f"branch {BRANCH}", f"create {BRANCH}"])
@@ -235,6 +236,7 @@ class Close(Base):
         a, b = self.disk()["a"], self.disk()["b"]
         self.assertEqual((a["state"], a["pr"], a["branch"]), ("batched", 1, "dispatch/a"))
         self.assertEqual((b["state"], b["pr"], b["branch"], b["member_branch"], b["base"]), ("draft", 1, BRANCH, "dispatch/b", None))
+        self.assertEqual((a["inputs"], b["inputs"]), (["X:/records/m1", "X:/records/m2"], ["X:/records/m1", "X:/records/m2", "X:/records/m3"]))
         self.assertEqual(self.sent, ["batch x-1 #1 draft: a, b"])
         self.assertEqual(dispatch_batch_run.title(records), "feat(x): first thing (+1 more)")
         self.assertIs(dispatch_state.for_pr(records, 1), records[1])
