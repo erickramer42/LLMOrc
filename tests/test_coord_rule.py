@@ -56,10 +56,18 @@ class CoordinationRuleTests(CoordCase):
         rule = projects.load_project("demo", self.projects).coordination
         self.assertEqual(rule.notes_files(), (projects_coordination.NotesFile("open.md", 500, None, "archive"),))
         self.assertEqual((rule.byte_cap("open.md"), rule.byte_cap("coordination.md"), rule.allows("open.md")), (500, 1_000_000, True))
-        self.configure({**GOOD, "notes": [{"path": "a.md", "max_line_chars": 80, "archive": "old"}, {"path": "b/c.md"}]})
+        self.configure({**GOOD, "notes": [{"path": "a.md", "max_line_chars": 80, "archive": "old"}, {"path": "b/c.md"},
+                                          {"path": "roadmap.md", "roadmap": True, "archive": "rm"},
+                                          {"path": "potential_roadmap.md", "roadmap": {"stale_days": 30, "followup_re": "later"}, "archive": "prm"},
+                                          {"path": "d.md", "roadmap": False}]})
         rule = projects.load_project("demo", self.projects).coordination
-        self.assertEqual([(n.path, n.max_bytes, n.max_line_chars, n.archive) for n in rule.notes_files()],
-                         [("a.md", None, 80, "old"), ("b/c.md", None, None, "archive")])
+        self.assertEqual([(n.path, n.max_bytes, n.max_line_chars, n.archive, n.roadmap) for n in rule.notes_files()],
+                         [("a.md", None, 80, "old", None), ("b/c.md", None, None, "archive", None),
+                          ("roadmap.md", None, None, "rm", projects_coordination.RoadmapKeys()),
+                          ("potential_roadmap.md", None, None, "prm", projects_coordination.RoadmapKeys(30, followup_re="later")),
+                          ("d.md", None, None, "archive", None)])
+        self.assertTrue(all(rule.allows(p) for p in ("roadmap.md", "potential_roadmap.md", "rm/2027-01-01-roadmap.md",
+                                                      "prm/2027-01-01-potential_roadmap.md")))
         self.assertEqual((rule.char_cap("a.md"), rule.byte_cap("a.md"), rule.allows("old/x.md"), rule.holds(("b",))), (80, 1_000_000, True, True))
 
     def test_a_coordinator_may_be_the_bare_prefix(self):
@@ -112,6 +120,12 @@ class CoordinationRuleTests(CoordCase):
             ("a notes path on a drive", {**GOOD, "notes": {"path": "X:/notes/a.md"}}, "notes.path takes a folder"),
             ("a notes path with a drive and no slash", {**GOOD, "notes": {"path": "X:a.md"}}, "notes.path takes a folder"),
             ("a notes archive on a drive", {**GOOD, "notes": {"path": "a.md", "archive": "X:x"}}, "notes.archive takes a folder"),
+            ("a roadmap that is a word", {**GOOD, "notes": {"path": "a.md", "roadmap": "yes"}}, "notes.roadmap takes true or an object"),
+            ("a roadmap with a stray key", {**GOOD, "notes": {"path": "a.md", "roadmap": {"days": 3}}}, "notes.roadmap takes true or an object"),
+            ("a roadmap of zero stale days", {**GOOD, "notes": {"path": "a.md", "roadmap": {"stale_days": 0}}}, "roadmap.stale_days takes a whole number"),
+            ("a held pattern with no group", {**GOOD, "notes": {"path": "a.md", "roadmap": {"held_re": "held"}}}, "roadmap.held_re takes a regular expression with at least 1 group"),
+            ("a date pattern with one group", {**GOOD, "notes": {"path": "a.md", "roadmap": {"date_re": r"(\d+)-\d+"}}}, "roadmap.date_re takes a regular expression with at least 2 groups"),
+            ("a follow-up pattern that is no regex", {**GOOD, "notes": {"path": "a.md", "roadmap": {"followup_re": "("}}}, "roadmap.followup_re takes a regular expression"),
             ("a board archive on a drive", {**GOOD, "board": {"archive": "X:/old"}}, "board.archive takes a folder"),
             ("a board line limit on a name not allowed", {**GOOD, "board": {"max_line_chars": {"other.md": 5}}}, "max_line_chars maps a file"),
             ("a boolean byte cap", {**GOOD, "board": {"max_bytes": True}}, "max_bytes takes a whole number"),

@@ -1,4 +1,4 @@
-"""Finished lines leave the coordinator's notes: a list line that ends with an (until ...) tag moves, with the lines nested under it, to a dated archive file once its tag is met; nothing is ever deleted."""
+"""Finished lines leave the coordinator's notes: a list line that ends with an (until ...) tag moves, with the lines nested under it, to a dated archive file once its tag is met, and in a notes file that is a markdown roadmap an item that ends with the done mark moves too (notes_roadmap); nothing is ever deleted."""
 
 import json
 import os
@@ -31,6 +31,8 @@ LOOKUPS = 30
 GH_SECS = 15
 SHOWN = 60
 FINISHED = ("MERGED", "CLOSED")
+DONE_MARK = "[done as #{n}]"
+SETTLE_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
 
 class Pending(Exception):
@@ -40,13 +42,14 @@ class Pending(Exception):
 @dataclass
 class Facts:
     """What a tag asks about the world: a pull request's state (MERGED, CLOSED, OPEN, or None when unread), a roadmap
-    item's state (None when unread) and whether a process runs. Each pull request is looked up once and at most
+    item's state (None when unread), whether a process runs and whether a version is tagged (None when unread). Each pull request is looked up once and at most
     `cap` times in a sweep; past the cap a pull request is unread."""
     pull_state: Callable[[int], Optional[str]] = lambda number: None
     item_state: Callable[[str], Optional[str]] = lambda key: None
     running: Callable[[int], bool] = lane_status.alive
     cap: int = LOOKUPS
     denied: Callable[[int], bool] = lane_status.denied
+    tagged: Callable[[str], Optional[bool]] = lambda version: None
     _pulls: Dict[int, Optional[str]] = field(default_factory=dict)
     _asked: int = 0
 
@@ -174,8 +177,9 @@ def hint(text: str, facts: Facts) -> Optional[str]:
 
 
 def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: datetime, apply: bool, out: Result,
-               before_write: Optional[Callable[[], None]] = None) -> None:
-    """One notes file: its finished tagged blocks moved (or, without apply, named), then its hints and limit findings."""
+               before_write: Optional[Callable[[], None]] = None, mark: str = DONE_MARK, item: re.Pattern = SETTLE_ITEM) -> None:
+    """One notes file: its finished tagged blocks (and, in a roadmap, its items, read with the settle_item `item`, that end
+    with the done mark `mark`) moved (or, without apply, named), then its roadmap findings, hints and limit findings."""
     path = root / note.path
     try:
         raw, stat = path.read_bytes(), path.stat()
@@ -191,16 +195,25 @@ def sweep_file(root: Path, note: NotesFile, cap_bytes: int, facts: Facts, now: d
         if got is None:
             out.say(f"unread {note.path}:{start + 1}: (until {tag}) is not read (a fact is unknown or the tag is not one of the four forms), so the line stays: {_short(lines[start])}", True)
         elif got:
-            take.append((start, end, tag))
+            take.append((start, end, f"(until {tag})"))
             taken.update(range(start, end))
-    for start, _, tag in take:
-        out.say(f"{'moved' if apply else 'would move'} {note.path}:{start + 1} to {note.archive}/ (until {tag}): {_short(lines[start])}")
+    said: List[Tuple[int, str]] = []
+    if note.roadmap is not None:
+        from agent_tools import notes_roadmap
+        done, said = notes_roadmap.scan(lines, note.roadmap, mark, facts.tagged, now, taken, item)
+        take = sorted(take + done)
+        taken.update(i for start, end, _ in done for i in range(start, end))
+    for start, _, label in take:
+        out.say(f"{'moved' if apply else 'would move'} {note.path}:{start + 1} to {note.archive}/ {label}: {_short(lines[start])}")
     for i in middle:
         if i not in taken:
             out.say(f"check {note.path}:{i + 1}: has an (until ...) tag that does not end the line, so the line does not move; "
                     f"end the line with the tag: {_short(lines[i])}", True)
+    for i, why in said:
+        out.say(f"check {note.path}:{i + 1}: {why}: {_short(lines[i])}", True)
+    named = {i for i, _ in said}
     for i in plain:
-        if i not in taken and (found := hint(_plain(lines[i]), facts)):
+        if i not in taken and i not in named and (found := hint(_plain(lines[i]), facts)):
             out.say(f"check {note.path}:{i + 1}: names {found} and has no (until) tag: {_short(lines[i])}", True)
     if note.max_line_chars:
         for i, line in enumerate(lines):
@@ -260,16 +273,57 @@ def _move(root: Path, note: NotesFile, path: Path, raw: bytes, stat: os.stat_res
 
 
 def sweep(rule: CoordinationRule, facts: Facts, now: Optional[datetime] = None, apply: bool = False,
-          before_write: Optional[Callable[[], None]] = None) -> Result:
-    """Every notes file of the rule swept: the moves (made only with apply), the hints and the limit findings."""
+          before_write: Optional[Callable[[], None]] = None, mark: str = DONE_MARK, item: re.Pattern = SETTLE_ITEM) -> Result:
+    """Every notes file of the rule swept: the moves (made only with apply), the roadmap findings, the hints and the limit findings."""
     now, out = now or datetime.now(), Result()
     for note in rule.notes_files():
-        sweep_file(rule.state_dir, note, rule.byte_cap(note.path), facts, now, apply, out, before_write)
+        sweep_file(rule.state_dir, note, rule.byte_cap(note.path), facts, now, apply, out, before_write, mark, item)
     return out
 
 
-def live_facts(name: str, github: Optional[str], host: str = github_host.DEFAULT_HOST) -> Facts:
-    """The facts read from GitHub (gh), the project's roadmap file and the process table."""
+def roadmap_settings(name: str):
+    """The project's md_roadmap settings (its done mark and settle_item among them), read from followups.json; the defaults
+    with no followups.json."""
+    from agent_tools import md_roadmap
+    try:
+        cfg = followups.load_config(name)
+    except followups.FollowupsError:
+        cfg = {}
+    try:
+        return md_roadmap.settings(cfg)
+    except followups.FollowupsError as exc:
+        raise ProjectError(str(exc)) from None
+
+
+def _tags(root: Optional[Path]) -> Optional[set]:
+    """The repository's tag names (git tag -l); None when they cannot be read."""
+    if root is None:
+        return None
+    try:
+        done = bounded.run(["git", "--no-optional-locks", "-C", str(root), "tag", "-l"], capture_output=True, check=False,
+                           timeout=GH_SECS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return set(done.stdout.decode("utf-8", errors="replace").split()) if done.returncode == 0 else None
+
+
+def tag_check(read: Callable[[], Optional[set]]) -> Callable[[str], Optional[bool]]:
+    """Whether a version is tagged, as itself or with a leading v added or taken off; the tags are read once, on the first ask."""
+    got: List[Optional[set]] = []
+
+    def tagged(version: str) -> Optional[bool]:
+        if not got:
+            got.append(read())
+        if got[0] is None:
+            return None
+        bare = version[1:] if version[:1] in "vV" else version
+        return bool({version, bare, "v" + bare} & got[0])
+
+    return tagged
+
+
+def live_facts(name: str, github: Optional[str], host: str = github_host.DEFAULT_HOST, root: Optional[Path] = None) -> Facts:
+    """The facts read from GitHub (gh), the project's roadmap file, the process table and the repository's tags."""
     states: Dict[str, Optional[str]] = {}
 
     def pull(number: int) -> Optional[str]:
@@ -290,16 +344,22 @@ def live_facts(name: str, github: Optional[str], host: str = github_host.DEFAULT
                 states[""] = None
         return states.get(key)
 
-    return Facts(pull, item)
+    return Facts(pull, item, tagged=tag_check(lambda: _tags(root)))
 
 
 def for_project(name: str, projects_file: Optional[Path] = None, apply: bool = False, now: Optional[datetime] = None,
                 facts: Optional[Facts] = None) -> Optional[Result]:
-    """The sweep of the project's notes; None when the project has no coordination block (nothing runs). Raises ProjectError on a bad config."""
+    """The sweep of the project's notes; None when the project has no coordination block (nothing runs). Raises ProjectError on
+    a bad config; the done mark is read only when a notes file is a roadmap."""
     proj = projects.load_project(name, projects_file) if projects_file else projects.load_project(name)
     if proj.coordination is None:
         return None
-    return sweep(proj.coordination, facts or live_facts(name, proj.github, proj.github_host), now, apply)
+    mark, item = DONE_MARK, SETTLE_ITEM
+    if any(n.roadmap for n in proj.coordination.notes_files()):
+        settings = roadmap_settings(name)
+        mark, item = settings.mark, settings.item
+    return sweep(proj.coordination, facts or live_facts(name, proj.github, proj.github_host, proj.root), now, apply, mark=mark,
+                 item=item)
 
 
 def main(args) -> int:
