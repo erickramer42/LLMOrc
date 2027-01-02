@@ -523,6 +523,9 @@ def _add_report_bug(sub) -> None:
     rb.add_argument("--sha", help="the commit of the tools the command ran against")
     rb.add_argument("--project", help="the reporting project (default: the one whose folder this is)")
     rb.add_argument("--dry-run", action="store_true", help="run every check and say what would be added; write and send nothing")
+    rb.add_argument("--export", nargs="?", const="", metavar="PATH",
+                    help="for a user outside the project: write the report as a redacted file (default bug-report-<key>.md here) "
+                         "and print it whole with the tracker's link; needs no key, login, coordinator or network")
 
 
 def _add_project_commands(sub) -> None:

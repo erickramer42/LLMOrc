@@ -1,0 +1,77 @@
+name: Defect report
+description: A defect in these tools, with the file `python -m agent_tools report-bug --export` wrote on your machine.
+title: "bug: "
+labels: ["bug", "reported"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public the moment it is created, and GitHub keeps every edit. Run
+        `python -m agent_tools report-bug --export --title T --command C --expected E --actual A` first: it replaces
+        paths, user, host and project names, remotes, emails and private addresses, refuses a token, and prints the
+        whole file. Paste that file below, or copy its lines into the fields. A security defect goes to private
+        vulnerability reporting, never here.
+  - type: textarea
+    id: export
+    attributes:
+      label: Export file
+      description: The whole file report-bug --export printed, unchanged.
+      render: text
+  - type: input
+    id: key
+    attributes:
+      label: key
+      description: The file's `key:` line; search the open issues for it first.
+  - type: input
+    id: command
+    attributes:
+      label: command
+      description: The command that showed the defect, at most 300 characters.
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: expected
+      description: What it should have given, at most 400 characters.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: actual
+      description: What it gave, at most 600 characters. No diff, transcript or log text.
+    validations:
+      required: true
+  - type: input
+    id: record
+    attributes:
+      label: record
+      description: The path of the job record or log that shows it, as text (the export replaces your home and user name).
+  - type: input
+    id: sha
+    attributes:
+      label: sha
+      description: The commit of the tools the command ran against.
+  - type: input
+    id: tools
+    attributes:
+      label: tools
+      description: The file's `tools:` line, the tools' version.
+  - type: input
+    id: os
+    attributes:
+      label: os
+      description: The file's `os:` line.
+  - type: input
+    id: python
+    attributes:
+      label: python
+      description: The file's `python:` line.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I read this text and it holds no private data.
+          required: true
