@@ -66,6 +66,7 @@ class Plan:
     guard_paths: tuple = ()
     overflow: dict | None = None
     source: Path | None = None
+    host: dict | None = None
 
 
 def guard_paths(section: dict) -> tuple:
@@ -152,7 +153,8 @@ def parse(proj, queue: str | None) -> tuple[Path | None, Plan]:
     root = lane_status.configured_dir(proj, "verify_dir")
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
-                      entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"), path)
+                      entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"), path,
+                      entry.get("host"))
 
 
 def slot_rules(proj) -> dict:

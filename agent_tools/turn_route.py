@@ -17,6 +17,7 @@ from agent_tools import (
     proc_tree,
     test_lock,
     turn,
+    turn_host,
     turn_overflow,
 )
 
@@ -205,5 +206,6 @@ def serve(proj, q: test_lock.Queue, plan: turn.Plan, mode: str, extra: list, top
 
 
 def command(args, proj) -> int:
-    """The turn command: a run the laptop takes while memory is low, else a routed run served by the first free slot."""
-    return turn.command(args, proj, lambda *a: turn_overflow.serve(*a) or serve(*a))
+    """The turn command: a run the ssh slot's host takes while the queue's slot is busy, else a run the laptop takes
+    while memory is low, else a routed run served by the first free slot."""
+    return turn.command(args, proj, lambda *a: turn_host.serve(*a) or turn_overflow.serve(*a) or serve(*a))

@@ -435,7 +435,7 @@ class HostSteps(MergedCase):
                  ("the place busy", {}, {"hold": True}, ["probe"], "the remote build lock is busy with another run"),
                  ("no answer", {"probe": 124}, {}, ["probe"],
                   f"{HOST} did not answer over ssh within 10 s, so it is taken as off"),
-                 ("the host check fails", {"check": 1}, {}, asked[:2], f"the ready check's host check failed on {HOST}"),
+                 ("the host check fails", {"check": 1}, {}, asked[:2], f"the host check failed on {HOST}"),
                  ("a run on the host holds its tree", {"tree": 75}, {}, asked,
                   f"a run on {HOST} still holds {LOCK}, the lock on its copy of the tree"),
                  ("the copy fails", {}, {"sync": 1}, asked, f"the copy to {HOST} failed: copied"),
