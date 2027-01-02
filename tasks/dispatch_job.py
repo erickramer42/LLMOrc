@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
-from agent_tools import brief, brief_deep, mutants, precheck_hook, test_lock, turn_route
+from agent_tools import brief, brief_deep, mutants, precheck_hook, test_lock, turn_route, turn_touched
 from tasks import (
     client_adapter,
     dispatch_budget,
@@ -246,13 +246,19 @@ def would_run(cfg: Config, rec: dict) -> str:
         return f"would not run {rec['item']}: {exc}"
 
 
-def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "", tree: Optional[Path] = None, fix_round: str = "") -> dict:
+def env(cfg: Config, lane: str, files: Files, base: Optional[dict] = None, bases: str = "", release: str = "", tree: Optional[Path] = None, fix_round: str = "",
+        safety: Optional[bool] = None) -> dict:
     """The client's environment, with the scratch folder of the job's own worktree `tree` in job_guard.SCRATCH_ENV beside the deny file (empty without a tree; under dispatch.run_in the clone's own environment carries neither), and the runner's root, the one the brief's tools run from, in LLMORC_DIR, so the pre-push hook's precheck runs from it too and its key finds the pass the job's own precheck stored (precheck_pass.scope keys by tool root); a job of the current release (`dispatch_env.release_of`) gains AGENT_TOOLS_TURN_RELEASE, so each
     build slot and test place its verify commands wait for goes to it ahead of later work (agent_tools/test_lock.py), and a fix round
-    under dispatch.fix_first (`fix_round`, its number, `dispatch_env.line_env`) gains AGENT_TOOLS_TURN_FIX, ahead of later new work."""
+    under dispatch.fix_first (`fix_round`, its number, `dispatch_env.line_env`) gains AGENT_TOOLS_TURN_FIX, ahead of later new work.
+    A job (`safety` given) gains turn_touched.JOB_ENV, `safety` or `plain`: a plain job's `--changed` verify turn is narrowed
+    to its touched targets and cases (ADR-0243); an inherited value is never kept."""
     out = {**dispatch_env.process_env(cfg, base), **dispatch_env.client_vars(cfg, client_adapter.of(cfg).job_env()), **client_adapter.of(cfg).job_env()}
     out.pop(test_lock.RELEASE_ENV, None)
     out.pop(test_lock.FIX_ENV, None)
+    out.pop(turn_touched.JOB_ENV, None)
+    if safety is not None:
+        out[turn_touched.JOB_ENV] = turn_touched.SAFETY if safety else turn_touched.PLAIN
     if release:
         out[test_lock.RELEASE_ENV] = release
     if fix_round:
@@ -962,7 +968,7 @@ def run_client(cfg: Config, rec: dict, lane: str, tree: Path, text: str, log: Pa
     command[0] = shutil.which(command[0]) or command[0]
     monitor = dispatch_budget.Monitor(dict(cfg.budgets), clock(), dispatch_budget.price_of(cfg.prices, rec["model"]), cfg.cost_pause, fresh)
     scrubber = dispatch_scrub.for_job(client_env := env(cfg, lane, files, bases=dispatch_env.bases_value(cfg, rec), release=dispatch_env.release_of(cfg, rec), tree=tree,
-                                                             fix_round=dispatch_env.line_env(cfg, rec).get(test_lock.FIX_ENV, "")), [os.environ.get(TOKEN_VAR, ""), dispatch_env.host_token(cfg), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
+                                                             fix_round=dispatch_env.line_env(cfg, rec).get(test_lock.FIX_ENV, ""), safety=bool(rec.get("safety"))), [os.environ.get(TOKEN_VAR, ""), dispatch_env.host_token(cfg), dispatch_env.stored_review_token(), *dispatch_scrub.client_secrets(dispatch_env.client_vars(cfg))], secrets)
     with log.open("wb") as out:
         proc = popen(command, cwd=str(tree), env=client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **dispatch_budget.own_session())
         try:

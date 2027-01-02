@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from agent_tools import turn_touched  # noqa: E402
 from tasks import client_adapter, dispatch_budget, dispatch_client_env, dispatch_config, dispatch_iso, dispatch_job  # noqa: E402
 from tasks.dispatch_env import EnvError, Files  # noqa: E402
 from tasks.dispatch_iso import IsoError  # noqa: E402
@@ -125,6 +126,15 @@ class Native(Base):
         self.assertNotIn(KEY, text)
         self.assertIn("echo", text)
         self.assertNotIn("GW_KEY", dispatch_job.env(make_config(self.root), "dispatch1", self.files))
+
+    def test_a_jobs_client_is_told_whether_the_job_is_a_safety_one_and_an_inherited_value_never_stands(self):
+        for safety, want in ((False, turn_touched.PLAIN), (True, turn_touched.SAFETY)):
+            popen = mock.Mock(return_value=FakeClient([{"type": "result", "total_cost_usd": 0.1}]))
+            with self.subTest(safety=safety), mock.patch.dict("os.environ", {turn_touched.JOB_ENV: "inherited"}):
+                dispatch_job.run_client(make_config(self.root), {**self.rec, "safety": safety}, "dispatch1", self.root, "go",
+                                        self.root / "log" / "x.log", self.files, popen=popen, kill=lambda p: None, poll_s=0.01)
+                self.assertEqual(popen.call_args.kwargs["env"][turn_touched.JOB_ENV], want)
+        self.assertNotIn(turn_touched.JOB_ENV, dispatch_job.env(make_config(self.root), "dispatch1", self.files, {turn_touched.JOB_ENV: "plain"}))
 
     def test_a_file_naming_a_variable_the_dispatcher_sets_is_refused_and_the_dispatchers_value_stands(self):
         cfg = make_config(self.root, client_env=self.env_file, state_env=(("DEMO_STATE", "/s"),))
