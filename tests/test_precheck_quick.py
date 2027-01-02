@@ -348,7 +348,9 @@ class Push(Base):
                  ("a code commit", add("c.py"), 0, code, [["mutate"]], [pytest + ["tests/test_c.py"]], 0),
                  ("a failed round suite", lambda: None, 1, code, [], [pytest + ["tests/test_c.py"]], 1),
                  ("a safety path", add("core/src/b.cpp"), 0, code, [["coverage", "mutate"]], [], 0),
-                 ("no mode file", lambda: self.mode_file().unlink(), 0, code, [["coverage", "mutate"]], [], 0)]
+                 ("no mode file", lambda: self.mode_file().unlink(), 0, code, [["coverage", "mutate"]], [], 0),
+                 ("an unreadable range", lambda: git(self.repo, "branch", "-D", "main"), 0, code,
+                  [["coverage", "mutate"]], [], 0)]
         for name, between, first_rc, later, want_steps, want_calls, notes in cases:
             with self.subTest(name):
                 git(self.repo, "reset", "-q", "--hard", self.head)

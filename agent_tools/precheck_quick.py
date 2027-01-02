@@ -282,7 +282,10 @@ def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Ru
         skipped = skipped_steps(section)
         kept = [s for s in steps if s not in skipped]
         if by_steps and kept:
-            base = precheck.resolve_range(run, r, spec)[0]
+            try:
+                base = precheck.resolve_range(run, r, spec)[0]
+            except precheck.PrecheckError as exc:
+                return _full(section, r, spec, prior, by_steps, steps, head, str(exc), start, clock, push)
             config = {"parity": section.get("parity"), "steps": kept, "mode": mode}
             found += precheck_once.once(r, STEPS_ONCE, base, head, config, lambda: by_steps(r, spec, prior, kept), run, now,
                                         reuse, lambda old: by_steps(r, f"{old}..{head}", prior, kept))
