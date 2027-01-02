@@ -151,19 +151,7 @@ class NeverWhileTests(RestartCase):
                                   "a user entry within 120 s"),
             "user entry, no time": ([*saved()[:-1], person("p", "hi", at="later"), saved()[-1]], {},
                                     "a person is typing cannot be read"),
-            "window unread, machine input idle under": (saved(), {"idle": 30.0}, "the machine's input has been idle 30 s, "
-                                                                                 "under 120 s"),
-            "window focused, input under focus_idle_s": (saved(), {"idle": 10.0, "fg": 50},
-                                                         "the coordinator's window has the focus and its input has been "
-                                                         "idle 10 s, under 30 s"),
-            "window focused through its console host": (saved(), {"idle": 10.0, "fg": 60, "table": {
-                60: (50, "C:\\Windows\\System32\\conhost.exe")}}, "has the focus and its input has been idle 10 s"),
-            "window focused, input past focus_idle_s": (saved(), {"idle": 40.0, "fg": 50}, None),
-            "another window, fresh input": (saved(), {"idle": 0.0, "fg": 999, "table": {999: (1, "code.exe")}}, None),
-            "another terminal's console host, fresh input": (saved(), {"idle": 0.0, "fg": 61, "table": {
-                61: (62, "conhost.exe"), 62: (1, "cmd.exe")}}, None),
-            "window read, the session not in the table": (saved(), {"idle": 30.0, "fg": 50, "drop": 100},
-                                                          "the machine's input has been idle 30 s, under 120 s"),
+            "input idle under": (saved(), {"idle": 30.0}, "the machine's input has been idle 30 s, under 120 s"),
             "input idle unreadable": (saved(), {"idle": coord_checks.Unread("Wayland")}, "typing cannot be read: Wayland"),
             "last entry not a reply": (saved()[:-1], {}, "the session is busy"),
             "changed lately": (saved(), {"mtime": 30}, "changed within 60 s"),
@@ -182,10 +170,8 @@ class NeverWhileTests(RestartCase):
                 if how.get("rglob"):
                     helpers.mkdir(parents=True, exist_ok=True)
                     stack.enter_context(mock.patch.object(Path, "rglob", side_effect=OSError("denied")))
-                saved_table, saved_idle, saved_fg = dict(self.table), self.idle, self.fg
+                saved_table, saved_idle = dict(self.table), self.idle
                 self.table.update(how.get("table", {}))
-                self.table.pop(how.get("drop"), None)
-                self.fg = how.get("fg", self.fg)
                 if how.get("empty"):
                     self.table = {}
                 if "marker" in how:
@@ -196,7 +182,7 @@ class NeverWhileTests(RestartCase):
                 self.idle = how.get("idle", self.idle)
                 found = self.never()
                 self.assertTrue(found is None if want is None else want in (found or ""), found)
-                self.table, self.idle, self.fg = saved_table, saved_idle, saved_fg
+                self.table, self.idle = saved_table, saved_idle
                 for path in [*self.markers.glob("*.run")] if self.markers.is_dir() else [self.markers]:
                     path.unlink()
                 if not self.markers.is_dir():
@@ -229,6 +215,30 @@ class NeverWhileTests(RestartCase):
                 self.assertIn(want, self.never() or "")
                 found = self.never(owner)
                 self.assertTrue(want in (found or "") if "busy" in want or "bx7" in want else found is None, found)
+
+    def test_the_focused_window_decides_the_typing_wait_and_the_log_names_the_rule(self):
+        """2027-01-02: refused with input 0, 30 and 9 s old while the owner worked in another window. The session's
+        terminal is pid 100's parent 50; a window that cannot be read keeps the machine-wide input_idle_s."""
+        focus_host = {60: (50, "C:\\Windows\\System32\\conhost.exe")}
+        other_host = {61: (62, "conhost.exe"), 62: (1, "cmd.exe")}
+        base = dict(self.table)
+        for name, fg, idle, table, want, rule in (
+                ("focused, typing", 50, 10.0, {}, "the coordinator's window has the focus and its input has been idle "
+                                                  "10 s, under 30 s", "focused"),
+                ("focused through its console host", 60, 10.0, focus_host, "has the focus and its input", "focused"),
+                ("focused, idle past focus_idle_s", 50, 40.0, {}, None, "focused"),
+                ("another window, fresh input", 999, 0.0, {999: (1, "code.exe")}, None, "not focused"),
+                ("another terminal's console host, fresh input", 61, 0.0, other_host, None, "not focused"),
+                ("unreadable window", coord_checks.Unread("no window has the focus"), 30.0, {},
+                 "the machine's input has been idle 30 s, under 120 s", "unread"),
+                ("the session not in the table", 50, 30.0, {100: None}, "the machine's input has been idle 30 s",
+                 "unread")):
+            with self.subTest(name):
+                self.fg, self.idle, seen = fg, idle, {}
+                self.table = {k: v for k, v in {**base, **table}.items() if v is not None}
+                found = coord_checks.never_while(RestartConfig(), self.record, self.save, self.readers(), seen)
+                self.assertTrue(found is None if want is None else want in (found or ""), found)
+                self.assertEqual(seen, {"window": rule, "input_idle": round(idle)})
 
     def test_the_tree_at_the_confirm_leaves_out_the_confirms_own_process(self):
         self.table.update({102: (101, "x"), 5: (102, "python")})
@@ -544,7 +554,7 @@ class SweepTests(RunCase):
             self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, self.save, self.env()))
             self.assertEqual((self.read("restart"), self.opened, self.started), ({}, [], []))
             coord_run.path_of(self.proj, self.rule, "done").unlink()
-            self.now = T0 + timedelta(seconds=90)
+            self.now = T0 + timedelta(seconds=60)
             self.assertIn("waits for its handoff", self.sweep()[0], "the window unread: input_idle_s 120 applies")
             self.fg = 999
             self.assertIn("restarted;", self.sweep()[0], "the window read: idle_s 60 applies")
