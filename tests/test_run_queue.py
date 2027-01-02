@@ -393,7 +393,7 @@ class OnAHost(QueueCase):
                                      (HEAD, str(self.dir / "repo"), "", False))
                     self.assertEqual({k: rec["host"][k] for k in ("name", "src", "lock", "label")},
                                      {"name": "rig", "src": "$HOME/src/p", "lock": "$HOME/p-run.lock", "label": "p gpu 6d4ac2d"})
-                    self.assertNotIn("me@rig", json.dumps(rec))
+                    self.assertNotIn("me@rig", rec["path"].read_text(encoding="utf-8"))
                 else:
                     self.assertEqual(self.items()["a"]["state"], "open")
 
