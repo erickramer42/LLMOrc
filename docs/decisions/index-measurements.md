@@ -169,15 +169,15 @@ The measurements from M-82: each prediction as registered, the result and the de
 
 - The Plain-Claim Clause Off on the Combined Local Reader, and a No-Model Replay of Hedge Demotion (M-82)
 - The UI-Copy Note as Its Own Read on UI-Copy Diffs (M-83)
-- The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
 - Qwen4-35B-A3B and ThinkingCap-Qwen4-35B with a Higher Output Cap, on Corpus v2 (M-91)
 - Four Local Reviewer Models on Corpus v4, Held Out (M-92)
 - Sonnet Against Opus on Twelve Merged Fixes of This Repository, Replayed (M-94)
 
-## [Measurements 95 and after](measurements-95-on.md)
+## [Measurements 95 and after, with M-84](measurements-95-on.md)
 
-The measurements from M-95: each prediction as registered, the result and the decision.
+The measurements from M-95, and M-84, moved here from measurements-82-on.md for room: each prediction as registered, the result and the decision.
 
+- The Model Pre-Read on Havne's Dispatch Pull Requests (M-84)
 - Sonnet on M-89's Non-Safety Reference Heads and Ten Controls, One Read Each (M-95)
 - A Plan and One Read of It Before Any Code, Against No Plan, on llmorch's Items of Size M or Tagged Safety (M-96)
 - A Plain Agent, pstack and Takkel on Ten of amd/gaia's Public Fix Tasks (M-97)
