@@ -21,7 +21,7 @@ from tasks import (
     profile_pin,
 )
 from tasks.board import records_dir
-from tasks.dispatch_config_arms import FixModelArm, JobLookup, LightStart, MultiRead
+from tasks.dispatch_config_arms import FixModelArm, JobLookup, LightStart, MultiRead, PlanCheck
 from tasks.dispatch_config_reads import PreRead
 from tasks.dispatch_config_spend import Pace, Saver
 from tasks.projects import Project, ProjectError, load_project, projects_path
@@ -189,6 +189,7 @@ class Config(NamedTuple):
     light_start: Optional[LightStart] = None
     multi_read: Optional[MultiRead] = None
     job_lookup: Optional[JobLookup] = None
+    plan_check: Optional[PlanCheck] = None
     fix_model_arm: Optional[FixModelArm] = None
     end_at_push: bool = False
     test_claims: bool = False
@@ -484,6 +485,19 @@ def _job_lookup(value, name: str) -> Optional[JobLookup]:
                             "that many new jobs, by a hash of the item, gets the files and symbols its item names looked up in its "
                             "brief, the arm in the job record) or null (the default: off)")
     return JobLookup(one_in)
+
+
+def _plan_check(value, name: str) -> Optional[PlanCheck]:
+    """The plan_check key; None when it is absent or null."""
+    if value is None:
+        return None
+    one_in = value.get("one_in", 2) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or set(value) - set(PlanCheck._fields) or not isinstance(one_in, int) or isinstance(one_in, bool)
+            or one_in < 1):
+        raise DispatchError(f"project {name!r}: dispatch.plan_check takes {{\"one_in\": <whole number over 0, default 2>}} (one in "
+                            "that many new items of size M or tagged safety, by a hash of the item, writes its plan first and has "
+                            "one read check it for blockers, the arm in the job record) or null (the default: off)")
+    return PlanCheck(one_in)
 
 
 def _fix_model_arm(value, name: str) -> Optional[FixModelArm]:
@@ -853,7 +867,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
     keys = ("client", "adapter", "client_env", "settings_flag", "mcp_flag", "max_jobs", "state_dir", "worktree_root", "lane_name", "trunk", "min_free_gb", "allowed_tools",
             "budgets", "prices", "fix_rounds", "round_cap", "branch_keep_days", "resume_max", "max_open", "batch_max", "batch_age_h", "per_area", "fold_parts", "fold_files", "fold_areas", "deny_file", "report_to", "arm", "merge_method", "cold_wait_min", "lean_after_min", "wait_gpu", "quiet_hours", "task_note",
             "pause_fill", "prepare", "admission", "fix_models", "fix_step_from", "rerun", "docs", "area_trees", "warm_pool", "run_in", "checked_writes", "safety_read", "state_table",
-            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "fix_model_arm", "end_at_push", "test_claims", "premise_check", "cost_pause",
+            "pre_read", "web_guard", "tools", "usage_hold", "hand_read", "headless_check", "fix_stale", "red_past_cap", "one_list", "light_start", "multi_read", "job_lookup", "plan_check", "fix_model_arm", "end_at_push", "test_claims", "premise_check", "cost_pause",
             "fresh_context", "release", "fix_first", "saver", "pace")
     name = proj.name
     if not isinstance(entry, dict) or set(entry) - set(keys) or not {"worktree_root", "client", "settings_flag"} <= set(entry):
@@ -911,7 +925,7 @@ def parse(entry: dict, proj: Project, base: Path, records: Path, projects_file: 
         worktree_root=_path(entry, "worktree_root", base, name),
         max_jobs=_count(entry, "max_jobs", 2, name), lane_name=_word(entry, "lane_name", "dispatch", name),
         trunk=_word(entry, "trunk", "main", name, r"[\w./-]+"), min_free_gb=_free(entry, name), wait_gpu=_gpu(entry, name), quiet_hours=_quiet(entry.get("quiet_hours"), name), task_note=_note(entry.get("task_note"), name),
-        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), light_start=_light_start(entry.get("light_start"), name), multi_read=_multi_read(entry.get("multi_read"), name), job_lookup=_job_lookup(entry.get("job_lookup"), name), fix_model_arm=_fix_model_arm(entry.get("fix_model_arm"), name), end_at_push=_end_at_push(entry, name), test_claims=_test_claims(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
+        pause_fill=_pause(entry, name), fix_stale=_stale(entry, name), red_past_cap=_red_past_cap(entry, name), one_list=_one_list(entry, name), light_start=_light_start(entry.get("light_start"), name), multi_read=_multi_read(entry.get("multi_read"), name), job_lookup=_job_lookup(entry.get("job_lookup"), name), plan_check=_plan_check(entry.get("plan_check"), name), fix_model_arm=_fix_model_arm(entry.get("fix_model_arm"), name), end_at_push=_end_at_push(entry, name), test_claims=_test_claims(entry, name), premise_check=_premise(entry, name), cost_pause=_cost_pause(entry, name), fresh_context=_fresh(entry.get("fresh_context"), name), area_trees=_areas(entry, name), warm_pool=_pool(entry.get("warm_pool"), name), prepare=_prepare(entry.get("prepare"), name),
         allowed_tools=_tools(entry.get("allowed_tools"), name),
         tools=_job_tools(entry.get("tools"), _tools(entry.get("allowed_tools"), name), name), budgets=_budgets(entry.get("budgets"), name), prices=_prices(entry.get("prices"), name),
         fix_rounds=_count(entry, "fix_rounds", 2, name), round_cap=_count(entry, "round_cap", 3, name), branch_keep_days=_count(entry, "branch_keep_days", 7, name), resume_max=_count(entry, "resume_max", 2, name), max_open=_count(entry, "max_open", 4, name), batch_max=_count(entry, "batch_max", 1, name), batch_age_h=_count(entry, "batch_age_h", 4, name), per_area=per_area, area_limits=area_limits,

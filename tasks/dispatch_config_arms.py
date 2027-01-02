@@ -1,4 +1,4 @@
-"""The dispatch block's arm keys, light_start, multi_read, job_lookup and fix_model_arm, as tasks/dispatch_config.py parses them."""
+"""The dispatch block's arm keys, light_start, multi_read, job_lookup, plan_check and fix_model_arm, as tasks/dispatch_config.py parses them."""
 
 from typing import NamedTuple
 
@@ -20,6 +20,13 @@ class JobLookup(NamedTuple):
     """dispatch.job_lookup (absent: off; ADR-0220): one in `one_in` new jobs, by a hash of the item, has the files and symbols
     its item names looked up at its base commit and listed in its brief (tasks/dispatch_job_lookup.py); the arm is in the job record."""
     one_in: int = 1
+
+
+class PlanCheck(NamedTuple):
+    """dispatch.plan_check (absent: off; ADR-0241): one in `one_in` new items of size M or tagged safety, by a hash of the
+    item, writes its plan before any code and has one bounded read check it for blockers (tasks/dispatch_plan_check.py);
+    the arm, the plan, the blockers, the read's cost and minutes are in the job record."""
+    one_in: int = 2
 
 
 class FixModelArm(NamedTuple):

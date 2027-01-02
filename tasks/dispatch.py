@@ -422,6 +422,8 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Opt
         rec["roadmap"] = item.key
     if item.urgent:
         rec["urgent"] = True
+    if item.size:
+        rec["size"] = item.size
     if item.release:
         rec["release"] = item.release
     rec["branch"] = dispatch_state.branch_for(item.id, records)
