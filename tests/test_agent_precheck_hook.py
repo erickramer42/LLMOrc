@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import lane_config, precheck, precheck_hook  # noqa: E402
+from agent_tools import lane_config, precheck, precheck_hook, precheck_tidy  # noqa: E402
 from tests.test_agent_precheck import BASE, HEAD, FakeRun, Repo  # noqa: E402
 
 
@@ -425,15 +425,30 @@ class Hook(unittest.TestCase):
         self.assertIn("docs_size check: fail", out)
         self.assertIn("push refused", out[-1])
 
-    def test_no_compile_database_skips_tidy_and_says_how_to_make_one(self):
-        repo = Repo(database=None)
-        self.addCleanup(repo.close)
-        fake = FakeRun(changed=["core/src/a.cpp"])
-        status, out = self.run_hook(repo, fake)
-        self.assertEqual(status, 0)
-        text = "\n".join(out)
-        self.assertIn("clang-tidy: skipped", text)
-        self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", text)
+    def test_a_tidy_that_cannot_run_warns_with_its_fix_and_counts_the_pushes_it_skipped(self):
+        cases = [("no compile database", {"database": None}, None, "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"),
+                 ("no clang-tidy", {"tidy": False}, {"PATH": ""}, "pip install --require-hashes -r")]
+        for name, shape, env, fix in cases:
+            with self.subTest(name):
+                repo = Repo(**shape)
+                self.addCleanup(repo.close)
+                common = repo.path / "common"
+                common.mkdir()
+                fake = FakeRun(changed=["core/src/a.cpp"], common=str(common))
+                lines = [f"refs/heads/x {HEAD} refs/heads/x {BASE}"]
+                for _ in range(2):
+                    status, out = precheck_hook.pre_push(str(repo.path), lines, run=fake,
+                                                         env=env or {"CLANG_TIDY": str(repo.tidy)})
+                self.assertEqual(status, 0)
+                at = out.index("clang-tidy: warn")
+                self.assertIn(fix, out[at + 1])
+                self.assertIn("skipped on 2 pre-push runs of this clone since", out[at + 2])
+                repo.write("bin/clang-tidy", "")
+                repo.write("build-tidy-qt/compile_commands.json", json.dumps(
+                    [{"directory": f"{repo.path.resolve().as_posix()}/build-tidy-qt",
+                      "file": f"{repo.path.resolve().as_posix()}/core/src/a.cpp"}]))
+                self.assertEqual(self.run_hook(repo, fake)[0], 0)
+                self.assertFalse((common / precheck_tidy.SKIPS).exists())
 
     def test_the_same_missing_database_skips_a_plain_precheck_and_fails_nothing(self):
         repo = Repo(database=None)
@@ -441,14 +456,6 @@ class Hook(unittest.TestCase):
         results = repo.check(FakeRun(changed=["core/src/a.cpp"]))
         self.assertEqual(results[-1].status, "skipped")
         self.assertFalse(precheck.failed(results))
-
-    def test_a_missing_clang_tidy_is_skipped_in_the_hook(self):
-        repo = Repo(tidy=False)
-        self.addCleanup(repo.close)
-        status, out = precheck_hook.pre_push(str(repo.path), [f"refs/heads/x {HEAD} refs/heads/x {BASE}"],
-                                             run=FakeRun(changed=["core/src/a.cpp"]), env={"PATH": ""})
-        self.assertEqual(status, 0)
-        self.assertTrue(any(line.startswith("clang-tidy: skipped") for line in out))
 
     def test_a_tidy_warning_still_blocks_in_the_hook(self):
         repo = Repo()

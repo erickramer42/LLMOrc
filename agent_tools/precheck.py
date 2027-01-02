@@ -16,6 +16,7 @@ from agent_tools import (
     precheck_caps,
     precheck_checks,
     precheck_syntax,
+    precheck_tidy,
     precheck_types,
     proc_tree,
     stale_pins,
@@ -413,7 +414,7 @@ def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_
     binary = _tidy_binary(repo, env, run)
     pin = tidy_pin(_read(repo, TIDY_PIN))
     if not binary:
-        return Result(name, cannot, [_install_hint("clang-tidy is not installed")])
+        return _not_run(repo, run, soft, _install_hint("clang-tidy is not installed"), "fail")
     code, out = run([binary, "--version"], repo, None)
     version = re.search(r"version ([0-9.]+)", out)
     if code != 0 or not version:
@@ -428,11 +429,25 @@ def tidy_check(repo: str, base: str, head: str, run: Runner, env: dict, compile_
     if not database and not compile_db:
         database, borrowed = _main_database(repo, run)
     if not database:
-        return Result(name, "skipped", [_no_database(repo, compile_db)])
+        return _not_run(repo, run, soft, _no_database(repo, compile_db), "skipped")
+    if soft:
+        precheck_tidy.reset(_common_dir(run, repo))
     targets, missing, notes = tidy_targets(repo, files, dirs, database)
+    if precheck_tidy.has_ratchet(repo):
+        notes += [f"{h}: a header's size baseline lines are judged by an unsharded tidy run alone: left to CI"
+                  for h in covered if h.endswith(HEADER_EXT)]
     changed = changed_lines(run, repo, base, head) if warning else None
     return _run_tidy(repo, binary, database, targets, missing, warning + borrowed + notes, run, changed,
                      bool(borrowed))
+
+
+def _not_run(repo: str, run: Runner, soft: bool, reason: str, status: str) -> Result:
+    """clang-tidy that cannot run here: in the pre-push hook a warning with the fix that counts this clone's pushes
+    it skipped, elsewhere `status` with the fix."""
+    if not soft:
+        return Result("clang-tidy", status, [reason])
+    count, since = precheck_tidy.count_skip(_common_dir(run, repo))
+    return Result("clang-tidy", "warn", precheck_tidy.skip_warning(reason, count, since))
 
 
 def _no_database(repo: str, compile_db: str) -> str:
@@ -477,7 +492,10 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
               borrowed: bool = False) -> Result:
     found: List[str] = []
     skipped: List[str] = []
-    sized = unchanged = 0
+    checked: List[str] = []
+    sized: List[str] = []
+    measures: List[str] = []
+    unchanged = 0
     for path in targets:
         code, out = run([binary, "-p", database[path], "--quiet", path], repo, None)
         lines = sorted({ln.replace("\\", "/") for ln in out.splitlines() if DIAGNOSTIC.search(ln)})
@@ -485,7 +503,9 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
         if reason:
             skipped.append(f"{path}: skipped, the main worktree's compile database cannot build it: {reason}")
             continue
-        sized += sum(1 for ln in lines if SIZE_CHECK.search(ln))
+        checked.append(path)
+        sized += [ln for ln in lines if SIZE_CHECK.search(ln)]
+        measures += [ln for ln in out.splitlines() if precheck_tidy.SIZE_NOTE.search(ln)]
         judged = [ln for ln in lines if not SIZE_CHECK.search(ln)]
         unchanged += sum(1 for ln in judged if _unchanged(ln, changed))
         found += [f"{ln[:LINE_CHARS]}" for ln in judged if not _unchanged(ln, changed)]
@@ -495,17 +515,33 @@ def _run_tidy(repo: str, binary: str, database: Dict[str, str], targets: List[st
                                      if len(skipped) > FIRST_LINES else [])
     notes = notes + shown + [f"{m}: not in the compile database, skipped (a platform CI's tidy does not compile)"
                                for m in missing]
-    detail = list(dict.fromkeys(found))
     if skipped and len(skipped) == len(targets):
         return Result("clang-tidy", "skipped", shown + [n for n in notes if n not in shown])
-    tail = [f"{len(targets) - len(skipped)} files; size checks not judged here ({sized} lines): CI's baseline "
-            "ratchet does that"]
+    failed_size, said = _size_verdict(repo, database, sized, measures, checked, run, changed is not None)
+    detail = list(dict.fromkeys(found))[:FIRST_LINES] + failed_size
+    tail = [f"{len(checked)} files" + (f"; {said}" if said else "")]
     if unchanged:
         tail.append(f"{unchanged} diagnostics on lines the range does not change not judged: this clang-tidy is newer "
                     "than CI's, so run CI's pinned version to see them")
     if detail:
-        return Result("clang-tidy", "fail", detail[:FIRST_LINES] + notes + tail)
+        return Result("clang-tidy", "fail", detail + notes + tail)
     return Result("clang-tidy", "pass", notes + tail)
+
+
+def _size_verdict(repo: str, database: Dict[str, str], sized: List[str], measures: List[str], checked: List[str],
+                  run: Runner, newer: bool) -> Tuple[List[str], str]:
+    """(failures, summary) for the size and complexity lines: the project's ratchet judges them as one CI shard on the
+    sources checked here, paths cut to the checkout's (or the borrowed database's) root; without a ratchet, or with a
+    clang-tidy newer than CI's, they are only counted."""
+    if not precheck_tidy.has_ratchet(repo):
+        return [], f"size checks not judged here ({len(sized)} lines): CI's baseline ratchet does that"
+    if newer:
+        return [], (f"size checks not judged here ({len(sized)} lines): this clang-tidy is newer than CI's, whose "
+                    "ratchet judges them")
+    trees = {Path(database[p]).parent.as_posix() for p in checked} - {"."}
+    roots = [Path(repo).resolve().as_posix()] + sorted(trees)
+    return precheck_tidy.judge(repo, precheck_tidy.rows(sized, roots), precheck_tidy.rows(measures, roots), checked,
+                               run)
 
 
 def stale_check(repo: str, base: str, head: str, run: Runner) -> Optional[Result]:

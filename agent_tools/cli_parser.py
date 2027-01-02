@@ -678,7 +678,7 @@ def _add_precheck_command(sub) -> None:
                     help="print the pre-push hook for the project; with --apply, write it")
     pc.add_argument("--apply", action="store_true", help="write the hook")
     pc.add_argument("--pre-push", action="store_true",
-                    help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+                    help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run warns with its fix")
     pc.add_argument("--reuse-only", action="store_true",
                     help="with --pre-push: exit 0 when a pass from the last 15 minutes holds these refs at this HEAD "
                          "and base, a push only of deletes, or a sha the project's passed_records name or --remote "
