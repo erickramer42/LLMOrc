@@ -374,6 +374,13 @@ class ConfigTests(ProjectCase):
                  (good | {"per_build_gb": True}, "per_build_gb is a number of GB"),
                  (good | {"ramp_min": -5}, "ramp_min is a number of minutes"),
                  (good | {"ramp_min": "10"}, "ramp_min is a number of minutes")]
+        entry = {"tests": "^A[.]", "target": "cli", "sources": ["cli"], "files": ["build/cli.exe"]}
+        for programs, says in (({"build": ["cmake"], "list": [entry]}, r"naming \{target\}"),
+                               ({"build": ["{target}", "{tree}"], "list": [entry]}, r"naming \{target\}"),
+                               ({"build": ["{target}"], "list": []}, r"programs.list is a non-empty list"),
+                               ({"build": ["{target}"], "list": [entry | {"sources": []}]}, r"list\[0\] holds tests"),
+                               ({"build": ["{target}"], "list": [entry | {"tests": "("}]}, r"list\[0\].tests is not a regex")):
+            cases.append(({"queues": {"verify": {"test": ["t"], "programs": programs}}}, says))
         for section, says in cases:
             with self.subTest(says):
                 self.lanes(section)
@@ -446,7 +453,10 @@ class CommandTests(ConfigTests):
         root, plan = turn.load(_Proj(self.dir), "linux")
         self.assertEqual(plan.queue, "linux")
         self.assertTrue(str(root).endswith("verify-turn"))
-        env = turn.load(_Proj(self.dir), "verify")[1].env
+        verify = turn.load(_Proj(self.dir), "verify")[1]
+        env = verify.env
+        self.assertIn("bash scripts/msvc_env.sh x64", " ".join(verify.programs.build))
+        self.assertIn("CMakeLists.txt", verify.programs.programs[0].sources)
         where = turn.places("t", "m", "x")
         with mock.patch.dict(os.environ, {"HAVNE_VS_DIR": "", "HAVNE_WSL_SRC": "mine"}):
             self.assertEqual(turn.expand(env["HAVNE_VS_DIR"], where)[:2], "C:")

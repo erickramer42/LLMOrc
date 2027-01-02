@@ -360,6 +360,33 @@
             "{ctest}"
           ]
         },
+        "programs": {
+          "build": [
+            "bash",
+            "-c",
+            "vars=$(bash scripts/msvc_env.sh x64) && [ -n \"$vars\" ] && eval \"$vars\" && unset _CL_ CL && cmake --build build --config Release --target \"$1\"",
+            "program",
+            "{target}"
+          ],
+          "list": [
+            {
+              "tests": "^DocsRefTest\\.",
+              "target": "havne-cli",
+              "sources": [
+                "CMakeLists.txt",
+                "core",
+                "cli",
+                "surrogate",
+                "third_party",
+                "packaging/windows/version.rc.in"
+              ],
+              "files": [
+                "build/cli/Release/havne-cli.exe",
+                "build/cli/Release/*.dll"
+              ]
+            }
+          ]
+        },
         "tests": {
           "count": 2,
           "min_idle_pct": 25,

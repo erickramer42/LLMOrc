@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -111,6 +112,41 @@ class CommandTests(ProjectCase):
                 self.assertEqual((got, ran), (status, want))
                 self.assertEqual("build runs after all" in err, "b" in want)
                 self.assertEqual(f"step={build_paths.STEP}" in result, "b" not in want)
+
+    def test_a_skipped_build_gives_a_listed_case_its_one_program_reused_at_the_same_sources(self):
+        named = MARK + "; print('  Test  #1: ' + sys.argv[3]); print('Total Tests: 1')"
+        made = MARK + "; import pathlib; p = pathlib.Path('out', sys.argv[3]); p.parent.mkdir(exist_ok=True); p.write_text(sys.argv[3])"
+        seen = MARK[:-len("sys.argv[2])")] + "'t' if __import__('os').path.isfile('out/cli.exe') else 'T')"
+        cases = [("a listed case: its target alone, then reused", "DocsRefTest.Pages", [], ["llpt", "llt"]),
+                 ("an unlisted case builds nothing", "FramesTest.Pages", [], ["llT", "llT"]),
+                 ("a new commit in a source folder builds again", "DocsRefTest.Pages", ["core/a.txt"], ["llpt", "llpt"]),
+                 ("an uncommitted source is built and not kept", "DocsRefTest.Pages", ["cli/b.txt"], ["llpt", "llpt"])]
+        for label, case, touch, want in cases:
+            with self.subTest(label):
+                self.setUp()
+                for path in ("core/a.txt", "cli/b.txt"):
+                    (self.root / path).parent.mkdir()
+                    (self.root / path).write_text("a\n", encoding="utf-8")
+                programs = {"build": [sys.executable, "-c", made, str(self.marks), "p", "{target}"],
+                            "list": [{"tests": r"^DocsRefTest\.", "target": "cli.exe", "sources": ["core", "cli"],
+                                      "files": ["out/*.exe"]}]}
+                self.lanes(CPP, list=[sys.executable, "-c", named, str(self.marks), "l", case], programs=programs,
+                           test=[sys.executable, "-c", seen, str(self.marks)])
+                self.branch(committed="scripts/s.py")
+                ran = []
+                for step in want:
+                    shutil.rmtree(self.root / "out", ignore_errors=True)
+                    self.marks.unlink(missing_ok=True)
+                    for path in touch:
+                        (self.root / path).write_text(step + str(len(ran)), encoding="utf-8")
+                        if path.startswith("core"):
+                            git(self.root, "commit", "-qam", "source")
+                    status, got, err, result = self.turn("--", "-R", "Pages")
+                    ran.append(got)
+                    self.assertEqual(status, 0, err)
+                    self.assertIn(f"step={build_paths.STEP}", result)
+                self.assertEqual(ran, want)
+        self.assertIn("turn: program cli.exe built, not kept: core, cli not committed as is", err)
 
     def test_a_named_case_reaches_the_list_command_and_the_no_case_line_names_it(self):
         cases = [(["-R", "^A$", "--no-cross"], "-R ^A$"), ([], "holds no test")]
