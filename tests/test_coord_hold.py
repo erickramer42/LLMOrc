@@ -16,9 +16,9 @@ from tasks.board import Board
 from tasks.coord_restart_config import RestartConfig, parse
 from tasks.projects import load_project
 from tests.coord_support import CoordCase
-from tests.test_coord_restart import RunCase, said, saved, text
+from tests.test_coord_restart import RunCase, call, result, said, saved, text
 
-LATE = "2027-01-15T09:20:00Z"
+LATE = "2027-01-15T09:22:30Z"
 ORIGINS = (("peer", {"kind": "peer", "from": "lead@host", "name": "lead", "body": "go"}, True),
            ("task notification", {"kind": "task-notification"}, True),
            ("owner", None, False),
@@ -69,13 +69,33 @@ class HoldCase(RunCase):
 
 class OriginTests(HoldCase):
 
-    def test_an_agents_line_asks_again_and_the_owners_or_an_unread_origin_refuses_at_each_stage(self):
-        """Stages: the save's hold check, the Stop after it, the detached run's check and its log line, and the
-        typing check; only the owner's activity (an origin that cannot be read counts as theirs) holds back."""
-        for name, origin, agent in ORIGINS:
-            with self.subTest(name):
-                self.write([*saved(), line("u9", origin), said("z2", text("ok"))])
+    def test_an_agents_line_the_session_did_nothing_with_is_carried_and_one_it_acted_on_asks_again(self):
+        """Stages: the save's hold check, the Stop after it, the detached run's check and its log line (or the fresh
+        session's start text), and the typing check; only the owner's activity (an origin that cannot be read counts
+        as theirs) and an agent's line the session acted on (a tool call since) hold back."""
+        acted = [said("z2", call("t5", command="gh pr view 3")), result("r5", "t5"), said("z3", text("ok"))]
+        for (name, origin, agent), (how, reply) in ((o, t) for o in ORIGINS for t in (
+                ("did nothing", [said("z2", text("ok"))]), ("acted", acted))):
+            carried = agent and how == "did nothing"
+            with self.subTest(name, how=how):
+                self.write([*saved(), line("u9", origin), *reply])
                 why = coord_save.holds(self.save, self.record, lambda: ("n1", "b1"), lambda: [])
+                if carried:
+                    self.assertIsNone(why)
+                    self.assertEqual(coord_save.on_stop(self.proj, self.small, {"session_id": "s1"}, self.record,
+                                                        self.save, lambda: ("n1", "b1"), self.told.append, lambda: [],
+                                                        when=lambda: "T"), (None, None))
+                    self.request()
+                    self.opened = []
+                    with mock.patch.object(coord_checks, "never_while", return_value=None):
+                        self.assertIn("restarted;", self.restart()[0])
+                    self.assertIn("reached the last session after its save, which it did nothing with: act on each "
+                                  "as new.\n- a line\n", self.opened[0])
+                    coord_run.path_of(self.proj, self.rule, "done").unlink()
+                    self.alive, self.killed, self.opened = {100, 101}, [], []
+                    coord_save.write_json(self.where, {k: v for k, v in self.record.items()
+                                                       if k not in ("session_id", "transcript_path")})
+                    continue
                 self.assertEqual(why.startswith(coord_save.AGAIN), agent, why)
                 self.assertEqual("a message from the owner" in why, not agent, why)
 
@@ -102,7 +122,8 @@ class OriginTests(HoldCase):
                 self.assertEqual(typed is None, agent, typed)
 
     def test_past_max_reasks_an_agents_line_drops_the_save_and_an_ask_again_takes_unchanged_notes(self):
-        self.write([*saved(), line("u9", ORIGINS[0][1]), said("z2", text("ok"))])
+        self.write([*saved(), line("u9", ORIGINS[0][1]), said("z2", call("t5", command="gh pr view 3")),
+                    result("r5", "t5"), said("z3", text("ok"))])
         for reasks, again in ((2, True), (3, False)):
             with self.subTest(reasks=reasks):
                 reason, fresh = coord_save.on_stop(self.proj, self.small, {"session_id": "s1"}, self.record,

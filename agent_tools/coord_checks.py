@@ -96,7 +96,26 @@ def tree_now(root, me: int, readers: Readers = LIVE) -> list:
     return [[pid, readers.start_of(pid)] for pid in _tree(table, root) if pid != me]
 
 
-def background(rows, ctx) -> Optional[str]:
+def chain_of(root, me: int, readers: Readers = LIVE) -> list:
+    """This process and its ancestors under the recorded pid, each with its start time: the Stop hook's own chain in
+    the client's tree, which the restart on the owner's word waits out before it reads the tree."""
+    table = readers.table() if isinstance(root, int) else {}
+    inside = set(_tree(table, root))
+    mine = [me, *dispatch_detach.ancestors({k: v[0] for k, v in table.items()}, me)]
+    return [[pid, readers.start_of(pid)] for pid in mine if pid in inside]
+
+
+def still_running(rows) -> Optional[str]:
+    """A helper or a background command of the session that still runs, read from the transcript alone: an open helper
+    call, or a run_in_background call with no completion notice. The Stop hook reads it before it asks for a save; the
+    client's tree, which holds the hook itself, is left to the restart's check. Unread when a background call names no
+    id to match."""
+    if any(c.get("name") in HELPERS for c in open_calls(rows)):
+        return "a helper runs: its call has no result"
+    return _background_calls(rows)
+
+
+def _background_calls(rows) -> Optional[str]:
     rows = [r for r in rows if not r.get("isSidechain")]
     results = {b.get("tool_use_id"): json.dumps(b.get("content")) for r in rows for b in coord_save._blocks(r)
                if b.get("type") == "tool_result"}
@@ -114,6 +133,13 @@ def background(rows, ctx) -> Optional[str]:
             raise Unread(f"the background call {call.get('id')} names no id to match its completion notice")
         if not any(found.group(1) in n for n in notices):
             return f"a background command runs: {found.group(1)} has no completion notice"
+    return None
+
+
+def background(rows, ctx) -> Optional[str]:
+    why = _background_calls(rows)
+    if why:
+        return why
     table = ctx.readers.table()
     if not table:
         raise Unread("the client's process tree cannot be listed")
@@ -163,7 +189,10 @@ def measurement(rows, ctx) -> Optional[str]:
 
 def typing(rows, ctx) -> Optional[str]:
     """A message of the owner's, or one whose origin cannot be read, within input_idle_s, or machine-wide input idle
-    under it; an agent's line (coord_save.from_agent) is not a person typing."""
+    under it; an agent's line (coord_save.from_agent) is not a person typing. A save on the owner's word skips it:
+    that person asked for the restart, and a message after the confirm still makes the save stale."""
+    if ctx.save.get("owner"):
+        return None
     said = [r for r in coord_save.messages(rows) if not coord_save.from_agent(r)]
     wait = ctx.cfg.input_idle_s
     if said and ctx.readers.clock() - _stamp(said[-1]) < wait:
@@ -178,6 +207,8 @@ def busy(rows, ctx) -> Optional[str]:
     stop = (last.get("message") or {}).get("stop_reason") if isinstance(last.get("message"), dict) else None
     if last.get("type") != "assistant" or coord_save._calls(last) or stop not in (None, "end_turn", "stop_sequence"):
         return "the session is busy: its last entry is not a reply that ended its turn"
+    if ctx.save.get("owner"):
+        return None
     try:
         age = ctx.readers.clock() - ctx.transcript.stat().st_mtime
     except OSError as exc:
