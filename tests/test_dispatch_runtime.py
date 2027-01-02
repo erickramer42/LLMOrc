@@ -103,6 +103,22 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(dispatch_runtime.prune(self.cfg, [], root=self.orc, live=running), [new])
         self.assertEqual(list(dispatch_runtime.folder(self.cfg).iterdir()), [])
 
+    def test_an_ended_rounds_runner_still_running_keeps_its_snapshot_and_an_empty_snapshot_folder_goes(self):
+        old = dispatch_runtime.pin(self.cfg, root=self.orc)
+        self.commit("B")
+        new = dispatch_runtime.pin(self.cfg, root=self.orc)
+        empty = dispatch_runtime.folder(self.cfg) / "0123456789ab"
+        empty.mkdir()
+        me = os.getpid()
+        ended = dict(self.job("a", old, "blocked"), runner_pid=me, runner_start=lane_status.start_time(me))
+        jobs = [ended, self.job("b", new)]
+        self.assertEqual(dispatch_runtime.prune(self.cfg, jobs, root=self.orc, live=running), [empty])
+        self.assertFalse(empty.exists())
+        self.assertTrue((old / dispatch_env.MARKER).is_file())
+        reused = [dict(ended, runner_start=ended["runner_start"] + 1), dict(ended, runner_start=None)]
+        self.assertEqual(dispatch_runtime.prune(self.cfg, reused, root=self.orc, keep=[new], live=running), [old])
+        self.assertFalse(old.exists())
+
     def test_a_pruned_snapshots_logs_are_kept_in_the_state_folder_and_a_failed_copy_keeps_the_snapshot(self):
         old = dispatch_runtime.pin(self.cfg, root=self.orc)
         (old / "logs").mkdir()

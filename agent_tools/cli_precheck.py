@@ -186,7 +186,7 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
         def labels(branch):
             return precheck_quick.pr_labels(gh or _gh_for(proj), proj.github or "", branch)
         extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push, trunk=trunk,
-                                     safety=safety, label=label, labels=labels)
+                                     safety=safety, label=label, labels=labels, mode=mode)
         found, _ = precheck_quick.decide(section, repo, trunk=trunk, safety=safety, label=label, labels=labels)
         quick = [found.push, found.since] if found else None
     skip = precheck_skip.read_repo(repo) if repo else None

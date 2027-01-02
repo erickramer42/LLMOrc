@@ -30,7 +30,7 @@ from tasks import (  # noqa: E402
 from tasks.dispatch_config import LightStart, MultiRead, PreRead  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 from tests.test_dispatch_preread import finding  # noqa: E402
-from tests.test_dispatch_relay import Relaying  # noqa: E402
+from tests.test_dispatch_relay import SCRIPT, Relaying  # noqa: E402
 
 BLOCKER = {**finding(), "severity": "blocker"}
 
@@ -121,6 +121,10 @@ class Aids(Relaying):
             with self.subTest(label):
                 self.assertIn(f"gave blockers the job has not been told of, so {tip[:7]} is not pushed", push())
                 self.assertEqual(self.origin_head(), "")
+        ended = subprocess.run(["sh", str(SCRIPT), "ask", self.clone.as_posix(), "push"], capture_output=True, check=False,
+                               env={**os.environ, "MSYS_NO_PATHCONV": "1", dispatch_relay.ASK_WAIT_VAR: "0"})
+        self.assertEqual(ended.returncode, 124, "the ask ended before its answer, well inside the wait the relay counts")
+        self.assertTrue(self.relay.serve_once())
         code, said = self.asked("push")
         self.assertEqual((code, self.origin_head()), (1, ""))
         self.assertIn("1. src/a.py:3:", said)
@@ -172,7 +176,7 @@ class Aids(Relaying):
                 said = (answers / f"answer.{again}").read_text(encoding="utf-8")
                 self.assertEqual((said.split("\n")[0], self.origin_head(), self.reads.call_count), ("refused", "", 1))
                 self.assertIn("1. src/a.py:3:", said)
-                (answers / f"answer.{again}").unlink()
+                (answers / f"read.{again}").write_bytes(b"read\n")
                 self.assertFalse(self.relay.serve_once())
                 kept = dispatch_push_read.load(self.cfg, "x")
                 self.assertTrue(kept["told"])

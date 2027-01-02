@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from agent_tools import affected, precheck
+from agent_tools import affected, precheck, precheck_once
 from agent_tools.parity_config import STEPS
 from agent_tools.precheck import Result
 from tasks.projects import _glob
@@ -25,6 +25,7 @@ RAW = ("fix_round_ci",)
 SHA = re.compile(r"[0-9a-f]{40}")
 NAME = "fix-round"
 SUITES = "round-suites"
+STEPS_ONCE = "parity-steps"
 RAN = ("affected-suites", "diff-coverage", "mutate")
 FIX, FIRST, DEFAULT = "fix", "first", "default"
 SETTING = {FIX: "fix_rounds", FIRST: "first_pushes"}
@@ -247,10 +248,14 @@ def suites(repo: str, quick: Quick, head: str, section: dict, run: precheck.Runn
 
 def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Runner = precheck.run_process,
           clock: Callable[[], float] = time.monotonic, push: bool = False, trunk: str = "",
-          safety: Tuple[str, ...] = (), label: str = "", labels: Optional[Labels] = None
-          ) -> Callable[[str, str, List[Result]], List[Result]]:
+          safety: Tuple[str, ...] = (), label: str = "", labels: Optional[Labels] = None, mode: str = "",
+          now: Callable[[], float] = time.time) -> Callable[[str, str, List[Result]], List[Result]]:
     """The extra step of a project with fix_rounds, first_pushes or default_pushes quick: a quick push of that kind runs
-    the suites of its own diff and the parity steps no CI job repeats and says what it skipped and which job covers it;
+    the suites of its own diff and the parity steps no CI job repeats, each once per head (precheck_once: a verdict at
+    this head and base is reused, one at an earlier head after commits that change no code (parity.mutate_reuse) too,
+    and after commits that change only tests the suites they name and the steps over those commits alone run; `mode` is
+    the parity mode the steps ran under, `now` the clock their verdicts are kept by), and says what it skipped and which
+    job covers it;
     a push whose own diff touches a safety path (`safety`, the project's globs, for a default push), and any other
     push, runs every parity step as before. Only a pre-push run (`push`) whose results all passed is logged, with its
     kind (first, fix or default), so the report counts only pushes that went, counts the kinds apart and can tell the
@@ -264,8 +269,11 @@ def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Ru
         full = why if quick is None else on_safety_path(run, r, quick, head)
         if full:
             return _full(section, r, spec, prior, by_steps, steps, head, full, start, clock, push)
+        reuse = (section.get("parity") or {}).get("mutate_reuse")
         try:
-            found = [suites(r, quick, head, section, run)]
+            found = precheck_once.once(
+                r, SUITES, quick.since, head, section["fix_round_suites"], lambda: [suites(r, quick, head, section, run)],
+                run, now, reuse, lambda old: [suites(r, quick._replace(since=old), head, section, run)])
         except affected.AffectedError as exc:
             return _full(section, r, spec, prior, by_steps, steps, head, f"the push's suites cannot be read ({exc})",
                          start, clock, push)
@@ -273,7 +281,16 @@ def extra(section: dict, repo: str, by_steps: Optional[ByStep], run: precheck.Ru
             return _full(section, r, spec, prior, by_steps, steps, head, str(exc), start, clock, push)
         skipped = skipped_steps(section)
         kept = [s for s in steps if s not in skipped]
-        found += by_steps(r, spec, prior, kept) if by_steps else []
+        if by_steps and kept:
+            try:
+                base = precheck.resolve_range(run, r, spec)[0]
+            except precheck.PrecheckError as exc:
+                return _full(section, r, spec, prior, by_steps, steps, head, str(exc), start, clock, push)
+            config = {"parity": section.get("parity"), "steps": kept, "mode": mode}
+            found += precheck_once.once(r, STEPS_ONCE, base, head, config, lambda: by_steps(r, spec, prior, kept), run, now,
+                                        reuse, lambda old: by_steps(r, f"{old}..{head}", prior, kept))
+        elif by_steps:
+            found += by_steps(r, spec, prior, kept)
         said = ", ".join(f"{s} (CI job {j})" for s, j in skipped.items()) or "no step"
         if push and not precheck.failed(prior + found):
             _log(section, {"sha": head, "kind": "quick", "push": quick.push, "pr": quick.pr, "branch": quick.branch,

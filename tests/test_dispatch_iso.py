@@ -548,7 +548,8 @@ class JobScript(unittest.TestCase):
             self.assertEqual(self.step("answer", clone.as_posix(), two, data=b"ok\nCI is green at abc1234 again\n").returncode, 0)
             self.assertEqual(second.communicate(timeout=60)[0], b"CI is green at abc1234 again\n")
             self.assertEqual((first.returncode, second.returncode), (0, 0))
-            self.assertEqual(sorted(p.name for p in box.iterdir()), [], "no request and no answer left, answer.1-1 and answer.2-2 included")
+            self.assertEqual(sorted(p.name for p in box.iterdir()), [f"read.{two}"],
+                             "no request and no answer left, answer.1-1 and answer.2-2 included, and the last ask's read mark alone")
 
     def test_run_gives_the_client_the_runners_shell_call_ceiling_unless_set(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

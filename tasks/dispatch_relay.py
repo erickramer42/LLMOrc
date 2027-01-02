@@ -221,9 +221,10 @@ class Relay:
         return written + ask_wait(self.job.env)
 
     def settle(self) -> None:
-        """The answer of a Blocked, once the job's ask has read it (the ask removes answer.<id> then), marks the item's read
-        told; one the ask cannot have read, being still there or gone past its wait and ANSWER_GRACE_S, leaves it untold, so
-        the job's next request is answered with the blockers again. One look a poll, so the loop never waits on it."""
+        """The answer of a Blocked, once the job's ask has read it (the ask leaves read.<id> then), marks the item's read
+        told; one with no such mark by the end of the ask's wait and ANSWER_GRACE_S leaves it untold, so the job's next
+        request is answered with the blockers again. A missing answer file is no sign of a read: the next ask removes the
+        answer of an ask that was ended before it read it. One look a poll, so the loop never waits on it."""
         if self._unread is None:
             return
         rid, deadline = self._unread
@@ -231,10 +232,10 @@ class Relay:
             self._unread = None
             return
         try:
-            out = self._step("body", f"{ANSWERS}/answer.{rid}")
+            out = self._step("body", f"{ANSWERS}/read.{rid}")
         except (OSError, subprocess.TimeoutExpired):
             return
-        if out.returncode == 0 and not _text(out.stdout).strip():
+        if out.returncode == 0 and _text(out.stdout).strip():
             self._unread = None
             dispatch_push_read.tell(self.cfg, self.rec["item"])
 
