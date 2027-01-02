@@ -119,6 +119,7 @@ def add_parser(sub) -> None:
     d.add_argument("--as", dest="mark_as", choices=dispatch_state.CAP_SKIPS,
                    help="mark: the job pull request is folded into another or held for merge order, and max_open does not count it")
     d.add_argument("--clear", action="store_true", help="mark: remove the mark")
+    d.add_argument("--verbose", action="store_true", help="fill: name every item that has a job, not only count them (plan always names them)")
     d.add_argument("--scheduled", action="store_true",
                    help="fill: the repeating task's run, which does nothing unless a queued item has a free slot")
     d.add_argument("--install", action="store_true",
@@ -151,7 +152,8 @@ def _usage_hold(cfg: Config) -> Optional[tuple]:
 
 def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
               machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait,
-              admit: Optional[Callable] = None) -> List[dispatch_queue.Entry]:
+              admit: Optional[Callable] = None, names: bool = True) -> List[dispatch_queue.Entry]:
+    """Prints each queued item's line; the 'has a job' line names its items only with names (plan, fill --verbose), else counts them."""
     queue = queue_of(cfg)
     items, problems = queue.items, queue.problems
     entries, have = dispatch_queue.plan(items, records, cfg.max_jobs, cfg.max_open, free, cfg.min_free_gb,
@@ -167,7 +169,7 @@ def show_plan(cfg: Config, records: List[dict], say: Say, free: Optional[float],
     for p in problems:
         say(f"not queued: item {p.line} ({p.text}): {p.fix}")
     if have:
-        say("has a job: " + ", ".join(have))
+        say(f"has a job: {len(have)}" + (" (" + ", ".join(have) + ")" if names else ""))
     if not entries and not problems:
         say("nothing queued: " + ("tag an open roadmap item with roadmap ready <id> \"<model> <effort>\"" if queue.roadmap
                                   else "tag a follow-up line [ready: <model> <effort>]"))
@@ -179,18 +181,19 @@ def fill(cfg: Config, say: Say, dry: bool = False, popen: Callable = subprocess.
          notify: Optional[dispatch_run.Notify] = None,
          machine: Callable[[Config], Optional[str]] = dispatch_gate.machine_wait, scheduled: bool = False,
          admission: Optional[dispatch_admit.Admission] = None,
-         queue_step: Callable[[str], List[str]] = lambda project: run_queue.step(Board(), project)) -> int:
+         queue_step: Callable[[str], List[str]] = lambda project: run_queue.step(Board(), project),
+         verbose: bool = False) -> int:
     """A scheduled fill that is not a dry run first takes one pass over the project's queued local runs (queue_step), whether
     the fill is paused, held by usage or has no free slot, then starts the items (_fill_items)."""
     if scheduled and not dry:
         _run_queue(cfg, say, queue_step)
         _trunk_watch(cfg, say, notify, run)
-    return _fill_items(cfg, say, dry, popen, run, free, hub, notify, machine, scheduled, admission)
+    return _fill_items(cfg, say, dry, popen, run, free, hub, notify, machine, scheduled, admission, verbose)
 
 
 def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable, free: Callable, hub: Optional[Hub],
                 notify: Optional[dispatch_run.Notify], machine: Callable[[Config], Optional[str]], scheduled: bool,
-                admission: Optional[dispatch_admit.Admission]) -> int:
+                admission: Optional[dispatch_admit.Admission], verbose: bool = False) -> int:
     """Starts a runner for each item that has a free slot and passes admission; returns the number started. A scheduled run
     reads the queue and the job records first; with no queued item in a free slot it still settles the records and runs the
     retries, restarts and resumes, and starts nothing."""
@@ -223,7 +226,7 @@ def _fill_items(cfg: Config, say: Say, dry: bool, popen: Callable, run: Callable
                                       queue.landed, queue.known, admission.hold, run)
             _skip_stale(cfg, records, say, notify, run, free, machine, admission)
         free_now = free()
-        entries = show_plan(cfg, records, say, free_now, machine, admission.hold)
+        entries = show_plan(cfg, records, say, free_now, machine, admission.hold, verbose)
         ready = _ready(cfg, entries, admission, None if dry else notify or notifier(cfg))
         if not ready:
             return 0
@@ -802,7 +805,8 @@ def command(args: argparse.Namespace, say: Say = print) -> int:
             records = dispatch_state.read_all(cfg.state_dir)
             show_plan(cfg, records, say, dispatch_job.free_gb(), admit=dispatch_admit.Admission(cfg, Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host)).hold)
         elif args.action == "fill":
-            fill(cfg, say, args.dry_run, hub=Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), notify=notifier(cfg), scheduled=args.scheduled)
+            fill(cfg, say, args.dry_run, hub=Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), notify=notifier(cfg), scheduled=args.scheduled,
+                 verbose=getattr(args, "verbose", False))
         elif args.action == "status":
             status(cfg, say, every=args.all, hub=Hub(cfg.github, acts=cfg.state_dir, host=cfg.github_host), as_json=args.json)
         elif args.action == "fix":
