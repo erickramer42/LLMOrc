@@ -191,6 +191,7 @@ The headless worker pool's budget, ledger and reply parsing, and the adapter thr
 - One in N New Jobs Starts Without the Client's Git Instructions and the User's Output Style (0216)
 - One `where` Call Runs Several Searches and File Ranges, and a Hook Names It After Four Single Reads (0219)
 - One in N New Jobs Starts With the Files and Symbols Its Item Names Already Looked Up (0220)
+- One in N New Items of Size M or Tagged Safety Writes Its Plan First and Has One Read Check It (0241)
 
 ## [Agent Tools](agent-tools.md)
 

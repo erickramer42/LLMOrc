@@ -26,8 +26,8 @@ from tasks import (  # noqa: E402
 )
 from tasks.dispatch_config import PlanCheck  # noqa: E402
 from tasks.dispatch_plan_check import BLOCKERS, CLEAN, FIELD, NO_CHECK, RESULT, STARTED  # noqa: E402
-from tests.dispatch_fakes import make_config  # noqa: E402
-from tests.test_dispatch_preread import FakeClient  # noqa: E402
+from tests.dispatch_fakes import FakeHub, make_config, raw_pull  # noqa: E402
+from tests.test_dispatch_preread import FakeClient, git_run  # noqa: E402
 
 PLAN = "Approach: add the key.\nFiles: tasks/a.py\nTests: tests/test_a.py::test_key"
 
@@ -198,6 +198,7 @@ class Check(unittest.TestCase):
         for label, change in (("unarmed", lambda: dispatch_state.write(self.cfg.state_dir, {**self.rec, FIELD: False})),
                               ("no plan", lambda: self.plan.write_text("  \n", encoding="utf-8"))):
             with self.subTest(label):
+                dispatch_state.write(self.cfg.state_dir, self.rec)
                 change()
                 client = FakeClient(reply([]))
                 self.check(client)
@@ -216,6 +217,8 @@ class Check(unittest.TestCase):
         self.check(FakeClient(reply([{"problem": "p"}])))
         kept = dispatch_plan_check.load(self.cfg, "x")
         self.assertEqual(dispatch_plan_check.fields(self.cfg, self.rec), {RESULT: kept})
+        ended = dispatch_run._ending(self.cfg, FakeHub(raw_pull(state="MERGED")), self.rec, {}, self.tree, git_run())
+        self.assertEqual(ended[RESULT], kept)
         for label, rec in (("kept already", {**self.rec, RESULT: kept}), ("unarmed", {**self.rec, FIELD: False}),
                            ("a fix round", {**self.rec, "kind": "fix", "round": 1})):
             with self.subTest(label):
