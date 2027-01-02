@@ -496,6 +496,8 @@ class GatedNote(Base):
             ("each explained", f"{intent}\n\n{old}\n", f"{refuted}\n{a_kept}\n", False, False, f"{intent}\n\n{refuted}\n{a_kept}",
              "armed", [told_shape, "src/a.py:3 (blocker): src/a.py:3 stays: g reads x."]),
             ("one with no reason", f"{old}\n", f"{refuted}\n", False, False, refuted, "held", [told_shape, no_a]),
+            ("a Design intent line alone naming it", f"Design intent: keep src/a.py:3 as it is.\n\n{old}\n", f"{refuted}\n", False, False,
+             f"Design intent: keep src/a.py:3 as it is.\n\n{refuted}", "held", [told_shape, no_a]),
             ("a file unchanged since the round began", f"{newer}\n", f"{refuted}\n", True, False, newer, "held", [no_shape, no_a]),
             ("a body the text check refuses", f"{old}\n", f"{refuted}\nA robust fix {chr(0x2014)} see it.\n", False, True, old,
              "held", [told_shape, no_a, "not applied, refused: the body of #7 held for a person"]),
