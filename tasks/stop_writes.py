@@ -89,6 +89,14 @@ def _append(site: str, why: str, records: Optional[Path]) -> None:
         return
 
 
+def project_set(project: str, records: Optional[Path] = None) -> bool:
+    """Whether the project's own STOP_WRITES.<project> file is there; an unreadable one counts as set."""
+    try:
+        return _flag((Path(records) if records else records_dir()) / f"{NAME}.{project}") is not None
+    except OSError:
+        return True
+
+
 def set_switch(on: bool, project: Optional[str] = None, text: str = "", records: Optional[Path] = None) -> str:
     root = Path(records) if records else records_dir()
     path = root / (f"{NAME}.{project}" if project else NAME)

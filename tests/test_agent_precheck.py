@@ -50,8 +50,8 @@ class FakeRun:
     """A runner: git answers the range and the changed files, scripts and clang-tidy answer from a table."""
 
     def __init__(self, changed=(), head=HEAD, scripts=None, tidy_version="22.1.8", tidy_out=None, behind=None, patch="",
-                 grep="", live=False):
-        self.behind, self.patch, self.grep, self.live = behind, patch, grep, live
+                 grep="", live=False, common=""):
+        self.behind, self.patch, self.grep, self.live, self.common = behind, patch, grep, live, common
         self.changed, self.head, self.scripts = list(changed), head, scripts or {}
         self.tidy_version, self.tidy_out, self.calls = tidy_version, tidy_out or {}, []
 
@@ -68,6 +68,8 @@ class FakeRun:
                 return 0, ""
             if args[0] == "rev-list":
                 return 0, f"{self.behind}\n"
+            if args[0] == "rev-parse" and "--git-common-dir" in args and self.common:
+                return 0, f"{self.common}\n"
             if args[0] == "rev-parse":
                 ref = args[2].split("^")[0]
                 known = {"base": BASE, "head": HEAD, "origin/base": FRESH, BASE: BASE, HEAD: HEAD}
@@ -99,9 +101,26 @@ class WithWorktrees(FakeRun):
         return super().__call__(argv, cwd, env)
 
 
+class Ratchet(FakeRun):
+    """FakeRun whose size ratchet answers `answer` and keeps what it was given: its mode words and the size, checked
+    and note files' lines."""
+
+    def __init__(self, answer=(0, ""), **kw):
+        super().__init__(**kw)
+        self.answer, self.given = answer, None
+
+    def __call__(self, argv, cwd, env):
+        if argv[:2] != ["bash", "scripts/tidy-size-ratchet.sh"]:
+            return super().__call__(argv, cwd, env)
+        self.calls.append(argv)
+        lines = [Path(argv[i]).read_text(encoding="utf-8").splitlines() for i in (2, 4, 7)]
+        self.given = dict(zip(("size", "checked", "notes"), lines), baseline=argv[3], mode=argv[5:7])
+        return self.answer
+
+
 class Repo:
     def __init__(self, tidy=True, database=("core/src/a.cpp", "core/src/b.cpp", "app/c.cpp"),
-                 sources=None):
+                 sources=None, ratchet=False):
         self.dir = tempfile.TemporaryDirectory()
         self.path = Path(self.dir.name)
         self.write(".github/workflows/ci.yml", fixture("ci_excerpt.yml"))
@@ -116,6 +135,8 @@ class Repo:
             entries = [{"directory": f"{root}/build-tidy-qt", "file": f"{root}/{n}"} for n in database]
             self.write("build-tidy-qt/compile_commands.json", json.dumps(entries))
         self.tidy = self.path / "bin" / "clang-tidy"
+        if ratchet:
+            self.write("scripts/tidy-size-ratchet.sh", "exit 0\n")
         if tidy:
             self.write("bin/clang-tidy", "")
 
@@ -330,6 +351,45 @@ class Tidy(unittest.TestCase):
         self.assertEqual([d for d in result.detail if "warning" in d], [warn.strip()])
         self.assertIn("size checks not judged here (1 lines)", result.detail[-1])
 
+    def test_the_projects_size_ratchet_judges_the_checked_sources_as_one_ci_shard(self):
+        size = "core/src/a.cpp:9:1: warning: function 'run' exceeds recommended size/complexity thresholds " \
+               "[readability-function-size]"
+        note = "core/src/a.cpp:9:1: note: 120 lines including whitespace and comments (threshold 80)"
+        stale = (1, "tidy        FAIL  1 line(s) of scripts/tidy-size-baseline.txt no longer apply:\n"
+                    "  core/src/a.cpp  run  (within the thresholds, or gone)\n")
+        grown = (1, "tidy        FAIL  1 listed function(s) of scripts/tidy-size-baseline.txt grew:\n"
+                    "  core/src/a.cpp  run  100/- -> 120/-\n")
+        fix = "fix: run scripts/tidy.sh --update-size-baseline (it judges the whole tree) and commit " \
+              "scripts/tidy-size-baseline.txt"
+        header = "core/src/low.h: a header's size baseline lines are judged by an unsharded tidy run alone: left to CI"
+        sources = {"core/src/a.cpp": '#include "low.h"\n', "core/src/low.h": "\n"}
+        cases = [("a stale baseline line", "core/src/a.cpp", "", stale, "fail", [], [stale[1].splitlines()[0], fix]),
+                 ("a grown function", "core/src/a.cpp", f"{size}\n{note}\n", grown, "fail", [size],
+                  grown[1].splitlines()),
+                 ("all allowed", "core/src/a.cpp", f"{size}\n{note}\n", (0, ""), "pass", [size], []),
+                 ("a changed header", "core/src/low.h", "", (0, ""), "pass", [], [header])]
+        for name, changed, out, answer, status, sized, said in cases:
+            with self.subTest(name):
+                repo = self.repo(ratchet=True, sources=sources)
+                root = repo.path.resolve()
+                out = out.replace(size, f"{root.as_posix()}/{size}").replace(note, f"{root}{os.sep}{note}")
+                fake = Ratchet(answer, changed=[changed], tidy_out={"core/src/a.cpp": (1 if out else 0, out)})
+                result = next(r for r in repo.check(fake) if r.name == "clang-tidy")
+                self.assertEqual(result.status, status)
+                self.assertEqual(fake.given["mode"], ["1", "0"])
+                self.assertEqual(fake.given["baseline"], "scripts/tidy-size-baseline.txt")
+                self.assertEqual((fake.given["checked"], fake.given["size"]), (["core/src/a.cpp"], sized))
+                self.assertEqual(fake.given["notes"], [note] if sized else [])
+                for line in said:
+                    self.assertIn(line.rstrip(), result.detail)
+                self.assertEqual(fix in result.detail, name == "a stale baseline line")
+                self.assertEqual(any(d.startswith("1 files; size checks judged here") for d in result.detail),
+                                 status == "pass")
+        newer = Ratchet(stale, changed=["core/src/a.cpp"], tidy_version="23.1.4")
+        result = next(r for r in self.repo(ratchet=True).check(newer) if r.name == "clang-tidy")
+        self.assertEqual((result.status, newer.given), ("pass", None))
+        self.assertIn("this clang-tidy is newer than CI's, whose ratchet judges them", result.detail[-1])
+
     def test_a_newer_clang_tidy_judges_only_the_lines_the_range_changes(self):
         own = "E:/x/core/src/a.cpp:3:1: warning: bad [bugprone-x]"
         kept = "E:/x/core/src/a.cpp:40:1: warning: newer rule [portability-y]"
@@ -406,13 +466,15 @@ class Tidy(unittest.TestCase):
                         self.assertIn("core/src/a.cpp: skipped, the main worktree's compile database cannot build it",
                                       result.detail[0])
                         self.assertIn("compile database is the main worktree's", result.detail)
-        mixed = FakeRun(tidy_out={"core/src/a.cpp": shapes["compile error"], "core/src/b.cpp": (1, real + "\n")})
-        result = precheck._run_tidy("repo", "clang-tidy", {"core/src/a.cpp": "t", "core/src/b.cpp": "t"},
+        mixed = Ratchet(tidy_out={"core/src/a.cpp": shapes["compile error"], "core/src/b.cpp": (1, real + "\n")})
+        repo = self.repo(ratchet=True)
+        result = precheck._run_tidy(str(repo.path), "clang-tidy", {"core/src/a.cpp": "t", "core/src/b.cpp": "t"},
                                     ["core/src/a.cpp", "core/src/b.cpp"], [], [], mixed, None, True)
         self.assertEqual(result.status, "fail")
         self.assertEqual([d for d in result.detail if "warning" in d], [real])
         self.assertTrue(any(d.startswith("core/src/a.cpp: skipped") for d in result.detail))
         self.assertIn("1 files;", result.detail[-1])
+        self.assertEqual(mixed.given["checked"], ["core/src/b.cpp"])
 
     def test_a_linked_worktree_without_the_venv_uses_the_main_worktrees(self):
         tmp = Path(tempfile.mkdtemp()).resolve()
