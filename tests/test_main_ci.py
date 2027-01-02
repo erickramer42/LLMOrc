@@ -20,7 +20,7 @@ for p in (TESTS.parent, TESTS):
         sys.path.insert(0, str(p))
 
 from tasks import __main__ as cli  # noqa: E402
-from tasks import main_ci, main_precheck, pr_actions, pr_notify  # noqa: E402
+from tasks import main_ci, main_precheck, pr_actions, pr_notify, pr_service  # noqa: E402
 from tasks.board import Board, TaskError  # noqa: E402
 from tasks.pr_github import GitHub  # noqa: E402
 
@@ -155,6 +155,8 @@ class PrecheckHookTests(MainCiTestCase):
         self.assertEqual(self.poll(), [f"sent: main green at {A[:12]}",
                                        "error: main precheck: no clone"])
         self.prechecks.side_effect = None
+        with pr_service.lock(main_ci._file(self.board, "demo", main_ci.PRECHECK_LOCK)):
+            self.assertEqual(self.poll(), ["skipped: main precheck, another pass holds demo.main_precheck.lock"])
         self.poll()
         self.assertEqual(self.prechecks.call_count, 2)
 

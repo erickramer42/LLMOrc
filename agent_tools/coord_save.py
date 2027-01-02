@@ -17,6 +17,18 @@ SAVED = re.compile(r"\bcoord\s+saved\b")
 TALK = ("user", "assistant")
 AGENT_ORIGINS = ("peer", "task-notification")
 AGAIN = "an agent's line came after the save"
+OWNER_ASK = r"prepare\s+(?:to|for)\s+(?:a\s+)?(?:clear|restart)\b"
+GREETINGS = ("hi", "hey", "hello", "ok", "okay", "please")
+TAIL_WORDS = 4
+
+
+def is_owner_ask(words: str, name: str = "") -> bool:
+    """Whether a message is the request itself: after an optional greeting or the coordinator's name (GREETINGS, name)
+    its words start with OWNER_ASK and at most TAIL_WORDS words follow, so a start text that names the phrase, a quoted
+    phrase and a denied one ("don't prepare to restart yet") ask nothing."""
+    leads = "|".join(re.escape(w) for w in (*GREETINGS, *([name] if name else [])))
+    found = re.match(rf"\s*(?:(?:{leads})\b[\s,:;!.-]*)*{OWNER_ASK}(.*)", words, re.IGNORECASE | re.DOTALL)
+    return bool(found) and len(re.findall(r"\w+", found.group(1))) <= TAIL_WORDS
 
 
 class SaveError(Exception):
@@ -203,32 +215,87 @@ def messages(rows: list) -> list:
             and not any(b.get("type") == "tool_result" for b in _blocks(r))]
 
 
+def message_text(row: dict) -> str:
+    """A message's words: its content as text, or its text blocks joined."""
+    content = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
+    if isinstance(content, list):
+        content = " ".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
+def owner_request(path: Path, name: str = "") -> Optional[str]:
+    """The uuid of the owner's last message when it is the request to prepare to clear or to restart (is_owner_ask, the
+    coordinator's name as `name`), else None. A meta or tag row (`<...>`, a notice or a slash command) and a row that names `coord saved` (the hook's
+    own ask fed back) are not the owner's words and are passed over. Read from the end; None when the transcript
+    cannot be read or a line does not parse, as an unread request is no request and the size ask goes on."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(row, dict) or not messages([row]) or from_agent(row):
+            continue
+        words = message_text(row)
+        if row.get("isMeta") or words.lstrip().startswith("<") or SAVED.search(words):
+            continue
+        uuid = row.get("uuid")
+        return uuid if is_owner_ask(words, name) and isinstance(uuid, str) and uuid else None
+    return None
+
+
 def tail_problem(rows: list, mark: str) -> Optional[str]:
     """None when, after the entry `mark`, the transcript holds nothing but the confirm's call, its result and one
-    closing reply (rows that are not user or assistant talk are not counted); else what it holds: a message from the
-    owner (or of an origin that cannot be read) names itself, and a tail whose only messages are agents' starts AGAIN,
-    which asks for the save again instead of dropping it."""
+    closing reply (rows that are not user or assistant talk are not counted), or when agents' lines came after the
+    confirm's result and every reply since has no tool call (the session did nothing with them: late_lines carries
+    them to the fresh session); else what it holds: a message from the owner (or of an origin that cannot be read)
+    names itself, and an agent's line the session acted on starts AGAIN, which asks for the save again instead of
+    dropping it."""
     at = next((i for i, r in enumerate(rows) if r.get("uuid") == mark), None)
     if at is None:
         return "the save's recorded entry is not in the transcript"
     said = messages(rows[at + 1:])
     if any(not from_agent(r) for r in said):
         return "a message from the owner, or one whose origin cannot be read, came after the save"
-    why = _shape(_talk(rows[at + 1:]))
-    return f"{AGAIN}: ask for the save again" if why and said else why
+    tail = _talk(rows[at + 1:])
+    if not said:
+        return _shape(tail)
+    why, after = _confirm_part(tail)
+    if why is None and not any(_calls(r) for r in after if r.get("type") == "assistant"):
+        return None
+    return f"{AGAIN} and the session acted on it: ask for the save again"
 
 
-def _shape(tail: list) -> Optional[str]:
+def late_lines(rows: list, mark: str) -> list:
+    """The words of each agent's line after the entry `mark`, oldest first: what a save that still holds carries to
+    the fresh session's start text."""
+    at = next((i for i, r in enumerate(rows) if r.get("uuid") == mark), None)
+    return [] if at is None else [message_text(r) for r in messages(rows[at + 1:]) if from_agent(r)]
+
+
+def _confirm_part(tail: list) -> tuple:
+    """(None, the talk after them) when the tail starts with the confirm's call alone and its result, else (why, [])."""
     call_rows = []
     while tail and tail[0].get("type") == "assistant" and (not call_rows or _message_id(tail[0]) == _message_id(call_rows[0])):
         call_rows.append(tail.pop(0))
     calls = [c for r in call_rows for c in _calls(r)]
     if len(calls) != 1 or not is_confirm(calls[0]):
-        return "after the save the transcript does not hold the confirm's call alone"
+        return "after the save the transcript does not hold the confirm's call alone", []
     results = [b for b in _blocks(tail[0]) if b.get("type") == "tool_result"] if tail else []
     if not tail or tail[0].get("type") != "user" or [b.get("tool_use_id") for b in results] != [calls[0].get("id")]:
-        return "after the confirm's call the transcript does not hold its result"
-    reply = tail[1:]
+        return "after the confirm's call the transcript does not hold its result", []
+    return None, tail[1:]
+
+
+def _shape(tail: list) -> Optional[str]:
+    why, reply = _confirm_part(tail)
+    if why:
+        return why
     if not reply or any(r.get("type") != "assistant" or _calls(r) or _message_id(r) != _message_id(reply[0]) for r in reply):
         return "after the confirm's result the transcript holds more than one closing reply, or none"
     return None
@@ -244,9 +311,10 @@ def board_file(rule) -> Path:
     return Path(rule.state_dir) / rule.board_file
 
 
-def ask_reason(project: str) -> str:
-    return ("prepare to clear: this coordinator is past its context size and restarts once it is idle. Write the notes "
-            "section (start.notes under start.section) and the board: every open question to the owner with its full "
+def ask_reason(project: str, owner: bool = False) -> str:
+    why = ("the owner asked for a restart, which runs as soon as this turn ends" if owner else
+           "this coordinator is past its context size and restarts once it is idle")
+    return ("prepare to clear: " + why + ". Write the notes section (start.notes under start.section) and the board: every open question to the owner with its full "
             "text and context, and every piece of running work (dispatch jobs, CI waiters, measurements, background "
             "runs), each with how to find it. Then run `python -m agent_tools coord saved --project " + project +
             " --question \"<text and context>\" ... --running \"<item and how to find it>\" ...` and end the turn "
@@ -279,7 +347,7 @@ def context_size(record: dict) -> Optional[int]:
 
 def log(project: str, coordinator: str, event: str, trigger: str, reason: str = "", confirmed_utc: Optional[str] = None,
         tokens: Optional[int] = None, when: Callable = now_utc, **fields) -> None:
-    """One JSON line per event of a coordinator's restart: asked, capped, saved, stale, refused, held, dropped, cleared (a /clear by hand ended the save's session) and restarted (and
+    """One JSON line per event of a coordinator's restart: asked, held back (an ask that waits while work runs), capped, saved, stale, refused, held, dropped, cleared (a /clear by hand ended the save's session) and restarted (and
     a refused request's retry, and a notifier hold that failed to open), as {utc, confirmed_utc (the save's confirm,
     null before one), trigger (hook, run or sweep), event, reason, tokens (the session's context at the event)} and the
     event's own fields, so a trial counts them. A line that cannot be written is left out: it never stops a restart or
@@ -295,12 +363,74 @@ def log(project: str, coordinator: str, event: str, trigger: str, reason: str = 
         pass
 
 
-def closing_reply(cfg) -> str:
-    """The one reply after a confirmed save. Machine-wide input idle does not see a person typing over SSH, so the
-    reply tells that person when the session restarts and that a message keeps it: a user entry after the confirm
-    makes the save stale."""
+def closing_reply(cfg, owner: bool = False) -> str:
+    """The one reply after a confirmed save, naming the wait that applies: none on the owner's word (owner), else the
+    longer of idle_s and input_idle_s. Machine-wide input idle does not see a person typing over SSH, so the reply
+    tells that person when the session restarts and that a message keeps it: a user entry after the confirm makes
+    the save stale."""
+    if owner:
+        return ("Saved. This session restarts as soon as this turn ends, as the owner asked; any message to it cancels "
+                "this restart.")
     wait = max(cfg.idle_s, cfg.input_idle_s)
     return f"Saved. This session restarts once it has been idle for {wait} s; any message to it cancels this restart."
+
+
+def _parsed_rows(path: Path) -> list:
+    """The transcript's object rows, a line that does not parse (a torn write) left out; raises SaveError when the
+    file cannot be read."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise SaveError(f"the transcript {path} cannot be read: {exc}") from None
+    rows = []
+    for line in filter(str.strip, lines):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def _running(transcript: Path) -> Optional[str]:
+    """A helper or a background command of the session that still runs (coord_checks.still_running), or a reading
+    that cannot be made, either of which holds the ask back; None when neither runs. A torn line is left out of this
+    read, so it holds no ask back; the restart's own check still refuses on it."""
+    from agent_tools import coord_checks
+
+    try:
+        return coord_checks.still_running(_parsed_rows(transcript))
+    except (SaveError, coord_checks.Unread) as exc:
+        return f"a helper or a background command cannot be read: {exc}"
+
+
+HELD_BACK = "held_back"
+
+
+def _held_back(transcript: Path, fresh: dict, save: dict, note: Callable) -> Optional[tuple]:
+    """None when nothing runs; else (None, the save record to write) for a Stop whose ask waits (_running). Each
+    reason is logged once as a `held back` line, kept in the save record as held_back, not at each Stop."""
+    why = _running(transcript)
+    if why is None:
+        return None
+    if fresh.get(HELD_BACK) != why:
+        fresh = {**fresh, HELD_BACK: why}
+        note("held back", why, fresh.get("confirmed_utc"))
+    return None, None if fresh == save else fresh
+
+
+def _owner_ask(proj, transcript: Path, request: str, fresh: dict, save: dict, digests: Callable, when: Callable,
+               note: Callable) -> tuple:
+    """The ask on the owner's word, once per message (owner_uuid), outside max_asks and max_per_day: the save is marked
+    `owner`, whose restart runs as soon as the turn ends; none while a helper or a background command runs."""
+    if held := _held_back(transcript, fresh, save, note):
+        return held
+    notes, board = digests()
+    fresh = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", "again", "reasks", HELD_BACK)}
+    fresh.update(owner=True, owner_uuid=request, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,
+                 board_at_ask=board)
+    note("asked", "the owner asked for a restart", save.get("confirmed_utc"), again=False, owner=True,
+         asks=fresh.get("asks", 0), reasks=0)
+    return ask_reason(proj.name, owner=True), fresh
 
 
 def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable, tell: Callable, pause: Callable,
@@ -313,7 +443,8 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
     it is dropped as a stale one is. At max_per_day (cap_free_at) nothing is asked, a confirmed save is dropped, as
     no restart could carry it out, and a person is told once per free time (cap_line); the next Stop after that time
     asks as before. No size or ask count confirms a save: only `coord saved` does, and the restart runs only on a
-    confirmed save that holds."""
+    confirmed save that holds. The owner's word (owner_request) asks once, at any size (_owner_ask); no ask goes out
+    while a helper or a background command runs (_held_back)."""
     cfg = rule.restart
     if cfg is None or data.get("stop_hook_active"):
         return None, None
@@ -321,17 +452,22 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
         transcript = session_of(record)
     except SaveError:
         return None, None
+    request = owner_request(transcript, rule.coordinator)
     turns, _, read = context_warn.advance(transcript)
     sid = record["session_id"]
     fresh = dict(save) if save.get("session_id") == sid else {"session_id": sid, "asks": 0}
-    if read["size"] < cfg.context_tokens:
-        return None, ({**fresh, "crossing_asked": False} if fresh.get("crossing_asked") else None)
 
     def note(event: str, reason: str, stamp=None, **more) -> None:
         log(proj.name, rule.coordinator, event, "hook", reason, stamp, read["size"], when, **more)
 
-    free = cap_free_at(read_json(done_path(proj.name, rule.coordinator)).get("utc"), datetime.now(timezone.utc),
-                       cfg.max_per_day)
+    if request and request != fresh.get("owner_uuid") and turns >= cfg.min_turns:
+        return _owner_ask(proj, transcript, request, fresh, save, digests, when, note)
+    owner = bool(fresh.get("owner") and fresh.get("confirmed_utc"))
+    if read["size"] < cfg.context_tokens and not owner:
+        return None, ({**fresh, "crossing_asked": False} if fresh.get("crossing_asked") else None)
+
+    free = None if owner else cap_free_at(read_json(done_path(proj.name, rule.coordinator)).get("utc"),
+                                          datetime.now(timezone.utc), cfg.max_per_day)
     if free is not None:
         out = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", "again")}
         out["crossing_asked"] = False
@@ -346,13 +482,16 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
         if why is None:
             return None, None if fresh == save else fresh
         stamp = fresh["confirmed_utc"]
-        fresh = {k: v for k, v in fresh.items() if k != "confirmed_utc"}
         if why.startswith(AGAIN) and fresh.get("reasks", 0) < cfg.max_reasks:
+            if held := _held_back(transcript, fresh, save, note):
+                return held
+            fresh = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", HELD_BACK)}
             notes, board = digests()
             fresh.update(reasks=fresh.get("reasks", 0) + 1, again=True, crossing_asked=True, asked_utc=when(),
                          notes_at_ask=notes, board_at_ask=board)
             note("asked", why, stamp, again=True, asks=fresh.get("asks", 0), reasks=fresh["reasks"])
             return again_reason(proj.name), fresh
+        fresh = {k: v for k, v in fresh.items() if k not in ("confirmed_utc", "owner")}
         note("stale", why, stamp, reasks=fresh.get("reasks", 0))
         return None, {**fresh, "crossing_asked": False}
     if turns < cfg.min_turns or fresh.get("crossing_asked"):
@@ -365,8 +504,10 @@ def on_stop(proj, rule, data: dict, record: dict, save: dict, digests: Callable,
                                          "restarted"):
             return None, None if fresh == save else fresh
         return None, {**fresh, "told_asks": True}
+    if held := _held_back(transcript, fresh, save, note):
+        return held
     notes, board = digests()
-    fresh = {k: v for k, v in fresh.items() if k not in ("again", "reasks")}
+    fresh = {k: v for k, v in fresh.items() if k not in ("again", "reasks", "owner", HELD_BACK)}
     fresh.update(asks=fresh.get("asks", 0) + 1, crossing_asked=True, asked_utc=when(), notes_at_ask=notes,
                  board_at_ask=board)
     note("asked", f"context {read['size']:,} tokens, past {cfg.context_tokens:,}", again=False, asks=fresh["asks"],

@@ -4,7 +4,7 @@ import argparse
 import difflib
 import textwrap
 
-from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log, where_multi
+from agent_tools import check_candidates, ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log, where_multi
 
 PROG = "python -m agent_tools"
 DESCRIPTION = "Short answers about builds, tests, findings, mutants and symbols."
@@ -292,6 +292,15 @@ def _add_pr_commands(sub) -> None:
     mi.add_argument("--min", type=int, help="the repeats a group needs (default: the block's min, else 3)")
     mi.add_argument("--limit", type=int, default=mistakes.DEFAULT_LIMIT,
                     help=f"the groups the text lists, biggest first (default {mistakes.DEFAULT_LIMIT}); --json lists all")
+    cc = sub.add_parser("check-candidates", help="Causes the last week's findings and fix notes repeat in 3 or more pull "
+                                                 "requests, from the dispatcher's job records, each a candidate for a "
+                                                 "check; no model, nothing written")
+    cc.add_argument("--project", action="append", help="a project whose dispatch records are read (repeatable; "
+                                                       "default: every project with a dispatch block)")
+    cc.add_argument("--days", type=int, default=check_candidates.DEFAULT_DAYS,
+                    help=f"the window in days, ending now (default {check_candidates.DEFAULT_DAYS})")
+    cc.add_argument("--min", type=int, default=check_candidates.DEFAULT_MIN,
+                    help=f"the pull requests a cause needs (default {check_candidates.DEFAULT_MIN}, at least 2)")
 
 
 def _add_lane_commands(sub) -> None:
@@ -523,6 +532,9 @@ def _add_report_bug(sub) -> None:
     rb.add_argument("--sha", help="the commit of the tools the command ran against")
     rb.add_argument("--project", help="the reporting project (default: the one whose folder this is)")
     rb.add_argument("--dry-run", action="store_true", help="run every check and say what would be added; write and send nothing")
+    rb.add_argument("--export", nargs="?", const="", metavar="PATH",
+                    help="for a user outside the project: write the report as a redacted file (default bug-report-<key>.md here) "
+                         "and print it whole with the tracker's link; needs no key, login, coordinator or network")
 
 
 def _add_project_commands(sub) -> None:
@@ -666,7 +678,7 @@ def _add_precheck_command(sub) -> None:
                     help="print the pre-push hook for the project; with --apply, write it")
     pc.add_argument("--apply", action="store_true", help="write the hook")
     pc.add_argument("--pre-push", action="store_true",
-                    help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run is skipped")
+                    help="what the hook runs: read git's pushed refs on stdin; clang-tidy that cannot run warns with its fix")
     pc.add_argument("--reuse-only", action="store_true",
                     help="with --pre-push: exit 0 when a pass from the last 15 minutes holds these refs at this HEAD "
                          "and base, a push only of deletes, or a sha the project's passed_records name or --remote "

@@ -172,20 +172,20 @@ hooks at once, with no model and no change to what each hook decides; the `ci-wa
   is answered 200 and not run, unless a line it sent was unsent (`pr_notify.unsent`): that delivery's id is not kept, so
   a redelivery runs its hooks again. A hook that failed is logged, not retried; the poll covers it.
 - **Routing** (`route`) turns an event into hooks: `workflow_run` or `check_suite` on `main` (a push run) into
-  `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or
-  dismissed into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch
-  lock); `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed
-  `#<number> <merge commit> merged`, the key of pr-watch's own merged line, so a second delivery or that pass sends
-  nothing more; the lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else
-  the project's `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload
-  whose `mergeable_state` is `dirty`, on an open pull request based on main into `main_ci.precheck` with the payload's base
-  commit, which runs `main_precheck.run` under the main lock with `main_conflicts.handle` as its conflict hook (ADR-0078,
-  ADR-0084). A `push` to a branch other than `main` (not a delete or a tag) asks for a CI registration: when an open
-  pull request has that branch at the pushed commit, the hook adds the inbox of the lane whose worktree holds the branch
-  (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the branch and commit, so a lane gets
-  its CI result with no `ci-wait` call; each head has one registration whichever of hook and poll comes first. A push with
-  no open pull request at that commit, to `main`, of a tag or a delete is ignored; a project with no inbox is one error
-  line. Any other event is ignored.
+  `main_ci.poll`, on another branch and `completed` into `pr_ci.poll`; `pull_request_review` submitted, edited or dismissed
+  into `pr_watch.watch_pull` (that pull request's step, then the withdrawals for ended ones, under the pr-watch lock);
+  `pull_request` closed into `watch_pull` and, when merged, one line `#<number> merged at <merge commit>` (keyed `#<number>
+  <merge commit> merged`, the key of pr-watch's own merged line, so a second delivery or that pass sends nothing more; the
+  lane's copy has the key and ` lane`) to the inbox of the lane whose worktree holds the head branch, else the project's
+  `notify.inbox_file`, then `main_ci.poll`; `pull_request` synchronize, or a payload whose `mergeable_state` is `dirty`, on
+  an open pull request based on main into `main_ci.precheck` with the payload's base commit. It, or `main_ci.poll`'s for a
+  new main, runs `main_precheck.run` with `main_conflicts.handle` (ADR-0078, ADR-0084) in a thread under
+  `<name>.main_precheck.lock`, one at a time, newest only. A `push` to a branch other than `main` (not a delete or a tag)
+  asks for a CI registration: when an open pull request has that branch at the pushed commit, the hook adds the inbox of the
+  lane whose worktree holds the branch (ADR-0134), else the project's `notify.inbox_file`, as the `ci_waiters` line for the
+  branch and commit, so a lane gets its CI result with no `ci-wait` call; each head has one registration whichever of hook
+  and poll comes first. A push with no open pull request at that commit, to `main`, of a tag or a delete is ignored; a
+  project with no inbox is one error line. Any other event is ignored.
 - **Idempotent with the poll.** Every hook holds the lock of the poll that shares its state and decides from that state,
   so an event then a `ci-watch` pass, or the reverse, tells the inbox one line; a hook another pass holds is logged
   `skipped: <hook>, another pass holds <file>`.

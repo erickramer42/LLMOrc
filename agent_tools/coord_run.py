@@ -102,8 +102,18 @@ def record_path(proj, rule) -> Path:
     return lane_open.record_path(proj, lane_status.lane_row(proj, rule.coordinator)[0])
 
 
-def start_text(proj, rule, save: dict) -> str:
-    """coordination.restart.start_file with {coordinator} filled and the save's two lists, each question in full."""
+def late_of(record: dict, save: dict) -> list:
+    """The agents' lines that reached the old session after its save and that it did nothing with
+    (coord_save.late_lines), [] when its transcript cannot be read (the save's check refuses it then)."""
+    try:
+        return coord_save.late_lines(coord_save.entries(coord_save.session_of(record)), save.get("after_uuid"))
+    except coord_save.SaveError:
+        return []
+
+
+def start_text(proj, rule, save: dict, late=()) -> str:
+    """coordination.restart.start_file with {coordinator} filled, the save's two lists, each question in full, and
+    the agents' lines that came after the save (late), each whole."""
     named = rule.restart.start_file
     if not named:
         raise coord_checks.Unread("coordination.restart.start_file is not set")
@@ -111,9 +121,12 @@ def start_text(proj, rule, save: dict) -> str:
     text = path.read_text(encoding="utf-8").replace("{coordinator}", rule.coordinator).rstrip()
     asks = "".join(f"\n- {q}" for q in save.get("questions") or []) or "\n- none"
     runs = "".join(f"\n- {r}" for r in save.get("running") or []) or "\n- none"
+    lines = "".join(f"\n- {x}" for x in late)
+    after = (f"\n\nAgents' lines that reached the last session after its save, which it did nothing with: act on "
+             f"each as new.{lines}\n") if late else "\n"
     return (f"{text}\n\nOpen questions to the owner from the last session's save, each with its full text and context: "
             f"keep each open, do not act on the matter it asks about, do not send it again as new, and work on other "
-            f"things meanwhile.{asks}\n\nRunning work from the save: resume watching each item.{runs}\n")
+            f"things meanwhile.{asks}\n\nRunning work from the save: resume watching each item.{runs}{after}")
 
 
 def fixed_tokens(proj, rule, text: str) -> int:
@@ -159,10 +172,10 @@ def check(proj, rule, record: dict, save: dict, env: Env) -> Optional[str]:
     turns = context_warn.advance(coord_save.session_of(record))[0]
     if turns < cfg.min_turns:
         return f"the session has {turns} turns, under min_turns {cfg.min_turns}"
-    if capped(proj, rule, env):
+    if not save.get("owner") and capped(proj, rule, env):
         return f"{cfg.max_per_day} restarts in the last day, max_per_day"
     try:
-        size = env.fixed(start_text(proj, rule, save))
+        size = env.fixed(start_text(proj, rule, save, late_of(record, save)))
     except (coord_checks.Unread, OSError) as exc:
         return f"the fresh session's fixed context cannot be read: {exc}"
     if size >= cfg.context_tokens:
@@ -176,10 +189,12 @@ def cleared_by_hand(save: dict, record: dict) -> bool:
     return bool(save.get("session_id") and record.get("session_id")) and save["session_id"] != record["session_id"]
 
 
-def handoff(proj, rule, where: Path, save: dict, env: Env) -> Optional[int]:
+def handoff(proj, rule, where: Path, save: dict, env: Env, me: Optional[int] = None) -> Optional[int]:
     """On a confirmed save that holds, the request and `coord restart --run` started outside the client's tree, through
     a middle process that exits at once; the run's pid, None when a request for this save is there, a restart already
-    carried this save out or the save fails."""
+    carried this save out or the save fails. A save on the owner's word lists this hook's own chain in the client's
+    tree (me, default this process, and its ancestors under the recorded pid) as `wait_pids`, which the run waits
+    out in place of the idle wait."""
     path = path_of(proj, rule, "restart")
     if (coord_save.read_json(path).get("confirmed_utc") == save.get("confirmed_utc") or not save.get("confirmed_utc")
             or carried(proj, rule, save)):
@@ -187,6 +202,9 @@ def handoff(proj, rule, where: Path, save: dict, env: Env) -> Optional[int]:
     if coord_save.holds(save, coord_save.load_record(where), env.digests, env.pause):
         return None
     request = {"confirmed_utc": save["confirmed_utc"], "record": str(where), "retries": 0}
+    if save.get("owner"):
+        record = coord_save.load_record(where)
+        request["wait_pids"] = coord_checks.chain_of(record.get("pid"), os.getpid() if me is None else me, env.readers)
     coord_save.write_json(path, request)
     return _launch(proj, path, request, env)
 
@@ -223,13 +241,24 @@ def _hold(proj, rule, env: Env, cause: Cause, why: str, **more) -> list:
     return [line] + ([f"{rule.coordinator}: held lines wait: {left}"] if left else [])
 
 
+def _wait_out(pids, env: Env) -> None:
+    """Until none of pids (each [pid, start]: the Stop hook's chain) runs with its start time, at most STOP_WAIT_S; the
+    tree check then names any still there."""
+    listed = [p for p in pids or [] if isinstance(p, list) and len(p) == 2 and isinstance(p[0], int)]
+    for _ in range(STOP_WAIT_S // POLL_S):
+        if not any(env.readers.is_alive(pid) and env.readers.start_of(pid) == start for pid, start in listed):
+            return
+        env.sleep(POLL_S)
+
+
 def run(proj, rule, env: Env, trigger: str = "run") -> list:
     """The detached run (trigger "run"; the sweep's own call of it says "sweep"): waits until idle_s and input_idle_s have passed since the confirm, reads every check again,
     stops only the recorded pid with its start time, opens the fresh session once that pid no longer runs, and watches
     it start; a refusal marks the request (at max_per_day it drops the request and sends the held lines to the old
     session, as no retry could run before the cap frees), a stop that does not take or a failed start sets the hold.
     A live session other than the save's (a /clear by hand) drops the request at once: the held lines go out, one
-    "cleared" event is logged, nothing is refused and nobody is told."""
+    "cleared" event is logged, nothing is refused and nobody is told. A save on the owner's word waits out only the
+    Stop hook's chain (_wait_out) and reads and counts no max_per_day."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     request = coord_save.read_json(path)
     if not request:
@@ -238,7 +267,8 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     save = coord_save.read_json(save_at)
     confirmed = _parse(save.get("confirmed_utc"))
     if confirmed:
-        env.sleep(max(0.0, (confirmed + timedelta(seconds=max(cfg.idle_s, cfg.input_idle_s)) - env.now()).total_seconds()))
+        _wait_out(request.get("wait_pids"), env) if save.get("owner") else env.sleep(
+            max(0.0, (confirmed + timedelta(seconds=max(cfg.idle_s, cfg.input_idle_s)) - env.now()).total_seconds()))
         if coord_save.read_json(path).get("confirmed_utc") != request.get("confirmed_utc"):
             return [f"{rule.coordinator}: a newer save's request took this one's place"]
     where = Path(request.get("record") or record_path(proj, rule))
@@ -278,7 +308,7 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     coord_save.write_json(save_at, {**save, "resume": resume})
     text = path_of(proj, rule, "start").with_suffix(".txt")
     try:
-        text.write_text(start_text(proj, rule, save), encoding="utf-8")
+        text.write_text(start_text(proj, rule, save, late_of(record, save)), encoding="utf-8")
         env.open(proj, rule.coordinator, record.get("model"), record.get("effort"), str(text), cwd=record.get("cwd"),
                  coord=True, wait=PID_WAIT_S)
     except (lane_open.LaneOpenError, coord_checks.Unread, *lane_open.ERRORS) as exc:
@@ -293,7 +323,8 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
         env.sleep(POLL_S)
     done = path_of(proj, rule, "done")
     kept = [t for t in coord_save.read_json(done).get("utc") or [] if (_parse(t) or env.now()) > env.now() - DAY]
-    coord_save.write_json(done, {"utc": [*kept, _utc(env.now())], "confirmed_utc": save["confirmed_utc"]})
+    counted = kept if save.get("owner") else [*kept, _utc(env.now())]
+    coord_save.write_json(done, {"utc": counted, "confirmed_utc": save["confirmed_utc"]})
     path.unlink(missing_ok=True)
     _log(proj, rule, env, cause, "restarted", "the save held and every check passed", pid=fresh["pid"])
     left = release(proj, rule, env, fresh=True)

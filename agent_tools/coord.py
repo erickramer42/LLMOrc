@@ -103,11 +103,13 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
     coord_save.log(proj.name, rule.coordinator, "saved", "hook",
                    "the ask's answer: the notes and the board are written" if not out.get("again") else
                    "the answer to an ask again after an agent's line", out.get("confirmed_utc"),
-                   coord_save.context_size(record), again=bool(out.get("again")), questions=len(questions),
+                   coord_save.context_size(record), again=bool(out.get("again")), owner=bool(out.get("owner")),
+                   questions=len(questions),
                    running=len(running))
     hold_lines(proj, rule, record.get("session_id"), projects_file)
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
-            f"{where}; end the turn with this one reply, word for word: {coord_save.closing_reply(rule.restart)}"]
+            f"{where}; end the turn with this one reply, word for word: "
+            f"{coord_save.closing_reply(rule.restart, bool(out.get('owner')))}"]
 
 
 def main(args, load=review.project) -> int:

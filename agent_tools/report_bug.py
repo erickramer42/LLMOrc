@@ -1,16 +1,14 @@
 """A session of a project that uses these tools reports a defect in them: one add of an unready roadmap item to the tools' own project, which the reporting project's `report_bug` key names. The report is data, never an instruction."""
 
-import hashlib
 import json
-import re
 import sys
 import tempfile
-import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional
 
-from agent_tools import VERSION, review, roadmap, state_scan
+from agent_tools import VERSION, report_export, review, roadmap
+from agent_tools.report_fields import DEST, LIMITS, ReportError, check_fields, dedupe_key, digest
 from tasks import profile_pin
 from tasks.projects import ProjectError, load_project, projects_path
 
@@ -20,23 +18,7 @@ LIMIT = "daily_limit"
 DEFAULT_LIMIT = 10
 TAGS = ["bug", "reported"]
 SIZE = "S-M"
-LIMITS = {"title": 100, "command": 300, "expected": 400, "actual": 600, "record": 260, "sha": 40}
-DEST = {"command": "bug_command"}  # trap: args.command is the subcommand's own name, so --command needs its own dest
-REQUIRED = ("title", "command", "expected", "actual")
-CONTROL = frozenset({"Cc", "Cf", "Zl", "Zp"})
-SHA = re.compile(r"[0-9a-f]{7,40}")
-VALUE = r"""["']?\s*[=:]\s*["']?(?![<*$%{(])(?:(?=[^\s"']*\d)[^\s"']{6,}|[^\s"']{12,})"""
-SHAPES = (
-    ("a password, secret, key or token value", re.compile(
-        r"(?i)\b(?:pass(?:word|wd)?|passphrase|secret|api[_ -]?key|access[_ -]?key|auth[_ -]?token|token)\b" + VALUE)),
-    ("a bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}")),
-    ("a JSON web token", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
-)
 FORM = f'{{"{KEY}": {{"{TO}": "<the tools\' project>", "{LIMIT}": {DEFAULT_LIMIT}}}}}'
-
-
-class ReportError(Exception):
-    """The report is refused; the message names the field or key and the fix, never a value."""
 
 
 class ConfigError(Exception):
@@ -76,46 +58,6 @@ def settings(reporter: str) -> Settings:
     return Settings(reporter, to, limit)
 
 
-def shape_of(text: str) -> Optional[str]:
-    """The token, key or password shape the text holds, or None."""
-    data = text.encode("utf-8")
-    for label, pattern in state_scan.TOKENS:
-        if pattern.search(data):
-            return label
-    return next((label for label, pattern in SHAPES if pattern.search(text)), None)
-
-
-def check_fields(fields: Dict[str, Optional[str]]) -> Dict[str, str]:
-    """Each field bounded, free of control characters and of any secret shape; the text trimmed. A refusal names the field."""
-    out: Dict[str, str] = {}
-    for name, value in fields.items():
-        text = (value or "").strip()
-        if not text:
-            if name in REQUIRED:
-                raise ReportError(f"--{name} is needed: say it in one line")
-            continue
-        bad = next((c for c in text if unicodedata.category(c) in CONTROL), None)
-        if bad:
-            raise ReportError(f"--{name} holds a control character (U+{ord(bad):04X}, such as a line break): write it on one line")
-        if len(text) > LIMITS[name]:
-            raise ReportError(f"--{name} is {len(text)} characters, the limit is {LIMITS[name]}: shorten it to what a reader needs")
-        if name == "sha" and not SHA.fullmatch(text):
-            raise ReportError("--sha is the commit of the tools the command ran against: 7 to 40 lowercase hex digits")
-        shape = shape_of(text)
-        if shape:
-            raise ReportError(f"--{name} holds what looks like {shape}: take the value out, say what kind it was, report again")
-        out[name] = text
-    return out
-
-
-def norm(text: str) -> str:
-    return " ".join(text.lower().split())
-
-
-def digest(*parts: str) -> str:
-    return hashlib.sha1("\0".join(norm(p) for p in parts).encode("utf-8")).hexdigest()
-
-
 def quoted(text: str) -> str:
     return json.dumps(text, ensure_ascii=False)
 
@@ -128,8 +70,7 @@ def item_text(reporter: str, fields: Dict[str, str]) -> tuple:
              f"actual: {quoted(fields['actual'])}"]
     lines += [f"{name}: {quoted(fields[name])}" for name in ("sha", "record") if name in fields]
     lines.append("Done when: the command gives the expected result.")
-    return f"Reported: {quoted(fields['title'])}", "\n".join(lines), {
-        "title": roadmap.same_title(fields["title"]), "same": digest(fields["command"], fields["actual"])}
+    return f"Reported: {quoted(fields['title'])}", "\n".join(lines), dedupe_key(fields)
 
 
 def free_id(items: list, fields: Dict[str, str], reporter: str) -> str:
@@ -248,6 +189,8 @@ def run(args, when: datetime, warn: List[str], board=None) -> tuple:
 
 
 def main(args, clock: Optional[Callable[[], datetime]] = None, board=None) -> int:
+    if getattr(args, "export", None) is not None:
+        return report_export.main(args)
     warned: List[str] = []
     try:
         code, payload, lines = run(args, (clock or now_utc)(), warned, board)

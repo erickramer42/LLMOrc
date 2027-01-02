@@ -189,7 +189,7 @@ diff-keyed retrieval that never overrules the diff; a checked worker for
 cheaper or larger-window models; code before models; and measure, fix
 per failure class, re-measure, publish the misses with the wins.
 Adapting the tribunal to another codebase:
-[portability_guide.md](portability_guide.md).
+[file-map.md](file-map.md#adding-a-codebase-project-profiles).
 
 ## Roadmap
 
@@ -213,7 +213,7 @@ A hosted assistant with a large context window and no per-token cost can read ch
 
 ### Portable packaging
 
-Any repository adopts review, the board, lanes and hooks as project config rather than code changes. Profiles describe another codebase ([ADR-0016](decisions/repo-process.md)), one command installs the plugin into a repository ([ADR-0119](decisions/repo-process.md)) and the plugin installs a project's coordination hooks ([ADR-0138](decisions/repo-process.md)); the [portability guide](portability_guide.md) walks through a new project. Planned: remove the remaining Havne-specific defaults so a project's configuration replaces all of them.
+Any repository adopts review, the board, lanes and hooks as project config rather than code changes. Profiles describe another codebase ([ADR-0016](decisions/repo-process.md)), one command installs the plugin into a repository ([ADR-0119](decisions/repo-process.md)) and the plugin installs a project's coordination hooks ([ADR-0138](decisions/repo-process.md)); the [profile guide](file-map.md#adding-a-codebase-project-profiles) walks through a new project. Planned: remove the remaining Havne-specific defaults so a project's configuration replaces all of them.
 
 ### Self-healing worker pools
 

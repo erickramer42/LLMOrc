@@ -246,7 +246,73 @@ class DispatchTests(ReceiverCase):
         self.assertIn("webhook workflow_run d-workfl: sent: main green at aaaa", text)
 
 
+class PrecheckBesideTests(ReceiverCase):
+
+    def setUp(self):
+        super().setUp()
+        self.gate, self.started, self.seen = threading.Event(), threading.Event(), []
+
+        def checks(board, project, main, *args, **kwargs):
+            self.seen.append(("start", main))
+            self.started.set()
+            self.gate.wait(5)
+            self.seen.append(("end", main))
+            return [f"prechecked {main[:4]}"]
+        self.prechecks.side_effect = checks
+        self.addCleanup(self.gate.set)
+
+    def test_a_precheck_that_blocks_keeps_no_later_event_waiting_and_its_delivery_pending(self):
+        receiver = self.receiver()
+        with mock.patch.object(pr_ci, "poll", return_value=["pr ci ran"]):
+            self.deliver(receiver, "pull_request_synchronize", "d-1")
+            self.deliver(receiver, "workflow_run_branch_completed", "d-2")
+            self.assertEqual(receiver.work(), [])
+            self.assertTrue(self.started.wait(5))
+            self.assertEqual(receiver.work(), ["pr ci ran"])
+            self.assertEqual(self.seen, [("start", MAIN_SHA)])
+            self.assertEqual(self.deliver(receiver, "pull_request_synchronize", "d-1"), (200, "duplicate"))
+            self.assertTrue(gh_webhook.busy_path(self.board, "demo").exists())
+            self.gate.set()
+            self.assertEqual(receiver.drain(), ["prechecked aaaa"])
+        self.assertEqual(receiver.done, ["d-2", "d-1"])
+        self.assertFalse(gh_webhook.busy_path(self.board, "demo").exists())
+        self.assertIn("webhook pull_request d-1: prechecked aaaa", pr_ci.log_path(self.board, "demo").read_text(encoding="utf-8"))
+
+    def test_merges_behind_a_running_precheck_check_only_the_newest_main(self):
+        receiver = self.receiver()
+        with mock.patch.object(pr_watch, "watch_pull", return_value=[]), \
+                mock.patch.object(pr_notify, "note", return_value=""), \
+                mock.patch.object(gh_webhook.dispatch_event, "start_fill", return_value=[]), \
+                mock.patch.object(pr_notify, "send", side_effect=self.send):
+            for n, runs in enumerate([[run(1, A, 0)], [run(2, B, 5), run(1, A, 0)],
+                                      [run(3, C, 10), run(2, B, 5), run(1, A, 0)]]):
+                self.gh.runs = runs
+                self.deliver(receiver, "pull_request_closed_merged", f"d-{n}")
+                receiver.work()
+                self.assertTrue(self.started.wait(5))
+            self.gate.set()
+            receiver.drain()
+        self.assertEqual(self.seen, [("start", A), ("end", A), ("start", C), ("end", C)])
+        self.assertEqual(receiver.done, ["d-1", "d-0", "d-2"])
+        self.assertIn(f"webhook pull_request d-1: precheck of main {B[:12]} dropped for the newer {C[:12]}",
+                      pr_ci.log_path(self.board, "demo").read_text(encoding="utf-8"))
+
+    def test_a_precheck_that_dies_is_one_error_line_and_the_next_still_runs(self):
+        receiver = self.receiver()
+        self.gate.set()
+        self.prechecks.side_effect = [RuntimeError("index.lock"), ["prechecked"]]
+        for n in range(2):
+            self.deliver(receiver, "pull_request_synchronize", f"d-{n}")
+            lines = receiver.drain()
+        self.assertEqual(lines, ["prechecked"])
+        self.assertIn(f"webhook pull_request d-0: error: webhook precheck {MAIN_SHA}: RuntimeError: index.lock",
+                      pr_ci.log_path(self.board, "demo").read_text(encoding="utf-8"))
+
+
 class HooksTests(ReceiverCase):
+
+    def prechecked(self):
+        return pr_ci.read_json(main_ci.state_path(self.board, "demo")).get("prechecked")
 
     def test_precheck_runs_the_pull_requests_against_the_event_main_with_the_conflict_hook(self):
         main_ci_run = self.prechecks
@@ -255,16 +321,22 @@ class HooksTests(ReceiverCase):
         self.assertEqual(args[:3], (self.board, "demo", MAIN_SHA))
         self.assertIs(kwargs["conflict"], main_conflicts.handle)
         self.assertEqual(args[4], pr_notify.inbox_file(self.board, "demo"))
+        self.assertEqual(self.prechecked(), MAIN_SHA)
 
-    def test_precheck_waits_for_a_pass_holding_the_main_lock(self):
-        with pr_service.lock(main_ci._file(self.board, "demo", "main_ci.lock")):
+    def test_precheck_waits_for_another_precheck_but_not_for_a_pass_holding_the_main_lock(self):
+        with pr_service.lock(main_ci._file(self.board, "demo", main_ci.PRECHECK_LOCK)):
             with self.assertRaises(pr_service.Busy):
                 main_ci.precheck(self.board, "demo", self.github, MAIN_SHA)
+        with pr_service.lock(main_ci._file(self.board, "demo", "main_ci.lock")):
+            self.assertEqual(main_ci.precheck(self.board, "demo", self.github, MAIN_SHA), [])
+        self.assertEqual(self.prechecks.call_count, 1)
+        self.assertIsNone(self.prechecked())
 
     def test_a_precheck_that_cannot_run_is_an_error_line(self):
         self.prechecks.side_effect = main_precheck.ProjectError("no clone")
         self.assertEqual(main_ci.precheck(self.board, "demo", self.github, MAIN_SHA),
                          ["error: main precheck: no clone"])
+        self.assertIsNone(self.prechecked())
 
     def test_watch_pull_steps_only_the_named_pull_request_and_withdraws_the_ended(self):
         pulls = [{"number": 255, "head": B, "base": A, "draft": False},

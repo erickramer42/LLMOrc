@@ -205,7 +205,7 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
              ui_sources: Optional[List[dict]] = None,
              ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None,
              caps: Optional[dict] = None, trunk: str = "") -> Tuple[int, List[str]]:
-    """(exit status, output): the cheap checks block, clang-tidy that cannot run is skipped; `extra(repo, spec,
+    """(exit status, output): the cheap checks block, clang-tidy that cannot run warns or is skipped; `extra(repo, spec,
     results)` adds a project's own results to each range's; `trunk` is the project's dispatch trunk branch."""
     code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "--verify", "HEAD^{commit}"], repo, None)
     if code != 0:
