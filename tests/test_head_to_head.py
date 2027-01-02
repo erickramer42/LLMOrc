@@ -231,7 +231,11 @@ class Runs(Base):
                     self.assertIn("could pass the $100 cap", "\n".join(self.said))
 
     def test_no_arm_runs_while_pstacks_pin_is_unset_and_pstack_refuses_any_other_commit(self):
-        self.assertIn("PSTACK_PIN is not set", h2h.pstack_pin(None))
+        with mock.patch.object(h2h, "PSTACK_PIN", ""):
+            self.assertIn("PSTACK_PIN is not set", h2h.pstack_pin(None))
+            with self.assertRaisesRegex(rp.ReplayError, "PSTACK_PIN is not set"):
+                h2h.run_all(self.cfg, self.repo, self.out, self.data, self.said.append, sys.executable, client=self.client())
+        self.assertIn("no git checkout", h2h.pstack_pin(None))
         plugin = self.root / "pstack"
         plugin.mkdir()
         git(plugin, "init", "--quiet")
@@ -240,8 +244,6 @@ class Runs(Base):
         for pin, why in ((head, ""), ("f" * 40, f"not the registered {'f' * 8}")):
             with self.subTest(pin=pin), mock.patch.object(h2h, "PSTACK_PIN", pin):
                 self.assertEqual(h2h.pstack_pin(plugin), why if not why else f"pstack is at {head[:8]}, {why}")
-        with self.assertRaisesRegex(rp.ReplayError, "PSTACK_PIN is not set"):
-            h2h.run_all(self.cfg, self.repo, self.out, self.data, self.said.append, sys.executable, client=self.client())
         self.assertEqual(self.calls, [])
 
 
