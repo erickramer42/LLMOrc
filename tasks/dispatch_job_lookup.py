@@ -19,10 +19,10 @@ def drawn(item: str, one_in: int) -> bool:
 
 def arm(cfg: Config, rec: dict) -> Optional[bool]:
     """The job's arm, drawn into a new job's record (round 0) when the key is on and the record has none yet; a later round
-    keeps the arm, or its absence, that dispatch_state.carry copied. None, and nothing written, with the key off or under
-    dispatch.run_in, whose brief is the relay's."""
+    keeps the arm, or its absence, that dispatch_state.carry copied. None, and nothing written, with the key off. Under
+    dispatch.run_in too: the pack is read on the host, in the host tree at the job's start head, and ends the relay's brief."""
     key = getattr(cfg, FIELD, None)
-    if FIELD not in rec and rec.get("round") == 0 and key is not None and not getattr(cfg, "run_in", None):
+    if FIELD not in rec and rec.get("round") == 0 and key is not None:
         rec[FIELD] = drawn(rec["item"], key.one_in)
     return rec.get(FIELD)
 
