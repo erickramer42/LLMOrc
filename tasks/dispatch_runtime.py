@@ -39,6 +39,11 @@ def _remove(run: Callable, root: Path, tree: Path) -> bool:
     _git(run, root, "worktree", "remove", "--force", str(tree))
     if tree.exists() and (tree / dispatch_env.MARKER).is_file():
         shutil.rmtree(tree, ignore_errors=True)
+    if tree.is_dir() and not any(tree.iterdir()):
+        try:
+            tree.rmdir()
+        except OSError:
+            pass
     _git(run, root, "worktree", "prune")
     return not tree.exists()
 
@@ -75,21 +80,34 @@ def _pin_profile(cfg: Config, tree: Path) -> None:
 
 def prune(cfg: Config, records: List[dict], run: Callable = subprocess.run, root: Optional[Path] = None,
           keep: Iterable[Path] = (), live: Callable[[dict], bool] = dispatch_state.live) -> List[Path]:
-    """Each snapshot no live job's record names removed, the one this process runs from and the one a running prepare canary runs from kept; the removed ones. A snapshot
-    that cannot be removed now (a file in it still open) stays for the next prune; its logs folder is copied to runtime-logs/ in
-    the state folder first, since the agent tools write their logs under the root they run from."""
+    """Each snapshot no live job's record names removed, the one this process runs from and the one a running prepare canary runs from kept; the removed ones. A record
+    whose round has ended still keeps its snapshot while the runner it names (runner_pid and runner_start) is that same process,
+    since the runner starts its next fix round from it. A snapshot folder left empty goes too. A snapshot that cannot be removed
+    now (a file in it still open) stays for the next prune; its logs folder is copied to runtime-logs/ in the state folder
+    first, since the agent tools write their logs under the root they run from."""
     from tasks import dispatch_canary
 
     base = folder(cfg)
     if not base.is_dir():
         return []
-    used = {Path(r["runtime"]).resolve() for r in records if r.get("runtime") and live(r)}
+    used = {Path(r["runtime"]).resolve() for r in records if r.get("runtime") and (live(r) or _runner_runs(r))}
     used |= {Path(p).resolve() for p in (*keep, *dispatch_canary.holding(cfg))} | {dispatch_env.REPO_ROOT.resolve()}
     trees = [t for t in sorted(base.iterdir()) if t.is_dir() and t.resolve() not in used]
     if not trees:
         return []
     root = root or dispatch_env.main_root(dispatch_env.REPO_ROOT, run)
     return [t for t in trees if _keep_logs(cfg, t) and _remove(run, root, t)]
+
+
+def _runner_runs(rec: dict) -> bool:
+    """Whether the runner the record names still runs as that process: both its pid and start time recorded, since a pid
+    with no start time may be a reused one."""
+    if not (rec.get("runner_pid") and rec.get("runner_start")):
+        return False
+    try:
+        return dispatch_state.runner_alive(rec)
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
 
 
 def _keep_logs(cfg: Config, tree: Path) -> bool:
