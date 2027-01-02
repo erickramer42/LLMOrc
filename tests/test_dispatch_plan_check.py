@@ -167,7 +167,7 @@ class Check(unittest.TestCase):
                 for part in ("Report blockers\nonly", "add the key", "keep the old path", PLAN):
                     self.assertIn(part, prompt)
                 kept = dispatch_plan_check.load(self.cfg, "x")
-                self.assertEqual((kept["state"], kept["plan"], kept["cost"], kept["round"]), (state, PLAN, 0.21, 0))
+                self.assertEqual((kept["verdict"], kept["plan"], kept["cost"], kept["round"]), (state, PLAN, 0.21, 0))
                 self.assertIsInstance(kept["min"], float)
                 if state == BLOCKERS:
                     self.assertEqual((kept["blockers"], kept["dropped"]), ([{"problem": "misses the test", "fix": "add it"}], 2))
@@ -183,10 +183,10 @@ class Check(unittest.TestCase):
                 dispatch_plan_check.path(self.cfg, "x").unlink(missing_ok=True)
                 said = self.check(FakeClient(obj))
                 kept = dispatch_plan_check.load(self.cfg, "x")
-                self.assertEqual(kept["state"], NO_CHECK)
+                self.assertEqual(kept["verdict"], NO_CHECK)
                 self.assertIn(why, kept["why"])
                 self.assertIn("not an approval", said)
-                self.assertNotIn("no blocker", said)
+                self.assertNotIn("names no blocker", said)
 
     def test_the_check_is_made_once_and_reads_nothing_unarmed_or_without_a_plan(self):
         first = FakeClient(reply([{"problem": "p", "fix": "f"}]))
@@ -207,9 +207,9 @@ class Check(unittest.TestCase):
         with mock.patch.object(dispatch_plan_check, "read", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.check(FakeClient(reply([])))
-        self.assertEqual(dispatch_plan_check.load(self.cfg, "x")["state"], STARTED)
+        self.assertEqual(dispatch_plan_check.load(self.cfg, "x")["verdict"], STARTED)
         self.assertIn("no check ran", self.check(FakeClient(reply([]))))
-        self.assertEqual(dispatch_plan_check.fields(self.cfg, self.rec)[RESULT]["state"], NO_CHECK)
+        self.assertEqual(dispatch_plan_check.fields(self.cfg, self.rec)[RESULT]["verdict"], NO_CHECK)
 
     def test_the_round_end_keeps_the_check_once_and_no_check_when_the_job_ran_none(self):
         self.assertEqual(dispatch_plan_check.fields(self.cfg, self.rec)[RESULT]["why"], "the job ran no check")

@@ -131,7 +131,7 @@ def parse(text: str) -> Tuple[List[dict], int]:
 
 def _none(out: dict, why: str, started: Optional[float] = None, cost: float = 0.0) -> dict:
     mins = 0.0 if started is None else round((time.monotonic() - started) / 60.0, 2)
-    return {**out, "state": NO_CHECK, "why": _one(why)[:200], "cost": round(cost, 4), "min": mins}
+    return {**out, "verdict": NO_CHECK, "why": _one(why)[:200], "cost": round(cost, 4), "min": mins}
 
 
 def read(cfg: Config, rec: dict, plan: str, tree: Path, run: Callable = subprocess.run,
@@ -165,18 +165,18 @@ def read(cfg: Config, rec: dict, plan: str, tree: Path, run: Callable = subproce
     except Exception as exc:  # noqa: BLE001 - a read that cannot run is no check, never a stop
         return _none(out, f"{type(exc).__name__}: {exc}", started, cost)
     mins = round((time.monotonic() - started) / 60.0, 2)
-    return {**out, "state": BLOCKERS if found else CLEAN, "blockers": found, "dropped": dropped, "cost": round(cost, 4),
+    return {**out, "verdict": BLOCKERS if found else CLEAN, "blockers": found, "dropped": dropped, "cost": round(cost, 4),
             "min": mins}
 
 
 def message(got: dict) -> str:
     """The job's words on a kept check."""
-    if got.get("state") == BLOCKERS:
+    if got.get("verdict") == BLOCKERS:
         lines = [f"{SAY}: a {got.get('model')} read of your plan names {len(got['blockers'])} blocker(s). Check each against "
                  "the item and the code, change the plan where it holds, and say in the pull request body which you left and why."]
         return "\n".join(lines + [f"{i}. {b['problem']}" + (f" Fix: {b['fix']}" if b.get("fix") else "")
                                   for i, b in enumerate(got["blockers"], 1)])
-    if got.get("state") == CLEAN:
+    if got.get("verdict") == CLEAN:
         return f"{SAY}: a {got.get('model')} read of your plan names no blocker; go on with it."
     return (f"{SAY}: no check ran ({got.get('why') or 'it did not end'}); that is not an approval: go on with your plan as "
             "you judge it.")
@@ -199,8 +199,8 @@ def check(cfg: Config, item: str, rnd: int, plan: Path, tree: Path, run: Callabl
         text = ""
     if not text:
         return f"{SAY}: no plan in {plan.name}: write it there first, then run this again"
-    _keep(cfg, item, _none({"item": item, "round": rnd, "plan": text[:PLAN_CHARS], "at": dispatch_state.stamp(),
-                             "state": STARTED}, "started: the check ended before the read did"))
+    _keep(cfg, item, {**_none({"item": item, "round": rnd, "plan": text[:PLAN_CHARS], "at": dispatch_state.stamp()},
+                               "started: the check ended before the read did"), "verdict": STARTED})
     got = read(cfg, rec, text, tree, run, client)
     _keep(cfg, item, got)
     return message(got)
@@ -214,8 +214,8 @@ def fields(cfg: Config, rec: dict) -> dict:
     got = load(cfg, rec["item"])
     if not got or got.get("round") != rec["round"]:
         return {RESULT: _none({"item": rec["item"], "round": rec["round"], "plan": "", "blockers": []}, "the job ran no check")}
-    if got.get("state") == STARTED:
-        got = {**got, "state": NO_CHECK}
+    if got.get("verdict") == STARTED:
+        got = {**got, "verdict": NO_CHECK}
     return {RESULT: got}
 
 
@@ -235,7 +235,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         cfg = dispatch_config.load(args.project, Path(args.projects_file))
         said = check(cfg, args.item, args.round, Path(args.plan), Path.cwd())
     except Exception as exc:  # noqa: BLE001 - the check never stops the job
-        said = message({"state": NO_CHECK, "why": f"{type(exc).__name__}: {exc}"[:200]})
+        said = message({"verdict": NO_CHECK, "why": f"{type(exc).__name__}: {exc}"[:200]})
     print(said)
     return 0
 

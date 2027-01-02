@@ -77,7 +77,9 @@ def cut_intent(intent: Optional[str]) -> Optional[str]:
 
 
 def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safety: bool, area: Optional[str],
-               rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False) -> dict:
+               rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False,
+               size: Optional[str] = None) -> dict:
+    """A new round's record; an item's size, when its tag gives one, is kept for dispatch.plan_check's draw."""
     intent = cut_intent(intent)
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
@@ -86,7 +88,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None, "denial_ids": [], "hook_timeouts": 0, "context_warn": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
             "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
-            "batch": None, "base": None, "docs": docs}
+            "batch": None, "base": None, "docs": docs, **({"size": size} if size else {})}
 
 
 def is_docs(rec: dict) -> bool:

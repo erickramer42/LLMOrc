@@ -416,14 +416,12 @@ def _settle_records(cfg: Config, records: List[dict], hub: Optional[Hub], notify
 
 
 def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Optional[str] = None) -> dict:
-    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report, docs=item.docs)
+    rec = dispatch_state.new_record(item.id, "task", item.text, item.model, item.effort, item.safety, item.area, intent=item.intent, report=item.report, docs=item.docs, size=item.size)
     rec["lane"] = f"{cfg.lane_name}{dispatch_state.lane_number(records)}"
     if item.key:
         rec["roadmap"] = item.key
     if item.urgent:
         rec["urgent"] = True
-    if item.size:
-        rec["size"] = item.size
     if item.release:
         rec["release"] = item.release
     rec["branch"] = dispatch_state.branch_for(item.id, records)
