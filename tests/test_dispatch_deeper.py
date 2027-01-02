@@ -468,6 +468,16 @@ class GatedNote(Base):
                 if state in ("blocked", "failed"):
                     self.assertEqual((got["state"], disarmed, armed), ("held", True, False))
                     self.assertIn("src/a.py:3", got["note"])
+        unstarted = "the runner could not start: [WinError 2] not found"
+        stalled = self.keep({**recs[1], "state": "blocked", "note": unstarted, "client_started": False})[0]
+        self.hub.pulls[7].update(isDraft=True, autoMergeRequest=None)
+        dispatch_run.recheck(self.cfg, self.hub, stalled, self.disk(), [], self.notify, self.popen)
+        drafted = dispatch_state.latest(self.disk(), "x")
+        self.assertEqual((drafted["state"], drafted["note"], drafted["client_started"]), ("draft", unstarted, False))
+        self.hub.pulls[7]["isDraft"] = False
+        got, disarmed, armed, watch = self.arm_held(drafted)
+        self.assertEqual((got["state"], disarmed, armed), ("held", True, False))
+        self.assertIn("src/a.py:3", watch)
         ended = self.keep({**recs[1], "state": "ready"})[0]
         got, disarmed, armed, watch = self.arm_held(ended)
         self.assertEqual((got["state"], disarmed, armed, watch), ("merge-ready", False, True, None))
