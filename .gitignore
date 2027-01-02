@@ -52,6 +52,8 @@ run_commands.md
 # Task board projects: local paths and denylists (examples/projects.example.json shows the shape)
 projects.json
 projects.json.last-good.*
+# The registry of machines beside it (ADR-0242): host names stay in variables, the file stays local
+hosts.json
 lumo_keeper.json
 
 # List prices for token_burn.py's estimate (examples/prices.example.json shows the shape)
