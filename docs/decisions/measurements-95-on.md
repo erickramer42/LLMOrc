@@ -1,6 +1,6 @@
 # Measurements 95 and after, with M-84
 
-The measurements from M-95, and M-84, moved here from [Measurements 82 and after](measurements-82-on.md) for room: each prediction as registered, the result and the decision.
+The measurements from M-95, M-84 moved here from [Measurements 82 and after](measurements-82-on.md) and M-86 moved here from [Measurements 80 and after](measurements-80-on.md), for room: each prediction as registered, the result and the decision.
 
 ## M-84: The Model Pre-Read on Havne's Dispatch Pull Requests
 
@@ -146,3 +146,49 @@ Prediction (2027-01-02, before any sample): counted notes on 5 of 20 (80% range 
 Ship rule, M-84's lines, with at least 15 pull requests in the sample (fewer: undecided, and the owner decides on a longer sample): counted notes on at most 10% of the sample (at most 2 of 20, at most 1 of 15 to 19), with a first-round read clean or with findings on at least 90% of it. Met: this entry records that the read before the push does its job. Missed: the result names each counted note with why the read did not have it, and a fix is registered as a measurement of its own and measured. The pre-read stays on for Havne in every outcome, and the hand check stays: the read is a first reader before it, never a release from it.
 
 Leaks that stay: the job sees the before-push blockers and the hand check sees the body naming what the job left, so the hand check is not blind to the read; the classification by hand is M-84's, not blind to the arm. M-84's baseline came with batching on and a later read; with no control arm, a change in the owner's hand-check habits or in the items moves the share as much as the read does.
+
+## M-86: A Headless Hand Check Beside the Coordinator's
+
+Status: Recorded 2026-12-28 on the registered 20 pull requests; the ship rule fails (the headless read missed 3 of the coordinator's
+serious findings, at most 1 allowed) and its cost condition cannot be judged: the headless read is not proposed as the hand check.
+Registered: 704a7f9a77be345754ae63a7dc10913166fb931d
+
+Question: every pull request into dev is hand-checked by the coordinator's session, whose context is large by the time it reads a diff.
+Does a headless read with a fixed input (the `round --pr` packet, the task, the diff and read-only access to the worktree) find what
+the coordinator's hand check finds, at a lower cost?
+
+Sample: the first 20 non-safety pull requests of LLMOrchestrator dispatcher jobs that are ready for a hand check once the headless read
+is built and on. Both reads are of the same head, after the pre-read and its fix round. The headless read (`opus high`)
+writes a sealed record: the coordinator sees only that it exists until its own findings are recorded, and then both lists are open.
+Findings of either go to the job as today. The headless record arms nothing and holds nothing during the sample.
+
+Counted: each finding of either read is checked against the code and labeled valid or not, and serious or minor as in M-85, from a merged
+and shuffled list with its source left out. Reported per read: valid serious findings, valid minor findings, false findings, and cost
+(the headless run's `cost`; for the coordinator the tokens of its session's messages from its first read of the diff to its recorded
+answer, priced as the client prices them).
+
+Stop: 20 pull requests, 21 days or 60 USD of headless reads, whichever comes first.
+
+Prediction: the headless read finds 80% of the valid serious findings of the two reads together and the coordinator 75%, at a third of the
+coordinator's cost.
+
+Ship rule, with at least 15 pull requests (fewer: undecided): the headless read is proposed as the hand check when it misses at most one
+valid serious finding the coordinator made, at most 30% of its findings are false, and it costs at most half as much. A sample with fewer
+than 3 valid serious findings from both reads together is undecided whatever the counts. The rule only makes the proposal: whether a
+headless record may arm a pull request is decided after the result, and until then the coordinator's hand check stays.
+
+Result (2026-12-28): 20 pull requests, both reads of the same head, labeled by one blind reader in one pass. Per read:
+
+| Read | Valid serious | Valid minor | False | Cost |
+|---|---|---|---|---|
+| Headless (`opus high`) | 10 | 35 | 1 | 13.24 USD (0.66 a pull request) |
+| Coordinator | 3 | 5 | 1 | not recorded |
+
+The reads hold 13 valid serious findings, none in common: the headless read has 77% (10 of 13) and the coordinator 23% (3 of 13),
+against a prediction of 80% and 75%. False findings: 1 of 46 for the headless read (2%), 1 of 9 for the coordinator (11%).
+
+Ship rule: 20 pull requests meet the 15 and 13 serious findings the 3; 2% false meets the 30%. The 3 serious misses exceed the 1
+allowed: fails. The cost bar cannot be judged: the coordinator's session cost was not recorded.
+
+Decision: the headless read is not proposed as the hand check; either read alone leaves the other's serious findings unfound. The
+headless read ended at its 20 pull requests; the coordinator's hand check stays and no headless record arms or holds a pull request.
