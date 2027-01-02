@@ -21,7 +21,7 @@ SEED, MODEL, EFFORT = "M-97", "opus", "high"
 PLAIN, PSTACK, LLMORC = "plain", "pstack", "llmorc"
 ARMS = (PLAIN, PSTACK, LLMORC)
 TOTAL_CAP, ATTEMPT_CAP, WALL_S, GRADE_S = 100.0, 6.0, 3600.0, 900
-PSTACK_PIN = ""
+PSTACK_PIN = "b5c32a3cc6cf2cefbaf1e5c35b933d614635ad5f"
 HARNESS = frozenset({"conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml", "pytest.py", "sitecustomize.py",
                      "usercustomize.py"})
 TOOLS, NO_TOOLS = rp.TOOLS, rp.NO_TOOLS

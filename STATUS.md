@@ -30,7 +30,7 @@ carry comments that name the bug.
 
 Open measurements only, one line each; the entry holds the rest, and a measurement leaves once its result is in it.
 
-- [M-97](docs/decisions/measurements-95-on.md#m-97-a-plain-agent-pstack-and-takkel-on-ten-of-amdgaias-public-fix-tasks) three arms on ten gaia tasks: registered; next pstack's pin.
+- [M-97](docs/decisions/measurements-95-on.md#m-97-a-plain-agent-pstack-and-takkel-on-ten-of-amdgaias-public-fix-tasks) three arms on ten gaia tasks: registered, pstack pinned; next the run, 100 USD at most.
 - [M-96](docs/decisions/measurements-95-on.md#m-96-a-plan-and-one-read-of-it-before-any-code-against-no-plan-on-llmorchs-items-of-size-m-or-tagged-safety) plan first and one read of it, M or safety items: registered, key off; next the comparison script, then the key at one_in 2.
 - [M-95](docs/decisions/measurements-95-on.md#m-95-sonnet-on-m-89s-non-safety-reference-heads-and-ten-controls-one-read-each) Sonnet on M-89's 33 heads: registered, no read; next the run, 30 USD at most.
 - [M-92](docs/decisions/measurements-82-on.md#m-92-four-local-reviewer-models-on-corpus-v4-held-out) four local reviewer models on held-out corpus v4: 469 GPU reads running (about 44 h); Opus baseline 55 of 67 read, unscored; next its second run, the 12 left.
