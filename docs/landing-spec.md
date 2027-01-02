@@ -71,6 +71,10 @@ An arm of auto-merge MUST be refused the same way when the head moved while it w
 Held by: `scripts/land.py` (`Lander.remote_head` read at the check and again before the push; the push names the
 checked id) and `tasks/pr_arm_approved.py` (the arm reads the head back).
 
+Not held: when dev is not an ancestor of the checked head, `scripts/land.py` (`Lander.merge`) pushes its own merge
+of dev into the branch, makes that merge the head it waits for, and lands it on the trunk on its CI line alone; no
+review or hand check reads that merge commit.
+
 Tests: `tests/test_land.py::RefusalTests.test_a_check_refuses_what_cannot_be_landed`,
 `tests/test_land.py::RefusalTests.test_each_ending_that_is_not_a_landing_is_reported_to_both_and_lands_nothing`,
 `tests/test_land.py::RefusalTests.test_only_the_line_the_head_waits_for_moves_it`,
