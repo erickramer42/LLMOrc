@@ -24,7 +24,7 @@ To build before any label: the label list of Sonnet's findings with the referenc
 
 ## M-96: A Plan and One Read of It Before Any Code, Against No Plan, on llmorch's Items of Size M or Tagged Safety
 
-Status: Registered 2027-01-01, before the key goes on. The key goes on, as `{"one_in": 2}`, only after this entry lands on the trunk by itself; the squash commit that lands it is cited on the Registered line below in a follow-up.
+Status: Registered 2027-01-01, before the key goes on. The key goes on, as `{"one_in": 2}`, only after this entry lands on the trunk. This branch lands by squash, so the squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up.
 Registered: pending
 
 Question: does a plan the job writes before any code, checked by one bounded read for blockers (`dispatch.plan_check`, ADR-0241), lower the fix rounds a note sends back, at a cost per merged item no higher than without it? It changes one decision: whether the key is turned on for every eligible item or taken off. No stored row answers it: no job before the key wrote a plan first, and the pre-read's and hand check's stored findings say what was caught after the code, not what a read of a plan would have caught before it. No free or local reader runs this read.
