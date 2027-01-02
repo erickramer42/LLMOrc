@@ -123,11 +123,13 @@ class Served(SlotCase, ProjectCase):
         return sorted(p.name for p in self.root.glob("build-remote*.lock") if p.is_dir() and any(p.iterdir()))
 
     def test_a_free_host_builds_and_tests_the_run_there_and_it_reads_as_a_local_run(self):
-        run = self.serve()
+        run = self.serve(extra=("-R", "Qml|Core"))
         self.assertEqual((run.mode, run.rc, run.steps),
-                         ("split", 0, ["bash linux.sh build app rc=0", "bash linux.sh test app -R Qml rc=0"]))
+                         ("split", 0, ["bash linux.sh build app rc=0", "bash linux.sh test app -R Qml|Core rc=0"]))
         self.assertEqual(self.ssh.kinds(), ["probe", "check", "tree", "build", "list", "test"])
-        self.assertEqual(self.ssh.calls[-1][1], 'cd "$HOME/src/havne" && ( ctest --test-dir build -j 6 -R Qml )')
+        self.assertEqual(self.ssh.calls[-2][1], 'cd "$HOME/src/havne" && ( ctest --test-dir build -N -R \'Qml|Core\' )')
+        self.assertEqual(self.ssh.calls[-1][1],
+                         'cd "$HOME/src/havne" && ( ctest --test-dir build -j 6 -R \'Qml|Core\' )')
         self.assertEqual(self.ssh.calls[3][1], 'cd "$HOME/src/havne" && ( cmake --build build -j 6 )')
         (argv, senv), = self.synced
         self.assertEqual((argv, senv["LINUX_HOST"], senv["WSL_SRC"], senv["SYNC_LOCK"]),

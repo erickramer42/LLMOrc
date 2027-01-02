@@ -1,6 +1,7 @@
 """A queue's split run built and tested on the Linux host of the ssh slot that falls back to the queue's slot, when that slot has no free place at that moment and the ssh slot's place is free now: the tree copied there under the slot's lock, then the host's build and its tests run there as the ready check's host steps are (`tasks/pr_ready_host.Host`); a host that cannot take the run leaves it to the queue's own slot with one line, and a red there is the run's red (ADR-0168); no model."""
 
 import re
+import shlex
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -124,7 +125,7 @@ def serve(proj, q, plan: turn.Plan, mode: str, extra: list, top: str, branch: st
 def _on_host(cfg: Section, plan: turn.Plan, host, extra: list, show) -> turn.Run | str:
     """The run, or why the host did not take it to an end. The output is shown once the run's exit is known, so a run
     that goes back shows only its own."""
-    args = "".join(f" {a}" for a in extra)
+    args = "".join(f" {shlex.quote(a)}" for a in extra)
     if not host.open(cfg.timeout_s):
         return host.off
     run = turn.Run("split")
