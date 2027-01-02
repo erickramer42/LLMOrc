@@ -1,0 +1,15 @@
+{
+ "want": {"rules": ["same-key"], "labels": [], "lock": false, "close": false, "line": "Same key as #7:"},
+ "open": [
+  {"number": 9, "user": {"login": "other"}, "labels": [], "body": "```text\nkey: 3f2a9c1b7d4e\ncommand: python -m agent_tools roadmap list\n```"},
+  {"number": 7, "user": {"login": "other"}, "labels": [{"name": "accepted"}], "body": "### key\n\n3f2a9c1b7d4e\n"},
+  {"number": 8, "user": {"login": "other"}, "labels": [], "body": "### key\n\n3f2a9c1b7d4f\n"}
+ ],
+ "issue": {
+  "number": 44,
+  "title": "bug: roadmap list stops again",
+  "user": {"login": "someone"},
+  "labels": [{"name": "bug"}, {"name": "reported"}],
+  "body": "### Export file\n\n```text\nkey: 3f2a9c1b7d4e\ncommand: python -m agent_tools roadmap list\nexpected: the ranked list of items\nactual: a traceback from roadmap.py\n```\n\n### Private data\n\n- [X] I read this text and it holds no private data."
+ }
+}

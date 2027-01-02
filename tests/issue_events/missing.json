@@ -1,0 +1,11 @@
+{
+ "want": {"rules": ["missing"], "labels": ["needs-info"], "lock": false, "close": false, "line": "Missing: title, expected, actual."},
+ "open": [],
+ "issue": {
+  "number": 43,
+  "title": "bug: ",
+  "user": {"login": "someone"},
+  "labels": [],
+  "body": "it broke when I ran it\n\n### command\n\npython -m agent_tools precheck\n\n### expected\n\n_No response_\n"
+ }
+}
