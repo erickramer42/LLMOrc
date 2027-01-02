@@ -5,7 +5,8 @@ from datetime import date, timedelta
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
 KEYS = ("mode", "since", "warn_days", "min_pairs", "max_false_alarms", "steps", "paths", "queue", "src_env", "sync", "wsl", "build", "judge", "log",
-        "ci_jobs", "jobs", "mutate_paths", "mutate_stop_after")
+        "ci_jobs", "jobs", "mutate_paths", "mutate_stop_after", "mutate_reuse")
+REUSE_KEYS = ("no_code", "comments", "markers")
 REQUIRED = ("mode", "paths", "queue", "src_env", "sync", "wsl", "build", "judge")
 MODES = ("warn", "block", "auto")
 STEPS = ("coverage", "mutate")
@@ -64,7 +65,25 @@ def problem(section) -> str:
     ci = section.get("ci_jobs", {})
     if not isinstance(ci, dict) or not all(k in LOGGED and isinstance(v, str) and v for k, v in ci.items()):
         return f"parity.ci_jobs maps {', '.join(LOGGED)} to a CI job name"
-    return _place_problem(section) or _regex_problem("paths", section["paths"]) or _regex_problem("mutate_paths", section.get("mutate_paths", []))
+    return (_place_problem(section) or _regex_problem("paths", section["paths"])
+            or _regex_problem("mutate_paths", section.get("mutate_paths", [])) or _reuse_problem(section))
+
+
+def _reuse_problem(section: dict) -> str:
+    """mutate_reuse: no_code, the regexes of paths that hold no code; comments, of the C and C++ files whose
+    comment-only change is no code; markers, of the lines the project's mutation scripts read."""
+    if "mutate_reuse" not in section:
+        return ""
+    reuse = section["mutate_reuse"]
+    if not isinstance(reuse, dict) or "no_code" not in reuse or not set(reuse) <= set(REUSE_KEYS):
+        return "parity.mutate_reuse is an object with no_code and optionally comments and markers"
+    for key in REUSE_KEYS:
+        if key in reuse and not _strings(reuse[key]):
+            return f"parity.mutate_reuse.{key} is a non-empty list of non-empty strings, as regexes"
+        found = _regex_problem(f"mutate_reuse.{key}", reuse.get(key, []))
+        if found:
+            return found
+    return ""
 
 
 def _strings(value) -> bool:

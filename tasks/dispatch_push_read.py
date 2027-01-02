@@ -32,12 +32,23 @@ def on(cfg: Config) -> bool:
     return bool(cfg.pre_read and cfg.pre_read.on and cfg.pre_read.before_push)
 
 
-def due(cfg: Config, rec: dict) -> bool:
-    """Whether the job's push guard gets the gate: on, a task's own round (not a fix round, a report, a batch member or a
-    safety job, whose read goes to report_to and whose fix rounds are the owner's), and not under dispatch.run_in, whose
-    guard runs no script on the host."""
+def _read_round(cfg: Config, rec: dict) -> bool:
+    """On, and a task's own round: not a fix round, a report, a batch member or a safety job, whose read goes to report_to
+    and whose fix rounds are the owner's."""
     return (on(cfg) and rec.get("kind") == "task" and not rec.get("safety") and not rec.get("report")
-            and not rec.get("batch") and not cfg.run_in)
+            and not rec.get("batch"))
+
+
+def due(cfg: Config, rec: dict) -> bool:
+    """Whether the job's push guard gets the gate: a read round (_read_round) not under dispatch.run_in, whose client
+    pushes nothing itself; its read is the relay's (relayed)."""
+    return _read_round(cfg, rec) and not cfg.run_in
+
+
+def relayed(cfg: Config, rec: dict) -> bool:
+    """Whether the relay of a dispatch.run_in job reads the committed diff on the host before it pushes the job's first
+    head for the job's own request (tasks/dispatch_relay.py): a read round under run_in."""
+    return _read_round(cfg, rec) and bool(cfg.run_in)
 
 
 def path(cfg: Config, item: str) -> Path:
@@ -146,10 +157,17 @@ def gate(cfg: Config, item: str, rnd: int, head: str, tree: Path, run: Callable 
     time limit, found no blocker or could not run lets the push go; each is kept in the item's file, with the diff's hash
     the read at the pushed head compares (dispatch_preread.read). A skipped one (`head` is not the checked-out HEAD, or no
     diff) read nothing, so nothing is kept."""
-    from tasks import dispatch_preread
     env = os.environ if env is None else env
     if not env.get(job_guard.SCRATCH_ENV):
         return 0, f"{SAY}: not the job's own push, so nothing is read"
+    return read_first(cfg, item, rnd, head, tree, lambda: time_left(cfg, env, call_age() if age is None else age), run, client)
+
+
+def read_first(cfg: Config, item: str, rnd: int, head: str, tree: Path, left_of: Callable[[], float],
+               run: Callable = subprocess.run, client=None) -> Tuple[int, str]:
+    """gate's read of a push the job asked for, the push guard's or a run_in relay's: `left_of` gives the seconds the read
+    may take, asked only when the item has no read yet and its record is there."""
+    from tasks import dispatch_preread
     had = load(cfg, item)
     if had is not None:
         ran = "started and did not end" if had.get("state") == STARTED else "made"
@@ -157,7 +175,7 @@ def gate(cfg: Config, item: str, rnd: int, head: str, tree: Path, run: Callable 
     rec = dispatch_state.on_disk(cfg.state_dir, {"item": item, "round": rnd})
     if rec is None:
         return 0, f"{SAY}: no record of {item} round {rnd}, so nothing is read"
-    left = time_left(cfg, env, call_age() if age is None else age)
+    left = left_of()
     if left < LEAST_S:
         return 0, f"{SAY}: this push call has no time left for a read, so nothing is read and the push goes on"
     try:
@@ -183,6 +201,25 @@ def _unread(state: str, note: str, head: str, item: str, rnd: int) -> dict:
     """The kept form of a before-push read that has no answer."""
     return {"state": state, "note": note, "head": head, "item": item, "round": rnd, "findings": [], "cost": 0.0,
             "given": False, "at": dispatch_state.stamp()}
+
+
+def untold(cfg: Config, item: str) -> str:
+    """For a run_in relay: the words on the item's kept read when it gave blockers the job has not been told of (no `told`
+    mark, which tell sets once the relay's answer naming them is written into the clone); empty otherwise."""
+    from tasks import dispatch_preread
+    got = load(cfg, item) or {}
+    if not got.get("given") or got.get("told"):
+        return ""
+    found = [f for f in got.get("findings") or [] if f.get("severity") != dispatch_preread.CONCERN]
+    return message(found, str(got.get("model") or ""), str(got.get("head") or ""))
+
+
+def tell(cfg: Config, item: str) -> None:
+    """The item's kept read marked `told`: the relay's answer naming its blockers is in the clone, so a later push of the
+    head goes on, as the push guard's does once its refusal was printed."""
+    got = load(cfg, item)
+    if got is not None and got.get("given") and not got.get("told"):
+        _keep(cfg, item, {**got, "told": True})
 
 
 def fields(cfg: Config, rec: dict) -> dict:

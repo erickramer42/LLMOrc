@@ -141,14 +141,14 @@ class NeverWhileTests(RestartCase):
             "measurement not listed": (saved(), {"marker": (300, "other run")}, "the save does not list"),
             "measurement listed": (saved(), {"marker": (300, "bench M-80")}, None),
             "markers unreadable": (saved(), {"markers": True}, "a measurement runs cannot be read"),
-            "user entry lately": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:20:00Z"), saved()[-1]], {},
-                                  "a user entry within 600 s"),
+            "user entry lately": ([*saved()[:-1], person("p", "hi", at="2027-01-15T09:22:30Z"), saved()[-1]], {},
+                                  "a user entry within 120 s"),
             "user entry, no time": ([*saved()[:-1], person("p", "hi", at="later"), saved()[-1]], {},
                                     "a person is typing cannot be read"),
-            "input idle under": (saved(), {"idle": 30.0}, "idle 30 s, under 600 s"),
+            "input idle under": (saved(), {"idle": 30.0}, "idle 30 s, under 120 s"),
             "input idle unreadable": (saved(), {"idle": coord_checks.Unread("Wayland")}, "typing cannot be read: Wayland"),
             "last entry not a reply": (saved()[:-1], {}, "the session is busy"),
-            "changed lately": (saved(), {"mtime": 100}, "changed within 300 s"),
+            "changed lately": (saved(), {"mtime": 30}, "changed within 60 s"),
         }
         for name, (rows_, how, want) in rows.items():
             with self.subTest(name), contextlib.ExitStack() as stack:
@@ -190,6 +190,25 @@ class NeverWhileTests(RestartCase):
         self.assertIn("in the client's tree", coord_checks.measurement([], ctx))
         with self.assertRaises(coord_checks.Unread):
             coord_checks.busy(saved(), ctx._replace(transcript=self.tmp / "gone.jsonl"))
+
+    def test_on_the_owners_word_typing_and_the_idle_time_are_left_out_and_the_other_checks_stay(self):
+        owner = {**self.save, "owner": True}
+        bg = said("g", call("b1", command="make", run_in_background=True))
+        lately = [*saved()[:-1], person("p", "hi", at="2027-01-15T09:22:30Z"), saved()[-1]]
+        for name, rows, idle, mtime, want in (
+                ("a user entry within input_idle_s", lately, 10_000.0, 5_000, "a user entry within 120 s"),
+                ("input idle under input_idle_s", saved(), 30.0, 5_000, "idle 30 s, under 120 s"),
+                ("the transcript changed within idle_s", saved(), 10_000.0, 30, "changed within 60 s"),
+                ("the last entry is not a reply", saved()[:-1], 10_000.0, 5_000, "the session is busy"),
+                ("a background command runs", saved(bg, result("g1", "b1", "running with ID: bx7")), 10_000.0, 5_000,
+                 "bx7 has no completion notice")):
+            with self.subTest(name):
+                self.write(rows)
+                os.utime(self.transcript, (self.now.timestamp() - mtime,) * 2)
+                self.idle = idle
+                self.assertIn(want, self.never() or "")
+                found = self.never(owner)
+                self.assertTrue(want in (found or "") if "busy" in want or "bx7" in want else found is None, found)
 
     def test_the_tree_at_the_confirm_leaves_out_the_confirms_own_process(self):
         self.table.update({102: (101, "x"), 5: (102, "python")})
@@ -286,13 +305,37 @@ class HandoffAndRunTests(RunCase):
         self.assertIsNone(coord_run.handoff(self.proj, self.rule, self.where, {**self.save, "notes_hash": "n9"}, self.env()))
         self.assertEqual((len(self.started), self.read("restart")), (1, {}))
 
+    def test_on_the_owners_word_the_run_waits_out_the_hooks_chain_runs_at_the_cap_and_counts_no_restart(self):
+        """handoff lists the hook's chain under the recorded pid (me 300 and its parent 301); the run polls while one of
+        them runs with its start time in place of the idle wait, and at max_per_day it still restarts and adds no time
+        to the done file."""
+        self.table.update({301: (100, "bash"), 300: (301, "python")})
+        self.alive |= {300, 301}
+        owner = {**self.save, "owner": True}
+        coord_save.write_json(coord_save.save_path("demo", "coord1"), owner)
+        self.assertEqual(coord_run.handoff(self.proj, self.rule, self.where, owner, self.env(), me=300), 555)
+        self.assertEqual(self.read("restart")["wait_pids"], [[300, "t300"], [301, "t301"]])
+        day = [coord_run._utc(self.now - timedelta(hours=h)) for h in (1, 2, 3)]
+        coord_save.write_json(coord_run.path_of(self.proj, self.rule, "done"), {"utc": day})
+
+        def sleep(seconds):
+            self.slept.append((seconds, 300 in self.alive, bool(self.killed)))
+            self.alive -= {300, 301} if len(self.slept) == 2 else set()
+
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            lines = coord_run.run(self.proj, self.rule, self.env()._replace(sleep=sleep))
+        self.assertIn("restarted;", lines[0])
+        self.assertEqual(self.slept[:2], [(coord_run.POLL_S, True, False)] * 2)
+        self.assertEqual(self.slept[2][1:], (False, True), "the stop comes once the chain has exited")
+        self.assertEqual(self.read("done"), {"utc": day, "confirmed_utc": STAMP})
+
     def test_the_run_waits_since_the_confirm_then_stops_only_the_recorded_pid_and_opens_once_it_no_longer_runs(self):
         """The run is outside the client's tree: the stop ends pid 100's tree and the run still opens the fresh session."""
         self.now = T0 + timedelta(seconds=100)
         self.request()
         with mock.patch.object(coord_checks, "never_while", return_value=None):
             lines = self.restart()
-        self.assertEqual((self.slept[0], self.killed, len(self.opened)), (500.0, [100], 1), lines)
+        self.assertEqual((self.slept[0], self.killed, len(self.opened)), (20.0, [100], 1), lines)
         self.assertIn("q1: may the release go out? context: tag v2 waits", self.opened[0])
         self.assertIn("job j1: dispatch status", self.opened[0])
         self.assertTrue(self.opened[0].startswith("You are coord1."))

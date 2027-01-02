@@ -18,10 +18,11 @@ def drawn(item: str, one_in: int) -> bool:
 def arm(cfg: Config, rec: dict) -> Optional[bool]:
     """The job's arm, drawn into a new job's record (round 0) when the key is on and the record has none yet: True (light)
     or False (as before). A later round keeps the arm, or its absence, that dispatch_state.carry copied from the round
-    before, so a lineage is never split when the key or one_in changes. None, and nothing written, with the key off or
-    under dispatch.run_in, whose clone's client gets no settings file."""
+    before, so a lineage is never split when the key or one_in changes. None, and nothing written, with the key off. Under
+    dispatch.run_in too: the clone's client is started with a settings file in the clone that holds SETTINGS
+    (tasks/dispatch_clone_aids.py)."""
     key = getattr(cfg, FIELD, None)
-    if FIELD not in rec and rec.get("round") == 0 and key is not None and not getattr(cfg, "run_in", None):
+    if FIELD not in rec and rec.get("round") == 0 and key is not None:
         rec[FIELD] = drawn(rec["item"], key.one_in)
     return rec.get(FIELD)
 

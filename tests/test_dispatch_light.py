@@ -72,10 +72,11 @@ class Draw(unittest.TestCase):
                     self.assertIs(dispatch_light.arm(later_cfg, rec), want)
                     self.assertEqual(rec.get(dispatch_light.FIELD), want)
 
-    def test_no_arm_is_written_with_the_key_off_or_under_run_in_and_a_written_arm_stays(self):
+    def test_no_arm_is_written_with_the_key_off_one_is_under_run_in_and_a_written_arm_stays(self):
         name = items(1, True)[0]
         cases = (("key off", make_config(Path(".")), {}, None, False),
-                 ("run_in", make_config(Path("."), light_start=LightStart(1), run_in=object()), {}, None, False),
+                 ("key off under run_in", make_config(Path("."), run_in=object()), {}, None, False),
+                 ("run_in", make_config(Path("."), light_start=LightStart(1), run_in=object()), {}, True, True),
                  ("arm already written", make_config(Path("."), light_start=LightStart(1)), {dispatch_light.FIELD: False}, False, True))
         for label, cfg, extra, want, has in cases:
             with self.subTest(label):
