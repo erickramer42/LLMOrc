@@ -28,6 +28,7 @@ sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from mcp import Client, StdioServerParameters  # noqa: E402
 
+import route_default  # noqa: E402
 from llmorch import adjudication, agent_client, debate  # noqa: E402
 from mcp_server import __version__  # noqa: E402
 from mcp_server.board_code import load_fresh  # noqa: E402
@@ -741,15 +742,23 @@ class BoardReloadTests(TaskToolTests):
     def test_changed_board_code_is_loaded_between_calls_and_a_stale_claim_is_made_again(self):
         started = self.mcp.board_code.loaded.board_module
         disk = started.LOADED_CODE
-        with mock.patch.object(started, "LOADED_CODE", "0" * 16):
+        def allowing_routes():
+            # trap: the tests swap tasks.routes.allowed (route_default); the fresh copy needs the same
+            fresh = load_fresh()
+            fresh["tasks.routes"].allowed = route_default._any
+            return fresh
+        with mock.patch.object(started, "LOADED_CODE", "0" * 16), \
+                mock.patch("mcp_server.board_code.load_fresh", allowing_routes):
             with mock.patch.object(started, "_code_hash", return_value="0" * 16):
                 self.calls(("claim_task", {"task_id": self.task_id}))
-            refused, _, answered = self.calls(
+            refused, reclaimed, answered = self.calls(
                 ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM]}),
                 ("claim_task", {"task_id": self.task_id}),
                 ("submit_result", {"task_id": self.task_id, "items": [TASK_ITEM]}))
         self.assertTrue(refused.is_error)
         self.assertIn("changed since your claim", refused.content[0].text)
+        self.assertFalse(reclaimed.is_error, reclaimed.content)
+        self.assertFalse(answered.is_error, answered.content)
         self.assertEqual(answered.structured_content["state"], "done")
         self.assertEqual(self.audited(), [{"from": "0" * 16, "disk": disk, "to": disk}])
         fresh = self.mcp.board_code.loaded.board_module
@@ -758,6 +767,18 @@ class BoardReloadTests(TaskToolTests):
         self.assertIs(sys.modules["tasks"].board, started)
         self.assertIs(sys.modules["llmorch.adjudication"], adjudication)
         self.assertIsNot(fresh.adjudication, adjudication)
+        for outside_the_old_list in ("pack_facts", "routes", "board_worktrees"):
+            self.assertIsNot(getattr(fresh, outside_the_old_list), getattr(started, outside_the_old_list),
+                             outside_the_old_list)
+
+    def test_an_error_that_is_not_a_task_error_keeps_its_type_in_the_audit_row(self):
+        board = self.mcp.board_code.loaded.board
+        with mock.patch.object(type(board), "claim", side_effect=KeyError("gone")):
+            claimed, = self.calls(("claim_task", {"task_id": self.task_id}))
+        self.assertTrue(claimed.is_error)
+        lines = (self.records / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+        rows = [e for e in map(json.loads, lines) if e.get("tool") == "claim_task"]
+        self.assertEqual(rows[-1]["exception"], "KeyError: 'gone'")
 
     def test_the_fresh_copy_loads_under_the_import_lock(self):
         held = []
