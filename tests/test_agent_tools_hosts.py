@@ -59,6 +59,11 @@ class HostsFileTest(unittest.TestCase):
             ({"hosts": {"a": {**SSH, "limits": {"hours": "23-23"}}}}, "limits.hours is the host's local hours"),
             ({"hosts": {"a": {**SSH, "limits": {"min_free_gb": -1}}}}, "limits.min_free_gb is a number of GB, 0 or more"),
             ({"hosts": {"a": {**SSH, "agent_ok": "soon"}}}, "agent_ok is the date the owner said yes"),
+            ({"hosts": {"a": {**SSH, "roles": ["review_read"], "model_url_env": "http://gpu1:11434/api/chat"}}},
+             "model_url_env holds a URL: write the name of the variable"),
+            ({"hosts": {"a": {**SSH, "roles": ["review_read"], "model_url_env": "gpu1_model_url"}}},
+             "model_url_env is the name of the variable that holds the model server's chat URL"),
+            ({"hosts": {"a": {**SSH, "model_url_env": "GPU1_MODEL_URL"}}}, "model_url_env is for a host with the review_read role"),
         ]
         for data, expected in rows:
             with self.subTest(expected=expected):

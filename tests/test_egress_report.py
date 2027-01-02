@@ -198,7 +198,7 @@ class EgressCommandTests(unittest.TestCase):
                  ("its variable unset", review, both, {}, 0, "review_host       off"),
                  ("a URL it cannot read", review, both, {"GPU1_MODEL_URL": "http://"}, 0, "GPU1_MODEL_URL holds a URL this check"),
                  ("a host the step's os leaves out", {"hosts": {"steps": {"review": {"role": "review_read", "os": ["windows"]}}}},
-                  both, url, 1, "review_host       on       builder at b.lan\n"),
+                  both, url, 1, "review_host       on       builder at b.lan  ["),
                  ("no review step", {}, both, url, 0, "names no review step"),
                  ("a hosts.json that cannot be read", review, "{", url, 0, "this check cannot read"),
                  ("no lanes.json", None, both, url, 0, "has no lanes.json")]

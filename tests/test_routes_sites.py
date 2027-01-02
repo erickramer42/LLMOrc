@@ -172,6 +172,12 @@ class Sites(ThreeCases, unittest.TestCase):
 
         with self.subTest("local"):
             self.three(local, f"local:{MODEL}@gpu-box")
+        for name, allow, refused in (("a host's server under no block", None, True), ("unlisted", [OTHER], True),
+                                     ("listed", [OTHER, f"local:{MODEL}@gpu-box"], False)):
+            with self.subTest(name), routes.sending_for("demo"):
+                write_block(self.path, allow)
+                why = pr_shadow.server_refused(MODEL)(HOST)
+                self.assertEqual((bool(why), "gpu-box" in why), (refused, False), why)
         with self.subTest("lumo: worker:stdio, a local client's line, does not open it alone"):
             self.three(lumo, "worker:lumo", other="worker:stdio", first="worker:stdio")
 

@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import requests
@@ -21,6 +22,7 @@ for p in (TESTS.parent, TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from agent_tools import host_place, hosts  # noqa: E402
 from eval_harness import shadow_score  # noqa: E402
 from llmorch import agent_client, config, gpu_guard, hosted_check  # noqa: E402
 from tasks import kinds, pr_hosted, pr_review, pr_shadow, pr_verify, pr_watch  # noqa: E402
@@ -235,6 +237,55 @@ class LocalTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 10.0)
         self.assertEqual(row["verdict"], hosted_check.FAILED)
         self.assertIn("call timeout after", row["error"])
+
+    def test_a_registry_host_s_server_takes_the_check_holding_its_place_until_the_step_ends(self):
+        url = "http://gpu2:11434/api/chat"
+        gpu = {"os": "linux", "roles": ["review_read"], "model_url_env": "GPU2_URL"}
+        ssh = hosts.parse_host("gpu2", {**gpu, "transport": "ssh", "address_env": "GPU2_HOST"})
+        desk = hosts.parse_host("desk", {**gpu, "transport": "local", "os": "windows"})
+
+        def broken():
+            raise ValueError("cannot read profile.json")
+        cases = [("an ssh host's server, outside this machine's guard", ssh, None, url, [], "host: review on gpu2 (bare: x)"),
+                 ("a server on this machine, inside it", desk, None, url, ["guard"], "host: review on desk (bare: x)"),
+                 ("none: this machine's server, inside it", None, None, None, ["guard"], "host: review on desk (bare: x)"),
+                 ("a step that breaks still drops the place", desk, broken, None, [], None)]
+        for label, host, guard, sent, guarded, line in cases:
+            with self.subTest(label):
+                dropped, checks, calls, entered = [], [], [], []
+
+                @contextlib.contextmanager
+                def watched(entered=entered):
+                    entered.append("guard")
+                    yield
+
+                place = SimpleNamespace(drop=lambda dropped=dropped: dropped.append(1)) if host else None
+                found = host_place.Reached(host, url if host else "", ("bare: x",), place, "desk")
+                entry = {"items": []}
+                with mock.patch.object(agent_client, "call_agent", side_effect=lambda *a, calls=calls, **kw:
+                                       calls.append(kw["url"]) or {"failure_reason": "quiet"}), \
+                        mock.patch.object(pr_shadow, "_guarded", guard or watched):
+                    try:
+                        pr_shadow.local_step(entry, [hosted_item()], source, lambda: None, budget_s=1000.0,
+                                             server=lambda refused, checks=checks, found=found:
+                                             checks.append(refused) or found)
+                    except ValueError:
+                        self.assertIsNone(line)
+                self.assertEqual((dropped, len(checks), entered), ([1] if host else [], 1, guarded))
+                if line:
+                    self.assertEqual((calls[:1], entry["items"][0]["host"]), ([sent], line))
+                    self.assertEqual(checks[0]("http://127.0.0.1:11434/api/chat"), "")
+
+    def test_the_profile_s_lanes_json_names_the_review_host_and_the_place_names_the_project_and_head(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = SimpleNamespace(name="demo", profile=Path(tmp), root=Path(tmp) / "tree")
+            self.assertIsNone(pr_verify.review_server(proj, {"head": "abcdef1234"}))
+            (Path(tmp) / "lanes.json").write_text("{}", encoding="utf-8")
+            with mock.patch.object(host_place, "model_server", return_value="reached") as asked:
+                self.assertEqual(pr_verify.review_server(proj, {"head": "abcdef1234"})(str), "reached")
+            step, lanes, _, refused, label, top = asked.call_args.args
+            self.assertEqual((step, lanes, refused, label, top),
+                             ("review", Path(tmp) / "lanes.json", str, "demo review abcdef1", str(Path(tmp) / "tree")))
 
     def test_no_blocker_starts_past_the_step_budget(self):
         runner, rows = local({}, [], budget=0.0)

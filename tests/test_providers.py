@@ -147,6 +147,16 @@ class ProviderContract(NoSleep):
                 self.assertEqual(out["verdict"], "PARSE_FAILURE")
                 self.assertIn("malformed", out["failure_reason"])
 
+    def test_a_host_s_model_server_takes_the_provider_s_url_in_its_kind_with_no_key_and_no_unload(self):
+        url = "http://127.0.0.1:18080/api/chat"
+        for name, (reply, _) in BACKENDS.items():
+            with self.subTest(provider=name), mock.patch.dict(os.environ, {"LLMORCH_OPENAI_API_KEY": "k"}), \
+                    mock.patch.object(agent_client, "USED_OLLAMA_MODELS", set()):
+                out, tel, post = self.call(name, reply({"blockers": []}), url=url)
+                self.assertEqual((out, tel[0]["provider"], post.call_args.args), ({"blockers": []}, name, (url,)))
+                self.assertNotIn("Authorization", post.call_args.kwargs.get("headers") or {})
+                self.assertEqual(agent_client.USED_OLLAMA_MODELS, set())
+
 
 class OllamaRequestPinned(NoSleep):
     def test_payload_is_unchanged(self):
