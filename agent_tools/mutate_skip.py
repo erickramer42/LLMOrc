@@ -2,7 +2,7 @@
 
 import difflib
 import re
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from agent_tools import precheck
 
@@ -44,11 +44,12 @@ def _number_end(text: str, i: int) -> int:
     return j
 
 
-def code_mask(text: str) -> Optional[str]:
-    """The text with each comment character a space, newlines kept; None when a comment, string or character literal
-    does not end, so nothing about the file is read as known. A // comment runs on past a line ending in a
-    backslash, as C's line splice makes it."""
+def code_mask(text: str) -> Optional[Tuple[str, Set[int]]]:
+    """(The text with each comment character a space, newlines kept, and the 0-based lines a literal running past a
+    line end covers), or None when a comment, string or character literal does not end, so nothing about the file is
+    read as known. A // comment runs on past a line ending in a backslash, as C's line splice makes it."""
     out: List[str] = []
+    inside: Set[int] = set()
     i, n = 0, len(text)
     while i < n:
         c = text[i]
@@ -71,6 +72,7 @@ def code_mask(text: str) -> Optional[str]:
             j = _literal_end(text, i)
             if j is None:
                 return None
+            _cover(inside, text, i, j)
             out.append(text[i:j])
         elif c.isdigit() or (c == "." and text[i + 1:i + 2].isdigit()):
             j = _number_end(text, i)
@@ -88,32 +90,42 @@ def code_mask(text: str) -> Optional[str]:
                 j = _literal_end(text, j)
                 if j is None:
                     return None
+            _cover(inside, text, i, j)
             out.append(text[i:j])
         else:
             j = i + 1
             out.append(c)
         i = j
-    return "".join(out)
+    return "".join(out), inside
+
+
+def _cover(inside: Set[int], text: str, i: int, j: int) -> None:
+    if "\n" in text[i:j]:
+        first = text.count("\n", 0, i)
+        inside.update(range(first, first + text.count("\n", i, j) + 1))
 
 
 def comment_only(old: str, new: str, markers: List[re.Pattern]) -> str:
     """Why the change from `old` to `new` is code, or "" when every changed line on both sides is a comment line (it
-    starts with //, /* or *) or blank, the code left without comments is the same, no changed line holds a suppression,
+    starts with //, /* or *) or blank and outside every literal, the code left without comments is the same, no changed
+    line holds a suppression,
     and the lines holding a marker are the same lines at the same places."""
     old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
     masks = code_mask(old), code_mask(new)
     if masks[0] is None or masks[1] is None:
         return "a comment or literal does not end"
-    if _code(masks[0]) != _code(masks[1]):
+    if _code(masks[0][0]) != _code(masks[1][0]):
         return "code outside comments changed"
     sides = old.split("\n"), new.split("\n")
-    shown = masks[0].split("\n"), masks[1].split("\n")
+    shown = masks[0][0].split("\n"), masks[1][0].split("\n")
     for tag, a0, a1, b0, b1 in difflib.SequenceMatcher(None, sides[0], sides[1], autojunk=False).get_opcodes():
         if tag == "equal":
             continue
         for side, lo, hi in ((0, a0, a1), (1, b0, b1)):
             for k in range(lo, hi):
                 line = sides[side][k]
+                if k in masks[side][1]:
+                    return f"line {k + 1} is inside a literal"
                 if shown[side][k].strip() or (line.strip() and not line.strip().startswith(COMMENT_START)):
                     return f"line {k + 1} is not a comment line"
                 if SUPPRESSION.search(line):
