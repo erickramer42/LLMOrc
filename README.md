@@ -143,7 +143,7 @@ A security defect goes to [private vulnerability reporting](https://github.com/e
 
 - [Havne](https://github.com/erickramer42/havne)
 - [Ollama](https://ollama.com)
-- [Adapting the tribunal to another codebase](docs/portability_guide.md)
+- [Adapting the tribunal to another codebase](docs/file-map.md#adding-a-codebase-project-profiles)
 - [Roadmap](docs/design.md#roadmap)
 
 ## License
