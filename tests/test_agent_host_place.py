@@ -135,6 +135,44 @@ class Targets(Files):
                 self.assertRegex(self.said[0], r"^host: parity: the registry is not read \(.+\), so the step runs as set")
 
 
+class Reach(Files):
+    """A step that sends to one machine by its address (mirror, backup) takes the first host of the file that fits and
+    admits it, with no copy of the tree and no place taken (ADR-0242 step 5)."""
+    NAS = {"transport": "ssh", "os": "linux", "roles": ["backup", "mirror"]}
+    REGISTRY = filed(desk={"transport": "local", "os": "windows", "roles": ["backup"]},
+                     off1={**NAS, "address_env": "OFF1_HOST", "on": False},
+                     builder={**LINUX, "address_env": "BUILDER_HOST"},
+                     drained={**NAS, "address_env": "DRAINED_HOST"},
+                     unset={**NAS, "address_env": "UNSET_HOST"},
+                     odd={**NAS, "address_env": "ODD_HOST"},
+                     nas1={**NAS, "address_env": "NAS1_HOST"},
+                     nas2={**NAS, "address_env": "NAS2_HOST"})
+    ENV = {"OFF1_HOST": "u@off1", "BUILDER_HOST": "u@builder", "DRAINED_HOST": "u@drained", "ODD_HOST": "u@odd -oProxy=x",
+           "NAS1_HOST": " u@nas1 ", "NAS2_HOST": "u@nas2"}
+
+    def test_the_first_host_that_fits_and_admits_it_in_file_order_is_reached_by_its_variables_address(self):
+        (self.dir / "drain-drained").write_text("", encoding="utf-8")
+        passed = ("drained: drained", "unset: UNSET_HOST is not set", "odd: ODD_HOST holds no user@host name ssh can take")
+        unset = ("nas1: NAS1_HOST is not set", "nas2: NAS2_HOST is not set")
+        cases = [("no lanes.json reads the old key", "backup", None, (), None, None),
+                 ("a step the block leaves out reads the old key", "backup", {"mirror": {"role": "mirror"}}, (), None, None),
+                 ("the first that admits it, after the ones passed over", "backup", {"backup": {"role": "backup"}}, (),
+                  ("nas1", "u@nas1", passed), "host: backup on nas1 (" + "; ".join(passed) + ")"),
+                 ("none fits", "mirror", {"mirror": {"role": "mirror", "os": ["macos"]}}, (), (None, "", ()),
+                  "host: mirror on u@old (no host fits it)"),
+                 ("none admits", "backup", {"backup": {"role": "backup"}}, ("NAS1_HOST", "NAS2_HOST"),
+                  (None, "", passed + unset), "host: backup on u@old (" + "; ".join(passed + unset) + ")")]
+        for label, step, steps, drop, want, line in cases:
+            with self.subTest(label):
+                lanes = self.plan(steps, self.REGISTRY).source if steps is not None else None
+                env = {k: v for k, v in self.ENV.items() if k not in drop}
+                got = host_place.reach(step, lanes, env, self.said.append, self.dir)
+                self.assertEqual(got if got is None else (got.host and got.host.name, got.address, got.tried), want)
+                if line:
+                    self.assertEqual(got.line(step, "u@old"), line)
+                self.assertEqual((self.said, sorted(p.name for p in self.dir.glob("host-*"))), ([], []))
+
+
 class Serve(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

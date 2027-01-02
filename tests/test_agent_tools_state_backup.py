@@ -4,6 +4,7 @@ import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import errno
 import io
+import json
 import os
 import random
 import shutil
@@ -73,6 +74,11 @@ def fake_encrypt(src: Path, dest: Path, cert: Path) -> None:
 def block(**extra) -> dict:
     return {"state_backup": {"host": "user@backup-host", "folder": "backups/demo", "include": ["projects.json", ".client",
             "mcp_records", "*.txt", ".env"], "exclude": ["mcp_records/**/runtime/**"], "min_free_gb": 0, **extra}}
+
+
+def hostless() -> dict:
+    """A block that names no host: the registry's host for its backup step reaches it."""
+    return {"state_backup": {k: v for k, v in block()["state_backup"].items() if k != "host"}}
 
 
 @unittest.skipUnless(shell_works(), "needs bash with GNU find, df and gzip")
@@ -373,6 +379,53 @@ class PureTest(unittest.TestCase):
         self.assertIn("two", str(ctx.exception))
         del projects["two"]
         check_unshared(cfg, projects)
+        projects.update(five=hostless(), six=hostless())
+        with self.assertRaises(StateBackupError) as ctx:
+            check_unshared(parse(projects["five"], "five", Path(".")), projects)
+        self.assertIn("six", str(ctx.exception))
+
+    def test_the_backup_reaches_the_registrys_host_else_its_own_and_names_the_fix_with_neither(self):
+        nas = {"hosts": {"nas1": {"transport": "ssh", "os": "linux", "address_env": "NAS1_HOST", "roles": ["backup"]}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "hosts.json").write_text(json.dumps(nas), encoding="utf-8")
+            lanes = base / "lanes.json"
+            lanes.write_text(json.dumps({"hosts": {"steps": {"backup": {"role": "backup"}}}}), encoding="utf-8")
+            own, bare = parse(block(), "demo", base), parse(hostless(), "demo", base)
+            cases = [("the registry's host", own, lanes, {"NAS1_HOST": "u@nas1"}, ("u@nas1", ["host: backup on nas1"])),
+                     ("and with no host of its own", bare, lanes, {"NAS1_HOST": "u@nas1"}, ("u@nas1", ["host: backup on nas1"])),
+                     ("its own when none admits it", own, lanes, {},
+                      ("user@backup-host", ["host: backup on user@backup-host (nas1: NAS1_HOST is not set)"])),
+                     ("its own alone with no step", own, None, {"NAS1_HOST": "u@nas1"}, ("user@backup-host", [])),
+                     ("neither names the fix and why", bare, lanes, {}, "has no host (nas1: NAS1_HOST is not set): set state_backup.host"),
+                     ("neither with no step", bare, None, {}, "has no host: set state_backup.host")]
+            with mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(base / "projects.json")}):
+                for label, cfg, where, env, want in cases:
+                    with self.subTest(label):
+                        if isinstance(want, str):
+                            with self.assertRaises(StateBackupError) as ctx:
+                                state_backup.reach_host(cfg._replace(lanes=where), env)
+                            self.assertIn(want, str(ctx.exception))
+                            continue
+                        got, lines = state_backup.reach_host(cfg._replace(lanes=where), env)
+                        self.assertEqual((got.host, lines), want)
+                        self.assertEqual(got._replace(host=cfg.host), cfg._replace(lanes=where))
+                placed = bare._replace(lanes=lanes)
+
+                def refuse(host):
+                    raise StateBackupError(f"reached {host}")
+
+                said = []
+                for mod, args, kw in ((state_backup, SimpleNamespace(project="demo", apply=False, install=False), {}),
+                                      (state_restore, SimpleNamespace(project="demo", show=None, to=None, name=None, key=None),
+                                       {"say": said.append})):
+                    with self.subTest(mod.__name__), mock.patch.dict(os.environ, {"NAS1_HOST": "u@nas1"}), \
+                            mock.patch.object(mod, "load", return_value=placed), \
+                            mock.patch.object(mod, "SshTransport", side_effect=refuse), \
+                            contextlib.redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(mod.main(args, **kw), 2)
+                    self.assertIn("reached u@nas1", err.getvalue())
+                self.assertEqual(said, ["host: backup on nas1"])
 
     def test_a_health_record_keeps_the_transcript_time_when_an_archive_is_marked_good(self):
         with tempfile.TemporaryDirectory() as tmp:

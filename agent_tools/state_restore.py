@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from agent_tools import state_archive, state_transcripts
-from agent_tools.state_backup import SHOWN, human
+from agent_tools.state_backup import SHOWN, human, reach_host
 from agent_tools.state_backup_config import StateBackupError, load
 from agent_tools.state_backup_host import Host, SshTransport
 
@@ -139,7 +139,9 @@ def restore(host: Host, listing, name: Optional[str], dest: Path, key: Optional[
 def main(args, transport=None, say=print) -> int:
     """Exit 0 when the list, show or restore ran, 2 when it cannot (a config, host, archive or folder problem)."""
     try:
-        cfg = load(args.project)
+        cfg, placed = reach_host(load(args.project))
+        for line in placed:
+            say(line)
         host = Host(transport or SshTransport(cfg.host), cfg.folder)
         listing = host.listing()
         if args.to:

@@ -3,6 +3,8 @@
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
 import io
+import json
+import os
 import shlex
 import sys
 import tempfile
@@ -96,15 +98,18 @@ class BackupRemoteTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         (Path(folder.name) / ".git").mkdir()
-        proj = SimpleNamespace(name="app", root=Path(folder.name), github="owner/app", github_host="github.com")
+        self.root = Path(folder.name)
+        proj = SimpleNamespace(name="app", root=self.root, github="owner/app", github_host="github.com", profile=self.root)
         for patch in (mock.patch.object(backup_remote.review, "project", return_value=proj),
-                      mock.patch.object(backup_remote.stop_writes, "check")):
+                      mock.patch.object(backup_remote.stop_writes, "check"),
+                      mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": str(self.root / "projects.json")})):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def run_cli(self, world, *extra, host="user@backup-host"):
+    def run_cli(self, world, *extra, host="user@backup-host", name="backup"):
         out, err = io.StringIO(), io.StringIO()
-        argv = ["backup-remote", "--project", "app", "--host", host, "--remote-name", "backup", *extra]
+        argv = ["backup-remote", "--project", "app", *(("--host", host) if host else ()),
+                *(("--remote-name", name) if name else ()), *extra]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = backup_remote.main(cli.parse(argv), world)
         return code, out.getvalue(), err.getvalue()
@@ -180,6 +185,27 @@ class BackupRemoteTest(unittest.TestCase):
             code, _, err = self.run_cli(FakeWorld(), *extra, host=host)
             self.assertEqual(code, 2)
             self.assertIn(text, err)
+
+    def test_with_no_host_the_registrys_mirror_host_is_paired_under_its_name_else_the_fix_is_named(self):
+        nas = {"transport": "ssh", "os": "linux", "address_env": "NAS1_HOST", "roles": ["mirror"]}
+        (self.root / "hosts.json").write_text(json.dumps({"hosts": {"nas1": nas}}), encoding="utf-8")
+        (self.root / "lanes.json").write_text(json.dumps({"hosts": {"steps": {"mirror": {"role": "mirror"}}}}), encoding="utf-8")
+        world = FakeWorld()
+        with mock.patch.dict(os.environ, {"NAS1_HOST": "user@backup-host"}):
+            code, out, _ = self.run_cli(world, "--apply", host=None, name=None)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[:2], ["backup-remote app -> user@backup-host:git/app.git: applying",
+                                                "  host: mirror on nas1"])
+        self.assertEqual(world.remotes["nas1"], BACKUP)
+        for label, lanes, says in (("the host's variable unset", True, "hosts.json host the mirror role (nas1: NAS1_HOST is not set)"),
+                                   ("no mirror step", False, "hosts.json host the mirror role\n")):
+            with self.subTest(label):
+                if not lanes:
+                    (self.root / "lanes.json").unlink()
+                code, _, err = self.run_cli(FakeWorld(), host=None)
+                self.assertEqual(code, 2)
+                self.assertIn("cannot pair the backup: no backup host: pass --host user@backup-host", err)
+                self.assertIn(says, err)
 
     def test_a_backup_remote_naming_another_url_is_an_error_not_an_overwrite(self):
         world = FakeWorld()

@@ -1,11 +1,12 @@
 """agent_tools state-backup: the state outside git copied to the backup host over ssh, a dry run unless --apply (ADR-0194)."""
 
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from agent_tools import hosts, state_archive, state_backup_record, state_retention, state_transcripts
+from agent_tools import host_place, hosts, state_archive, state_backup_record, state_retention, state_transcripts
 from agent_tools.state_backup_config import Config, StateBackupError, load
 from agent_tools.state_backup_host import Host, SshTransport
 from tasks import job_install
@@ -127,6 +128,21 @@ def execute(cfg: Config, apply: bool, host: Host, records: Path, now: datetime,
     return (0 if ok else 1), lines
 
 
+def reach_host(cfg: Config, environ: Optional[dict] = None) -> Tuple[Config, List[str]]:
+    """The config with the host its backup step reaches (ADR-0242 step 5), and the `host:` line: the first hosts.json
+    host lanes.json's hosts.steps.backup takes, else state_backup.host; that host alone when the step is left out."""
+    notes: List[str] = []
+    got = host_place.reach("backup", cfg.lanes, os.environ if environ is None else environ, notes.append)
+    if got is None or got.host is None:
+        if not cfg.host:
+            passed = f" ({'; '.join(got.tried) or 'none holds the role, os and tools it names'})" if got is not None else ""
+            raise StateBackupError(f"{cfg.project}'s backup has no host{passed}: set state_backup.host to user@host, or "
+                                   f"name the backup step in lanes.json's hosts.steps and give a hosts.json host the "
+                                   f"backup role")
+        return cfg, notes + ([got.line("backup", cfg.host)] if got is not None else [])
+    return cfg._replace(host=got.address), notes + [got.line("backup", cfg.host)]
+
+
 def main(args, transport=None, records: Optional[Path] = None, now: Optional[datetime] = None,
          encrypt=state_transcripts.openssl_encrypt) -> int:
     """Exit 0 when the run or dry run read, 1 when a set failed or the disk guard refused, 2 when the config cannot be used."""
@@ -135,11 +151,11 @@ def main(args, transport=None, records: Optional[Path] = None, now: Optional[dat
         print("\n".join(KEY_NOTES))
         return code
     try:
-        cfg = load(args.project)
+        cfg, placed = reach_host(load(args.project))
         code, lines = execute(cfg, args.apply, Host(transport or SshTransport(cfg.host), cfg.folder), records or records_dir(),
                               now or datetime.now(timezone.utc), encrypt)
     except StateBackupError as exc:
         print(f"cannot run the state backup: {exc}", file=sys.stderr)
         return 2
-    print("\n".join(lines))
+    print("\n".join(lines[:1] + placed + lines[1:]))
     return code
