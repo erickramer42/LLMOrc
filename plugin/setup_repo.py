@@ -10,7 +10,8 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from agent_tools import precheck, trunk
 from plugin import exclude, install, settings_hooks
-from tasks.projects import LOCAL_DIR, REPO_ROOT
+from tasks.projects import REPO_ROOT
+from tasks.projects_local import LOCAL_DIR
 
 PROJECTS = f"{LOCAL_DIR}/projects.json"
 PROFILE = f"{LOCAL_DIR}/profile"

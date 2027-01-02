@@ -1,0 +1,11 @@
+{
+  "name": "llmorch",
+  "owner": {"name": "llmorch"},
+  "plugins": [
+    {
+      "name": "llmorch-setup",
+      "source": "./plugin/marketplace",
+      "description": "Installs the llmorch tools from this repository's git URL and sets them up in the repository you work in: the precheck, the pre-land check and the review skill, asking before each file."
+    }
+  ]
+}

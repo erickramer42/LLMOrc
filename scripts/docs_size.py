@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 FILES = 41
 LINES = 300
-EXEMPT = ("docs/fixtures/", "plugin/skills/", "plugin/output-styles/", "third_party/", "vendor/")
+EXEMPT = ("docs/fixtures/", "plugin/skills/", "plugin/marketplace/", "plugin/output-styles/", "third_party/", "vendor/")
 RATCHET = {}
 ADVICE = "split by purpose, trim, or fold it into the owning doc"
 
