@@ -31,6 +31,7 @@ from tasks import (  # noqa: E402
     dispatch_run,
     dispatch_state,
 )
+from tasks.board import Board  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
 from tests.dispatch_fakes import FakeClient, FakeHub, assistant, completed, make_config, raw_pull, result  # noqa: E402
 from tests.test_dispatch_owns import Base, job  # noqa: E402
@@ -433,20 +434,36 @@ class GatedNote(Base):
     def read(self):
         return {"state": "findings", "findings": [FINDING], "model": "fable", "head": HEAD, "cost": 0.3}
 
+    def arm_held(self, rec):
+        """settle on `rec` with the pull request armed as pr-watch arms it, and the pr-watch read of the records (#675)."""
+        self.hub.pulls[7]["autoMergeRequest"] = {"enabledBy": {"login": "x"}, "enabledAt": dispatch_fakes.PERSON_AT}
+        self.hub.calls.clear()
+        got = dispatch_end.settle(self.cfg, self.hub, rec, self.hub.view(7), [])
+        watch = dispatch_preread.state_held(self.cfg.state_dir, Board(self.root / "records" / "tasks"), self.cfg.github, 7, HEAD)
+        return got, "disarm 7" in self.hub.calls, self.hub.view(7)["armed"], watch
+
     def test_a_gated_pre_read_note_is_posted_as_kept_and_starts_one_round_when_a_slot_frees(self):
         rec = self.task(pre_read=self.read())
-        with mock.patch.object(dispatch_run, "start_gate", return_value=GATE):
+        with mock.patch.object(dispatch_run, "start_gate", return_value="all 8 job slots are in use"):
             said = self.post(rec)
         self.assertIn(dispatch_late.GATED, said)
         kept = self.disk()[0]
         self.assertEqual((kept["fix_due_note"].get("by"), "posted" in kept["pre_read"]), (dispatch_preread.BY, True))
         self.popen.assert_not_called()
+        got, disarmed, armed, watch = self.arm_held(kept)
+        self.assertEqual((got["state"], disarmed, armed), ("held", True, False))
+        self.assertIn("src/a.py:3", got["note"])
+        self.assertIn("src/a.py:3", watch)
         recs = self.opened()
         self.popen.assert_called_once()
         self.assertEqual([(r["kind"], r["state"], r.get("started_by")) for r in recs],
                          [("task", "held", None), ("fix", "running", dispatch_preread.BY)])
         self.assertIn("src/a.py:3", recs[1]["owner_note"])
         self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
+        self.assertIn("src/a.py:3", self.arm_held(recs[0])[3])
+        ended = self.keep({**recs[1], "state": "ready"})[0]
+        got, disarmed, armed, watch = self.arm_held(ended)
+        self.assertEqual((got["state"], disarmed, armed, watch), ("merge-ready", False, True, None))
 
     def test_a_gated_hand_note_with_only_keeps_its_items_and_status_shows_it(self):
         said = self.gated("look at a", only=["src/a.py:3"])[0]
@@ -503,6 +520,9 @@ class GatedNote(Base):
                       "x blocked: round cap reached", line)
         self.assertEqual([s for s in self.sent if "dropped" in s], [f"x {line}"])
         self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
+        got, disarmed, armed, watch = self.arm_held(recs[0])
+        self.assertEqual((got["state"], disarmed, armed), ("held", True, False))
+        self.assertIn("src/a.py:3", watch)
 
     def refused(self, kept_only, new_only):
         """A note kept while the gate is shut, then a direct `dispatch fix --note` with the gate open and no item holding."""

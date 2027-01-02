@@ -258,6 +258,72 @@ def unavailable(rec: dict) -> Optional[str]:
             "request is not clean and is never armed until a later read has run")
 
 
+def _names(text: str, where: str) -> bool:
+    """Whether `text` names the finding at `where` (file:line), so src/a.py:3 is not src/a.py:30 or xsrc/a.py:3."""
+    return bool(re.search(r"(?<![\w./-])" + re.escape(where) + r"(?!\d)", text))
+
+
+def held(rec: dict, head: str, check_of: Callable[[], Optional[dict]]) -> Optional[str]:
+    """Why the arm is held: the record's pre-read at `head` named a blocker whose fix round has not run and no hand check at
+    that head settles it; None otherwise. A concern holds nothing, nor does a safety record (its owner arms it) or a dropped
+    one (a person's `dispatch drop`). A blocker is settled by the hand check `check_of` gives (pr_hand_check.read at the
+    head, None when there is none or it cannot be read): its body names the blocker's file:line and none of its open
+    blockers does. A moved head ends the hold, as the read is of another head."""
+    got = rec.get("pre_read") or {}
+    if rec.get("safety") or rec.get("state") == "dropped" or got.get("state") != FINDINGS or got.get("head") != head:
+        return None
+    blockers = [f"{f.get('file')}:{f.get('line')}" for f in got.get("findings") or [] if f.get("severity") != CONCERN]
+    if not blockers:
+        return None
+    check = check_of()
+    body = str((check or {}).get("body") or "")
+    still = [str(b) for b in (check or {}).get("blockers") or []]
+    left = [b for b in blockers if not _names(body, b) or any(_names(s, b) for s in still)]
+    if not left:
+        return None
+    return (f"held: the pre-read at {head[:7]} names {len(left)} blocker(s) ({', '.join(left[:3])}"
+            f"{', ...' if len(left) > 3 else ''}) whose fix round has not run; a push, `dispatch drop` or a hand check at this "
+            "head that names each as settled (pr-hand-check) ends the hold")
+
+
+def hand_check(board, repo: str, number: int, head: str) -> Optional[dict]:
+    """The hand check recorded at exactly `head` (pr_hand_check.read), None when there is none or it cannot be read.
+    pr_hand_check is imported here, not at the top: it brings tasks.board into the MCP server's imports."""
+    from tasks import pr_hand_check
+    try:
+        return pr_hand_check.read(board, repo, number, head)
+    except (OSError, ValueError):
+        return None
+
+
+def pull_held(records: List[dict], number: int, head: str, check_of: Callable[[], Optional[dict]]) -> Optional[str]:
+    """held() for the pull request's newest record with a pre-read (dispatch_state.newest) at the pull request's `head`,
+    for pr-watch's ready and arm; nothing once a later round of the pull request has stopped running, since the fix round
+    has then run."""
+    mine = [r for r in records if r.get("pr") == number]
+    read = [r for r in mine if r.get("pre_read")]
+    if not read:
+        return None
+    rec = max(read, key=dispatch_state.newest)
+    if any(dispatch_state.newest(r) > dispatch_state.newest(rec) and r.get("state") != "running" for r in mine):
+        return None
+    return held(rec, head, check_of)
+
+
+def state_held(where: Path, board, repo: str, number: int, head: str) -> Optional[str]:
+    """pull_held on the dispatcher's records in `where`, the hand check read from `board`'s records; held when a record
+    cannot be read, as it may be the pull request's (fail closed)."""
+    try:
+        records = dispatch_state.read_all(where)
+    except (OSError, ValueError) as exc:
+        return f"held: the dispatcher's records cannot be read, so a pre-read blocker may hold #{number}: {exc}"
+    bad = next((r for r in records if r.get("state") == "unreadable"), None)
+    if bad:
+        return (f"held: {bad.get('unreadable') or 'a job record file'} cannot be read, so whether a pre-read blocker "
+                f"holds #{number} is unknown")
+    return pull_held(records, number, head, lambda: hand_check(board, repo, number, head))
+
+
 def fields(cfg: Config, rec: dict, changes: dict, tree: Optional[Path], run: Callable = subprocess.run,
            client: Optional[Client] = None) -> dict:
     """The round's `pre_read` change when one is due, the read made before the record leaves running, its brief saying the

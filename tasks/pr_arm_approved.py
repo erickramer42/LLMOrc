@@ -9,6 +9,7 @@ from tasks import (
     dispatch_config,
     dispatch_hand_read,
     dispatch_hold,
+    dispatch_preread,
     pr_hand_check,
     pr_open_items,
     pr_review,
@@ -65,12 +66,18 @@ def unchecked(board: Board, proj: Project, cfg: Config, pull: dict) -> str:
     return f"held: {HAND_CHECK} {head[:12]} (pr-hand-check){told}"
 
 
+def pre_read_held(board: Board, proj: Project, cfg: Config, pull: dict) -> str:
+    """Why a dispatcher pre-read blocker at the head, whose fix round has not run, holds the arm (dispatch_preread.state_held
+    on the dispatcher's records), or ""."""
+    return dispatch_preread.state_held(cfg.state_dir, board, proj.github, pull["number"], pull["head"]) or ""
+
+
 def _why_not(board: Board, proj: Project, gh: GitHub, cfg: Config, pull: dict, record: dict) -> str:
     """Why this approved head is not armed, or "" when it is to be."""
     number, head = pull["number"], pull["head"]
     if pull["draft"]:
         return "a draft"
-    held = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull)
+    held = pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, pull) or pre_read_held(board, proj, cfg, pull)
     if held:
         return held
     held = dispatch_hold.arm_held(cfg)
@@ -113,7 +120,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     dispatcher whose arm is not held, the pull request is no draft and no safety one, every check passed and no review
     item is open, recorded on the dispatcher's action record and on the head's review record so it is never armed twice;
     merges it now instead when GitHub refuses the arm as clean (_merge_now); says nothing for a project with no dispatcher, an armed pull request or a head the reviewer account does not
-    approve. The hold of pr_sweep_hold (a person's, or a sweep's pull request with no hand check at its head) and, with
+    approve. The hold of pr_sweep_hold (a person's, or a sweep's pull request with no hand check at its head), that of a
+    dispatcher pre-read blocker whose fix round has not run (pre_read_held) and, with
     coordination.coordinator_hand_check on, the hold of every pull request with no hand check at its head (unchecked) are
     read again from the files just before the arm and before the merge, on the pull request GitHub shows then, so a hold set
     since the pass began stops them."""
@@ -122,7 +130,8 @@ def step(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
     number, head = pull["number"], pull["head"]
 
     def still(now: dict) -> str:
-        return pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, now) or unchecked(board, proj, cfg, now)
+        return (pr_sweep_hold.why(board.dir.parent, proj.github, proj.name, now) or pre_read_held(board, proj, cfg, now)
+                or unchecked(board, proj, cfg, now))
     path = pr_review.record_path(board, proj.github, number, head)
     record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if (record.get("review") or {}).get("event") != pr_review.APPROVE or record.get("attribution_hold") \

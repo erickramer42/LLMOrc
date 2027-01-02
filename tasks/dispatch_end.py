@@ -520,12 +520,17 @@ def _draft(cfg: Config, hub: Hub, rec: dict, pull: Pull) -> dict:
 
 def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> dict:
     """The state of a ready or armed job pull request: armed only after the head, safety, overlap (overlap_why) and body
-    checks; a coordinator's pass of the overlap at this head (pr_check_pass, ADR-0204) skips that hold and is named in the note."""
+    checks; a coordinator's pass of the overlap at this head (pr_check_pass, ADR-0204) skips that hold and is named in the note.
+    A pre-read that could not run, or whose blocker at this head waits on a fix round not yet run (dispatch_preread.held),
+    holds it and disarms it unless its owner armed it."""
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
     from tasks import dispatch_list_check, dispatch_safety_read
-    unread = (dispatch_preread.unavailable(rec) or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
+    unread = (dispatch_preread.unavailable(rec)
+              or dispatch_preread.held(rec, pull["head"],
+                                       lambda: dispatch_preread.hand_check(Board(), cfg.github, pull["number"], pull["head"]))
+              or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
               or dispatch_list_check.held(rec, pull["head"]))
     if unread:
         held = {"state": "held", "note": unread}

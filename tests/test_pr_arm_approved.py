@@ -20,6 +20,7 @@ from tasks import (  # noqa: E402
     dispatch_config,
     dispatch_hand_read,
     dispatch_hold,
+    dispatch_state,
     pr_arm_approved,
     pr_github,
     pr_hand_check,
@@ -180,6 +181,14 @@ class NeverArmedTests(ArmCase):
 
     def test_a_held_pull_request_is_never_armed(self):
         self.approved_not_armed()
+        job = {**dispatch_state.new_record("x", "task", "do it", "sonnet", "high", False, None), "state": "ready", "pr": 5,
+               "head": self.head, "pre_read": {"state": "findings", "head": self.head,
+                                               "findings": [{"file": "core/a.cpp", "line": 3, "severity": "blocker"}]}}
+        dispatch_state.write(self.state, job)
+        self.never("; not armed: held: the pre-read at")
+        with mock.patch.object(pr_arm_approved, "_why_not", return_value=""):
+            self.never("; not armed: held: the pre-read at")
+        dispatch_state.write(self.state, {**job, "state": "dropped"})
         pr_watch.hold(self.board, "demo", 5, "owner reads it first")
         self.never("#5 held: owner reads it first")
 

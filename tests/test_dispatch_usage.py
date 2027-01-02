@@ -28,6 +28,7 @@ from tasks import (  # noqa: E402
     dispatch_state,
     dispatch_usage,
     dispatch_wait,
+    pr_hand_check,
 )
 from tasks.dispatch_config import DispatchError, PreRead, SafetyRead  # noqa: E402
 from tests import dispatch_fakes  # noqa: E402
@@ -751,6 +752,45 @@ class Reads(Base):
         self.assertNotIn("arm 7", hub.calls)
         rec["pre_read"] = {"state": "clean", "head": HEAD}
         self.assertEqual(dispatch_end.settle(self.cfg, hub, rec, hub.view(7), [])["state"], "armed")
+
+    def test_a_pre_read_blocker_holds_the_arm_until_a_push_a_drop_or_a_hand_check_settles_it_and_a_concern_holds_nothing(self):
+        blocker = {"file": "src/a.py", "line": 3, "problem": "x is never read.", "fix": "Read x in f.", "severity": "blocker"}
+        moved = "b" * 40
+
+        def check(body, *still):
+            return {"repo": self.cfg.github, "pr": 7, "head": HEAD, "body": body, "blockers": list(still)}
+        cases = [
+            ("a blocker", [blocker], HEAD, {}, None, True),
+            ("a read from before the severity is all blockers", [{**blocker, "severity": None}], HEAD, {}, None, True),
+            ("concerns only", [{**blocker, "severity": "concern"}], HEAD, {}, None, False),
+            ("a push that moved the head", [blocker], moved, {"head": moved}, None, False),
+            ("a person's dispatch drop", [blocker], HEAD, {"state": "dropped"}, None, False),
+            ("a hand check that names it settled", [blocker], HEAD, {}, check("src/a.py:3: x is read in f now."), False),
+            ("a hand check with no blocker that says nothing of it", [blocker], HEAD, {}, check("Reads well."), True),
+            ("a hand check that names another line", [blocker], HEAD, {}, check("src/a.py:30 is fine."), True),
+            ("a hand check that leaves it open", [blocker], HEAD, {}, check("src/a.py:3 holds.", "src/a.py:3: x is never read"),
+             True),
+            ("a safety record, which its owner arms", [blocker], HEAD, {"safety": True}, None, False),
+        ]
+        for name, findings, head, change, hand, held in cases:
+            with self.subTest(name):
+                records = self.root / "records" / name.replace(" ", "-").replace(",", "").replace("'", "")
+                if hand:
+                    where = pr_hand_check._file(records, self.cfg.github, 7, HEAD)
+                    where.parent.mkdir(parents=True)
+                    where.write_text(json.dumps(hand), encoding="utf-8")
+                hub = FakeHub(raw_pull(7, head=head))
+                rec = {**self.record("x", state="ready", pr=7, head=HEAD), **change,
+                       "pre_read": {"state": "findings", "head": HEAD, "findings": findings}}
+                with mock.patch.dict("os.environ", {"LLMORCH_RECORDS_DIR": str(records)}), \
+                        mock.patch.object(dispatch_end, "_safety", return_value={"state": "ready"}):
+                    got = dispatch_end.settle(self.cfg, hub, rec, hub.view(7), [])
+                self.assertEqual((got["state"] == "held", "arm 7" in hub.calls), (held, not held and not rec.get("safety")))
+                if held:
+                    self.assertIn("src/a.py:3", got["note"])
+        self.assertIsNone(dispatch_preread.state_held(self.cfg.state_dir, None, self.cfg.github, 7, HEAD))
+        (dispatch_state.jobs_dir(self.cfg.state_dir) / "y-0.json").write_text("{torn", encoding="utf-8")
+        self.assertIn("cannot be read", dispatch_preread.state_held(self.cfg.state_dir, None, self.cfg.github, 7, HEAD))
 
     def test_a_safety_pull_request_is_held_without_disarming_the_owners_arm(self):
         hub = FakeHub(raw_pull(7, head=HEAD, armed="owner"))
