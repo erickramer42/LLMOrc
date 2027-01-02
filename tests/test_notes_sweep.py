@@ -17,14 +17,15 @@ from tests.coord_support import CoordCase, run_hook
 NOW = datetime(2026, 12, 29, 22, 0)
 
 
-def facts(pulls=None, items=None, dead=(), cap=30, denied=()):
+def facts(pulls=None, items=None, dead=(), cap=30, denied=(), tags=None):
     asked = []
 
     def pull(number):
         asked.append(number)
         return (pulls or {}).get(number)
 
-    out = Facts(pull, lambda key: (items or {}).get(key), lambda pid: pid not in dead, cap, lambda pid: pid in denied)
+    out = Facts(pull, lambda key: (items or {}).get(key), lambda pid: pid not in dead, cap, lambda pid: pid in denied,
+                notes_sweep.tag_check(lambda: None if tags is None else set(tags)))
     out.asked = asked
     return out
 
@@ -219,7 +220,7 @@ class ConfigTests(NotesSweepCase):
 
     def test_coordination_notes_names_the_files_each_with_its_limits_and_archive(self):
         self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "notes": [
-            {"path": "open.md", "max_line_chars": 20, "archive": "old"}, {"path": "more/work.md", "max_bytes": 3}],
+            {"path": "open.md", "max_line_chars": 20, "archive": "old"}, {"path": "more/work.md", "max_bytes": 3, "roadmap": True}],
             "board": {"allowed": ["coordination.md"]}})
         self.put("- a (until #1)\n- " + "b" * 30 + "\n", "open.md")
         self.put("- c (until #1)\n- d\n", "more/work.md")
@@ -283,6 +284,105 @@ class ConfigTests(NotesSweepCase):
         self.assertIn("coordination.notes.path", err)
         self.configure(None)
         self.assertEqual(run()[::2], (0, ""))
+
+
+class RoadmapTests(NotesSweepCase):
+
+    ROADMAP = {"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "board": {"allowed": ["coordination.md"]},
+               "notes": [{"path": "coordination.md"}, {"path": "roadmap.md", "roadmap": {"stale_days": 10}, "archive": "old"}]}
+
+    def setUp(self):
+        super().setUp()
+        self.configure(self.ROADMAP)
+
+    def test_each_item_moves_when_it_ends_with_the_done_mark_and_each_said_case_is_named_and_stays(self):
+        tags = ["v1.2", "2.0"]
+        cases = [
+            ("a done item with its nested lines", "- a [done as #3]\n  - sub\n\n    prose\n- b\n", "- b\n", "- a [done as #3]\n  - sub\n\n    prose\n", []),
+            ("the mark on the item's prose line", "- a\n  more [done as #3]\n- b\n", "- b\n", "- a\n  more [done as #3]\n", []),
+            ("a done child under an open parent", "- parent\n  - child [done as #3]\n", "- parent\n", "  - child [done as #3]\n", []),
+            ("a mark in the middle of a line", "- a [done as #3], b [done as #4]\n", None, None, [1]),
+            ("a mark that ends no line", "- a [done as #3] then b\n", None, None, [1]),
+            ("a mark inside a code fence", "```\n- a [done as #3]\n```\n", None, None, []),
+            ("another mark", "- a [done in #3]\n", None, None, []),
+            ("held until a tagged version", "- held until v1.2 is tagged\n", None, None, [1]),
+            ("a ready item until a tagged version", "- do x until 1.2 tagged [ready: sonnet low]\n", None, None, [1]),
+            ("held until a version not tagged", "- held until v1.3 is tagged\n", None, None, []),
+            ("until a tagged version, neither held nor ready", "- do x until v1.2 is tagged\n", None, None, []),
+            ("an old follow-up", "- follow-up from 2026-12-01: x\n", None, None, [1]),
+            ("a young follow-up", "- follow-up from 2026-12-25: x\n", None, None, []),
+            ("a follow-up of no readable date", "- follow-up from 2026-13-40 and 12-01\n", None, None, []),
+            ("an old follow-up with an (until) tag", "- follow-up from 2026-12-01 (until 2027-01-05)\n", None, None, []),
+            ("an old follow-up with nested lines", "- follow-up from 2026-12-01\n  - rewritten in place\n", None, None, []),
+            ("an old line that is no follow-up", "- noted 2026-12-01\n", None, None, []),
+            ("an old line under a follow-ups heading", "## Follow-ups\n- noted 2026-12-01\n## Later\n- noted 2026-12-01\n", None, None, [2]),
+            ("an old follow-up with a ready tag", "- follow-up from 2026-12-01 [ready: sonnet low]\n", None, None, []),
+            ("a tagged release section", "## 2.0\n- x\n", None, None, [1]),
+            ("a release section not tagged", "## Release 2.1\n- x\n", None, None, []),
+        ]
+        for label, text, left, archived, checks in cases:
+            with self.subTest(label):
+                self.put(text, "roadmap.md")
+                out = self.sweep(facts(tags=tags))
+                self.assertEqual((self.read("roadmap.md"), out.moved), (text if left is None else left, int(bool(archived))))
+                self.assertEqual([int(x.split(":")[1]) for x in out.lines if x.startswith("check roadmap.md:")], checks, out.lines)
+                self.assertEqual(out.findings, len(checks))
+                archive = self.state / "old" / "2026-12-29-roadmap.md"
+                if archived:
+                    self.assertEqual(archive.read_text(encoding="utf-8").split("\n\n", 1)[1], archived)
+                    archive.unlink()
+                self.assertFalse(archive.exists())
+
+    def test_a_month_and_day_date_is_the_latest_such_day_not_after_today(self):
+        self.configure({**self.ROADMAP, "notes": [{"path": "roadmap.md", "roadmap": {"stale_days": 10, "date_re": r"\b(\d{2})-(\d{2})\b"}}]})
+        self.put("- follow-up (owner 12-30)\n- follow-up (owner 12-01)\n- follow-up (owner 12-20)\n", "roadmap.md")
+        out = self.sweep()
+        self.assertEqual([x.split(": ", 1)[0] for x in out.lines], ["check roadmap.md:1", "check roadmap.md:2"])
+        self.assertIn("from 2025-12-30, 364 days old", out.lines[0])
+
+    def test_a_dry_run_names_the_move_with_the_mark_and_an_unread_tag_list_names_nothing(self):
+        text = "- a [done as #3]\n- held until v1.2 is tagged\n## 1.2\n"
+        self.put(text, "roadmap.md")
+        out = self.sweep(facts(), apply=False)
+        self.assertEqual((self.read("roadmap.md"), out.lines), (text, ["would move roadmap.md:1 to old/ [done as #3]: - a [done as #3]"]))
+
+    def test_the_projects_done_mark_is_read_from_followups_only_when_a_notes_file_is_a_roadmap(self):
+        from agent_tools import followups, md_roadmap
+        self.assertEqual(notes_sweep.DONE_MARK, md_roadmap.DEFAULT_MARK)
+        text = "- a (landed #3)\n- b [done as #4]\n"
+        self.put(text, "roadmap.md")
+        with mock.patch.object(followups, "load_config", return_value={"done_mark": "(landed #{n})"}):
+            got = notes_sweep.for_project("demo", self.projects, apply=True, now=NOW, facts=facts())
+        self.assertEqual((got.moved, self.read("roadmap.md")), (1, "- b [done as #4]\n"))
+        with mock.patch.object(followups, "load_config", return_value={"done_mark": "no number"}):
+            with self.assertRaises(projects.ProjectError):
+                notes_sweep.for_project("demo", self.projects, now=NOW, facts=facts())
+
+    def test_a_project_that_lists_no_roadmap_keeps_its_output(self):
+        from agent_tools import followups
+        self.configure({**self.ROADMAP, "notes": [{"path": "roadmap.md", "archive": "old"}]})
+        text = "- a [done as #3]\n- held until v1.2 is tagged\n## 1.2\n- follow-up from 2026-12-01\n- b (until #3)\n"
+        self.put(text, "roadmap.md")
+        with mock.patch.object(followups, "load_config", side_effect=AssertionError("read")):
+            got = notes_sweep.for_project("demo", self.projects, apply=True, now=NOW, facts=facts(pulls={3: "MERGED"}, tags=["v1.2"]))
+        self.assertEqual(got.lines, ["moved roadmap.md:5 to old/ (until #3): - b (until #3)",
+                                     "check roadmap.md:1: names merged #3 and has no (until) tag: - a [done as #3]"])
+        self.assertEqual((got.moved, got.findings, self.read("roadmap.md")), (1, 1, text.replace("- b (until #3)\n", "")))
+
+    def test_a_roadmap_that_changed_during_the_sweep_is_left_and_its_archive_undone(self):
+        newer = "- a [done as #3]\n- written meanwhile\n"
+        self.put("- a [done as #3]\n", "roadmap.md")
+        out = self.sweep(facts(), before_write=lambda: self.put(newer, "roadmap.md"))
+        self.assertEqual((self.read("roadmap.md"), out.moved, (self.state / "old" / "2026-12-29-roadmap.md").exists()), (newer, 0, False))
+        self.assertTrue(out.lines[-1].startswith("dropped roadmap.md:"), out.lines)
+
+    def test_a_tag_and_a_mark_in_one_file_move_in_file_order_and_a_done_parent_waits_for_its_tagged_child(self):
+        self.put("- p [done as #1]\n  - c (until #2)\n- q (until #2)\n- r [done as #1]\n", "roadmap.md")
+        out = self.sweep(facts(pulls={2: "MERGED"}))
+        self.assertEqual([x.split(" to ")[0] for x in out.lines], ["moved roadmap.md:2", "moved roadmap.md:3", "moved roadmap.md:4"])
+        self.assertEqual(self.read("roadmap.md"), "- p [done as #1]\n")
+        out = self.sweep(facts())
+        self.assertEqual((out.moved, self.read("roadmap.md")), (1, ""))
 
 
 class HookTests(NotesSweepCase):

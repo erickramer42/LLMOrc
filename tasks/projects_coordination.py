@@ -24,13 +24,33 @@ def _texts(value, key: str, name: str) -> Tuple[str, ...]:
 
     return texts(value, key, name)
 
+HELD_RE = r"(?i)^(?=.*(?:\bheld\b|\bhold\b|\[ready:)).*?\buntil\s+(v?\d+(?:\.\d+)+)\s+(?:is\s+)?tagged\b"
+FOLLOWUP_RE = r"(?i)\bfollow-?ups?\b"
+DATE_RE = r"\b(\d{4})-(\d{2})-(\d{2})\b"
+RELEASE_RE = r"^#{1,6}\s+(?:[Rr]elease\s+|[Vv]ersion\s+)?(v?\d+\.\d+(?:\.\d+)*)\b"
+
+
+class RoadmapKeys(NamedTuple):
+    """How a notes file that is a markdown roadmap is read: the patterns of a line held until a version is tagged (group 1 the
+    version), of a follow-up line or the heading of its section, of the date in a line (groups year, month, day, or month and
+    day) and of a release section's heading (group 1 the version), and the days after which an untagged follow-up is named
+    (None: never)."""
+    stale_days: Optional[int] = None
+    held_re: str = HELD_RE
+    followup_re: str = FOLLOWUP_RE
+    date_re: str = DATE_RE
+    release_re: str = RELEASE_RE
+
+
 class NotesFile(NamedTuple):
     """A file that holds the open work: its path in the state folder, its byte and line-length limits (None: the rule's
-    own byte cap, no line limit) and the folder, in the state folder, where lines that finished are archived."""
+    own byte cap, no line limit), the folder, in the state folder, where lines that finished are archived, and, for a
+    markdown roadmap, how its items are read (None: the file is notes, not a roadmap)."""
     path: str
     max_bytes: Optional[int] = None
     max_line_chars: Optional[int] = None
     archive: str = "archive"
+    roadmap: Optional[RoadmapKeys] = None
 
 
 class CoordinationRule(NamedTuple):
@@ -171,10 +191,35 @@ def _folder(value, key: str, name: str) -> str:
     return value
 
 
+def _roadmap_keys(value, name: str) -> Optional[RoadmapKeys]:
+    """coordination.notes.roadmap: true (the defaults) or an object of RoadmapKeys' keys, each optional; false or left out: not a roadmap."""
+    if value is None or value is False:
+        return None
+    fields = RoadmapKeys._fields
+    if value is True:
+        value = {}
+    if not isinstance(value, dict) or set(value) - set(fields):
+        raise _error(f"project {name!r}: coordination.notes.roadmap takes true or an object with {', '.join(fields)}, each optional")
+    days = value.get("stale_days")
+    if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 1):
+        raise _error(f"project {name!r}: coordination.notes.roadmap.stale_days takes a whole number of days, 1 or more")
+    groups = {"held_re": 1, "followup_re": 0, "date_re": 2, "release_re": 1}
+    for key, need in groups.items():
+        text = value.get(key, getattr(RoadmapKeys(), key))
+        try:
+            ok = isinstance(text, str) and re.compile(text).groups >= need
+        except re.error:
+            ok = False
+        if not ok:
+            raise _error(f"project {name!r}: coordination.notes.roadmap.{key} takes a regular expression"
+                         + (f" with at least {need} group{'s' * (need > 1)}" if need else ""))
+    return RoadmapKeys(**value)
+
+
 def _notes(value, name: str) -> Tuple[NotesFile, ...]:
-    """coordination.notes: one object or a list of them, each {path, max_bytes, max_line_chars, archive}; path is the file's
-    place in the state folder (ending .md) and the only required key."""
-    keys = ("path", "max_bytes", "max_line_chars", "archive")
+    """coordination.notes: one object or a list of them, each {path, max_bytes, max_line_chars, archive, roadmap}; path is the
+    file's place in the state folder (ending .md) and the only required key."""
+    keys = ("path", "max_bytes", "max_line_chars", "archive", "roadmap")
     entries = [] if value is None else value if isinstance(value, list) else [value]
     if value is not None and not entries:
         raise _error(f"project {name!r}: coordination.notes takes an object or a non-empty list of objects with {', '.join(keys)}; "
@@ -192,7 +237,8 @@ def _notes(value, name: str) -> Tuple[NotesFile, ...]:
             if got is not None and (isinstance(got, bool) or not isinstance(got, int) or got < 1):
                 raise _error(f"project {name!r}: coordination.notes.{key} takes a whole number, 1 or more")
             limits[key] = got
-        out.append(NotesFile(path, **limits, archive=_folder(entry.get("archive", "archive"), "notes.archive", name)))
+        out.append(NotesFile(path, **limits, archive=_folder(entry.get("archive", "archive"), "notes.archive", name),
+                             roadmap=_roadmap_keys(entry.get("roadmap"), name)))
     if len({n.path for n in out}) != len(out):
         raise _error(f"project {name!r}: coordination.notes names a path twice")
     return tuple(out)

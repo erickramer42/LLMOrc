@@ -39,6 +39,9 @@ class After(unittest.TestCase):
         self.assertIn("waits for one", self.blockers(lines, [])["two"])
         self.assertIn("waits for one", self.blockers(lines, [rec("one", "merge-ready")])["two"])
         self.assertIsNone(self.blockers(lines, [rec("one", "merged")])["two"])
+        archived = [lines[1]]
+        self.assertIsNone(self.blockers(archived, [{**rec("one", "merged"), "pr": 12}])["two"])
+        self.assertIn("waits for one", self.blockers(archived, [rec("one", "merge-ready")])["two"])
 
     def test_an_unknown_slug_is_a_plan_error(self):
         blocker = self.blockers(["- two [ready: sonnet low after=nope]"], [])["two"]
