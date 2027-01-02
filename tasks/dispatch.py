@@ -786,7 +786,7 @@ def nightly_command(cfg: Config, args: argparse.Namespace, say: Say) -> None:
             say(f"settled again: {row}")
     dispatch_nightly.report(cfg, say, notifier(cfg) if args.send else None, args.hours, hub, args.log,
                             stamp, capacity.live_day(cfg, stamp, args.hours), roadmap_stale.lines(cfg.project, hub))
-    dispatch_nightly.sweep_notes(cfg.project, stamp, say)
+    dispatch_nightly.after_report(cfg, stamp, say, notifier(cfg) if args.send else None)
 
 
 def command(args: argparse.Namespace, say: Say = print) -> int:

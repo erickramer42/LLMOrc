@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from agent_tools import capacity, notes_sweep
+from agent_tools import capacity, check_candidates, notes_sweep
 from tasks import dispatch_hold, dispatch_m68, dispatch_state, replace_retry
 from tasks.dispatch_config import Config
 from tasks.dispatch_hub import HubError
@@ -31,6 +31,12 @@ def sweep_notes(project: str, stamp: datetime, say: Say) -> None:
         return
     for line in found.lines if found else []:
         say(f"notes sweep: {line}")
+
+
+def after_report(cfg: Config, stamp: datetime, say: Say, notify: Optional[Notify]) -> None:
+    """After the report: the notes sweep, then the weekly check candidates (check_candidates.weekly, off by default)."""
+    sweep_notes(cfg.project, stamp, say)
+    check_candidates.weekly(cfg, notify, stamp, say)
 
 
 def touched(rec: dict, since: datetime) -> bool:

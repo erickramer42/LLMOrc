@@ -4,7 +4,7 @@ import argparse
 import difflib
 import textwrap
 
-from agent_tools import ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log, where_multi
+from agent_tools import check_candidates, ci, conflicts, flake_history, fuzz_rerun, mistakes, usage_log, where_multi
 
 PROG = "python -m agent_tools"
 DESCRIPTION = "Short answers about builds, tests, findings, mutants and symbols."
@@ -292,6 +292,15 @@ def _add_pr_commands(sub) -> None:
     mi.add_argument("--min", type=int, help="the repeats a group needs (default: the block's min, else 3)")
     mi.add_argument("--limit", type=int, default=mistakes.DEFAULT_LIMIT,
                     help=f"the groups the text lists, biggest first (default {mistakes.DEFAULT_LIMIT}); --json lists all")
+    cc = sub.add_parser("check-candidates", help="Causes the last week's findings and fix notes repeat in 3 or more pull "
+                                                 "requests, from the dispatcher's job records, each a candidate for a "
+                                                 "check; no model, nothing written")
+    cc.add_argument("--project", action="append", help="a project whose dispatch records are read (repeatable; "
+                                                       "default: every project with a dispatch block)")
+    cc.add_argument("--days", type=int, default=check_candidates.DEFAULT_DAYS,
+                    help=f"the window in days, ending now (default {check_candidates.DEFAULT_DAYS})")
+    cc.add_argument("--min", type=int, default=check_candidates.DEFAULT_MIN,
+                    help=f"the pull requests a cause needs (default {check_candidates.DEFAULT_MIN}, at least 2)")
 
 
 def _add_lane_commands(sub) -> None:
