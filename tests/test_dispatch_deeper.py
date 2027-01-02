@@ -461,6 +461,9 @@ class GatedNote(Base):
         self.assertIn("src/a.py:3", recs[1]["owner_note"])
         self.assertEqual((recs[0].get("fix_due"), recs[0].get("fix_due_note")), (None, None))
         self.assertIn("src/a.py:3", self.arm_held(recs[0])[3])
+        for state in ("waiting", "held", "question", "stopped"):
+            with self.subTest(state):
+                self.assertIn("src/a.py:3", self.arm_held(self.keep({**recs[1], "state": state})[0])[3])
         ended = self.keep({**recs[1], "state": "ready"})[0]
         got, disarmed, armed, watch = self.arm_held(ended)
         self.assertEqual((got["state"], disarmed, armed, watch), ("merge-ready", False, True, None))

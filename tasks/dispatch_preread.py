@@ -296,16 +296,21 @@ def hand_check(board, repo: str, number: int, head: str) -> Optional[dict]:
         return None
 
 
+RAN = ("draft", "ready", "armed", "merge-ready", "unverified", "done", "reported", "merged", "closed", "blocked", "failed",
+       "dropped")
+
+
 def pull_held(records: List[dict], number: int, head: str, check_of: Callable[[], Optional[dict]]) -> Optional[str]:
     """held() for the pull request's newest record with a pre-read (dispatch_state.newest) at the pull request's `head`,
-    for pr-watch's ready and arm; nothing once a later round of the pull request has stopped running, since the fix round
-    has then run."""
+    for pr-watch's ready and arm; nothing once a later round of the pull request has reached a state of RAN (it pushed or
+    settled, ended blocked or failed, or was dropped), since the fix round has then run. A later round running, waiting
+    or held on its client, asking a question, stopped, unfinished or lost has not done its work, so the hold stays."""
     mine = [r for r in records if r.get("pr") == number]
     read = [r for r in mine if r.get("pre_read")]
     if not read:
         return None
     rec = max(read, key=dispatch_state.newest)
-    if any(dispatch_state.newest(r) > dispatch_state.newest(rec) and r.get("state") != "running" for r in mine):
+    if any(dispatch_state.newest(r) > dispatch_state.newest(rec) and r.get("state") in RAN for r in mine):
         return None
     return held(rec, head, check_of)
 
