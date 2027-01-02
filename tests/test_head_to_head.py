@@ -175,7 +175,8 @@ class Runs(Base):
         self.assertEqual((self.record(h2h.PLAIN)["state"], h2h.spent(self.out)), (h2h.OPEN, 0.75))
         with mock.patch.object(h2h, "PSTACK_PIN", "p" * 40), mock.patch.object(h2h, "pstack_pin", lambda _p: ""):
             self.assertEqual(h2h.run_all(self.cfg, self.repo, self.out, self.data, self.said.append, sys.executable,
-                                         client=self.client(), reader=self.reader(), check=lambda r, t: (FAIL, PASS)), 0)
+                                         client=self.client(), reader=self.reader(), check=lambda r, t: (FAIL, PASS)), 1)
+            self.assertIn("1 of 10 tasks whole; $4.75 spent in all", self.said)
             self.assertEqual(sorted((r["arm"], r["state"], r["earlier"]) for r in h2h.records(self.out)),
                              [(h2h.LLMORC, h2h.DONE, 0.0), (h2h.PLAIN, h2h.DONE, 0.75), (h2h.PSTACK, h2h.DONE, 0.0)])
             calls = len(self.calls)

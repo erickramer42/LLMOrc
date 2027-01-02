@@ -262,7 +262,7 @@ def llmorc(step: Step, task: dict, python: str) -> dict:
     found, why = step.read("pre-read", prompt, lambda raw: dispatch_preread.checked(raw, step.tree))
     blockers = [f for f in found if f["severity"] == dispatch_preread.BLOCKER]
     rounds = 0
-    if (checked or blockers) and said(text) != NOT_DONE:
+    if (checked or blockers) and said(text) != NOT_DONE and min(step.room()) > 0:
         note = [f"The precheck failed: {checked}"] if checked else []
         note += [dispatch_preread.note(blockers, MODEL, head)] if blockers else []
         text, log = step.job("fix", LEAD + FIX_LEAD + "\n\n".join(note) + "\n\nThe task:\n" + task["text"] + LLMORC_RULES)
