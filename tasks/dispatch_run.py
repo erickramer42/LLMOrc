@@ -18,6 +18,7 @@ from tasks import (
     dispatch_cause,
     dispatch_ci_note,
     dispatch_clone_aids,
+    dispatch_clone_inputs,
     dispatch_clone_precheck,
     dispatch_denials,
     dispatch_deny,
@@ -299,19 +300,18 @@ RELAY_NOTE = (
 
 def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     """The brief's closing notes: how to wait on CI and where scripts go (a pull request text is the job's own only when it
-    opens the pull request); for a job in a sandbox, the requests it makes of the runner instead (none for a report job, which
-    pushes nothing). An armed dispatch.job_lookup task round ends in the files and symbols its item names, looked up at the
-    tree's HEAD, and its record gains the pack's counts (ADR-0220). An armed dispatch.multi_read job's line names the
-    command where the job runs it: the runner's checkout, or under run_in the copy in its clone (dispatch_clone_aids) run by the distro's python3.
-    An armed dispatch.plan_check round 0 closes with the plan it writes before any code and the command that checks it (ADR-0241)."""
+    opens the pull request); in a sandbox, the requests it makes of the runner (none for a report job, which pushes nothing)
+    and where its clone holds its item's inputs (dispatch_clone_inputs). An armed dispatch.job_lookup task round ends in the
+    files and symbols its item names at the tree's HEAD, its record gaining the pack's counts (ADR-0220). An armed multi_read
+    job's line names the command where it runs: the runner's checkout, or under run_in its clone's copy run by python3. An
+    armed dispatch.plan_check round 0 closes with the plan it writes before any code and the command that checks it (ADR-0241)."""
     if cfg.run_in:
         found = dispatch_multi_read.note(rec, dispatch_clone_aids.tools(cfg, tree), "python3") if rec.get(dispatch_multi_read.FIELD) else ""
         relay = "" if rec.get("report") else f"{RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, tree)}"
-        return "\n\n".join(x for x in (relay, found, dispatch_job_lookup.note(rec, tree)) if x)
+        return "\n\n".join(x for x in (relay, dispatch_clone_inputs.note(cfg, rec, tree), found, dispatch_job_lookup.note(rec, tree)) if x)
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
-    found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())
-    looked = dispatch_job_lookup.note(rec, tree)
+    found, looked = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix()), dispatch_job_lookup.note(rec, tree)
     return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch, found, looked, dispatch_plan_check.note(cfg, rec)) if x)
 
 

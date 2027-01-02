@@ -17,7 +17,7 @@ from tasks import dispatch_queue, dispatch_suggest, profile_pin, replace_retry
 from tasks.projects import ProjectError, load_project, projects_path
 
 STATES = ("open", "doing", "done")
-FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves", "gate", "run")
+FIXED = ("id", "rank", "title", "tags", "size", "detail", "ready", "source", "moves", "gate", "run", "inputs")
 RUN_FIELDS = ("cmd", "resource", "not_before", "cwd")
 RUN_FORM = ('{"cmd": "<shell command>", "resource": "<optional name, gpu by default>", "not_before": '
             '"<optional YYYY-MM-DDTHH:MM:SSZ>", "cwd": "<optional folder under the root>"}')
@@ -161,6 +161,8 @@ def item_problems(item, at: int) -> list[str]:
     if item.get("size") not in SIZES:
         out.append(f"{name}: size is one of {', '.join(SIZES)}")
     out += [f"{name}: {field} is a non-empty string when present" for field in ("source", "moves") if field in item and not _text(item[field])]
+    if "inputs" in item and not (isinstance(item["inputs"], list) and item["inputs"] and all(_text(p) for p in item["inputs"])):
+        out.append(f"{name}: inputs is a list of files or folders, each a non-empty string, when present")
     if "ready" in item:
         out += [f"{name}: the ready tag queues nothing ({why}): {ASK}" for why in ready_problems(item)]
     if "gate" in item:

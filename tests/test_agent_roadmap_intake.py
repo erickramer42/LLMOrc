@@ -267,6 +267,10 @@ class CommandTests(RoadmapCase):
     def test_a_blank_source_in_the_file_is_a_shape_problem(self):
         problems = roadmap.shape_problems([item("a", 1, source=" ")])
         self.assertEqual(problems, ["a: source is a non-empty string when present"])
+        inputs = "a: inputs is a list of files or folders, each a non-empty string, when present"
+        for value, want in ((["X:/records/m1"], []), ([], [inputs]), ("X:/records/m1", [inputs]), (["X:/records/m1", " "], [inputs])):
+            with self.subTest(inputs=value):
+                self.assertEqual(roadmap.shape_problems([item("a", 1, inputs=value)]), want)
 
     def test_a_ready_tag_checks_the_text_and_clearing_it_needs_a_reason(self):
         status, _, err = self.run_cmd("ready", "one", "sonnet low", "--coordinator", "--moves", "refusals")
