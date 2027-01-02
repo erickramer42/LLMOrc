@@ -19,6 +19,7 @@ from agent_tools import (
     affected,
     build_lock,
     build_slots,
+    host_place,
     mutate_changed,
     mutate_skip,
     precheck,
@@ -89,12 +90,13 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
     if section["src_env"] not in plan.env:
         return Result(name, "warn", [f"turn.queues.{section['queue']}.env has no {section['src_env']}: the WSL tree's path"])
     report, log = work / "report.json", work / "build.log"
-    remote = build_slots.plan_remote(plan)
-    if remote is not None:
-        got = _on_host(repo, section, regex, root, plan, env, where, remote, report, log)
+    placement = host_place.rule_targets("parity", plan, env, build_slots.plan_remote(plan), plan.rule.name,
+                                        getattr(proj, "name", ""))
+    if placement.targets:
+        got = _on_host(repo, section, regex, root, plan, env, where, placement, report, log, getattr(proj, "name", ""))
         if got is not None:
             return got
-        env = {**env, **build_slots.local_env(plan)}
+        env = {**env, **build_slots.local_env(plan), **{t.rule.host_env: "" for t in placement.targets}}
     code, out = precheck.run_process([turn.expand(w, where) for w in section["sync"]], repo, env)
     if code:
         return Result(name, "warn", [f"the copy to WSL failed: {' | '.join(_tail(out))}"])
@@ -118,25 +120,36 @@ def _built(name: str, code: int, regex: str, report: Path, log: Path, where: str
     return Result(name, "pass", [f"ctest -R '{regex}'{where}"])
 
 
-def _on_host(repo: str, section: dict, regex: str, root: Path, plan, env: dict, where: dict, rule, report: Path,
-             log: Path) -> Optional[Result]:
-    """The parity build on the ssh slot that falls back to the parity queue's slot (ADR-0168); None, with one line on
-    stderr, when the host cannot take it, so the slot on this machine runs it at once."""
-    body = _expand(section["build"], {"ctest": shlex.quote(regex), "report": remote_slot.REPORT, "main": where["main"],
-                                      "tree": where["tree"], "tmp": where["tmp"],
-                                      "jobs": str(rule.jobs or section.get("jobs") or "$(nproc)")})
-    lock = build_lock.BuildLock.of(test_lock.Queue(root, rule.name, test_lock.who(repo, plan.stale_hours), environ=env), 0.0, env, rule)
+def _on_host(repo: str, section: dict, regex: str, root: Path, plan, env: dict, where: dict, placement, report: Path,
+             log: Path, project: str) -> Optional[Result]:
+    """The parity build on the first host that takes it: hosts.json's for the step, then the ssh slot that falls back
+    to the parity queue's slot (ADR-0168, ADR-0242); None, with one line on stderr, when none can, so the slot on this
+    machine runs it at once; a fail when two hosts lost it in mid-run."""
+
+    def attempt(target) -> host_place.Outcome:
+        rule = target.rule
+        body = _expand(section["build"], {"ctest": shlex.quote(regex), "report": remote_slot.REPORT,
+                                          "main": where["main"], "tree": where["tree"], "tmp": where["tmp"],
+                                          "jobs": str(rule.jobs or section.get("jobs") or "$(nproc)")})
+        lock = build_lock.BuildLock.of(test_lock.Queue(root, rule.name, test_lock.who(repo, plan.stale_hours),
+                                                       environ=target.env), 0.0, target.env, rule)
+        try:
+            code = remote_slot.build(rule, target.env, [turn.expand(w, where) for w in section["sync"]],
+                                     section["src_env"], body, repo, log, report, lock)
+        except remote_slot.Fallback as exc:
+            return host_place.Outcome(why=str(exc), lost=exc.lost)
+        except (turn.TurnError, OSError) as exc:
+            return host_place.Outcome(why=f"the {rule.label()} cannot run ({exc})")
+        return host_place.Outcome(_built("affected-suites", code, regex, report, log, f" on the {rule.label()}"))
+
     try:
-        code = remote_slot.build(rule, env, [turn.expand(w, where) for w in section["sync"]], section["src_env"], body,
-                                 repo, log, report, lock)
-    except remote_slot.Fallback as exc:
-        build_lock.say_stderr(f"parity: {exc}: the build runs on the {plan.rule.label()} instead")
+        got = host_place.serve(placement, attempt, build_lock.say_stderr, project, repo)
+    except host_place.Red as exc:
+        return Result("affected-suites", "fail", [str(exc)])
+    if got.why:
+        build_lock.say_stderr(f"parity: {got.why}: the build runs on the {plan.rule.label()} instead")
         return None
-    except (turn.TurnError, OSError) as exc:
-        build_lock.say_stderr(f"parity: the {rule.label()} cannot run ({exc}): the build runs on the "
-                              f"{plan.rule.label()} instead")
-        return None
-    return _built("affected-suites", code, regex, report, log, f" on the {rule.label()}")
+    return got.value
 
 
 def _judge(repo: str, base: str, head: str, section: dict, report: Path, run: precheck.Runner) -> Result:

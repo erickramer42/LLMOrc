@@ -88,7 +88,7 @@ def _on_host(cfg, rule, where: str, top: str, sync: list, env: dict, plan: Path,
         code = run(remote_slot.ssh(rule, where, command(cfg, rule), stdin=True), handle,
                    bound(cfg) + KILL_S + rule.connect_timeout_s, given)
     if code == remote_slot.LOST:
-        return f"{where} went quiet over ssh during the run"
+        return remote_slot.Lost(f"{where} went quiet over ssh during the run")
     if code == 124:
         return f"the run on {where} did not end inside {bound(cfg)} s"
     if code == remote_slot.BUSY:

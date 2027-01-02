@@ -7,7 +7,17 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_tools import build_lock, build_paths, build_slots, doc_claims, mutate_changed, precheck, remote_slot, turn
+from agent_tools import (
+    build_lock,
+    build_paths,
+    build_slots,
+    doc_claims,
+    host_place,
+    mutate_changed,
+    precheck,
+    remote_slot,
+    turn,
+)
 from tasks import stop_writes
 
 REQUIRED = ("host_env", "src_env", "args", "run", "never_paths")
@@ -138,47 +148,76 @@ def serve(proj, q, plan: turn.Plan, mode: str, extra: list, top: str, branch: st
     if mode != "split" or plan.overflow is None:
         return None
     cfg = parse(plan.overflow, plan.queue)
-    where, src = remote_slot.host(cfg, env), (env.get(cfg.src_env) or "").strip()
-    if not where or not src or list(extra) != cfg.args or slot.q.held is not None or slot.passes_through():
+    if list(extra) != cfg.args or slot.q.held is not None or slot.passes_through():
+        return None
+    project = getattr(proj, "name", "") or ""
+    placement = host_place.overflow_targets(plan, cfg, env, project, say)
+    placement.targets = [t for t in placement.targets if t.host is not None or _set(cfg, t.env)]
+    if not placement.targets:
         return None
     need = slot.memory_low()
-    if not need:
+    if not need and (placement.spec is None or placement.spec.prefer == "local"):
         return None
+    need = need or "hosts.steps.overflow prefers a host"
     stay = f"turn: this run stays on the {slot.rule.label()}: "
-    why = f"{cfg.src_env} is no plain absolute path" if UNSAFE.search(src) else stays(cfg, paths(top, cfg.base))
+    why = stays(cfg, paths(top, cfg.base))
     if why:
         say(stay + why)
         return None
     ref = REF + _tree_name(top)
+
+    def attempt(target) -> host_place.Outcome:
+        return _attempt(proj, q, target, env, top, branch, need, say, run_process, run, ref)
+
+    try:
+        got = host_place.serve(placement, attempt, say, project, top)
+    except host_place.Red as exc:
+        say(f"turn: {exc}")
+        return turn.Run("split", [str(exc)], rc=1)
+    if got.why:
+        say(stay + got.why)
+        return None
+    return got.value
+
+
+def _set(cfg: Overflow, env: dict) -> bool:
+    return bool(remote_slot.host(cfg, env) and (env.get(cfg.src_env) or "").strip())
+
+
+def _attempt(proj, q, target, env: dict, top: str, branch: str, need: str, say, run_process, run,
+             ref: str) -> host_place.Outcome:
+    """One host's try at the run: its place on this machine taken only when free now, the head pushed to its copy,
+    then the run; why not, when it cannot take it or went quiet in mid-run."""
+    cfg, name = target.rule, target.label or target.name
+    where, src = remote_slot.host(cfg, target.env), (target.env.get(cfg.src_env) or "").strip()
+    if UNSAFE.search(src):
+        return host_place.Outcome(why=f"{cfg.src_env} is no plain absolute path")
     lock = build_lock.BuildLock.of(q, 0.0, env, build_slots.Rule(cfg.slot))
     if not lock.free_now():
-        say(stay + f"the laptop is busy with another run ({need} here)")
-        return None
+        return host_place.Outcome(why=f"{name} is busy with another run ({need} here)")
     try:
-        lock.take(turn._priority(q, branch, env), f"{' '.join(cfg.args)} on the laptop"[:turn.STEP_CHARS], say)
-        why = _ready(cfg, where, src, top, env, run_process, run, ref, proj)
+        lock.take(turn._priority(q, branch, env), f"{' '.join(cfg.args)} on {name}"[:turn.STEP_CHARS], say)
+        why = _ready(cfg, where, src, top, target.env, run_process, run, ref, proj)
         if why:
-            say(stay + why)
-            return None
-        say(f"turn: {need}: this run goes to the laptop, one job, core only")
-        return _run(cfg, where, src, ref, top, say, run, stay)
+            return host_place.Outcome(why=why)
+        say(f"turn: {need}: this run goes to {name}, one job, core only")
+        return _run(cfg, where, src, ref, top, say, run, name)
     finally:
         lock.drop()
 
 
-def _run(cfg: Overflow, where: str, src: str, ref: str, top: str, say, run, stay: str) -> turn.Run | None:
+def _run(cfg: Overflow, where: str, src: str, ref: str, top: str, say, run, name: str) -> host_place.Outcome:
     where_map = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
     log = Path(turn.expand(cfg.log, where_map))
     log.parent.mkdir(parents=True, exist_ok=True)
-    result = turn.Run("split", [f"on the laptop: {' '.join(cfg.args)}"])
+    result = turn.Run("split", [f"on {name}: {' '.join(cfg.args)}"])
     with log.open("wb") as handle:
         code = run(remote_slot.ssh(cfg, where, remote_command(remote_script(cfg, src, ref))), handle, cfg.timeout_s)
     if code == remote_slot.LOST:
-        say(stay + f"{where} went quiet over ssh during the run, so it is run here")
-        return None
+        return host_place.Outcome(why=f"{where} went quiet over ssh during the run, so it is run here", lost=True)
     result.rc = code
     if code:
-        say("\n".join([f"turn: the laptop run failed, exit {code}; log {log.as_posix()}", *_tail(log)]))
+        say("\n".join([f"turn: the {name.removeprefix('the ')} run failed, exit {code}; log {log.as_posix()}", *_tail(log)]))
     else:
-        say(f"turn: passed on the laptop: {' '.join(cfg.args)}; log {log.as_posix()}")
-    return result
+        say(f"turn: passed on {name}: {' '.join(cfg.args)}; log {log.as_posix()}")
+    return host_place.Outcome(result)

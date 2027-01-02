@@ -1,0 +1,258 @@
+"""Placement of a step on the registry's hosts, this machine last (ADR-0242 step 2); no model."""
+
+import json
+import time
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from agent_tools import build_lock, build_slots, test_lock
+from agent_tools.hosts import OSES, ROLES, TOOL, Host, HostsError, _strings, hosts_path, load, places_dir
+
+STEPS = ("parity", "verify", "overflow", "mutation", "tidy", "gpu", "review", "mirror", "backup", "agent")
+STEP_KEYS = ("role", "os", "tools", "prefer")
+PREFER = ("remote", "local")
+LOCKED = ("verify", "mutation")
+LOCK_ENV = "LLMORCH_HOST_LOCK"
+DOWN_S = 600
+HERE = "this machine"
+NONE = "no host takes it"
+
+
+class Red(Exception):
+    """A second run of the step lost in mid-run: the step ends red with both hosts named."""
+
+
+@dataclass(frozen=True)
+class Step:
+    """What a step needs of a host (lanes.json's `hosts.steps.<step>`): a role, the host's os and tools, and whether
+    it goes remote first or only when this machine's own admission fails."""
+    role: str
+    os: tuple = ()
+    tools: tuple = ()
+    prefer: str = "remote"
+
+
+IMPLIED = {"parity": Step("build", ("linux",)), "mutation": Step("mutation", ("linux",)),
+           "verify": Step("test", ("linux",), prefer="local"), "overflow": Step("test", ("windows",), prefer="local")}
+
+
+@dataclass
+class Target:
+    """One host a step may run on: `host` from hosts.json (None for the old key's implied host), `rule` the setup's
+    rule or section pointed at it and `env` the environment whose setup variables reach it."""
+    host: Host | None
+    rule: object
+    env: dict
+    label: str = ""
+
+    @property
+    def name(self) -> str:
+        return self.host.name if self.host else getattr(self.rule, "name", "") or getattr(self.rule, "slot", "")
+
+
+@dataclass
+class Outcome:
+    """What one try on a host gave: the value when it ran, else why not, and whether the run was lost in mid-run."""
+    value: object = None
+    why: str = ""
+    lost: bool = False
+
+
+@dataclass
+class Placement:
+    """A step's hosts in the order they are tried, and this machine's name for the `host:` line."""
+    step: str
+    spec: Step | None
+    targets: list = field(default_factory=list)
+    here: str = HERE
+
+    @property
+    def filed(self) -> bool:
+        return any(t.host is not None for t in self.targets)
+
+
+def steps(block) -> dict:
+    """lanes.json's `hosts` block checked, as {step: Step}; HostsError names the key and the fix."""
+    at = "lanes.json: hosts"
+    if block is None:
+        return {}
+    if not isinstance(block, dict) or set(block) - {"steps"}:
+        raise HostsError(f"{at} is an object with steps: {{<step>: {{role, os, tools, prefer}}}}")
+    section = block.get("steps", {})
+    if not isinstance(section, dict):
+        raise HostsError(f"{at}.steps is an object keyed by step: {', '.join(STEPS)}")
+    out = {}
+    for name, entry in section.items():
+        where = f"{at}.steps.{name}"
+        if name not in STEPS:
+            raise HostsError(f"{at}.steps has {name!r}, which is no step: the steps are {', '.join(STEPS)}")
+        if not isinstance(entry, dict):
+            raise HostsError(f"{where} is an object with {', '.join(STEP_KEYS)}")
+        unknown = sorted(set(entry) - set(STEP_KEYS))
+        if unknown:
+            raise HostsError(f"{where} has {unknown[0]}; it takes {', '.join(STEP_KEYS)}")
+        if entry.get("role") not in ROLES:
+            raise HostsError(f"{where}.role is one of {', '.join(ROLES)}: the role a host needs to take the step")
+        oses = _strings(where, "os", entry.get("os", []))
+        if any(o not in OSES for o in oses):
+            raise HostsError(f"{where}.os is a list of {', '.join(OSES)}")
+        prefer = entry.get("prefer", IMPLIED.get(name, Step("build")).prefer)
+        if prefer not in PREFER:
+            raise HostsError(f"{where}.prefer is remote (a host first) or local (a host only when this machine's own "
+                             f"admission fails)")
+        out[name] = Step(entry["role"], oses, _strings(where, "tools", entry.get("tools", []), pattern=TOOL), prefer)
+    return out
+
+
+def _config(step: str, plan, say) -> tuple:
+    """(the step's Step from lanes.json, None when the block leaves it out; hosts.json's hosts). A block or a file that
+    cannot be used is said in one line and read as none, so the step runs as it did before the registry."""
+    try:
+        data = json.loads(Path(plan.source).read_text(encoding="utf-8")) if getattr(plan, "source", None) else {}
+        spec = steps(data.get("hosts") if isinstance(data, dict) else None).get(step)
+        filed = load(hosts_path()) if spec is not None else []
+    except (OSError, ValueError) as exc:
+        say(f"host: {step}: the registry is not read ({exc}), so the step runs as set in lanes.json")
+        return None, []
+    return spec, filed
+
+
+def fits(host: Host, step: str, spec: Step) -> bool:
+    """Whether a hosts.json host may take the step: on, reached over ssh, holding the role, the os and the tools, with a
+    copy of the tree (and a lock on it for a step that edits or tests it in place)."""
+    return (host.on and host.transport == "ssh" and bool(host.address_env) and spec.role in host.roles
+            and (not spec.os or host.os in spec.os) and all(t in host.tools for t in spec.tools) and bool(host.src)
+            and (bool(host.lock) or step not in LOCKED))
+
+
+def _fill(text: str, project: str) -> str:
+    return text.replace("{project}", project)
+
+
+def as_rule(host: Host, base, fallback: str, project: str) -> build_slots.Rule:
+    """An ssh slot's rule pointed at a hosts.json host: the setup's own variable names (so its copy step reads them as
+    before), the host's copy, lock, connect bound and places."""
+    host_env = base.host_env if base is not None else host.address_env
+    lock_env = (base.lock_env or LOCK_ENV) if base is not None else LOCK_ENV
+    env = {k: v for k, v in (base.env if base is not None else {}).items() if k != lock_env}
+    if host.lock:
+        env[lock_env] = _fill(host.lock, project)
+    return build_slots.Rule(host.name, host.max_jobs, base.until if base is not None else None,
+                            base.jobs if base is not None else None, env, None, build_slots.SSH, host_env, fallback,
+                            _fill(host.src, project), host.connect_timeout_s, lock_env=lock_env if host.lock else "")
+
+
+def _here(filed: list) -> str:
+    return next((h.name for h in filed if h.transport == "local"), HERE)
+
+
+def _replaced(filed: list, name: str, variable: str) -> bool:
+    return any(h.name == name or (variable and h.address_env == variable) for h in filed)
+
+
+def rule_targets(step: str, plan, environ: dict, implied, fallback: str, project: str, say=build_lock.say_stderr) -> Placement:
+    """The hosts of a step an ssh slot serves today (parity, mutation, verify): hosts.json's that fit in file order,
+    then the ssh slot's own host (`implied`) unless the file names it; only that slot's host, as before, when
+    lanes.json's hosts.steps leaves the step out."""
+    spec, filed = _config(step, plan, say)
+    if spec is None:
+        return Placement(step, None, [Target(None, implied, environ)] if implied is not None else [])
+    if spec.prefer == "local" and step in ("parity", "mutation"):
+        return Placement(step, spec, [], _here(filed))
+    out = [Target(h, rule, {**environ, rule.host_env: (environ.get(h.address_env) or "").strip()}, h.name)
+           for h in filed if fits(h, step, spec) for rule in [as_rule(h, implied, fallback, project)]]
+    if implied is not None and (not spec.os or "linux" in spec.os) and not _replaced(filed, implied.name, implied.host_env):
+        out.append(Target(None, implied, environ))
+    return Placement(step, spec, out, _here(filed))
+
+
+def overflow_targets(plan, cfg, environ: dict, project: str, say=build_lock.say_stderr) -> Placement:
+    """The hosts of the overflow run: hosts.json's that fit in file order, then the queue's laptop (the overflow
+    section's variables) unless the file names it; only the laptop, as before, when hosts.steps leaves it out."""
+    spec, filed = _config("overflow", plan, say)
+    laptop = Target(None, cfg, environ, "the laptop")
+    if spec is None:
+        return Placement("overflow", None, [laptop])
+    out = [Target(h, replace(cfg, slot=h.name.replace("-", ""), connect_timeout_s=h.connect_timeout_s),
+                  {**environ, cfg.host_env: (environ.get(h.address_env) or "").strip(),
+                   cfg.src_env: _fill(h.src, project)}, h.name)
+           for h in filed if fits(h, "overflow", spec)]
+    if (not spec.os or "windows" in spec.os) and not _replaced(filed, cfg.slot, cfg.host_env):
+        out.append(laptop)
+    return Placement("overflow", spec, out, _here(filed))
+
+
+def _down(folder: Path, name: str) -> Path:
+    return folder / f"down-{name}"
+
+
+def admit(host: Host, environ: dict, folder: Path, clock: Callable[[], float] = time.time) -> str:
+    """Empty when this machine may try the host now, else why not: drained, marked down after a lost run, or its
+    address variable unset. Read with no network call; the step's own probe asks the host."""
+    if (folder / f"drain-{host.name}").exists():
+        return "drained"
+    try:
+        since = float(_down(folder, host.name).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        since = None
+    if since is not None and clock() - since < DOWN_S:
+        return f"down since {datetime.fromtimestamp(since).strftime('%H:%M')}, after a run lost there"
+    if not (environ.get(host.address_env) or "").strip():
+        return f"{host.address_env} is not set"
+    return ""
+
+
+def mark_down(host: Host, folder: Path, clock: Callable[[], float] = time.time) -> None:
+    """The host skipped with no probe for DOWN_S seconds."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        _down(folder, host.name).write_text(f"{clock():.0f}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def place_lock(host: Host, folder: Path, top: str, environ: dict) -> build_lock.BuildLock:
+    """The host's places, shared by every project of this machine: `host-<name>.lock`, `.2` and on to max_jobs."""
+    q = test_lock.Queue(folder, f"host-{host.name}", test_lock.who(top, env=environ), room=lambda: host.max_jobs,
+                        environ=environ)
+    return build_lock.BuildLock(q, 0.0, environ, rule=build_slots.Rule(host.name))
+
+
+def serve(placement: Placement, attempt: Callable[[Target], Outcome], say, project: str, top: str,
+          folder: Path | None = None, clock: Callable[[], float] = time.time) -> Outcome:
+    """The first try that ran the step, in the placement's order; else an Outcome with the last try's why, after one
+    `host:` line when hosts.json named a host for it. A run lost in mid-run marks its host down and the step goes on
+    to the next host; Red on a second loss."""
+    folder = folder or places_dir()
+    tried, lost, last = [], [], Outcome(why=NONE)
+    for target in placement.targets:
+        host, place = target.host, None
+        if host is not None:
+            why = admit(host, target.env, folder, clock)
+            if not why:
+                folder.mkdir(parents=True, exist_ok=True)
+                place = place_lock(host, folder, top, target.env)
+                if not place.take_now(False, f"{project} {placement.step}", say):
+                    why, place = f"places {host.max_jobs}/{host.max_jobs} taken", None
+            if why:
+                tried.append(f"{host.name}: {why}")
+                continue
+        try:
+            last = attempt(target)
+        finally:
+            if place is not None:
+                place.drop()
+        if not last.why:
+            return last
+        tried.append(f"{target.name}: {last.why}")
+        if last.lost:
+            if host is not None:
+                mark_down(host, folder, clock)
+            lost.append(tried[-1])
+            if len(lost) == 2:
+                raise Red(f"host: {placement.step} lost in mid-run twice, so it ends red: {lost[0]}; {lost[1]}")
+    if placement.filed or (placement.spec is not None and tried):
+        say(f"host: {placement.step} on {placement.here} ({'; '.join(tried) or 'no host fits it'})")
+    return last if last.why != NONE or not tried else Outcome(why=tried[-1])

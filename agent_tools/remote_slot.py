@@ -17,7 +17,17 @@ MUTATION = "mutation on "
 
 
 class Fallback(Exception):
-    """The host cannot take the build; the message says why, and the slot on this machine takes it."""
+    """The host cannot take the build; the message says why, and the slot on this machine takes it. `lost` marks a
+    build the host started and did not bring to an end, which the placer tries once more on another host (ADR-0242)."""
+
+    def __init__(self, why: str, lost: bool = False):
+        super().__init__(why)
+        self.lost = lost
+
+
+class Lost(str):
+    """Why a run the host started did not come to an end (ssh's 255 in mid-run): a plain reason that the placer reads
+    as a lost run."""
 
 
 def host(rule, env: dict) -> str:
@@ -121,7 +131,7 @@ def _build(rule, env: dict, sync: list, src_env: str, body: str, repo: str, log:
     with log.open("wb") as handle:
         code = run(ssh(rule, where, locked(rule, "bash -lc " + shlex.quote(script))), handle)
     if code == LOST:
-        raise Fallback(f"{where} went quiet over ssh during the build")
+        raise Fallback(f"{where} went quiet over ssh during the build", lost=True)
     if code == BUSY and rule.host_lock:
         raise Fallback(f"a run on {where} took {rule.host_lock} before the build")
     if code:
@@ -131,5 +141,5 @@ def _build(rule, env: dict, sync: list, src_env: str, body: str, repo: str, log:
     if got:
         report.unlink(missing_ok=True)
     if got == LOST:
-        raise Fallback(f"{where} went quiet over ssh before the coverage report came back")
+        raise Fallback(f"{where} went quiet over ssh before the coverage report came back", lost=True)
     return 0
