@@ -262,18 +262,37 @@ def _cleared(proj, rule, env: Env, cause: Cause, request: dict, save: dict, reco
     return []
 
 
+def _replaced(proj, rule, request: dict) -> Optional[list]:
+    if coord_save.read_json(path_of(proj, rule, "restart")).get("confirmed_utc") != request.get("confirmed_utc"):
+        return [f"{rule.coordinator}: a newer save's request took this one's place"]
+    return None
+
+
+def _poll_typing(proj, rule, env: Env, cause: Cause, request: dict, save: dict, where: Path, why: str, seen: dict):
+    """After a refusal for typing, every check read again each typing_poll_s for up to TYPING_FOR_S, counting no retry;
+    (why, seen with polls, record, lines), lines set when a newer save's request or a /clear by hand ends the run."""
+    cfg, polls, record = rule.restart, 0, None
+    while why and condition(why) == "a person is typing" and polls < TYPING_FOR_S // cfg.typing_poll_s:
+        env.sleep(cfg.typing_poll_s)
+        polls += 1
+        if _replaced(proj, rule, request):
+            return why, seen, record, _replaced(proj, rule, request)
+        record = coord_save.load_record(where)
+        if cleared_by_hand(save, record):
+            return why, seen, record, _cleared(proj, rule, env, cause, request, save, record)
+        seen = {}
+        why = check(proj, rule, record, save, env, seen)
+    return why, {**seen, **({"polls": polls} if polls else {})}, record, None
+
+
 def run(proj, rule, env: Env, trigger: str = "run") -> list:
     """The detached run (trigger "run"; the sweep's own call of it says "sweep"): waits coord_checks.first_wait since
-    the confirm (idle_s and focus_idle_s where the focused window can be read, else idle_s and input_idle_s), reads
-    every check again, stops only the recorded pid with its start time, opens the fresh session once that pid no
-    longer runs, and watches it start; a refusal marks the request (at max_per_day it drops the request and sends the
-    held lines to the old session, as no retry could run before the cap frees), a stop that does not take or a failed
-    start sets the hold. After a refusal for typing the detached run reads every check again each typing_poll_s for
-    up to TYPING_FOR_S before the refusal goes to the sweep's retries, counting none of them; any other refusal (a
-    message after the save makes it stale) or a newer save's request ends it. A live session other than the save's (a
-    /clear by hand) drops the request at once: the held lines go out, one "cleared" event is logged, nothing is refused
-    and nobody is told. A save on the owner's word waits out only the Stop hook's chain (_wait_out) and reads and
-    counts no max_per_day."""
+    the confirm, reads every check again (the detached run polls a refusal for typing, _poll_typing), stops only the
+    recorded pid with its start time, opens the fresh session once that pid no longer runs, and watches it start; a
+    refusal marks the request (at max_per_day it drops the request and sends the held lines to the old session), a
+    stop that does not take or a failed start sets the hold. A live session other than the save's (a /clear by hand)
+    drops the request at once (_cleared). A save on the owner's word waits out only the Stop hook's chain (_wait_out)
+    and reads and counts no max_per_day."""
     cfg, path = rule.restart, path_of(proj, rule, "restart")
     request = coord_save.read_json(path)
     if not request:
@@ -282,33 +301,22 @@ def run(proj, rule, env: Env, trigger: str = "run") -> list:
     save = coord_save.read_json(save_at)
     confirmed = _parse(save.get("confirmed_utc"))
     where = Path(request.get("record") or record_path(proj, rule))
-    newer = [f"{rule.coordinator}: a newer save's request took this one's place"]
     if confirmed:
-        if save.get("owner"):
-            _wait_out(request.get("wait_pids"), env)
-        else:
-            wait = coord_checks.first_wait(cfg, coord_save.load_record(where), env.readers)
-            env.sleep(max(0.0, (confirmed + timedelta(seconds=wait) - env.now()).total_seconds()))
-        if coord_save.read_json(path).get("confirmed_utc") != request.get("confirmed_utc"):
-            return newer
+        _wait_out(request.get("wait_pids"), env) if save.get("owner") else env.sleep(max(0.0, (confirmed + timedelta(
+            seconds=coord_checks.first_wait(cfg, coord_save.load_record(where), env.readers)) - env.now()).total_seconds()))
+        if _replaced(proj, rule, request):
+            return _replaced(proj, rule, request)
     record = coord_save.load_record(where)
     cause = Cause(trigger, record, save.get("confirmed_utc"))
     if confirmed and cleared_by_hand(save, record):
         return _cleared(proj, rule, env, cause, request, save, record)
     seen: dict = {}
     why = check(proj, rule, record, save, env, seen) if confirmed else "no confirmed save"
-    polls = 0
-    while trigger == "run" and why and condition(why) == "a person is typing" and polls < TYPING_FOR_S // cfg.typing_poll_s:
-        env.sleep(cfg.typing_poll_s)
-        polls += 1
-        if coord_save.read_json(path).get("confirmed_utc") != request.get("confirmed_utc"):
-            return newer
-        record = coord_save.load_record(where)
-        if cleared_by_hand(save, record):
-            return _cleared(proj, rule, env, cause, request, save, record)
-        seen = {}
-        why = check(proj, rule, record, save, env, seen)
-    seen.update({"polls": polls} if polls else {})
+    if why and trigger == "run":
+        why, seen, polled, ended = _poll_typing(proj, rule, env, cause, request, save, where, why, seen)
+        if ended is not None:
+            return ended
+        record = polled or record
     if why:
         again = request.get("refused") == why and request.get("told") != why
         if again:
