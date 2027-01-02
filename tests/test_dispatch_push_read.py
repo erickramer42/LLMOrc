@@ -169,7 +169,7 @@ class PushGoes(Base):
 
     def test_the_calls_age_is_taken_from_the_shell_the_client_started_for_it(self):
         table = {100: (90, "python3"), 90: (80, "sh"), 80: (70, "sh"), 70: (60, "git"), 60: (50, "/bin/bash"),
-                 50: (40, "claude"), 40: (1, "bash")}
+                 50: (40, "client"), 40: (1, "bash")}
         began = {40: 10.0, 60: 1000.0, 70: 1500.0}
         with mock.patch.object(test_lock, "start_epoch", side_effect=lambda at: at):
             for name, known, starts, want in (("the shell of the call", table, began, 600.0),
