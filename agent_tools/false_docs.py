@@ -88,9 +88,9 @@ def parse_diff(text: str) -> Dict[str, List[Tuple[List[str], List[str]]]]:
         if line.startswith("diff --git "):
             hunks, old, new = None, "", ""
         elif hunks is None and line.startswith("--- "):
-            old = line[6:] if line.startswith("--- a/") else ""
+            old = line[6:].rstrip("\t") if line.startswith("--- a/") else ""
         elif hunks is None and line.startswith("+++ "):
-            new = line[6:] if line.startswith("+++ b/") else ""
+            new = line[6:].rstrip("\t") if line.startswith("+++ b/") else ""
         elif line.startswith("@@"):
             hunks = files.setdefault(new or old, [])
             hunks.append(([], []))

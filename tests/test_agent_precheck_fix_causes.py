@@ -169,12 +169,12 @@ GUIDE = ["# Guide", "Set `LIMIT` to 400 lines.", "`OLD_CAP` caps it.", "Call `pa
          "At most `ECUIO_MAX_ROWS` (256).", "`retry_count` in settings.", "Build with `-DTOOL_WITH_GUI=OFF`.",
          "See `scripts/run.sh`.", "`keep_me` still works.", "`parse_rows` was replaced by the reader.",
          "`parse_rows` is now `read_rows`.", "Use `sweep` daily.", "Then parse_rows runs.", "Run `merge` on rows.",
-         "Call `cli.merge()`.", "```", "rows = parse_rows(text)", "```", "`LIMIT` went from 400 to 500."]
+         "Call `cli.merge()`.", "```", "rows = parse_rows(text)", "```", "`LIMIT` went from 400 to 500.", "Call `old_helper()` once."]
 
 
 class FalseDocs(Repo):
     def test_each_kind_the_range_makes_false_names_the_line_the_old_and_the_new(self):
-        self.commit({"tool/cli.py": CLI, "tool/other.py": "X = 1\n", "core/api.h": "int ecuio_old_call(int x);\n#define ECUIO_MAX_ROWS 256\n",
+        self.commit({"tool/cli.py": CLI, "tool/other.py": "X = 1\n", "tool/my tool.py": "def old_helper():\n    return 1\n", "core/api.h": "int ecuio_old_call(int x);\n#define ECUIO_MAX_ROWS 256\n",
                      "config/settings.json": '{\n  "retry_count": 3,\n  "mode": "x"\n}\n', "CMakeLists.txt": 'option(TOOL_WITH_GUI "gui" ON)\n',
                      "scripts/run.sh": "echo run the tool and its steps\n", "docs/guide.md": "\n".join(GUIDE) + "\n",
                      "docs/mapped.md": "# Mapped\nThen parse_rows runs.\n", "CHANGELOG.md": "- `parse_rows` added.\n",
@@ -183,7 +183,7 @@ class FalseDocs(Repo):
                     {"tool/cli.py": CLI.replace("400", "500").replace("OLD_CAP = 3\n", "").replace("parse_rows", "read_rows")
                      .replace("def keep_me():\n    return 1\n", "").replace("def merge(rows):\n    return rows\n", "")
                      .replace('    sub.add_parser("sweep")\n', "").replace("--dry-run", "--check"),
-                     "tool/other.py": "X = 1\n\n\ndef keep_me():\n    return 1\n", "core/api.h": "#define ECUIO_MAX_ROWS 1024\n",
+                     "tool/other.py": "X = 1\n\n\ndef keep_me():\n    return 1\n", "tool/my tool.py": "def new_helper():\n    return 1\n", "core/api.h": "#define ECUIO_MAX_ROWS 1024\n",
                      "config/settings.json": '{\n  "mode": "x"\n}\n', "CMakeLists.txt": "project(t)\n",
                      "scripts/start.sh": "echo run the tool and its steps\n"}, remove=("scripts/run.sh",))
         self.git("commit", "-q", "-m", "change")
@@ -200,6 +200,7 @@ class FalseDocs(Repo):
             "docs/guide.md:11: path `scripts/run.sh` is `scripts/start.sh` now (scripts/run.sh): fix: write `scripts/start.sh`",
             "docs/guide.md:18: name `merge` is gone (tool/cli.py): fix: remove the claim or name what replaced it",
             "docs/guide.md:20: name `parse_rows` is `read_rows` now (tool/cli.py): fix: write `read_rows`",
+            "docs/guide.md:23: name `old_helper` is `new_helper` now (tool/my tool.py): fix: write `new_helper`",
             "docs/mapped.md:2: name `parse_rows` is `read_rows` now (tool/cli.py): fix: write `read_rows`"])
 
     def test_a_range_that_removes_nothing_reads_no_docs(self):
