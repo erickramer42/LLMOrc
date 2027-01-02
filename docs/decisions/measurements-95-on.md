@@ -123,7 +123,7 @@ To build before any label: the blind label list of the patches with the arm left
 ## M-98: The Pre-Read Before the Push on Havne's Next 20 Dispatch Pull Requests
 
 Status: Registered 2027-01-02, before any sample. The sample starts once this entry is on origin/dev; this branch lands by squash, so that squash commit is cited on the Registered line below in a follow-up. This entry changes no setting: Havne's config in the main checkout reads `dispatch.pre_read` `{"on": true, "before_push": true}` (model `fable`), `batch_max` 1 and no `run_in`, and no Havne or llmorch record holds a `push_read` yet.
-Registered: pending
+Registered: 10068cd523d38c7b67be61b76ad917444a6b1c86
 
 Question: [M-84](#m-84-the-model-pre-read-on-havnes-dispatch-pull-requests) missed both lines because its read came after the hand check's note, or on no round at all. With `dispatch.pre_read` and its `before_push` on for Havne, so the read comes before the push and before any hand note, do fewer pull requests need a person's defect note? The pre-read stays on for Havne in every outcome (owner, 2027-01-02), so this entry decides whether the read before the push does its job, not whether the pre-read stays.
 
