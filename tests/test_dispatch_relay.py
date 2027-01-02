@@ -137,8 +137,9 @@ class Relaying(unittest.TestCase):
         """One request made as the job makes it, with the runner answering it from here; (exit code, its output)."""
         env = {**os.environ, "MSYS_NO_PATHCONV": "1", "LLMORC_ASK_WAIT_S": "120"}
         asking = subprocess.Popen(["sh", str(SCRIPT), "ask", self.clone.as_posix(), *args], stdout=subprocess.PIPE, env=env)
+        request = self.clone / ".git" / "llmorc" / "request"
         for _ in range(300):
-            if self.relay.serve_once():
+            if request.exists() and self.relay.serve_once():
                 break
             time.sleep(0.1)
         out, _ = asking.communicate(timeout=120)

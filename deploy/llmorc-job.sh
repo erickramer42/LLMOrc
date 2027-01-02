@@ -136,6 +136,8 @@ ask)
     done
     verdict=$(head -n 1 "$d/answer.$id")
     tail -n +2 "$d/answer.$id"
+    # trap: a later ask removes an unread answer too, so only this mark says the job read it (Relay.settle)
+    echo read > "$d/read.$id"
     rm -f "$d/answer.$id"
     [ "$verdict" = ok ]
     ;;
@@ -155,6 +157,8 @@ answer)
     esac
     mkdir -p "$dir/.git/llmorc"
     cat > "$dir/.git/llmorc/answer.$id.tmp"
+    # trap: after the mv below the ask may already have left the mark of this id
+    rm -f "$dir/.git/llmorc"/read.*
     mv "$dir/.git/llmorc/answer.$id.tmp" "$dir/.git/llmorc/answer.$id"
     # trap: the job may have asked again while the runner served this id, and its request is the one in the file now
     pending=$(head -n 1 "$dir/.git/llmorc/request" 2>/dev/null || true)
