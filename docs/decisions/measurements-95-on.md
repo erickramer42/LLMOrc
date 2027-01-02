@@ -102,8 +102,8 @@ To build before the first score: the arm comparison script (no model), which rea
 
 ## M-97: A Plain Agent, pstack and Takkel on Ten of amd/gaia's Public Fix Tasks
 
-Status: Registered 2027-01-01, before any attempt. No model is called before this entry merges. A squash merge drops this branch's commits, so the squash commit on origin/dev that lands this entry is cited on the Registered line below in a follow-up, which also sets pstack's pin.
-Registered: pending
+Status: Registered 2027-01-01, before any attempt; the squash commit on origin/dev that lands this entry (#687) is cited on the Registered line below. No attempt has started and no model has been called: pstack's pin is not set yet, so the runner refuses all three arms.
+Registered: 1fabcfb9908479b488ce3dfa6a6e35b8e0772327
 
 Question: on the same tasks with the same coding model, does Takkel land fewer wrong changes than a plain agent or one using pstack, and at what cost and time? It decides one thing: whether a 40-task run is worth paying for.
 Sample: amd/gaia at b5f57fdba35d6b0b3c3d3f3fa1bf89f60868a78e, its `eval/tasks/tasks.json`: the 10 tasks of suite `gaia-fixes` less `gaia-fixes-easy`, in that order, then `gaia-features` in file order as reserves; public, not ours, not chosen by us. Each must fail empty and pass with its merged diff on this PC, both graded by code with no model (`python -m tasks.head_to_head dry-run`). The dry run of 01-01 took gf-6985, gf-6844, gf-6607, gf-8165, gf-8103, gf-8069, gfeat-6364, gfeat-4525, gfeat-6333 and gfeat-3741. Replaced: gf-7575, gf-7025, gf-8291 and gfeat-6365 (the merged diff fails here) and gf-8210 (Go tests). Four of the ten are therefore merged features, not fixes.
