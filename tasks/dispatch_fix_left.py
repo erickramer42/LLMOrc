@@ -99,7 +99,7 @@ def settle(hub: Hub, rec: dict, pull: Pull, tree: Optional[Path], records: List[
     no reason given, which hold the arm until a push, a drop or a hand check (dispatch_preread.left_held)."""
     head = rec["head"]
     body = _apply(hub, rec, pull, tree)
-    texts = [t for t in ((_text(tree) if body != UNCHANGED else None), pull["body"]) if t]
+    texts = [t for t in (_bare(t or "") for t in ((_text(tree) if body != UNCHANGED else None), pull["body"])) if t]
     said, blockers = [], []
     for found in _findings(rec, records, head):
         where = f"{found.get('file')}:{found.get('line')}"
