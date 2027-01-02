@@ -168,6 +168,9 @@ def projects_path() -> Path:
     env = os.environ.get("LLMORCH_PROJECTS_FILE")
     if env:
         return Path(env)
+    local = repo_local(Path.cwd())
+    if local is not None:
+        return local
     here = REPO_ROOT / "projects.json"
     if here.exists():
         return here
@@ -175,6 +178,20 @@ def projects_path() -> Path:
     if main is not None and (main / "projects.json").exists():
         return main / "projects.json"
     return here
+
+
+LOCAL_DIR = ".llmorch"
+
+
+def repo_local(where: Path) -> Optional[Path]:
+    """The projects file `plugin setup` writes into a repository, .llmorch/projects.json in the nearest folder at or above
+    `where` that has one: the repository a command runs in names its own project before any checkout's projects.json, and
+    an installed package, which has no checkout, needs no projects file of its own."""
+    for folder in (where, *where.parents):
+        found = folder / LOCAL_DIR / "projects.json"
+        if found.is_file():
+            return found
+    return None
 
 
 def profile_dir(project: str) -> Path:

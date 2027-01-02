@@ -170,11 +170,13 @@ def skills_dirs(spec: dict, names: Optional[List[str]] = None) -> List[str]:
 
 
 def planned_files(spec: dict, root: Path, llmorch: str, project: str, names: Optional[List[str]] = None,
-                  state: RepoState = DEFAULT_STATE, config: Optional[dict] = None) -> Dict[Path, str]:
+                  state: RepoState = DEFAULT_STATE, config: Optional[dict] = None,
+                  python: Optional[str] = None) -> Dict[Path, str]:
     """Each skill file's target path and rendered text, in the folders of the chosen clients; a skill with a `config` key takes its defaults and the project's block."""
     out = {}
     for skill in spec["skills"]:
-        text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project, state).rstrip("\n")
+        text = render((PLUGIN_DIR / skill["source"]).read_text(encoding="utf-8"), llmorch, project, state,
+                      python).rstrip("\n")
         if "config" in skill:
             text = skill_defaults.render(text, skill["config"], state.files, (config or {}).get(skill["config"]))
         for folder in skills_dirs(spec, names):

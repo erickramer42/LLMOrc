@@ -10,7 +10,8 @@ from typing import Optional, Tuple
 from llmorch import local_reader, ui_copy_prompt
 from llmorch.decisions import Decisions
 
-DEFAULT = Path(__file__).resolve().parent.parent / "profiles" / "havne"
+PROFILES = Path(__file__).resolve().parent.parent / "profiles"
+DEFAULT = PROFILES / "havne" if (PROFILES / "havne" / "profile.json").is_file() else PROFILES / "toy"
 TEXTS = ("reviewer", "impl_scope", "header_scope", "engineer", "transcript_header")
 LOCAL_TEXTS = ("reviewer", "engineer")
 INDEX_LANGUAGES = ("c", "python")

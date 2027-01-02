@@ -50,5 +50,26 @@
     ]
   },
   "install": {"skills_dirs": [".agents/skills", ".claude/skills"], "output_styles_dirs": [".claude/output-styles"],
-              "default_clients": ["mcp-json"]}
+              "default_clients": ["mcp-json"]},
+  "setup": {
+    "skills": ["llmorch-precheck", "llmorch-pre-land", "llmorch-review"],
+    "off": [
+      {"name": "llmorch-docs", "why": "the docs pass pushes a branch and opens a pull request",
+       "on": "llmorch-plugin setup . --enable llmorch-docs"},
+      {"name": "local-model-review", "why": "the llmorch-review-pr skill and the MCP server run local models through Ollama, from a checkout",
+       "on": "python plugin install <this repository>, from a checkout with Ollama (docs/usage.md#setup)"},
+      {"name": "http-service", "why": "a long-running HTTP service",
+       "on": "llmorch-mcp --http"},
+      {"name": "pre-push-precheck", "why": "a git hook that runs the precheck on every push",
+       "on": "llmorch-tools precheck --install-hook --project {project} --repo . --apply"},
+      {"name": "coordination", "why": "the coordinator and lane skills and hooks steer agent sessions that push",
+       "on": "llmorch-plugin coord . --projects-file .llmorch/projects.json --apply"},
+      {"name": "dispatcher", "why": "starts headless agent jobs that push branches",
+       "on": "llmorch-tasks dispatch fill --project {project}"}
+    ]
+  },
+  "marketplace": {
+    "mcp-json": ".claude-plugin/marketplace.json",
+    "gemini-settings": "gemini-extension.json"
+  }
 }
