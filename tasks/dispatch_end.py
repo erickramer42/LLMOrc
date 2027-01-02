@@ -528,16 +528,15 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
     from tasks import dispatch_list_check, dispatch_safety_read
-    unread = (dispatch_preread.unavailable(rec)
-              or dispatch_preread.held(rec, pull["head"],
-                                       lambda: dispatch_preread.hand_check(Board(), cfg.github, pull["number"], pull["head"]))
+    check_of = lambda: dispatch_preread.hand_check(Board(), cfg.github, pull["number"], pull["head"])
+    unread = (dispatch_preread.unavailable(rec) or dispatch_preread.held(rec, pull["head"], check_of)
+              or dispatch_preread.left_held(rec, pull["head"], check_of)
               or (dispatch_preread.state_held(cfg.state_dir, Board(), cfg.github, pull["number"], pull["head"])
                   if not rec.get("pre_read") and dispatch_preread.not_ran(rec) else None)
               or dispatch_safety_read.unavailable(cfg, pull["number"], pull["head"])
               or dispatch_list_check.held(rec, pull["head"]))
     if unread:
-        held = {"state": "held", "note": unread}
-        return held if rec["safety"] or rec.get("owner_armed") else _disarmed(hub, pull, held)
+        return {"state": "held", "note": unread} if rec["safety"] or rec.get("owner_armed") else _disarmed(hub, pull, {"state": "held", "note": unread})
     safety = is_safety(cfg, pull)
     if safety or rec["safety"]:
         return _safety(cfg, hub, rec, pull, safety)
