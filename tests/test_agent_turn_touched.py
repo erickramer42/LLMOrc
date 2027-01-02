@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import ninja_state, turn_host, turn_touched  # noqa: E402
+from agent_tools import ninja_state, turn, turn_host, turn_touched  # noqa: E402
 from tests.test_agent_lanes import LANES, ProjectCase, call, git  # noqa: E402
 
 MARK = "import sys; open(sys.argv[1], 'a', encoding='utf-8').write(sys.argv[2] + ':' + ' '.join(sys.argv[3:]) + '\\n')"
@@ -58,14 +58,25 @@ class CommandTests(Base):
         return status, self.marks.read_text(encoding="utf-8") if self.marks.exists() else "", err
 
     def test_a_plain_jobs_one_file_change_builds_and_runs_only_its_targets_and_cases_and_names_the_rest(self):
-        self.lanes(TOUCHED)
-        (self.root / "core/src/frames.cpp").write_text(CITED, encoding="utf-8")
-        status, ran, err = self.turn(turn_touched.PLAIN, "--", "--changed", routed=False)
-        self.assertEqual((status, ran), (0, "b:--target EcuIo --target test_core\nt:-R ^FramesTest\\.\n"))
-        self.assertIn("turn: a non-safety job's run narrowed to its 1 changed file: build targets EcuIo, test_core, "
-                      "ctest -R '^FramesTest\\.'", err)
-        left = "turn: left to the pull request's CI: the suite outside '^FramesTest\\.'; every other target"
-        self.assertEqual(err.count(left), 2)
+        cases = [("touched.build: its targets", TOUCHED, None,
+                  "b:--target EcuIo --target test_core\nt:-R ^FramesTest\\.\n", "targets EcuIo, test_core",
+                  "; every other target", 2),
+                 ("no touched.build: the script's own --changed build", {"test": TOUCHED["test"]}, None,
+                  "b:--changed\nt:-R ^FramesTest\\.\n", "the queue's build", "", 2),
+                 ("a batch pass: nothing run, no plan line", TOUCHED, {"text": "a batch passed"}, "",
+                  "targets EcuIo, test_core", "; every other target", 0)]
+        for label, touched, found, expected, built, rest, lines in cases:
+            with self.subTest(label):
+                self.marks.unlink(missing_ok=True)
+                self.lanes(touched)
+                (self.root / "core/src/frames.cpp").write_text(CITED, encoding="utf-8")
+                with mock.patch.object(turn, "batch_skip", return_value=(lambda got=found: got) if found else None):
+                    status, ran, err = self.turn(turn_touched.PLAIN, "--", "--changed", routed=False)
+                self.assertEqual((status, ran), (0, expected))
+                plan = f"turn: a non-safety job's run narrowed to its 1 changed file: build {built}, ctest -R '^FramesTest\\.'"
+                self.assertEqual(err.count(plan), lines // 2)
+                left = f"turn: left to the pull request's CI: the suite outside '^FramesTest\\.'{rest}"
+                self.assertEqual(err.count(left), lines)
 
     def test_a_safety_job_a_run_outside_the_dispatcher_and_other_arguments_keep_the_plan(self):
         cases = [("a safety job", turn_touched.SAFETY, ["--changed"], True),

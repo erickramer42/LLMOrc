@@ -544,9 +544,7 @@ def command(args, proj, route=None) -> int:
     env = {**os.environ, **{k: expand(v, where) for k, v in plan.env.items()}}
     narrowed = turn_touched.narrow(plan.touched, mode, extra, top, env, plan.build_paths, say=build_lock.say_stderr)
     if narrowed is not None:
-        build_lock.say_stderr(narrowed.plan)
-        build_lock.say_stderr(narrowed.left)
-        plan.commands = {k: v + (narrowed.build if k == "build" else narrowed.test if k == "test" else [])
+        plan.commands = {k: v + ((narrowed.build or extra) if k == "build" else narrowed.test if k == "test" else [])
                          for k, v in plan.commands.items()}
         extra = []
     branch = _git(top, "rev-parse", "--abbrev-ref", "HEAD")
@@ -567,6 +565,9 @@ def command(args, proj, route=None) -> int:
             skip = ""
     try:
         found = batch() if batch else {}
+        if narrowed is not None and not found:
+            build_lock.say_stderr(narrowed.plan)
+            build_lock.say_stderr(narrowed.left)
         if found:
             run = Run(mode, steps=[f"not run: {found['text']}"], batch=found)
         elif skip:
@@ -586,7 +587,7 @@ def command(args, proj, route=None) -> int:
         slot.drop()
         if args.result:
             write_result(args.result, top, run)
-        if narrowed is not None:
+        if narrowed is not None and not run.batch:
             build_lock.say_stderr(narrowed.left)
     shown = "batch" if run.batch else run.mode
     if args.json:
