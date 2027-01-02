@@ -273,14 +273,23 @@ def run_all(cfg: Config, data: dict, out: Path, reviews: Path, say: Say, run: Ca
     return 0
 
 
-def items(h: dict, recs: Dict[str, dict]) -> List[Tuple[str, str, object, dict]]:
-    """A head's shuffled list of both models' findings and its reference defects: (id, source, model or defect index, the
-    item), the order fixed by the head. The source and model are for the score only; the list printed leaves them out."""
+def items(h: dict, recs: Dict[str, dict], models: Tuple[str, ...] = MODELS, seed: str = "M-89",
+          tag: str = "") -> List[Tuple[str, str, object, dict]]:
+    """A head's shuffled list of the models' findings and its reference defects: (id, source, model or defect index, the
+    item), the order fixed by the seed and the head. The source and model are for the score only; the list printed leaves
+    them out. M-95 passes its own models, seed and id tag, so its ids never read as M-89's."""
     got: List[Tuple[str, object, dict]] = [(REF, i, d) for i, d in enumerate(h.get("defects") or [])]
-    for m in MODELS:
+    for m in models:
         got += [(FINDING, m, f) for f in (recs.get(m) or {}).get("findings") or []]
-    random.Random(f"M-89:{h['head']}").shuffle(got)
-    return [(f"{h['head'][:7]}.{n}", src, who, it) for n, (src, who, it) in enumerate(got, 1)]
+    random.Random(f"{seed}:{h['head']}").shuffle(got)
+    return [(f"{tag}{h['head'][:7]}.{n}", src, who, it) for n, (src, who, it) in enumerate(got, 1)]
+
+
+def list_lines(h: dict, its: List[Tuple[str, str, object, dict]]) -> List[str]:
+    """A head's list as printed, every item in one shape (a defect's line, a finding's claim), so neither model nor
+    source shows."""
+    return [f"#{h['pr']} at {h['head'][:7]}:"] + [f"  {ident} " + " ".join(str(it["text"] if src == REF else it["claim"]).split())
+                                                 for ident, src, _, it in its]
 
 
 def findings_of(rec: dict) -> List[dict]:
@@ -298,14 +307,13 @@ def _over(out: Path, h: dict) -> Dict[str, dict]:
 
 
 def label_list(data: dict, out: Path, say: Say) -> int:
-    """Each head's list, every item in one shape (a defect's line, a finding's claim), so neither model nor source shows."""
+    """Each head's list (list_lines)."""
     for h in sample(data):
         recs = _over(out, h)
         if not recs:
             continue
-        say(f"#{h['pr']} at {h['head'][:7]}:")
-        for ident, src, _, it in items(h, recs):
-            say(f"  {ident} " + " ".join(str(it["text"] if src == REF else it["claim"]).split()))
+        for line in list_lines(h, items(h, recs)):
+            say(line)
     return 0
 
 
@@ -342,24 +350,33 @@ def score_heads(data: dict, out: Path, labels: Dict[str, object]) -> Tuple[List[
         got = _resolved(labels, its)
         for i, src, _, _ in its:
             unlabeled[src] += i not in got
-        refs = {i: (who, got.get(i, ("", None))[0]) for i, src, who, _ in its if src == REF}
-        for m, rec in recs.items():
-            found, false, new = set(), 0, set()
-            for ident, src, who, _ in its:
-                if src != FINDING or who != m or ident not in got:
-                    continue
-                label, same = got[ident]
-                if same in refs and label in (hr.SERIOUS, hr.MINOR):
-                    found.add(same)
-                elif label == hr.FALSE:
-                    false += 1
-                elif label in (hr.SERIOUS, hr.MINOR):
-                    new.add(same or ident)
-            valid = [(i, lab, bool(h["defects"][who].get("model"))) for i, (who, lab) in refs.items() if lab in (hr.SERIOUS, hr.MINOR)]
-            rows.append({"pr": h["pr"], "head": h["head"], "kind": h["kind"], "delta": rec.get("delta") or CODE, "model": m,
-                         "refs": [(lab, conf, i in found) for i, lab, conf in valid], "false": false, "new": len(new),
-                         "cost": sum(float(a.get("cost") or 0.0) for a in rec.get("attempts") or [])})
+        rows += head_rows(h, recs, its, got)
     return rows, unlabeled
+
+
+def head_rows(h: dict, recs: Dict[str, dict], its: List[Tuple[str, str, object, dict]],
+              got: Dict[str, Tuple[str, Optional[str]]]) -> List[dict]:
+    """One row per model's read of the head, by M-89's matching rule: a valid finding that repeats a reference defect finds
+    it, a false one counts against the read, any other valid one (a group of repeats once) is new."""
+    rows = []
+    refs = {i: (who, got.get(i, ("", None))[0]) for i, src, who, _ in its if src == REF}
+    for m, rec in recs.items():
+        found, false, new = set(), 0, set()
+        for ident, src, who, _ in its:
+            if src != FINDING or who != m or ident not in got:
+                continue
+            label, same = got[ident]
+            if same in refs and label in (hr.SERIOUS, hr.MINOR):
+                found.add(same)
+            elif label == hr.FALSE:
+                false += 1
+            elif label in (hr.SERIOUS, hr.MINOR):
+                new.add(same or ident)
+        valid = [(i, lab, bool(h["defects"][who].get("model"))) for i, (who, lab) in refs.items() if lab in (hr.SERIOUS, hr.MINOR)]
+        rows.append({"pr": h["pr"], "head": h["head"], "kind": h["kind"], "delta": rec.get("delta") or CODE, "model": m,
+                     "refs": [(lab, conf, i in found) for i, lab, conf in valid], "false": false, "new": len(new),
+                     "cost": sum(float(a.get("cost") or 0.0) for a in rec.get("attempts") or [])})
+    return rows
 
 
 def measures(rows: List[dict]) -> dict:
@@ -427,17 +444,20 @@ def _pct(r: dict) -> str:
     return f"{r['found']}/{r['of']} = {100 * r['share']:.0f}% (95% {100 * lo:.0f} to {100 * hi:.0f}%)"
 
 
+def measure_line(m: str, g: str, x: dict) -> str:
+    per = lambda v: "n/a" if v is None else f"{v:.2f}"  # noqa: E731
+    return (f"{m} {g}: {x['reads']} read(s); found all {_pct(x['all'])}, serious {_pct(x['serious'])}; by hand alone all "
+            f"{_pct(x['all_by_hand'])}, serious {_pct(x['serious_by_hand'])}; false {per(x['false_per_read'])}/read, "
+            f"new valid {per(x['new_per_read'])}/read; ${x['cost']:.2f} (${per(x['cost_per_read'])}/read)")
+
+
 def score(data: dict, out: Path, labels: Dict[str, object], say: Say, second: Optional[Dict[str, object]] = None) -> dict:
     rows, unlabeled = score_heads(data, out, labels)
     by = {m: {g: measures([r for r in rows if r["model"] == m and keep(r)]) for g, keep in GROUPS.items()} for m in MODELS}
     for m in MODELS:
         for g, x in by[m].items():
-            if not x["reads"]:
-                continue
-            per = lambda v: "n/a" if v is None else f"{v:.2f}"  # noqa: E731
-            say(f"{m} {g}: {x['reads']} read(s); found all {_pct(x['all'])}, serious {_pct(x['serious'])}; by hand alone all "
-                f"{_pct(x['all_by_hand'])}, serious {_pct(x['serious_by_hand'])}; false {per(x['false_per_read'])}/read, "
-                f"new valid {per(x['new_per_read'])}/read; ${x['cost']:.2f} (${per(x['cost_per_read'])}/read)")
+            if x["reads"]:
+                say(measure_line(m, g, x))
     missing = unlabeled[REF] + unlabeled[FINDING]
     say(f"unlabeled: {unlabeled[REF]} reference defect(s) and {unlabeled[FINDING]} finding(s) of the scored heads")
     verdict = (f"undecided: {missing} item(s) of the scored heads carry no label, so no ship line is given" if missing
@@ -457,6 +477,15 @@ def _labels(path: str) -> Dict[str, object]:
     if not isinstance(got, dict):
         raise DispatchError("the labels file is an object: item id to serious, minor or false, or {\"label\", \"same\": id}")
     return got
+
+
+LABELS = Path(__file__).resolve().parent.parent / "docs" / "fixtures" / "m89_labels.jsonl"
+
+
+def merged_labels(path: Path = LABELS, which: str = "first") -> Dict[str, object]:
+    """One family's labels from the merged file (`docs/fixtures/m89_labels.jsonl`, a row per item: id, first, second)."""
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return {str(r["id"]): r[which] for r in rows}
 
 
 def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
