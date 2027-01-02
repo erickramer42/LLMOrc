@@ -305,10 +305,13 @@ class StatusNamesEachHolder(SlotCase):
 
 
     def test_dispatch_status_prints_the_slots_line_before_the_counts(self):
-        said = []
-        with mock.patch("tasks.dispatch.dispatch_gate.slots_line", return_value="build slots: build: a 4m; wsl: free"):
+        said, asked = [], []
+        with mock.patch("tasks.dispatch.dispatch_gate.slots_line", return_value="build slots: build: a 4m; wsl: free"), \
+                mock.patch("tasks.dispatch.hosts_state.run_lines",
+                           side_effect=lambda project: asked.append(project) or ["on linux1: demo parity 6d4ac2d 12 min"]):
             dispatch.status(make_config(self.root), said.append)
-        self.assertEqual(said, ["build slots: build: a 4m; wsl: free", "no jobs"])
+        self.assertEqual(said, ["build slots: build: a 4m; wsl: free", "on linux1: demo parity 6d4ac2d 12 min", "no jobs"])
+        self.assertEqual(asked, ["demo"])
 
 
 class SlotConfig(ProjectCase):

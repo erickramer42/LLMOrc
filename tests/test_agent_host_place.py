@@ -150,11 +150,12 @@ class Serve(unittest.TestCase):
         def attempt(target):
             self.tried.append(target.name)
             self.held = sorted(p.name for p in self.folder.glob("host-*.lock"))
+            self.labels = [test_lock.file_text(p / "cmd") for p in self.folder.glob("host-*.lock")]
             return outcomes.get(target.name, Outcome(why="no answer"))
 
         placement = Placement("parity", Step("build"), targets, "desk")
         return host_place.serve(placement, attempt, self.said.append, "demo", "/w/job", self.folder,
-                                clock or (lambda: 1000.0))
+                                clock or (lambda: 1000.0), lambda top: f"6d4ac2d of {top}")
 
     def test_the_first_host_that_runs_it_serves_the_step_holding_its_place_meanwhile(self):
         cases = [("the first runs it", {"a": Outcome("ran a")}, "ran a", ["a"]),
@@ -167,6 +168,7 @@ class Serve(unittest.TestCase):
                 self.assertEqual(self.serve(outcomes).value, value)
                 self.assertEqual((self.tried, self.said), (tried, []))
                 self.assertEqual(self.held, [f"host-{tried[-1]}.lock"])
+                self.assertEqual(self.labels, ["demo parity 6d4ac2d of /w/job"])
                 self.assertEqual(sorted(p.name for p in self.folder.glob("host-*.lock")), [])
 
     def test_a_step_no_host_runs_comes_here_with_one_line_naming_each_host_and_why(self):

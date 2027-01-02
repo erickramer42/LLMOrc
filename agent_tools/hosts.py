@@ -75,17 +75,9 @@ def hosts_path() -> Path:
 
 
 def places_dir() -> Path:
-    """The machine-wide folder of the hosts' places (`host-<name>.lock`, `.2` and on), shared by every project."""
+    """The machine-wide folder of the hosts' places (`host-<name>.lock`, `.2` and on), shared by every project, with
+    each host's `drain-<name>` and `down-<name>` marks beside them (hosts_state)."""
     return Path(tempfile.gettempdir()) / "llmorch-hosts"
-
-
-def places(name: str, folder: Path | None = None) -> int:
-    """How many of the host's places are held now: its lock files in the places folder."""
-    try:
-        found = [p.name for p in (folder or places_dir()).iterdir()]
-    except OSError:
-        return 0
-    return sum(1 for n in found if re.fullmatch(rf"host-{re.escape(name)}(?:\.\d+)?\.lock", n))
 
 
 def _whole(value, low: int, high: int | None = None) -> bool:

@@ -1,4 +1,4 @@
-"""agent_tools hosts (ADR-0242 step 1) with ssh faked; every host name here is a placeholder."""
+"""agent_tools hosts (ADR-0242 steps 1 and 3) with ssh faked; every host name here is a placeholder."""
 
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from agent_tools import hosts, hosts_check, hosts_cli, hosts_implied
+from agent_tools import cli_parser, host_place, hosts, hosts_check, hosts_cli, hosts_implied, hosts_state
 
 SSH = {"transport": "ssh", "address_env": "LINUX1_HOST", "os": "linux", "roles": ["build"]}
 
@@ -133,11 +133,47 @@ class ImpliedTest(unittest.TestCase):
         self.assertEqual(remote.source, "demo turn.slots.remote; demo copies.host_env")
         self.assertNotIn("copies", [h.name for h in found])
         self.hosts_file.write_text(json.dumps({"hosts": {"linux1": SSH, "laptop": {**SSH, "address_env": "OTHER"}}}), encoding="utf-8")
-        (self.base / "places").mkdir()
-        (self.base / "places/host-linux1.lock").write_text("")
+        places = self.base / "places"
+        place = host_place.place_lock(hosts.parse_host("linux1", SSH), places, "/w/a", {})
+        self.assertTrue(place.take_now(False, "demo parity 6d4ac2d", lambda _: None))
+        self.addCleanup(place.drop)
+        hosts_state.mark_down("linux1", places)
+        hosts_state.drain("laptop", places)
         code, lines, _ = self.listed()
-        self.assertEqual(lines[:2], ["linux1 ssh linux on build places 1/1", "laptop ssh linux on build places 0/1"])
+        self.assertRegex(lines[0], r"^linux1 ssh linux on build places 1/1 \(demo parity 6d4ac2d\) down since \d\d:\d\d$")
+        self.assertEqual(lines[1], "laptop ssh linux on build places 0/1 drained")
         self.assertFalse(any(line.startswith("remote ") or "overflow" in line for line in lines))
+
+    def test_drain_and_resume_mark_a_filed_host_alone_and_say_what_changed(self):
+        self.hosts_file.write_text(json.dumps({"hosts": {"linux1": SSH}}), encoding="utf-8")
+        places = self.base / "places"
+        rows = [("drain", "linux1", 0, "linux1 drained: no new step goes there until `hosts resume linux1`", True),
+                ("drain", "linux1", 0, "linux1 is drained already", True),
+                ("resume", "linux1", 0, "linux1 resumed: new steps go there again", False),
+                ("resume", "linux1", 0, "linux1 is not drained", False),
+                ("drain", "laptop", 2, "laptop is implied by demo turn.queues.verify.overflow, so the placer takes it with "
+                                       "no drain mark: name it in hosts.json to drain it", False),
+                ("drain", "nas", 2, "no host nas: `hosts list` names the hosts", False)]
+        for cmd, name, code, says, marked in rows:
+            with self.subTest(cmd=cmd, name=name), mock.patch("agent_tools.hosts_state.places_dir", return_value=places), \
+                    mock.patch("agent_tools.hosts_cli.projects_path", return_value=self.projects), \
+                    mock.patch("agent_tools.hosts_cli.hosts_implied.run_git", self.git):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    got = hosts_cli.main(cli_parser.build_parser()[0].parse_args(["hosts", cmd, name]))
+                self.assertEqual((got, (out.getvalue() if code == 0 else err.getvalue()).strip()),
+                                 (code, says if code == 0 else f"note: {says}"))
+                self.assertEqual((places / "drain-linux1").exists(), marked)
+        code, lines, _ = hosts_cli.mark("drain", "linux1", self.projects, self.hosts_file, places, self.git,
+                                        live=lambda folder, now: True)
+        self.assertEqual(lines, ["linux1 drained: no new step goes there until `hosts resume linux1`"])
+        (places / "host-linux1.lock").mkdir()
+        (places / "host-linux1.2.lock").mkdir()
+        for live, ends in ((lambda folder, now: folder.name.endswith("2.lock"), "; 1 run there ends as before"),
+                           (lambda folder, now: True, "; 2 runs there end as before")):
+            with self.subTest(ends=ends):
+                _, lines, _ = hosts_cli.mark("drain", "linux1", self.projects, self.hosts_file, places, self.git, live)
+                self.assertEqual(lines, ["linux1 is drained already" + ends])
 
     def test_list_makes_no_network_call(self):
         calls = []

@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import json
+import os
 import sys
 import tempfile
 import time
@@ -15,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent_tools import build_busy, build_slots, capacity, round_digest  # noqa: E402
+from agent_tools import build_busy, build_slots, capacity, hosts, hosts_state, round_digest  # noqa: E402
 from tasks import dispatch_nightly  # noqa: E402
 from tests.dispatch_fakes import make_config  # noqa: E402
 from tests.test_agent_build_lock import BuildCase  # noqa: E402
@@ -40,6 +41,10 @@ class Line(unittest.TestCase):
         self.assertEqual(capacity.lines(fake_readers()),
                          ["build slots 1 of 2; free RAM 14.2 GB (floor 8 GB); cpu idle 63%; jobs havne 1, llmorch 0; "
                           "ci queue o/havne 12 min, o/llmorch 0 min"])
+        readers = fake_readers(jobs={}, queue={})
+        readers.hosts = lambda: "hosts linux1 1/1, laptop1 drained"
+        self.assertEqual(capacity.lines(readers), ["build slots 1 of 2; free RAM 14.2 GB (floor 8 GB); cpu idle 63%; "
+                                                   "hosts linux1 1/1, laptop1 drained; jobs none; ci queue none"])
 
     def test_a_number_that_could_not_be_read_says_unread_and_the_rest_still_show(self):
         got = capacity.line(capacity.Machine(), {"havne": None}, {"o/havne": None})
@@ -55,6 +60,50 @@ class Line(unittest.TestCase):
         self.assertEqual(section.render(), ["capacity: " + capacity.lines(fake_readers())[0]])
         none = round_digest.Section("capacity", round_digest.capacity_lines(SimpleNamespace(capacity=None)))
         self.assertEqual(none.render(), [])
+
+
+class Hosts(unittest.TestCase):
+    SSH = {"transport": "ssh", "os": "linux", "roles": ["build"]}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder, self.path = Path(tmp.name, "places"), Path(tmp.name, "hosts.json")
+        self.folder.mkdir()
+        for name in ("host-desk.lock", "host-desk.2.lock", "host-desk.3.lock", "host-linux1.lock", "host-linux1.queue"):
+            (self.folder / name).mkdir()
+        self.live = lambda folder, now: folder.name != "host-desk.3.lock"
+
+    def test_the_hosts_part_counts_live_places_in_file_order_and_names_a_host_the_placer_skips(self):
+        self.assertEqual(capacity.host_part(self.path, self.folder, 1000.0), "")
+        self.path.write_text(json.dumps({"hosts": {
+            "desk": {"transport": "local", "os": "windows", "limits": {"max_jobs": 3}},
+            "linux1": {**self.SSH, "address_env": "LINUX1_HOST"}, "laptop1": {**self.SSH, "address_env": "LAPTOP1_HOST"},
+            "jobs-wsl": {"transport": "wsl", "distro": "jobs-ubuntu", "os": "linux"},
+            "off1": {**self.SSH, "address_env": "OFF1_HOST", "on": False}}}), encoding="utf-8")
+        hosts_state.drain("laptop1", self.folder)
+        hosts_state.drain("off1", self.folder)
+        hosts_state.mark_down("jobs-wsl", self.folder, 900.0)
+        filed = hosts.load(self.path)
+        rows = [(1000.0, "hosts desk 2/3, linux1 1/1, laptop1 drained, jobs-wsl down, off1 off"),
+                (900.0 + hosts_state.DOWN_S, "hosts desk 2/3, linux1 1/1, laptop1 drained, jobs-wsl 0/1, off1 off")]
+        for now, says in rows:
+            with self.subTest(now=now):
+                self.assertEqual(hosts_state.capacity(filed, self.folder, now, self.live), says)
+        self.assertTrue(capacity.host_part(self.path, self.folder, 1000.0).startswith("hosts desk "))
+        self.path.write_text("{", encoding="utf-8")
+        self.assertEqual(capacity.host_part(self.path, self.folder, 1000.0), "hosts unread")
+
+    def test_dispatch_status_gets_a_line_per_run_of_its_project_on_a_host(self):
+        now = time.time()
+        for name, what, age in (("host-linux1.lock", "demo parity 6d4ac2d", 12), ("host-desk.lock", "havne verify 1234567", 3),
+                                ("host-desk.3.lock", "demo mutation 89abcde", 5), ("host-desk.2.lock", "", 1)):
+            folder = self.folder / name
+            (folder / "cmd").write_text(what, encoding="utf-8")
+            (folder / "tree").write_text("/w/job", encoding="utf-8")
+            os.utime(folder / "tree", (now - age * 60 - 1, now - age * 60 - 1))
+        self.assertEqual(hosts_state.run_lines("demo", self.folder, now, self.live), ["on linux1: demo parity 6d4ac2d 12 min"])
+        self.assertEqual(hosts_state.run_lines("havne", self.folder, now, self.live), ["on desk: havne verify 1234567 3 min"])
 
 
 class Machine(unittest.TestCase):
