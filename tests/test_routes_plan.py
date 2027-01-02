@@ -5,6 +5,7 @@ import ast
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -97,19 +98,39 @@ class Plan(unittest.TestCase):
             "hosted check": ["checker:m"],
             "verifier": ["verifier:v"],
             "m54 labeler": ["m54-cli:l"],
+            "review host": ["local:qwen-s@gpu2.lan"],
         }
         self.assertEqual(sorted(cases), sorted(routes_plan.SOURCES), "a plan source with no case here, or a case with no source")
         p = self.project()
-        with environment(ENV):
+        with environment(ENV), mock.patch.dict(os.environ, self.review_hosts()):
             for name, want in cases.items():
                 with self.subTest(name):
                     source = routes_plan.PROJECT_SOURCES.get(name)
-                    self.assertEqual(source(p) if source else routes_plan.ENV_SOURCES[name](), want)
+                    at = p if name != "review host" else routes_plan.Project("demo", {"profile": "p"}, self.path, self.board, p.queued)
+                    self.assertEqual(source(at) if source else routes_plan.ENV_SOURCES[name](), want)
+            self.assertEqual(routes_plan._review_host_lines(p), [], "no profile, no lanes.json")
+
+    def review_hosts(self) -> dict:
+        """A profile whose lanes.json names the review step, and hosts.json's hosts for it: one off loopback, one on it, one
+        without the role, one with its variable unset; the environment that sets their variables."""
+        (self.root / "p").mkdir()
+        (self.root / "p" / "lanes.json").write_text(json.dumps({"hosts": {"steps": {"review": {"role": "review_read"}}}}),
+                                                    encoding="utf-8")
+        gpu = {"transport": "ssh", "os": "linux", "roles": ["review_read"]}
+        (self.root / "hosts.json").write_text(json.dumps({"hosts": {
+            "gpu2": {**gpu, "address_env": "GPU2_HOST", "model_url_env": "GPU2_URL"},
+            "desk": {"transport": "local", "os": "windows", "roles": ["review_read"], "model_url_env": "DESK_URL"},
+            "builder": {**gpu, "address_env": "B_HOST", "roles": ["build"]},
+            "unset": {**gpu, "address_env": "U_HOST", "model_url_env": "UNSET_URL"}}}), encoding="utf-8")
+        return {"GPU2_URL": "http://gpu2.lan:11434/api/chat", "DESK_URL": "http://127.0.0.1:11434/api/chat"}
 
     def test_an_environment_source_that_is_off_or_on_loopback_gives_no_line(self):
         with environment(OFF, url="http://127.0.0.1:11434/api/chat"):
             self.assertEqual({n: f() for n, f in routes_plan.ENV_SOURCES.items()}, dict.fromkeys(routes_plan.ENV_SOURCES, []))
             self.assertEqual(routes_plan._repro_lines(self.project()), [], "no verifier program, no repro worker")
+            with mock.patch.dict(os.environ, self.review_hosts()):
+                profiled = routes_plan.Project("demo", {"profile": "p"}, self.path, self.board, None)
+                self.assertEqual(routes_plan._review_host_lines(profiled), [], "no local shadow check, no review host")
 
     def test_each_project_gets_the_block_of_every_source_and_the_lines_it_lacks(self):
         with environment(ENV):
@@ -157,7 +178,7 @@ CHECKS = {"allowed", "client_send", "client_refused", "refused"}
 ROUTES_NAMES = {"routes", "model_routes"}
 SITES = {
     ("eval_harness/m54_labeler.py", "run_cli"): ("m54 labeler",),
-    ("llmorch/agent_client.py", "_post"): ("reader providers", "local shadow"),
+    ("llmorch/agent_client.py", "_post"): ("reader providers", "local shadow", "review host"),
     ("llmorch/hosted_check.py", "run_cli"): ("hosted check",),
     ("tasks/board.py", "_claim_held"): ("board", "pool", "lumo shadow"),
     ("tasks/dispatch_admit.py", "route"): ("queue",),
@@ -173,7 +194,9 @@ SITES = {
     ("tasks/escape_label.py", "command_runner"): ("escape labeler",),
     ("tasks/escape_label.py", "run"): ("escape labeler",),
     ("tasks/pr_shadow.py", "lumo_step"): ("lumo shadow",),
-    ("tasks/pr_shadow.py", "local_step"): ("local shadow",),
+    ("tasks/pr_shadow.py", "_local_rows"): ("local shadow",),
+    ("tasks/pr_shadow.py", "server_refused"): ("review host",),
+    ("tasks/pr_shadow.py", "check"): ("review host",),
     ("tasks/head_to_head.py", "attempt"): ("dispatch client", "queue"),
     ("tasks/head_to_head.py", "job"): ("dispatch client", "queue"),
     ("tasks/head_to_head.py", "read"): ("dispatch client",),

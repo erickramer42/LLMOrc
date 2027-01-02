@@ -1,11 +1,13 @@
 """Placement of a step on the registry's hosts, this machine last (ADR-0242 step 2); no model."""
 
 import json
+import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
+from urllib.parse import urlsplit
 
 from agent_tools import build_lock, build_slots, hosts_state, test_lock
 from agent_tools.hosts import OSES, ROLES, TOOL, Host, HostsError, _strings, hosts_path, load, places_dir
@@ -183,14 +185,22 @@ def overflow_targets(plan, cfg, environ: dict, project: str, say=build_lock.say_
     return Placement("overflow", spec, out, _here(filed))
 
 
-def admit(host: Host, environ: dict, folder: Path, clock: Callable[[], float] = time.time) -> str:
-    """Empty when this machine may try the host now, else why not: drained, marked down after a lost run, or its
-    address variable unset. Read with no network call; the step's own probe asks the host."""
+def marked(host: Host, folder: Path, clock: Callable[[], float] = time.time) -> str:
+    """Why a mark on this machine keeps a host out now, drained or down after a lost run, else empty."""
     if hosts_state.drained(host.name, folder):
         return "drained"
     since = hosts_state.down_since(host.name, folder, clock())
     if since is not None:
         return f"{hosts_state.down_text(since)}, after a run lost there"
+    return ""
+
+
+def admit(host: Host, environ: dict, folder: Path, clock: Callable[[], float] = time.time) -> str:
+    """Empty when this machine may try the host now, else why not: drained, marked down after a lost run, or its
+    address variable unset. Read with no network call; the step's own probe asks the host."""
+    why = marked(host, folder, clock)
+    if why:
+        return why
     if not (environ.get(host.address_env) or "").strip():
         return f"{host.address_env} is not set"
     return ""
@@ -199,10 +209,13 @@ def admit(host: Host, environ: dict, folder: Path, clock: Callable[[], float] = 
 @dataclass(frozen=True)
 class Reached:
     """The hosts.json host a step that sends to one machine by its address takes (None when none admits it), the
-    address its variable holds, and each host of the file that fits the step but was passed over, with why."""
+    address its variable holds, and each host of the file that fits the step but was passed over, with why; `place`
+    the host's place a model server's read holds until the caller drops it."""
     host: Host | None
     address: str = ""
     tried: tuple = ()
+    place: object = None
+    here: str = HERE
 
     def line(self, step: str, fallback: str) -> str:
         """The step's `host:` line: the host it goes to, else the old key's address, and the hosts passed over."""
@@ -213,8 +226,13 @@ class Reached:
 def fits_address(host: Host, spec: Step) -> bool:
     """Whether a hosts.json host may take a step that needs no copy of the tree: on, reached over ssh, holding the
     role, the os and the tools."""
-    return (host.on and host.transport == "ssh" and bool(host.address_env) and spec.role in host.roles
-            and (not spec.os or host.os in spec.os) and all(t in host.tools for t in spec.tools))
+    return host.transport == "ssh" and bool(host.address_env) and holds(host, spec)
+
+
+def holds(host: Host, spec: Step) -> bool:
+    """Whether a hosts.json host is on and holds the step's role, os and tools, however it is reached."""
+    return (host.on and spec.role in host.roles and (not spec.os or host.os in spec.os)
+            and all(t in host.tools for t in spec.tools))
 
 
 def reach(step: str, lanes: Path | None, environ: dict, say=build_lock.say_stderr, folder: Path | None = None,
@@ -240,6 +258,68 @@ def reach(step: str, lanes: Path | None, environ: dict, say=build_lock.say_stder
             return Reached(host, address, tuple(tried))
         tried.append(f"{host.name}: {why}")
     return Reached(None, "", tuple(tried))
+
+
+def tree_targets(step: str, lanes: Path | None, environ: dict, project: str, say=build_lock.say_stderr
+                 ) -> Placement | None:
+    """The hosts of a step whose tree is sent into the host's copy as a bundle (tidy; ADR-0242 step 6): hosts.json's
+    that fit it in file order and run sh (not windows), each reached by its own address variable. None when
+    lanes.json's hosts.steps leaves the step out (or the registry cannot be read, said in one line), so the step runs
+    on this machine as before; an old key implies no host for it."""
+    spec, filed = _config(step, SimpleNamespace(source=lanes), say)
+    if spec is None:
+        return None
+    out = [Target(h, as_rule(h, None, "", project), environ, h.name) for h in filed
+           if fits(h, step, spec) and h.os != "windows"]
+    return Placement(step, spec, out, _here(filed))
+
+
+def server_why(host: Host, environ: dict) -> str:
+    """Why a host's model server cannot be read from its model_url_env now, naming the variable and never its value,
+    else empty."""
+    name = host.model_url_env
+    if not name:
+        return "no model_url_env names the variable that holds its model server's URL"
+    value = (environ.get(name) or "").strip()
+    if not value:
+        return f"{name} is not set"
+    try:
+        parts = urlsplit(value)
+        usable = parts.scheme in ("http", "https") and bool(parts.hostname) and not re.search(r"\s", value)
+    except ValueError:
+        usable = False
+    return "" if usable else f"{name} holds no http or https URL with a host"
+
+
+def model_server(step: str, lanes: Path | None, environ: dict, refused: Callable[[str], str], label: str, top: str,
+                 say=build_lock.say_stderr, folder: Path | None = None, clock: Callable[[], float] = time.time
+                 ) -> Reached | None:
+    """The host of a read sent to a model server (review; ADR-0242 step 6): the first hosts.json host in file order
+    that holds the step's role, os and tools however it is reached, is neither drained nor down, names its server by
+    model_url_env with that variable holding an http(s) URL, whose send `refused` (the project's route check, given
+    the URL) does not refuse, and has a free place, held in the Reached under `label` until the caller drops it. The
+    URL is in `address` alone; a host passed over is named with the variable, never its value. None when lanes.json's
+    hosts.steps leaves the step out (or the registry cannot be read, said in one line), so the read goes to this
+    machine's model server as before."""
+    spec, filed = _config(step, SimpleNamespace(source=lanes), say)
+    if spec is None:
+        return None
+    folder = folder or places_dir()
+    tried = []
+    for host in filed:
+        if not holds(host, spec):
+            continue
+        why = marked(host, folder, clock) or server_why(host, environ)
+        url = "" if why else environ[host.model_url_env].strip()
+        why = why or refused(url)
+        if not why:
+            folder.mkdir(parents=True, exist_ok=True)
+            place = place_lock(host, folder, top, environ)
+            if place.take_now(False, label, say):
+                return Reached(host, url, tuple(tried), place, _here(filed))
+            why = f"places {host.max_jobs}/{host.max_jobs} taken"
+        tried.append(f"{host.name}: {why}")
+    return Reached(None, "", tuple(tried), None, _here(filed))
 
 
 def place_lock(host: Host, folder: Path, top: str, environ: dict) -> build_lock.BuildLock:

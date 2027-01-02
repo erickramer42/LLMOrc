@@ -59,6 +59,11 @@ class HostsFileTest(unittest.TestCase):
             ({"hosts": {"a": {**SSH, "limits": {"hours": "23-23"}}}}, "limits.hours is the host's local hours"),
             ({"hosts": {"a": {**SSH, "limits": {"min_free_gb": -1}}}}, "limits.min_free_gb is a number of GB, 0 or more"),
             ({"hosts": {"a": {**SSH, "agent_ok": "soon"}}}, "agent_ok is the date the owner said yes"),
+            ({"hosts": {"a": {**SSH, "roles": ["review_read"], "model_url_env": "http://gpu1:11434/api/chat"}}},
+             "model_url_env holds a URL: write the name of the variable"),
+            ({"hosts": {"a": {**SSH, "roles": ["review_read"], "model_url_env": "gpu1_model_url"}}},
+             "model_url_env is the name of the variable that holds the model server's chat URL"),
+            ({"hosts": {"a": {**SSH, "model_url_env": "GPU1_MODEL_URL"}}}, "model_url_env is for a host with the review_read role"),
         ]
         for data, expected in rows:
             with self.subTest(expected=expected):
@@ -70,10 +75,13 @@ class HostsFileTest(unittest.TestCase):
         found = hosts.parse({"hosts": {
             "laptop1": {**SSH, "address_env": "LAPTOP1_HOST", "os": "windows", "src": "C:/src/{project}",
                         "limits": {"max_jobs": 2, "hours": "08-23", "min_free_gb": 4}, "agent_ok": "2027-01-31"},
-            "desk": {"transport": "local", "os": "windows", "gpu_gb": 16, "roles": ["gpu", "build"], "on": False}}})
+            "desk": {"transport": "local", "os": "windows", "gpu_gb": 16, "roles": ["gpu", "build", "review_read"], "on": False,
+                     "model_url_env": "DESK_MODEL_URL"}}})
         self.assertEqual([h.name for h in found], ["laptop1", "desk"])
-        self.assertEqual((found[0].max_jobs, found[0].hours, found[0].min_free_gb, found[0].src), (2, "08-23", 4, "C:/src/{project}"))
-        self.assertEqual((found[1].on, found[1].roles, found[1].implied), (False, ("gpu", "build"), False))
+        self.assertEqual((found[0].max_jobs, found[0].hours, found[0].min_free_gb, found[0].src, found[0].model_url_env),
+                         (2, "08-23", 4, "C:/src/{project}", ""))
+        self.assertEqual((found[1].on, found[1].roles, found[1].implied, found[1].model_url_env),
+                         (False, ("gpu", "build", "review_read"), False, "DESK_MODEL_URL"))
 
     def test_no_file_reads_as_no_hosts_and_a_broken_one_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -143,8 +143,34 @@ def _provider_lines() -> List[str]:
 
 
 def _local_line(agent_client, model: str) -> List[str]:
-    route = routes.local_route(agent_client.PROVIDERS[agent_client.provider_for(model)]["url"])
+    return _url_line(agent_client.PROVIDERS[agent_client.provider_for(model)]["url"], model)
+
+
+def _url_line(url: str, model: str) -> List[str]:
+    route = routes.local_route(url)
     return [] if routes.is_loopback(route[len(routes.LOCAL) + 1:]) else [routes.entry(route, model)]
+
+
+def _review_host_lines(p: Project) -> List[str]:
+    """The local shadow check's model on each model server a hosts.json host the profile's lanes.json hosts.steps.review
+    may send it to names by model_url_env (ADR-0242 step 6, host_place.model_server), when local is a shadow checker;
+    none for a loopback server."""
+    import os
+
+    from agent_tools import host_place, hosts
+    from llmorch import config
+
+    profile = p.entry.get("profile")
+    if "local" not in config.SHADOW_CHECKERS or not isinstance(profile, str) or not profile.strip():
+        return []
+    lanes = p.where.parent / profile / "lanes.json"
+    if not lanes.is_file():
+        return []
+    data = json.loads(lanes.read_text(encoding="utf-8"))
+    spec = host_place.steps(data.get("hosts") if isinstance(data, dict) else None).get("review")
+    filed = hosts.load(p.where.parent / hosts.FILE) if spec is not None else []
+    return [line for h in filed if h.model_url_env and host_place.holds(h, spec) and not host_place.server_why(h, os.environ)
+            for line in _url_line(os.environ[h.model_url_env].strip(), config.SHADOW_LOCAL_MODEL)]
 
 
 def _local_shadow_lines() -> List[str]:
@@ -180,6 +206,7 @@ PROJECT_SOURCES: Dict[str, Callable[[Project], List[str]]] = {
     "board": _board_lines,
     "escape labeler": _escape_lines,
     "m63 repro": _repro_lines,
+    "review host": _review_host_lines,
 }
 ENV_SOURCES: Dict[str, Callable[[], List[str]]] = {
     "reader providers": _provider_lines,

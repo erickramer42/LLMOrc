@@ -173,6 +173,67 @@ class Reach(Files):
                 self.assertEqual((self.said, sorted(p.name for p in self.dir.glob("host-*"))), ([], []))
 
 
+class ModelServer(Files):
+    """A review read goes to the first host of the file, however reached, whose model_url_env holds a server's URL the
+    project's routes let it send to, holding one of its places meanwhile (ADR-0242 step 6)."""
+    GPU = {"transport": "ssh", "os": "linux", "roles": ["review_read"]}
+    REGISTRY = filed(builder={**LINUX, "address_env": "BUILDER_HOST"},
+                     bare={**GPU, "address_env": "BARE_HOST"},
+                     drained={**GPU, "address_env": "DRAINED_HOST", "model_url_env": "DRAINED_URL"},
+                     unset={**GPU, "address_env": "UNSET_HOST", "model_url_env": "UNSET_URL"},
+                     odd={**GPU, "address_env": "ODD_HOST", "model_url_env": "ODD_URL"},
+                     blocked={**GPU, "address_env": "BLOCKED_HOST", "model_url_env": "BLOCKED_URL"},
+                     full={**GPU, "address_env": "FULL_HOST", "model_url_env": "FULL_URL"},
+                     desk={"transport": "local", "os": "windows", "roles": ["review_read"], "model_url_env": "DESK_URL"},
+                     gpu2={**GPU, "address_env": "GPU2_HOST", "model_url_env": "GPU2_URL"})
+    ENV = {"DRAINED_URL": "http://drained:11434/api/chat", "ODD_URL": "gpu-odd:11434/api/chat",
+           "BLOCKED_URL": "http://blocked:11434/api/chat", "FULL_URL": "http://full:11434/api/chat",
+           "DESK_URL": " http://127.0.0.1:11434/api/chat ", "GPU2_URL": "https://gpu2:8443/v1/chat"}
+    PASSED = ("bare: no model_url_env names the variable that holds its model server's URL", "drained: drained",
+              "unset: UNSET_URL is not set", "odd: ODD_URL holds no http or https URL with a host",
+              "blocked: no route for it", "full: places 1/1 taken")
+
+    def test_the_first_host_whose_server_is_set_routed_and_free_holds_a_place_named_for_the_read(self):
+        (self.dir / "drain-drained").write_text("", encoding="utf-8")
+        other = host_place.place_lock(hosts.parse_host("full", {**self.GPU, "address_env": "FULL_HOST"}), self.dir, "/w/o", {})
+        self.assertTrue(other.take_now(False, "other review", self.said.append))
+        self.addCleanup(other.drop)
+        review = {"review": {"role": "review_read"}}
+        cases = [("no lanes.json reads this machine's server", None, (), None, ["host-full.lock"]),
+                 ("a step the block leaves out too", {"tidy": {"role": "tidy"}}, (), None, ["host-full.lock"]),
+                 ("the first set, routed and free, after the ones passed over", review, (),
+                  ("desk", "http://127.0.0.1:11434/api/chat", self.PASSED), ["host-desk.lock", "host-full.lock"]),
+                 ("none left comes here", review, ("DESK_URL", "GPU2_URL"),
+                  (None, "", self.PASSED + ("desk: DESK_URL is not set", "gpu2: GPU2_URL is not set")),
+                  ["host-full.lock"])]
+        for label, steps, drop, want, held in cases:
+            with self.subTest(label):
+                lanes = self.plan(steps, self.REGISTRY).source if steps is not None else None
+                env = {k: v for k, v in self.ENV.items() if k not in drop}
+                sent = []
+
+                def refused(url, sent=sent):
+                    sent.append(url)
+                    return "no route for it" if "blocked" in url else ""
+
+                got = host_place.model_server("review", lanes, env, refused, "demo review 6d4ac2d", "/w/job",
+                                              self.said.append, self.dir)
+                self.assertEqual(got if got is None else (got.host and got.host.name, got.address, got.tried), want)
+                self.assertEqual(sorted(p.name for p in self.dir.glob("host-*.lock")), held)
+                self.assertEqual(self.said, [])
+                if got is None:
+                    continue
+                self.assertNotRegex("; ".join(got.tried), r"://|11434")
+                self.assertEqual(sent, [u.strip() for k, u in self.ENV.items()
+                                        if k in ("BLOCKED_URL", "FULL_URL", "DESK_URL", "GPU2_URL") and k not in drop][:3])
+                if got.host is not None:
+                    self.assertEqual((got.here, test_lock.file_text(self.dir / "host-desk.lock" / "cmd")),
+                                     ("desk", "demo review 6d4ac2d"))
+                    got.place.drop()
+                else:
+                    self.assertIsNone(got.place)
+
+
 class Serve(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

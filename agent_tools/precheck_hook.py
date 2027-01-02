@@ -204,9 +204,10 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
              checks: Optional[List[dict]] = None, extra: Optional[Callable] = None,
              ui_sources: Optional[List[dict]] = None,
              ui_flows: Optional[List[dict]] = None, screens: Optional[List[dict]] = None,
-             caps: Optional[dict] = None, trunk: str = "") -> Tuple[int, List[str]]:
+             caps: Optional[dict] = None, trunk: str = "", lanes=None, project: str = "") -> Tuple[int, List[str]]:
     """(exit status, output): the cheap checks block, clang-tidy that cannot run warns or is skipped; `extra(repo, spec,
-    results)` adds a project's own results to each range's; `trunk` is the project's dispatch trunk branch."""
+    results)` adds a project's own results to each range's; `trunk` is the project's dispatch trunk branch; `lanes`
+    and `project` let clang-tidy go to the hosts.json host lanes.json's hosts.steps.tidy names."""
     code, out = run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "--verify", "HEAD^{commit}"], repo, None)
     if code != 0:
         raise precheck.PrecheckError(f"cannot read HEAD in {repo}: {out.strip()[:120]}")
@@ -216,7 +217,8 @@ def pre_push(repo: str, lines: List[str], compile_db: str = "", run: precheck.Ru
     for spec in ranges:
         results = check(repo, spec, run, env, compile_db=compile_db, soft=True, test_paths=test_paths,
                         generated=generated, checks=checks, ui_sources=ui_sources, ui_flows=ui_flows,
-                        screens=screens, caps=caps, **({"trunk": ref} if ref else {}))
+                        screens=screens, caps=caps, **({"trunk": ref} if ref else {}),
+                        **({"lanes": lanes, "project": project} if lanes is not None else {}))
         results += extra(repo, spec, results) if extra else []
         output += precheck.describe(results)
         status = 1 if precheck.failed(results) else status

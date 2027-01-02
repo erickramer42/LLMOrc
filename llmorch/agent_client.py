@@ -212,7 +212,8 @@ def provider_for(model: str) -> str:
 def call_agent(model: str, system_prompt: str, transcript: str,
                temperature: float, validate: Optional[Validator] = None,
                telemetry: Optional[List[dict]] = None,
-               provider: Optional[str] = None, timeout_s: Optional[float] = None) -> dict:
+               provider: Optional[str] = None, timeout_s: Optional[float] = None,
+               url: Optional[str] = None) -> dict:
     """Single agent turn with JSON-mode enforcement and retry logic.
 
     validate, when given, checks the parsed reply against the caller's
@@ -227,7 +228,9 @@ def call_agent(model: str, system_prompt: str, transcript: str,
     set, the call's slot waits, attempts and pauses share that budget:
     no attempt starts after it runs out, and the call fails closed.
     timeout_s, when given, is that budget, or CALL_TIMEOUT_S when it is
-    smaller."""
+    smaller. url, when given, is a model server of the provider's kind on
+    a registry host (ADR-0242 step 6) the call goes to in place of the
+    provider's own, under the same route check (_post), with no API key."""
     provider = provider or provider_for(model)
     budget = _budget(timeout_s)
     deadline = None if budget is None else time.monotonic() + budget
@@ -250,7 +253,7 @@ def call_agent(model: str, system_prompt: str, transcript: str,
             break
         last = attempt == MAX_ATTEMPTS - 1
         body, result, reason, correction, stats = send_once(
-            model, messages, attempt_temp, validate, attempt, provider, deadline, budget)
+            model, messages, attempt_temp, validate, attempt, provider, deadline, budget, url)
         if telemetry is not None:
             telemetry.append(stats)
         if reason is None:
@@ -278,7 +281,7 @@ def call_agent(model: str, system_prompt: str, transcript: str,
 def send_once(model: str, messages: List[dict], temperature: float,
               validate: Optional[Validator] = None, attempt: int = 0,
               provider: Optional[str] = None, deadline: Optional[float] = None,
-              budget_s: Optional[float] = None
+              budget_s: Optional[float] = None, url: Optional[str] = None
               ) -> Tuple[dict, Optional[dict], Optional[str], Optional[str], dict]:
     """One request exactly as call_agent sends it, without retries:
     (raw_body, result, failure_reason, correction, telemetry entry).
@@ -286,11 +289,12 @@ def send_once(model: str, messages: List[dict], temperature: float,
     recorded attempt with it. The request holds one of SLOTS while it is in
     flight; the telemetry's slot_wait_s is how long it waited for one, and
     a slot not free by the deadline fails the attempt unsent, its reason
-    naming budget_s, the call's budget."""
+    naming budget_s, the call's budget. url, when given, takes the place of
+    the provider's URL, with no API key sent and no unload asked here."""
     provider = provider or provider_for(model)
-    spec = PROVIDERS[provider]
+    spec = PROVIDERS[provider] if url is None else {"kind": PROVIDERS[provider]["kind"], "url": url}
     payload = _payload(spec["kind"], model, messages, temperature)
-    if spec["kind"] == "ollama":
+    if spec["kind"] == "ollama" and url is None:
         USED_OLLAMA_MODELS.add(model)
     prompt_chars = sum(len(m["content"]) for m in messages)
     waiting = time.monotonic()
