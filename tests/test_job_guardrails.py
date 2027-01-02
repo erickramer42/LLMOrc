@@ -67,13 +67,16 @@ class WorkingForm(unittest.TestCase):
 
     def test_an_inline_script_is_told_where_to_write_it_and_how_to_run_it(self):
         scratch = (self.tree.parent / ".scratch" / self.tree.name).as_posix()
-        for command in ("python -c \"import os; print(os.sep + '\\\\')\"", "python - <<EOF\nprint(1)\nEOF"):
+        job = deny_rules.load_rules(dispatch_deny.write(make_config(self.tree.parent), self.tree.parent / "job-deny.json"))
+        for rules, command, rule in ((self.rules, "python -c \"import os; print(os.sep + '\\\\')\"", "script-in-shell-string"),
+                                     (self.rules, "python - <<EOF\nprint(1)\nEOF", "script-in-shell-string"),
+                                     (job, "python - < /dev/null", "job-python-stdin-bare")):
             with self.subTest(command=command):
-                said = self.refusal(self.rules, command, str(self.tree))
+                said = self.refusal(rules, command, str(self.tree))
                 self.assertIn(f"{scratch}/<name>.py", said)
                 self.assertIn(f"{REPO_ROOT.as_posix()}/scripts/run_tasks.py scratch-run {scratch}/<name>.py", said)
                 self.assertIn(scratch_run.RUN_FIX, said)
-                self.assertIn("(rule script-in-shell-string)", said)
+                self.assertIn(f"(rule {rule})", said)
 
     def test_a_build_outside_verify_turn_is_told_the_command_that_passes(self):
         for command, want in (("ctest -R '^Frames[.]' --output-on-failure", "bash scripts/verify-turn.sh --tests-only -R '^Frames[.]'"),

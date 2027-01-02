@@ -50,6 +50,27 @@ class SanctionedCalls(unittest.TestCase):
         self.assertIn("script-in-shell-string", self.ids("python - <<'EOF'\nprint('$x')\nEOF\ngrep -n x f"))
         self.assertIn("script-in-shell-string", self.ids('python -c "print(1)\\n$x"'))
 
+    def test_a_python_with_no_script_and_nothing_feeding_its_stdin_is_denied(self):
+        bare = "job-python-stdin-bare"
+        for command, want in [
+            ("python - 2>/dev/null; awk '{print $1}' f", [bare]),
+            ("python - < /dev/null", [bare]),
+            ("python3", [bare]),
+            ("git status && python3.exe -u - x > out.txt", [bare]),
+            ("cmd || D:/py/python -I", [bare]),
+            ("cmd | python -", []),
+            ("cmd |& python3 -", []),
+            ("python - < script.py", []),
+            ("python -V", []),
+            ("python -m tasks dispatch status", []),
+            ("python tool.py -", []),
+            ("python - <<< 'print(1)'", ["script-in-shell-string"]),
+            ("python - <<EOF\nprint(1)\nEOF", ["script-in-shell-string"]),
+            ("cat a | X=1 python -u - 2>/dev/null", []),
+        ]:
+            with self.subTest(command):
+                self.assertEqual(self.ids(command), want)
+
     def test_the_parent_check_worktree_is_added_and_removed_in_the_scratch_folder(self):
         self.assertEqual(self.ids(f"git -C {TREE} worktree add -q --detach {SCRATCH}/parent HEAD~1"), [])
         for remove in (f"git -C {TREE} worktree remove --force {SCRATCH}/parent", f"git worktree remove {SCRATCH}/parent",
