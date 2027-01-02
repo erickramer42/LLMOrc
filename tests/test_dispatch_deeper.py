@@ -2,6 +2,7 @@
 
 import clean_env  # noqa: F401  # isort: skip
 import contextlib
+import hashlib
 import json
 import sys
 import time
@@ -481,6 +482,57 @@ class GatedNote(Base):
         ended = self.keep({**recs[1], "state": "ready"})[0]
         got, disarmed, armed, watch = self.arm_held(ended)
         self.assertEqual((got["state"], disarmed, armed, watch), ("merge-ready", False, True, None))
+
+    def test_a_fix_round_ended_at_its_start_head_applies_its_body_and_tells_each_finding_it_left_before_it_arms(self):
+        """#679: the fix round ended at the head it started from and refuted the pre-read blocker in its body file alone; the
+        pull request kept 'No product fault found', the hold let go as a round had run, and it merged with nobody told."""
+        shape = {"file": "src/logger_log_shape.h", "line": 97, "problem": "the shape is not checked.", "fix": "Check it."}
+        refuted = "logger_log_shape.h:97 is refuted: the reader checks the shape; the gap is in the writer, which drops it."
+        a_kept = "- src/a.py:3 stays: g reads x."
+        intent, old, newer = "Design intent: keep the log shape.", "No product fault found.", "A person's newer edit."
+        no_a, no_shape = "src/a.py:3 (blocker): no reason given", "src/logger_log_shape.h:97 (blocker): no reason given"
+        told_shape = f"src/logger_log_shape.h:97 (blocker): {refuted}"
+        cases = (
+            ("each explained", f"{intent}\n\n{old}\n", f"{refuted}\n{a_kept}\n", False, False, f"{intent}\n\n{refuted}\n{a_kept}",
+             "armed", [told_shape, "src/a.py:3 (blocker): src/a.py:3 stays: g reads x."]),
+            ("one with no reason", f"{old}\n", f"{refuted}\n", False, False, refuted, "held", [told_shape, no_a]),
+            ("a file unchanged since the round began", f"{newer}\n", f"{refuted}\n", True, False, newer, "held", [no_shape, no_a]),
+            ("a body the text check refuses", f"{old}\n", f"{refuted}\nA robust fix {chr(0x2014)} see it.\n", False, True, old,
+             "held", [told_shape, no_a, "not applied, refused: the body of #7 held for a person"]),
+            ("a body with a secret", f"{old}\n", f"{refuted}\nsk-{'b' * 32}\n", False, False, old, "held",
+             [told_shape, no_a, "not applied, refused: the body:2: "]),
+        )
+        for n, (name, github, text, unchanged, check, want, state, told) in enumerate(cases):
+            with self.subTest(name):
+                self.cfg = make_config(self.root, state_dir=self.root / f"left{n}")
+                self.hub, sent = FakeHub(raw_pull(body=github)), []
+                self.hub.text_check = check
+                self.task(pre_read={**self.read(), "findings": [shape, FINDING]})
+                tree = self.root / f"tree{n}"
+                tree.mkdir()
+                (tree / dispatch_job.BODY_FILE).write_text(text, encoding="utf-8")
+                start = hashlib.sha256(text.encode("utf-8")).hexdigest() if unchanged else None
+                fix = self.keep(job(kind="fix", round=1, state="running", pr=7, head=HEAD, worktree=str(tree), start_body=start))[0]
+
+                def notify(key, line, sent=sent):
+                    self.hub.calls.append(f"told {key}")
+                    sent.append(line)
+                    return line
+                out = dispatch_run._finish(self.cfg, self.hub, fix, HEAD, self.git(dirty=False), None, notify)
+                self.assertEqual(self.hub.view(7)["body"].replace("\r\n", "\n").strip(), want)
+                self.assertEqual((out["state"], len(sent), "arm 7" in self.hub.calls), (state, 1, state == "armed"))
+                for line in told:
+                    self.assertIn(line, sent[0])
+                self.assertLess(self.hub.calls.index("told dispatch:x:1:left"),
+                                min((i for i, c in enumerate(self.hub.calls) if c.startswith(("arm", "ready"))), default=99))
+                self.keep({**fix, **out})
+                watch = dispatch_preread.state_held(self.cfg.state_dir, Board(self.root / "records" / "tasks"), self.cfg.github, 7, HEAD)
+                if state == "held":
+                    self.assertIn("src/a.py:3", out["note"])
+                    self.assertIn("src/a.py:3", watch)
+                    self.assertEqual("src/logger_log_shape.h:97" in out["note"], name.startswith("a file unchanged"))
+                else:
+                    self.assertIsNone(watch)
 
     def test_a_gated_hand_note_with_only_keeps_its_items_and_status_shows_it(self):
         said = self.gated("look at a", only=["src/a.py:3"])[0]

@@ -28,6 +28,7 @@ from tasks import (
     dispatch_end,
     dispatch_env,
     dispatch_fix_arm,
+    dispatch_fix_left,
     dispatch_gate,
     dispatch_hc,
     dispatch_hold,
@@ -196,12 +197,12 @@ def _pushed(tree: Path, branch: str, run: Callable) -> Optional[str]:
 
 
 def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callable = subprocess.run,
-            denials: Optional[int] = None) -> dict:
+            denials: Optional[int] = None, notify: Optional[Notify] = None) -> dict:
     """The record's change at the client's exit: a task ends at a draft pull request (a batch member at the batch branch, with
     no pull request of its own), or done with its worktree let go when an answered round changed nothing (denials, the
-    round's denied tools, unknown when None, which is never done), a fix at the pull request as the project leaves it.
-    Under dispatch.end_at_push the job ended at its push: the record keeps the pushed head in `ci_head` (a task's draft, a
-    red one), and a fix round whose checks still run there waits on CI (dispatch_end.ci_wait) with nothing settled."""
+    round's denied tools, unknown when None, which is never done), a fix at the pull request as the project leaves it, after
+    dispatch_fix_left.at_end when it settled at its start head. Under dispatch.end_at_push the record keeps the pushed head
+    in `ci_head` (a task's draft, a red one), and a fix round whose checks still run there waits on CI (dispatch_end.ci_wait)."""
     if rec["kind"] == "task" and rec.get("batch"):
         return dispatch_batch_run.finish(cfg, rec, pushed, run, _pushed)
     tree = Path(rec.get("worktree") or ".")
@@ -226,15 +227,14 @@ def _finish(cfg: Config, hub: Hub, rec: dict, pushed: Optional[str], run: Callab
             found.update(ci_head=pushed, note=found.get("note") or f"{dispatch_end.WAITING_CI} {pushed[:7]}")
         return dispatch_docs.refuse(cfg, rec, found, Path(rec["worktree"] or "."), run) or found
     before, rec["head"] = rec["head"], pushed or rec["head"]
-    merged = bool(pushed and pushed != before and rec.get("worktree")) and dispatch_merge.trunk_only(cfg, Path(rec["worktree"]), before, run)
+    merged = {"merge_main": True} if pushed and pushed != before and rec.get("worktree") and dispatch_merge.trunk_only(cfg, Path(rec["worktree"]), before, run) else {}
+    look = bool(rec.get("worktree")) and not rec.get("report") and dispatch_job.dirty(tree, run)
+    left = dispatch_fix_left.at_end(cfg, hub, rec, pushed in (None, before) and not look, notify)
     waiting = None if rec.get("report") else dispatch_end.ci_wait(cfg, hub, rec, pushed)
     if waiting:
-        return {**waiting, **({"merge_main": True} if merged else {})}
+        return {**waiting, **left, **merged}
     open_others = dispatch_end.others(hub, dispatch_state.read_all(cfg.state_dir), rec)
-    tree = rec.get("worktree")
-    look = bool(tree) and not rec.get("report") and dispatch_job.dirty(Path(tree), run)
-    out = {"note": None, **({"merge_main": True} if merged else {}),
-           **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
+    out = {"note": None, **left, **merged, **(dispatch_end.handle(cfg, hub, rec, open_others, look=look) or {"state": "draft"})}
     if cfg.end_at_push and pushed and (out.get("trouble") == "red" or out.get("note") == dispatch_end.RED_RUNNING):
         out["ci_head"] = pushed
     return out
@@ -649,7 +649,7 @@ def _round(cfg: Config, proj: Project, rec: dict, hub: Hub, notify: Notify, run:
                                      cfg.state_env, rec.get("avoid_call"), job_notes(cfg, rec, tree))
         pause = dispatch_pause.Pause(cfg, rec, files.deny, hub)
         iso = dispatch_iso.Isolate(cfg, rec, tree, popen, dispatch_budget.kill_tree, run, hub, files.hooks) if cfg.run_in else None
-        rec["start_head"] = dispatch_strand.tree_head(tree, run)
+        rec.update(start_head=dispatch_strand.tree_head(tree, run), **dispatch_fix_left.start(rec, tree))
         dispatch_state.write(cfg.state_dir, rec)
         client = dispatch_job.run_client(cfg, rec, rec["lane"], tree, text, log, files, contain=contain,
                                          on_start=lambda pid: rec.update(client_pid=pid), waiting=dispatch_gate.probe(proj, str(tree)),
@@ -746,7 +746,7 @@ def _exit(cfg: Config, proj: Project, hub: Hub, rec: dict, tree: Path, log: Path
         changes.update(_question(dispatch_job.asked(cfg, log, cfg.report_to, rec["branch"]), _pushed(tree, rec["branch"], run), tree))
     else:
         pushed = _pushed(tree, rec["branch"], run)
-        changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"]))
+        changes.update(_finish(cfg, hub, rec, pushed, run, changes["denials"], notify))
         said = dispatch_done.no_change(cfg, rec, changes, pushed, tree, log, run)
         if said:
             changes.update(state="done", note=_cleared(cfg, rec, tree, said, run))

@@ -146,6 +146,8 @@ class FakeHub:
 
     def edit_body(self, number: int, body: str) -> None:
         self.calls.append(f"body {number}")
+        if self.text_check:
+            _pull_text(f"the body of #{number}", None, body)
         self.pulls[number]["body"] = body
 
     def set_base(self, number: int, base: str) -> None:
