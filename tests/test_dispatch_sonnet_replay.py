@@ -134,7 +134,7 @@ class Labels(Base):
 
     def test_the_list_command_writes_each_heads_shuffled_list_with_a_fixed_seed_and_no_source(self):
         to = self.root / "list.txt"
-        with mock.patch("tasks.board.records_dir", lambda: self.root):
+        with self.at_fixture():
             self.assertEqual(sr.main(["labels", "--out", str(self.out), "--to", str(to)], self.said.append), 0)
         text = to.read_text(encoding="utf-8")
         self.assertEqual(self.said, [f"6 item(s) on 2 head(s) written to {to}"])
@@ -203,9 +203,15 @@ class Labels(Base):
     def main(self, paths):
         argv = ["score", "--out", str(self.out), "--m89", str(self.m89_out), "--labels", str(paths[0])]
         argv += ["--second", str(paths[1])] if len(paths) > 1 else []
-        with mock.patch.object(m89, "merged_labels", lambda: self.m89_labels()), \
-                mock.patch("tasks.board.records_dir", lambda: self.root):
+        with mock.patch.object(m89, "merged_labels", lambda: self.m89_labels()), self.at_fixture():
             return sr.main(argv, self.said.append)
+
+    def at_fixture(self):
+        """main on this fixture: its data file and a records folder of its own."""
+        both = mock.patch.object(m89, "load", lambda: self.d)
+        both.start()
+        self.addCleanup(both.stop)
+        return mock.patch("tasks.board.records_dir", lambda: self.root)
 
 
 class Fixture(unittest.TestCase):

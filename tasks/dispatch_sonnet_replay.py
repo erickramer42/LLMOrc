@@ -112,7 +112,7 @@ def whole(data: dict, out: Path) -> List[str]:
             continue
         rec = m89._settle(raw)
         tries = rec.get("attempts") or []
-        other = sorted({str(x.get("model")) for x in [rec, *tries]} - {MODEL})
+        other = sorted(({str(rec.get("model"))} | {str(x["model"]) for x in tries if "model" in x}) - {MODEL})
         if other:
             bad.append(f"{at}: read by {', '.join(other)}")
         elif rec.get("head") != h["head"] or rec.get("pr") != h["pr"]:
@@ -207,6 +207,7 @@ def score(data: dict, out: Path, m89_out: Path, labels: Dict[str, object], say: 
     first89 = m89.merged_labels() if first89 is None else first89
     heads, refs = listed(data, out), reference_labels(data, m89_out, first89)
     got = resolved(labels, heads, refs, "first")
+    other = resolved(second, heads, refs, "second") if second is not None else None
     rows = [r for h, recs, its in heads for r in m89.head_rows(h, recs, its, got[h["head"]])]
     by = {m: {g: m89.measures([r for r in part if keep(r)]) for g, keep in GROUPS.items()}
           for m, part in ((MODEL, rows), (BESIDE, opus_rows(data, m89_out, first89)))}
@@ -217,8 +218,7 @@ def score(data: dict, out: Path, m89_out: Path, labels: Dict[str, object], say: 
     verdict = m89.ship({MODEL: by[MODEL]})
     say(verdict)
     agree = None
-    if second is not None:
-        other = resolved(second, heads, refs, "second")
+    if other is not None:
         ids = [(h["head"], i) for h, _, its in heads for i, src, _, _ in its if src == m89.FINDING]
         agree = (sum(got[hd][i][0] == other[hd][i][0] for hd, i in ids), len(ids))
         say(f"labelers agree on {agree[0]} of {agree[1]} finding(s)" + (f" ({100 * agree[0] / agree[1]:.0f}%)" if agree[1] else ""))
