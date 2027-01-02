@@ -363,15 +363,15 @@ def log(project: str, coordinator: str, event: str, trigger: str, reason: str = 
         pass
 
 
-def closing_reply(cfg, owner: bool = False) -> str:
-    """The one reply after a confirmed save, naming the wait that applies: none on the owner's word (owner), else the
-    longer of idle_s and input_idle_s. Machine-wide input idle does not see a person typing over SSH, so the reply
-    tells that person when the session restarts and that a message keeps it: a user entry after the confirm makes
-    the save stale."""
+def closing_reply(cfg, owner: bool = False, wait: Optional[int] = None) -> str:
+    """The one reply after a confirmed save, naming the wait that applies: none on the owner's word (owner), else wait
+    (coord_checks.first_wait), by default the longer of idle_s and input_idle_s. Input idle does not see a person
+    typing over SSH, so the reply tells that person when the session restarts and that a message keeps it: a user
+    entry after the confirm makes the save stale."""
     if owner:
         return ("Saved. This session restarts as soon as this turn ends, as the owner asked; any message to it cancels "
                 "this restart.")
-    wait = max(cfg.idle_s, cfg.input_idle_s)
+    wait = max(cfg.idle_s, cfg.input_idle_s) if wait is None else wait
     return f"Saved. This session restarts once it has been idle for {wait} s; any message to it cancels this restart."
 
 

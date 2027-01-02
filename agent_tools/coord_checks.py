@@ -20,6 +20,7 @@ BACKGROUND_ID = re.compile(r"(?:agentId|\bID):?\s*([\w-]+)")
 NOTICE = re.compile(r"(task|bash)-notification")
 IDLE_NS = re.compile(r'"HIDIdleTime"\s*=\s*(\d+)')
 READ_S = 10
+CONSOLE_HOSTS = ("conhost.exe", "openconsole.exe")
 
 
 class Unread(Exception):
@@ -34,6 +35,7 @@ class Readers(NamedTuple):
     input_idle: Callable = None
     markers: Optional[Path] = None
     clock: Callable = time.time
+    foreground: Callable = None
 
 
 def _stamp(row: dict) -> float:
@@ -187,10 +189,38 @@ def measurement(rows, ctx) -> Optional[str]:
     return None
 
 
+def window(record: dict, readers: Readers = LIVE) -> str:
+    """"focused" when the foreground window's process is the session's terminal host: the recorded pid or one of its
+    parents, or a console host (CONSOLE_HOSTS) whose parent is one; else "not focused". A terminal that holds several
+    tabs in one process counts as focused whichever tab shows. Unread where the foreground window or the session's
+    process cannot be read (macOS, Linux, a failed call)."""
+    fg = (readers.foreground or foreground_pid)()
+    table = readers.table()
+    pid = record.get("pid")
+    if not isinstance(pid, int) or pid not in table:
+        raise Unread(f"the session's terminal cannot be found: pid {pid} is not in the process table")
+    chain = {pid, *dispatch_detach.ancestors({k: v[0] for k, v in table.items()}, pid)}
+    parent, name = table.get(fg, (None, ""))
+    host = str(name).replace("\\", "/").rsplit("/", 1)[-1].lower() in CONSOLE_HOSTS and parent in chain
+    return "focused" if fg in chain or host else "not focused"
+
+
+def first_wait(cfg, record: dict, readers: Readers = LIVE) -> int:
+    """The seconds the first try waits since the confirm: idle_s and focus_idle_s when the focused window and the
+    session's terminal can be read, else idle_s and input_idle_s, the longer of each pair."""
+    try:
+        window(record, readers)
+    except Unread:
+        return max(cfg.idle_s, cfg.input_idle_s)
+    return max(cfg.idle_s, cfg.focus_idle_s)
+
+
 def typing(rows, ctx) -> Optional[str]:
-    """A message of the owner's, or one whose origin cannot be read, within input_idle_s, or machine-wide input idle
-    under it; an agent's line (coord_save.from_agent) is not a person typing. A save on the owner's word skips it:
-    that person asked for the restart, and a message after the confirm still makes the save stale."""
+    """A message of the owner's, or one whose origin cannot be read, within input_idle_s, or input idle under the wait
+    of the window rule: focus_idle_s while the coordinator's own terminal window has the focus, none while another
+    window has it, and machine-wide input_idle_s where the window cannot be read; the rule and the idle seconds go to
+    ctx.seen for the log. An agent's line (coord_save.from_agent) is not a person typing. A save on the owner's word
+    skips it: that person asked for the restart, and a message after the confirm still makes the save stale."""
     if ctx.save.get("owner"):
         return None
     said = [r for r in coord_save.messages(rows) if not coord_save.from_agent(r)]
@@ -198,7 +228,19 @@ def typing(rows, ctx) -> Optional[str]:
     if said and ctx.readers.clock() - _stamp(said[-1]) < wait:
         return f"a person is typing: a user entry within {wait} s"
     idle = (ctx.readers.input_idle or input_idle)()
-    return f"a person is typing: the machine's input has been idle {idle:.0f} s, under {wait} s" if idle < wait else None
+    try:
+        rule = window(ctx.record, ctx.readers)
+    except Unread:
+        rule = "unread"
+    if ctx.seen is not None:
+        ctx.seen.update(window=rule, input_idle=round(idle))
+    if rule == "not focused":
+        return None
+    if rule == "focused":
+        wait, whose = ctx.cfg.focus_idle_s, "the coordinator's window has the focus and its"
+    else:
+        whose = "the machine's"
+    return f"a person is typing: {whose} input has been idle {idle:.0f} s, under {wait} s" if idle < wait else None
 
 
 def busy(rows, ctx) -> Optional[str]:
@@ -226,16 +268,18 @@ class Context(NamedTuple):
     save: dict
     transcript: Path
     readers: Readers
+    seen: Optional[dict] = None
 
 
-def never_while(cfg, record: dict, save: dict, readers: Readers = LIVE) -> Optional[str]:
-    """None when no condition holds the restart back, else the first that does, or that cannot be read."""
+def never_while(cfg, record: dict, save: dict, readers: Readers = LIVE, seen: Optional[dict] = None) -> Optional[str]:
+    """None when no condition holds the restart back, else the first that does, or that cannot be read; seen, when
+    given, takes what a check read for the log (the typing check's window rule and input idle seconds)."""
     try:
         transcript = coord_save.session_of(record)
         rows = coord_save.entries(transcript)
     except coord_save.SaveError as exc:
         return f"a tool call is open cannot be read: {exc}"
-    ctx = Context(cfg, record, save, transcript, readers)
+    ctx = Context(cfg, record, save, transcript, readers, {} if seen is None else seen)
     for name, check in CONDITIONS:
         try:
             why = check(rows, ctx)
@@ -269,6 +313,27 @@ def input_idle(os_name: Optional[str] = None, run: Callable = subprocess.run, en
         return pick(done.stdout or "")
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as exc:
         raise Unread(f"{words[0]} gave no idle time: {exc}") from None
+
+
+def foreground_pid(os_name: Optional[str] = None) -> int:
+    """The pid of the process whose window has the keyboard focus; Unread off Windows or when no window has it."""
+    os_name = os_name or schedule_os.current_os()
+    if os_name != "windows":
+        raise Unread(f"the focused window is not read on {os_name}")
+    return _windows_foreground()
+
+
+def _windows_foreground() -> int:
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    user32.GetWindowThreadProcessId.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        raise Unread("no window has the focus")
+    pid = ctypes.c_ulong(0)
+    if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) or not pid.value:
+        raise Unread("GetWindowThreadProcessId failed")
+    return pid.value
 
 
 def _windows_idle() -> float:

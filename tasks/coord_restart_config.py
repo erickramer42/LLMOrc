@@ -5,13 +5,16 @@ from typing import NamedTuple, Optional
 RECORD_ENV = "LLMORCH_COORD_RECORD"
 COUNTS = (("context_tokens", 150_000, 1), ("idle_s", 60, 0), ("input_idle_s", 120, 0), ("max_retries", 6, 0),
           ("max_asks", 2, 1), ("max_per_day", 3, 0), ("min_turns", 20, 0), ("max_reasks", 3, 0),
-          ("batch_now_hold_min", 10, 1))
+          ("batch_now_hold_min", 10, 1), ("focus_idle_s", 30, 0), ("typing_poll_s", 20, 1))
 
 
 class RestartConfig(NamedTuple):
     """The size a coordinator restarts past (context_tokens, a token count, not a share of the window), the start file
     the fresh session opens with, and the waits and caps of ADR-0206; the restart runs at any hour. batch_now_hold_min
-    is the minutes a held notifier line of a kind in notify.batch_now waits before it goes to the old session."""
+    is the minutes a held notifier line of a kind in notify.batch_now waits before it goes to the old session.
+    focus_idle_s is the input wait while the coordinator's own terminal window has the focus (input_idle_s stays the
+    machine-wide wait where the window cannot be read), and typing_poll_s the seconds between the detached run's reads
+    after a refusal for typing."""
     context_tokens: int = 150_000
     start_file: Optional[str] = None
     idle_s: int = 60
@@ -22,6 +25,8 @@ class RestartConfig(NamedTuple):
     min_turns: int = 20
     max_reasks: int = 3
     batch_now_hold_min: int = 10
+    focus_idle_s: int = 30
+    typing_poll_s: int = 20
 
 
 def _error(text: str) -> Exception:
