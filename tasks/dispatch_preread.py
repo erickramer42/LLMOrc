@@ -273,17 +273,40 @@ def held(rec: dict, head: str, check_of: Callable[[], Optional[dict]]) -> Option
     if rec.get("safety") or rec.get("state") == "dropped" or got.get("state") != FINDINGS or got.get("head") != head:
         return None
     blockers = [f"{f.get('file')}:{f.get('line')}" for f in got.get("findings") or [] if f.get("severity") != CONCERN]
-    if not blockers:
+    left = _unsettled(blockers, check_of) if blockers else []
+    if not left:
         return None
+    return (f"held: the pre-read at {head[:7]} names {len(left)} blocker(s) ({_listed(left)}) whose fix round has not run; a "
+            "push, `dispatch drop` or a hand check at this head that names each as settled (pr-hand-check) ends the hold")
+
+
+def _unsettled(blockers: List[str], check_of: Callable[[], Optional[dict]]) -> List[str]:
+    """The blockers (file:line) the hand check `check_of` gives does not settle: its body does not name one, or one of its
+    open blockers does."""
     check = check_of()
     body = str((check or {}).get("body") or "")
     still = [str(b) for b in (check or {}).get("blockers") or []]
-    left = [b for b in blockers if not _names(body, b) or any(_names(s, b) for s in still)]
+    return [b for b in blockers if not _names(body, b) or any(_names(s, b) for s in still)]
+
+
+def _listed(where: List[str]) -> str:
+    return ", ".join(where[:3]) + (", ..." if len(where) > 3 else "")
+
+
+def left_held(rec: dict, head: str, check_of: Callable[[], Optional[dict]]) -> Optional[str]:
+    """Why the arm is held for a fix round that ended at `head` with no push and left pre-read blockers with no reason given
+    (its `left`, dispatch_fix_left): the round ran, yet nothing says why each blocker stays, so the hold goes on until a push
+    (the head moves), a person's `dispatch drop` or a hand check at that head that names each as settled; None otherwise,
+    and for a safety record, which its owner arms."""
+    got = rec.get("left") or {}
+    if rec.get("safety") or rec.get("state") == "dropped" or got.get("head") != head or not got.get("blockers"):
+        return None
+    left = _unsettled([str(b) for b in got["blockers"]], check_of)
     if not left:
         return None
-    return (f"held: the pre-read at {head[:7]} names {len(left)} blocker(s) ({', '.join(left[:3])}"
-            f"{', ...' if len(left) > 3 else ''}) whose fix round has not run; a push, `dispatch drop` or a hand check at this "
-            "head that names each as settled (pr-hand-check) ends the hold")
+    return (f"held: fix round {rec.get('round')} ended at {head[:7]} with no push and left {len(left)} pre-read blocker(s) "
+            f"({_listed(left)}) with no reason given; a push, `dispatch drop` or a hand check at this head that names each as "
+            "settled (pr-hand-check) ends the hold")
 
 
 def hand_check(board, repo: str, number: int, head: str) -> Optional[dict]:
@@ -313,14 +336,16 @@ def pull_held(records: List[dict], number: int, head: str, check_of: Callable[[]
     settled, or was dropped), since the fix round has then run. A later round running, waiting or held on its client,
     asking a question, stopped, unfinished or lost, or one that did no work (not_ran: it ended blocked or failed, or its
     client never started, whatever state a recheck gave it since), has not done its work, so the hold stays until a push,
-    a drop or a hand check."""
+    a drop or a hand check. Of the later rounds that ran, the newest one that ended at `head` with no push and left a
+    blocker with no reason given (left_held) keeps the hold on that blocker."""
     mine = [r for r in records if r.get("pr") == number]
     read = [r for r in mine if r.get("pre_read")]
     if not read:
         return None
     rec = max(read, key=dispatch_state.newest)
-    if any(dispatch_state.newest(r) > dispatch_state.newest(rec) and r.get("state") in RAN and not not_ran(r) for r in mine):
-        return None
+    ran = [r for r in mine if dispatch_state.newest(r) > dispatch_state.newest(rec) and r.get("state") in RAN and not not_ran(r)]
+    if ran:
+        return left_held(max(ran, key=dispatch_state.newest), head, check_of)
     return held(rec, head, check_of)
 
 

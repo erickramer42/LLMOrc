@@ -523,7 +523,7 @@ def settle(cfg: Config, hub: Hub, rec: dict, pull: Pull, others: List[Pull]) -> 
     checks; a coordinator's pass of the overlap at this head (pr_check_pass, ADR-0204) skips that hold and is named in the note.
     A pre-read that could not run, or whose blocker at this head waits on a fix round not yet run (dispatch_preread.held),
     holds it and disarms it unless its owner armed it; so does an earlier record's such blocker (state_held) when `rec` did no
-    work (dispatch_preread.not_ran: ended blocked or failed, or its client never started) and has no pre-read of its own."""
+    work (dispatch_preread.not_ran) and has no pre-read of its own, and one its fix round left unexplained (left_held)."""
     if pull["head"] != rec["head"]:
         return _moved(hub, rec, pull)
     # trap: dispatch_safety_read imports this module, so a top-level import is a cycle
