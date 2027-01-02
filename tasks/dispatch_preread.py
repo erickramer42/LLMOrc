@@ -300,18 +300,26 @@ RAN = ("draft", "ready", "armed", "merge-ready", "unverified", "done", "reported
 NOT_RAN_ENDS = ("blocked", "failed")
 
 
+def not_ran(rec: dict) -> bool:
+    """Whether the round did no work: it ended blocked or failed (NOT_RAN_ENDS), or its client never started
+    (`client_started` false, kept when a recheck or a bare `dispatch fix` later reads the pull request and turns the record
+    to draft, #698). A person's `dispatch drop` is not read as such."""
+    return rec.get("state") in NOT_RAN_ENDS or (rec.get("client_started") is False and rec.get("state") != "dropped")
+
+
 def pull_held(records: List[dict], number: int, head: str, check_of: Callable[[], Optional[dict]]) -> Optional[str]:
     """held() for the pull request's newest record with a pre-read (dispatch_state.newest) at the pull request's `head`,
     for pr-watch's ready and arm; nothing once a later round of the pull request has reached a state of RAN (it pushed or
     settled, or was dropped), since the fix round has then run. A later round running, waiting or held on its client,
-    asking a question, stopped, unfinished or lost, or ended blocked or failed (NOT_RAN_ENDS: a runner or client that never
-    started ends so with no work done), has not done its work, so the hold stays until a push, a drop or a hand check."""
+    asking a question, stopped, unfinished or lost, or one that did no work (not_ran: it ended blocked or failed, or its
+    client never started, whatever state a recheck gave it since), has not done its work, so the hold stays until a push,
+    a drop or a hand check."""
     mine = [r for r in records if r.get("pr") == number]
     read = [r for r in mine if r.get("pre_read")]
     if not read:
         return None
     rec = max(read, key=dispatch_state.newest)
-    if any(dispatch_state.newest(r) > dispatch_state.newest(rec) and r.get("state") in RAN for r in mine):
+    if any(dispatch_state.newest(r) > dispatch_state.newest(rec) and r.get("state") in RAN and not not_ran(r) for r in mine):
         return None
     return held(rec, head, check_of)
 
