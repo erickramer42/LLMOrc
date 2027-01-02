@@ -117,7 +117,7 @@ The judging (derived verdicts, schema validation, the evidence check, claim-quot
 
 **The toy profile.** `examples/toy/` is a small Python repository with two layers, and `profiles/toy/` its profile, with a Python index built with `--no-llm` (`profiles/toy/repo_context.json`) and version `toy-3`. A test reviews a toy diff from `docs/fixtures/toy/` with a fake model, checks that the transcript carries the toy's texts, header, notes and pack file line and that a base check of one file shows no mismatch, that a blocker quoting the diff is kept and one quoting absent code is not, and that Havne's pins hold.
 
-The golden suite, the corpus and the bake-off stay Havne's measurement set. A new profile's texts are unmeasured: its first reviews are not evidence of the tribunal's accuracy there, and records compare only within one profile. A codebase in another language reviews without a pack until its own harvest exists. `docs/portability_guide.md` is "add a profile".
+The golden suite, the corpus and the bake-off stay Havne's measurement set. A new profile's texts are unmeasured: its first reviews are not evidence of the tribunal's accuracy there, and records compare only within one profile. A codebase in another language reviews without a pack until its own harvest exists. `docs/file-map.md` holds "add a profile".
 
 ## ADR-0051: A Drafted Profile in One Command
 
