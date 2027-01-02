@@ -77,9 +77,11 @@ def arm(cfg: Config, rec: dict) -> Optional[bool]:
 
 
 def command(cfg: Config, rec: dict, python: str = sys.executable) -> str:
-    """The shell line the job runs once its plan is written."""
+    """The shell line the job runs once its plan is written: the dispatcher's own copy of the check, whatever the folder it
+    runs in holds, since -P keeps the working folder (the job's worktree, a copy of `tasks` on llmorch's own items) off
+    sys.path and PYTHONPATH puts this checkout's root there instead."""
     argv = " ".join(shlex.quote(x) for x in (
-        Path(python).as_posix(), "-m", "tasks.dispatch_plan_check", "--project", cfg.project,
+        Path(python).as_posix(), "-P", "-m", "tasks.dispatch_plan_check", "--project", cfg.project,
         "--projects-file", Path(cfg.projects_file).as_posix(), "--item", rec["item"], "--round", str(rec["round"]),
         "--plan", PLAN_FILE))
     return f"PYTHONPATH={shlex.quote(REPO_ROOT.as_posix())} {argv}"

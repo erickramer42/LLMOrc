@@ -4,6 +4,8 @@ import clean_env  # noqa: F401  # isort: skip
 import hashlib
 import itertools
 import json
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -236,6 +238,20 @@ class Check(unittest.TestCase):
                 mock.patch("builtins.print") as said:
             self.assertEqual(dispatch_plan_check.main(["--project", "p", "--projects-file", "f", "--item", "x", "--round", "0"]), 0)
         self.assertIn("no check ran (RuntimeError: no project)", said.call_args[0][0])
+
+    def test_the_job_runs_the_dispatchers_copy_of_the_check_whatever_its_worktree_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree"
+            (tree / "tasks").mkdir(parents=True)
+            (tree / "tasks" / "__init__.py").write_text("", encoding="utf-8")
+            (tree / "tasks" / "dispatch_plan_check.py").write_text(
+                "from pathlib import Path\nPath('worktree-copy-ran').write_text('ran')\nprint('the worktree copy ran')\n",
+                encoding="utf-8")
+            words = shlex.split(dispatch_plan_check.command(make_config(Path(tmp)), record("x")))
+            env = {**os.environ, **dict(w.split("=", 1) for w in words[:1])}
+            got = subprocess.run(words[1:], cwd=tree, env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual((got.returncode, (tree / "worktree-copy-ran").exists()), (0, False), got.stdout + got.stderr)
+            self.assertTrue(got.stdout.startswith("plan check: "), got.stdout + got.stderr)
 
 
 if __name__ == "__main__":
