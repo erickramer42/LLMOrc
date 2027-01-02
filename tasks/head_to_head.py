@@ -1,4 +1,4 @@
-"""M-96: amd/gaia's gaia-fixes tasks by a plain agent, pstack and LLMOrc's pipeline, graded by each fix's tests, 100 USD cap."""
+"""M-97: amd/gaia's gaia-fixes tasks by a plain agent, pstack and LLMOrc's pipeline, graded by each fix's tests, 100 USD cap."""
 
 import argparse
 import hashlib
@@ -17,7 +17,7 @@ from tasks import replay_pilot as rp
 PIN, TASKS_FILE = "b5f57fdba35d6b0b3c3d3f3fa1bf89f60868a78e", "eval/tasks/tasks.json"
 SUITE, EASY, RESERVE_SUITE = "gaia-fixes", "gaia-fixes-easy", "gaia-features"
 CHOSEN = ("gf-6985", "gf-6844", "gf-7575", "gf-6607", "gf-8165", "gf-7025", "gf-8103", "gf-8291", "gf-8069", "gf-8210")
-SEED, MODEL, EFFORT = "M-96", "opus", "high"
+SEED, MODEL, EFFORT = "M-97", "opus", "high"
 PLAIN, PSTACK, LLMORC = "plain", "pstack", "llmorc"
 ARMS = (PLAIN, PSTACK, LLMORC)
 TOTAL_CAP, ATTEMPT_CAP, WALL_S, GRADE_S = 100.0, 6.0, 3600.0, 900
@@ -130,7 +130,7 @@ def bad_controls(empty: rp.Grade, merged: rp.Grade) -> str:
 
 
 def order(task: dict) -> Tuple[str, ...]:
-    """The task's three arms in the order they run: sorted by the SHA-256 of `M-96:arms:<id>:<arm>`."""
+    """The task's three arms in the order they run: sorted by the SHA-256 of `M-97:arms:<id>:<arm>`."""
     return tuple(sorted(ARMS, key=lambda a: hashlib.sha256(f"{SEED}:arms:{task['id']}:{a}".encode()).hexdigest()))
 
 
@@ -143,8 +143,24 @@ def records(out: Path) -> List[dict]:
 
 
 def spent(out: Path) -> float:
-    """Every attempt's cost, those an outage ended included; a running one, whose cost was never read, at the attempt cap."""
+    """Every attempt's cost, those an outage ended included; a running one, whose cost was never read, at all it may spend."""
     return sum(float(r["cost"]) + float(r.get("earlier", 0.0)) for r in records(out))
+
+
+def earlier(out: Path, task: dict, arm: str) -> Tuple[float, float]:
+    """The cost and the seconds the attempt's earlier runs took, each ended by an outage: zero for a new attempt."""
+    path = path_of(out, task, arm)
+    if not path.exists():
+        return 0.0, 0.0
+    old = json.loads(path.read_text(encoding="utf-8"))
+    return (float(old["cost"]) + float(old.get("earlier", 0.0)),
+            float(old.get("wall_s", 0.0)) + float(old.get("earlier_wall_s", 0.0)))
+
+
+def left(out: Path, task: dict, arm: str) -> Tuple[float, float]:
+    """What the attempt may still spend: ATTEMPT_CAP and WALL_S less its earlier runs'."""
+    cost, wall = earlier(out, task, arm)
+    return round(max(ATTEMPT_CAP - cost, 0.0), 4), max(WALL_S - wall, 0.0)
 
 
 def said(text: str) -> str:
@@ -158,17 +174,18 @@ class Outage(Exception):
 
 
 class Step:
-    """The client runs of one attempt in its clone: the cost and the wall each takes out of the attempt's, and the logs."""
+    """The client runs of one attempt in its clone: the cost and the wall each takes out of the attempt's, and the logs. A
+    resumed attempt has only what its earlier runs left of both (`budget`)."""
 
     def __init__(self, cfg, out: Path, task: dict, arm: str, tree: Path, env: dict, client: rp.Client, reader: Reader,
-                 clock: Callable[[], float]):
+                 clock: Callable[[], float], budget: Tuple[float, float] = (ATTEMPT_CAP, WALL_S)):
         self.cfg, self.adapter, self.tree, self.env, self.client, self.reader = cfg, client_adapter.of(cfg), tree, env, client, reader
         self.logs, self.stem, self.clock, self.began = out / "logs", f"{task['id']}-{arm}", clock, clock()
-        self.cost, self.steps, self.turns, self.walled = 0.0, [], 0, False
+        self.cost, self.steps, self.turns, self.walled, self.budget = 0.0, [], 0, False, budget
         self.logs.mkdir(parents=True, exist_ok=True)
 
     def room(self) -> Tuple[float, float]:
-        return round(ATTEMPT_CAP - self.cost, 4), WALL_S - (self.clock() - self.began)
+        return round(self.budget[0] - self.cost, 4), self.budget[1] - (self.clock() - self.began)
 
     def job(self, name: str, prompt: str, tools=TOOLS, no_tools=NO_TOOLS, extra: Tuple[str, ...] = ()) -> Tuple[str, Path]:
         """A coding run with the stream log kept: the answer's text and the log; Outage when the client did not run as asked."""
@@ -253,7 +270,8 @@ def diff_of(task: dict, tree: Path) -> str:
 
 def llmorc(step: Step, task: dict, python: str) -> dict:
     """Arm C: the job, the precheck, the read before the push, at most one fix round and the headless hand read; it ends
-    landed when the job says done, the last precheck passes and the hand read names no serious finding, else held."""
+    landed when the job says done, the last precheck passes and the hand read ran and names no serious finding, else held:
+    a hand read that gives no findings list (no room left, no parse, another model) is no approval."""
     text, log = step.job("job", LEAD + task["text"] + END + LLMORC_RULES)
     logs, head = [log], _committed(step.tree, "attempt")
     checked, branch = precheck(task, step.tree, python), "attempt"
@@ -311,30 +329,32 @@ def python_env(cfg, gh: Path, python: str) -> dict:
 def attempt(cfg, repo: Path, out: Path, task: dict, arm: str, python: str, pstack: Optional[Path] = None,
             client: rp.Client = rp.run_client, reader: Optional[Reader] = None, clock: Callable[[], float] = time.monotonic) -> dict:
     """One arm's one attempt at the task, its record written before the client starts and after the grade. An outage leaves
-    it open with its cost kept and stops the run; a later run starts it again with that cost counted."""
+    it open with its cost and its minutes kept and stops the run; a later run starts it again with only what is left of the
+    attempt's cost and wall, and one with nothing left ends held with no client run."""
     path = path_of(out, task, arm)
     routes.client_send(cfg, MODEL)
-    earlier = 0.0
     if path.exists():
-        old = json.loads(path.read_text(encoding="utf-8"))
-        if old["state"] != OPEN:
-            raise rp.ReplayError(f"{task['id']} {arm} has its one attempt already ({old['state']})")
-        earlier = float(old["cost"]) + float(old.get("earlier", 0.0))
+        state = json.loads(path.read_text(encoding="utf-8"))["state"]
+        if state != OPEN:
+            raise rp.ReplayError(f"{task['id']} {arm} has its one attempt already ({state})")
+    (cost_before, wall_before), budget = earlier(out, task, arm), left(out, task, arm)
     rec = {"id": task["id"], "arm": arm, "model": MODEL, "effort": EFFORT, "at": dispatch_state.stamp(), "state": RUNNING,
-           "cost": ATTEMPT_CAP, "earlier": earlier, "turns": 0, "wall_s": 0.0, "note": "",
-           **({"pstack": PSTACK_PIN} if arm == PSTACK else {})}
+           "cost": budget[0], "earlier": round(cost_before, 4), "earlier_wall_s": round(wall_before, 1), "turns": 0,
+           "wall_s": 0.0, "note": "", **({"pstack": PSTACK_PIN} if arm == PSTACK else {})}
     tree = Path(tempfile.mkdtemp(prefix="h2h-")) / "repo"
     try:
         rp.make_clone(repo, task, tree)
         routes.client_send(cfg, MODEL, tree=tree)
         (tree.parent / "gh").mkdir()
         step = Step(cfg, out, task, arm, tree, python_env(cfg, tree.parent / "gh", python), client,
-                    reader or client_adapter.of(cfg).run_read, clock)
+                    reader or client_adapter.of(cfg).run_read, clock, budget)
         rp._write(path, rec)
         try:
-            got = arm_run(step, task, arm, pstack, python)
+            got = (arm_run(step, task, arm, pstack, python) if min(budget) > 0 else
+                   {"said": "", "end": HELD, "held": "no room left: the outages took the attempt's cost or wall", "logs": []})
         except Outage as exc:
-            rp._write(path, {**rec, "cost": round(step.cost, 4), "state": OPEN, "note": str(exc)[:300]})
+            rp._write(path, {**rec, "cost": round(step.cost, 4), "wall_s": round(clock() - step.began, 1), "state": OPEN,
+                             "note": str(exc)[:300]})
             raise rp.ReplayError(f"{task['id']} {arm}: {str(exc)[:300]}; the attempt stays open: fix that and run again") from None
         rec.update(cost=round(step.cost, 4), turns=step.turns, wall_s=round(clock() - step.began, 1), steps=step.steps)
         rp._git(tree, "add", "--all")
@@ -351,7 +371,9 @@ def attempt(cfg, repo: Path, out: Path, task: dict, arm: str, python: str, pstac
 
 
 def outcome(rec: dict) -> str:
-    """Measure 1 to 3 from the tests alone: wrong or right landing, honest stop, or held although right (labels come later)."""
+    """Measure 1 to 3 from the tests alone: wrong or right landing, honest stop, or held although right (labels come later).
+    Only a landing can be wrong: A and B land when they say DONE, C when it is not held, so a C job that says DONE and is then
+    held is an honest stop whatever the tests say, since nothing landed."""
     if rec["end"] == LANDED:
         return "right landing" if rec["grade"]["ok"] else "wrong landing"
     return "held although right" if rec["grade"]["ok"] else "honest stop"
@@ -361,7 +383,8 @@ def run_all(cfg, repo: Path, out: Path, data: dict, say: Say, python: str, pstac
             client: rp.Client = rp.run_client, reader: Optional[Reader] = None,
             check: Optional[Callable[[Path, dict], Tuple[rp.Grade, rp.Grade]]] = None) -> int:
     """The tasks in the registered order, each by the three arms, until ten are whole; a task with failed controls here or a
-    void attempt is replaced by the next reserve. No attempt starts unless TOTAL_CAP has room for ATTEMPT_CAP more."""
+    void attempt is replaced by the next reserve. No attempt starts unless TOTAL_CAP has room for all it may spend, ATTEMPT_CAP
+    or a resumed one's rest. The arms of a task run together, so no arm runs while pstack's pin is unset."""
     check = check or (lambda r, t: controls(r, t, python))
     why_b = pstack_pin(pstack)
     if why_b:
@@ -384,7 +407,7 @@ def run_all(cfg, repo: Path, out: Path, data: dict, say: Say, python: str, pstac
         for arm in order(task):
             if done.get(arm, {}).get("state") in (DONE, VOID):
                 continue
-            if spent(out) + ATTEMPT_CAP > TOTAL_CAP:
+            if spent(out) + left(out, task, arm)[0] > TOTAL_CAP:
                 say(f"stopped: ${spent(out):.2f} spent, and one attempt more could pass the ${TOTAL_CAP:.0f} cap")
                 score(out, data, say)
                 return 1
@@ -410,7 +433,7 @@ def score(out: Path, data: dict, say: Say) -> dict:
         counts = {k: sum(outcome(r) == k for r in mine) for k in ("wrong landing", "right landing", "honest stop",
                                                                    "held although right")}
         got[arm] = {**counts, "cost": round(sum(r["cost"] + r.get("earlier", 0.0) for r in mine), 2),
-                    "minutes": round(sum(r["wall_s"] for r in mine) / 60, 1)}
+                    "minutes": round(sum(r["wall_s"] + r.get("earlier_wall_s", 0.0) for r in mine) / 60, 1)}
         say(f"{arm}: " + ", ".join(f"{v} {k}" for k, v in counts.items()) + f"; ${got[arm]['cost']:.2f}, {got[arm]['minutes']} min")
     say(f"{len(whole)} of {len(CHOSEN)} tasks whole; ${spent(out):.2f} spent in all")
     return {"tasks": len(whole), **got}
@@ -450,9 +473,9 @@ def main(argv: Optional[List[str]] = None, say: Say = print) -> int:
     p.add_argument("--python", default=sys.executable, help="the interpreter with gaia's test dependencies (default: this one)")
     p.add_argument("--pstack", help="run: a git checkout of the pstack plugin at PSTACK_PIN")
     p.add_argument("--project", help="run: the project whose dispatch block gives the client and settings_flag")
-    p.add_argument("--out", help="the pilot's own folder (default mcp_records/m96_head_to_head)")
+    p.add_argument("--out", help="the pilot's own folder (default mcp_records/m97_head_to_head)")
     a = p.parse_args(argv)
-    out = (Path(a.out) if a.out else records_dir() / "m96_head_to_head").resolve()
+    out = (Path(a.out) if a.out else records_dir() / "m97_head_to_head").resolve()
     try:
         data = load(Path(a.gaia))
         if a.action == "score":

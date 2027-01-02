@@ -626,7 +626,7 @@ def check(repo: str, spec: str, run: Runner = run_process, env: Optional[dict] =
         results.append(prose)
     results += precheck_checks.fix_cause_results(repo, base, head, run, Result, (caps or {}).get("off", ()),
                                                  changed_lines(run, repo, base, head),
-                                                 changed_files(run, repo, base, head))
+                                                 changed_files(run, repo, base, head), (caps or {}).get("false_docs"))
     results += precheck_checks.ui_copy_check(repo, base, head, ui_sources, Result, ui_flows)
     if screens:
         results += ui_screens.check(repo, head, screens, changed_files(run, repo, base, head), Result)

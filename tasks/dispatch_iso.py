@@ -247,7 +247,8 @@ def _held(run_in: RunIn, clone: str, name: str, shas: Tuple[str, ...], env: dict
 
 def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subprocess.run) -> Job:
     """The clone made or moved onto the job's branch at the host tree's head from a bundle of the host's repository (refused when
-    it holds uncommitted work), with the host's origin/<trunk> set there each time, carrying the owner's git identity, and the
+    it holds uncommitted work), with the host's origin/<trunk> set there each time, carrying the owner's git identity, the
+    job's aids written there (tasks/dispatch_clone_aids.py, whose settings file the client is started with), and the
     command line and environment that run the client in it."""
     run_in = cfg.run_in
     try:
@@ -278,7 +279,10 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
         raise IsoError(f"run_in: the clone {clone} could not be prepared: {exc}") from exc
     if out.returncode != 0:
         raise IsoError(f"run_in: the clone {clone} could not be prepared (exit {out.returncode}): {said(out)}")
-    argv = entry(run_in, clone, name, "run", *inner(command, cfg.client, (cfg.settings_flag, cfg.mcp_flag)), interactive=True, names=names)
+    from tasks import dispatch_clone_aids
+    aids = dispatch_clone_aids.write(cfg, rec, tree, clone, name, env, run)
+    argv = entry(run_in, clone, name, "run", *inner(command, cfg.client, (cfg.settings_flag, cfg.mcp_flag)), *aids,
+                 interactive=True, names=names)
     return Job([shutil.which(argv[0]) or argv[0], *argv[1:]], run_env, clone, name, names, env)
 
 

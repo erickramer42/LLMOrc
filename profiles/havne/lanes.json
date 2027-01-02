@@ -65,6 +65,7 @@
     "caps_functions": "scripts/tidy-size-baseline.txt",
     "passed_records": ["Testing/land/merged/{sha}"],
     "checks_off": ["script-modes"],
+    "false_docs": {"commits": 200, "hits": 0, "false_hits": 0},
     "fix_rounds": "quick",
     "first_pushes": "quick",
     "fix_round_suites": ["bash", "scripts/verify-turn.sh", "--no-cross", "-R", "{ctest}"],
@@ -210,6 +211,19 @@
         "^(core/src/.+\\.(c|cc|cpp|h|hpp)|cli/operation/operation_run\\.cpp|cli/.+/write_.+\\.(cpp|h))$"
       ],
       "mutate_stop_after": 1800,
+      "mutate_reuse": {
+        "no_code": [
+          "^docs/.+\\.(md|png|gif|jpg|svg)$",
+          "^changelog\\.d/[^/]+\\.(md|txt)$"
+        ],
+        "comments": [
+          "^(core|cli|app|surrogate)/.+\\.(c|cc|cpp|h|hpp)$"
+        ],
+        "markers": [
+          "Testing:",
+          "^\\s*(//+|\\*)\\s{2,}\\S"
+        ]
+      },
       "queue": "linux",
       "src_env": "HAVNE_WSL_SRC",
       "jobs": 4,

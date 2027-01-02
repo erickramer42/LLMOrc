@@ -76,8 +76,7 @@ from agent_tools import (  # noqa: E402
     unittest_log,
     usage_log,
     where,
-    where_clangd,
-    where_multi,
+    where_cli,
     why,
 )
 from agent_tools.cli_batch import batch_command  # noqa: E402
@@ -353,39 +352,8 @@ def mutants_command(args) -> int:
     return status
 
 
-def where_multi_command(args) -> int:
-    try:
-        shown, sections = where_multi.run(args.repo, args.commit, args.symbol, args.grep, args.read, args.paths, args.cap,
-                                          args.clangd)
-    except where.WhereError as exc:
-        print(f"cannot answer where: {exc}", file=sys.stderr)
-        return 2
-    if args.json:
-        return _json(where_multi.as_json(shown, sections, args.cap), shown.status)
-    print("\n".join(shown.lines))
-    return shown.status
-
-
 def where_command(args) -> int:
-    if len(args.symbol) != 1 or args.grep or args.read:
-        if not (args.symbol or args.grep or args.read):
-            print("cannot answer where: name a symbol, a --grep pattern or a --read file", file=sys.stderr)
-            return 2
-        return where_multi_command(args)
-    try:
-        answer = where.find(args.repo, args.symbol[0], args.commit or "HEAD")
-    except where.WhereError as exc:
-        print(f"cannot answer where: {exc}", file=sys.stderr)
-        return 2
-    status = 0 if answer.definitions else 1
-    if not (answer.definitions or answer.callers or answer.tests or answer.left_out):
-        print(f"no {args.symbol[0]} in the code files at {answer.commit[:12]}", file=sys.stderr)
-        return 1
-    answer, notes = where_clangd.refine(args.repo, answer, args.clangd)
-    if args.json:
-        return _json(where.as_json(answer) | {"digest": where.describe(answer) + notes, "clangd": notes}, status)
-    print("\n".join(where.describe(answer) + notes))
-    return status
+    return where_cli.run(args, _json)
 
 
 def why_command(args) -> int:

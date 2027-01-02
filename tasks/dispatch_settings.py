@@ -66,6 +66,7 @@ SETTABLE = {s.key: s for s in (
     _dispatch("light_start", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) starts without the client\'s git instructions and status and with the default output style, the arm in the job record; null removes it', "off"),
     _dispatch("multi_read", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) has the one-call `where --grep --read` command named in its brief and a hint after four single search or read turns in a row, the arm in the job record; null removes it', "off"),
     _dispatch("job_lookup", 'an object {"one_in": n}: one in n new jobs (by a hash of the item) has the files and symbols its item names looked up at its base commit with the `where` index and listed in its brief, under a size cap, the arm in the job record; null removes it', "off"),
+    _dispatch("plan_check", 'an object {"one_in": n}: one in n new items of size M or tagged safety (by a hash of the item) writes its plan before any code and has one bounded read check it for blockers, the arm, the plan and the blockers in the job record; null removes it', "off"),
     _dispatch("fix_model_arm", 'an object {"model": name, "one_in": n}: one in n new non-safety items (by a hash of the item) takes its fix rounds on that model until a mechanical sign moves it up, the arm and the sign in the job record; null removes it', "off"),
     _dispatch("budgets", "an object of numbers above 0 for max_tokens, max_wall_min, max_cost_usd, stall_min, max_tool_min, max_tool_wait_min", "none"),
 )}

@@ -4,7 +4,7 @@ import json
 import os
 import re
 
-from agent_tools import generated_files, parity_config, precheck_caps, precheck_checks, ui_copy, ui_screens
+from agent_tools import false_docs, generated_files, parity_config, precheck_caps, precheck_checks, ui_copy, ui_screens
 from agent_tools import ui_flows as flow_copy
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -79,18 +79,19 @@ def precheck(proj) -> dict:
     templates with {sha} (under the main checkout, the git common directory's parent) whose file marks a commit another tool
     already verified, so a push of it skips the pre-push checks, and fix_rounds and first_pushes, each full (the default)
     or quick, with fix_round_suites, fix_round_ci, fix_round_ci_local and fix_round_log, a dispatcher job's quick push (precheck_quick.py),
-    and checks_off, the fix-cause checks the project turns off by name (precheck_checks.OFF)."""
+    and checks_off, the fix-cause checks the project turns off by name (precheck_checks.OFF), and false_docs, the
+    {commits, hits, false_hits} replay numbers that let the false-docs check refuse (false_docs.refuses)."""
     # trap: precheck imports this module and precheck_quick imports precheck, so a top-level import is a cycle
     from agent_tools import precheck_quick
     section = _paths(proj, "precheck", "compile_db", *precheck_caps.KEYS, *precheck_quick.KEYS,
                      lists=("test_paths", "passed_records", "checks_off", *precheck_quick.LISTS),
-                     raw=("generated", "parity", "checks", "screens", *precheck_quick.RAW))
+                     raw=("generated", "parity", "checks", "screens", "false_docs", *precheck_quick.RAW))
     bad = precheck_quick.problem(section)
     bad = bad or (generated_files.problem(section["generated"]) if "generated" in section else "")
     bad = bad or (parity_config.problem(section["parity"]) if "parity" in section else "")
     if not bad and "checks" in section and precheck_checks.problem(section["checks"]):
         bad = f"checks: {precheck_checks.problem(section['checks'])}"
-    bad = bad or precheck_caps.problem(section) or precheck_checks.off_problem(section)
+    bad = bad or precheck_caps.problem(section) or precheck_checks.off_problem(section) or false_docs.problem(section)
     if not bad and "screens" in section:
         bad = f"screens: {ui_screens.problem(section['screens'])}" if ui_screens.problem(section["screens"]) else ""
     for template in section.get("passed_records", []):
