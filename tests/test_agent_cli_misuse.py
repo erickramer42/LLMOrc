@@ -77,9 +77,9 @@ class UnknownChoiceTest(unittest.TestCase):
         self.assertIn("unknown command 'zzqx'; nothing close", err)
 
     def test_a_short_choice_list_is_still_listed_whole(self):
-        status, _, err = call("roadmap", "show")
+        status, _, err = call("roadmap", "list", "--state", "shut")
         self.assertEqual(status, 2)
-        self.assertIn("invalid choice: 'show' (choose from", err)
+        self.assertIn("invalid choice: 'shut' (choose from", err)
 
     def test_the_misuse_line_logged_is_the_short_refusal(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -405,6 +405,9 @@ def done(cfg: Config, key: str, sha: str, clock=now_utc, run=None) -> dict:
     if "report" in finished:
         from agent_tools import report_bug
         report_bug.tell_done(finished)
+    if "issue" in finished:
+        from agent_tools import issue_intake
+        issue_intake.tell_done(finished)
     return finished
 
 
@@ -743,6 +746,9 @@ def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) ->
         item = intake(cfg, args.title, args.size, [t.strip() for t in args.tags.split(",") if t.strip()],
                       args.detail or "", args.id or "", args.rank or 0, _extra(args), intake_guard(cfg, project), warn)
         return item, [f"added {line(item)}"]
+    if action in ("from-issue", "released"):
+        from agent_tools import issue_intake
+        return issue_intake.run(args, cfg, project, warn)
     if action == "rank":
         item = move(cfg, args.id, args.rank)
         return item, [f"{item['id']} is now rank {item['rank']}"]
@@ -766,7 +772,7 @@ def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) ->
 
 
 NEEDS = {"gate": ("id",), "take": ("id", "lane"), "done": ("id", "sha"), "add": ("id", "title", "rank", "size"),
-         "intake": ("title", "size", "tags"), "rank": ("id", "rank"), "ready": ("id",)}
+         "intake": ("title", "size", "tags"), "rank": ("id", "rank"), "ready": ("id",), "from-issue": ("id", "title", "detail")}
 
 
 def main(args) -> int:
@@ -788,7 +794,7 @@ def main(args) -> int:
         payload, lines = _run(args, cfg, proj.name, warned)
     except (RoadmapError, lane_status.LaneStatusError) as exc:
         print(f"cannot {args.action} the roadmap: {exc}", file=sys.stderr)
-        return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready", "gate") else 2
+        return 1 if args.action in ("take", "done", "add", "intake", "rank", "ready", "gate", "from-issue", "released") else 2
     for warning in warned:
         print(warning, file=sys.stderr)
     if args.json:
