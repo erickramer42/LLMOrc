@@ -15,7 +15,7 @@ file in [file-map.md](docs/file-map.md).
 | Judge | `j36-hosted-refuted-demotes` ([review-pipeline-checks.md](docs/decisions/review-pipeline-checks.md)) |
 | Context-pack format | `f6-diff-facts` for the local reader, computed facts on by default ([ADR-0069](docs/decisions/pr-reviews.md#adr-0069-computed-facts-in-the-reviewers-pack-on-by-default-for-the-local-reader)); `f3-diff-authoritative` with the facts off |
 | Models | reviewer `laguna-xs-2.1`, engineer `gemma4:12b`, on Ollama (either role also runs on an OpenAI-compatible server: the golden suite's three model fixtures pass with both roles on Ollama's `/v1` endpoint at `942ea26`; ADR-0008); `NUM_CTX` 24576, `NUM_PREDICT` 12288 |
-| Tests | over 7100 regression tests and 115 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
+| Tests | over 7200 regression tests and 115 MCP server tests, no model needed; CI on Python 3.11 and 3.13 |
 | MCP server | `mcp_server` 0.22.0 over stdio or HTTP, scoped tokens, tenants, audit log, metrics, resumable jobs shared by servers on one store, web dashboard with a cost view ([ADR-0003](docs/decisions/mcp-server.md#adr-0003-mcp-server), [ADR-0015](docs/decisions/mcp-web-and-deploy.md#adr-0015-a-web-api-and-dashboard-beside-the-mcp-endpoint)) |
 | Pull request reviews | Havne's required reviewer since 2026-12-03; 272 pull requests read by 2026-12-16 ([scorecard](docs/results.md#pull-request-reviews-in-production)) |
 
@@ -30,6 +30,7 @@ carry comments that name the bug.
 
 Open measurements only, one line each; the entry holds the rest, and a measurement leaves once its result is in it.
 
+- [M-95](docs/decisions/measurements-95-on.md#m-95-sonnet-on-m-89s-non-safety-reference-heads-and-ten-controls-one-read-each) Sonnet on M-89's 33 heads: registered, no read; next the run, 30 USD at most.
 - [M-92](docs/decisions/measurements-82-on.md#m-92-four-local-reviewer-models-on-corpus-v4-held-out) four local reviewer models on held-out corpus v4: 469 GPU reads running (about 44 h); Opus baseline 55 of 67 read, unscored; next its second run, the 12 left.
 - [M-90](docs/decisions/measurements-55-60.md#m-90-lumos-development-reads-of-corpus-v2-through-the-board-three-per-fixture) Lumo's development reads of corpus v2: scripts built (#510), no repository or read; next the canary, then 27 reads.
 - [M-93](docs/decisions/measurements-61-on.md#m-93-the-coordinator-restart-for-two-weeks-on-llmorchestrator) coordinator restart, two-week trial here: registered, off, event log built; next the start, by 2027-01-06.

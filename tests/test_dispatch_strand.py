@@ -574,6 +574,42 @@ class Prune(Repos):
         git(tree, "push", "-q", "backup", f"HEAD:refs/heads/{branch}")
         self.assertTrue(self.judge(rec)[branch].delete)
 
+    def test_a_branch_gone_from_origin_after_the_first_fetch_is_pruned_and_only_dispatch_refs_of_origin_are(self):
+        branch, tree = self.branch(back=True)
+        git(self.repo, "push", "-q", "origin", "main:refs/heads/other/x")
+        git(self.repo, "fetch", "-q", "origin")
+        git(self.repo, "fetch", "-q", "backup")
+        refs = {"origin": f"refs/remotes/origin/{branch}", "other": "refs/remotes/origin/other/x", "backup": f"refs/remotes/backup/{branch}"}
+        for name in refs.values():
+            self.assertEqual(tried(self.repo, "rev-parse", "--verify", "--quiet", name), 0, name)
+        git(self.origin, "branch", "-D", branch)
+        git(self.origin, "branch", "-D", "other/x")
+        git(self.backup, "branch", "-D", branch)
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return subprocess.run(cmd, **kw)
+
+        verdicts = dispatch_prune.apply(self.cfg, [self.record(branch, tree)], self.hub, self.said.append, run=run)
+        self.assertEqual((verdicts, self.said, [c for c in calls if "--delete" in c]), ([], [], []))
+        self.assertEqual({k: tried(self.repo, "rev-parse", "--verify", "--quiet", v) for k, v in refs.items()}, {"origin": 1, "other": 0, "backup": 0})
+        git(self.repo, "config", "fetch.prune", "true")
+        self.assertEqual(dispatch_prune.plan(self.cfg, [], self.hub), [])
+        self.assertEqual({k: tried(self.repo, "rev-parse", "--verify", "--quiet", v) for k, v in refs.items()}, {"origin": 1, "other": 0, "backup": 0})
+
+    def test_a_failed_remote_delete_says_the_end_of_gits_error_behind_a_long_warning(self):
+        branch, tree = self.branch(commits=0)
+        git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.write_text(f"#!/bin/sh\necho 'LONGWARN {'w' * 400}' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        verdict = dispatch_prune.apply(self.cfg, [self.record(branch, tree)], self.hub, self.said.append)[0]
+        self.assertFalse(verdict.delete)
+        self.assertIn("kept: the remote branch delete failed: ", verdict.why)
+        self.assertIn("failed to push some refs", verdict.why)
+        self.assertNotIn("LONGWARN", verdict.why)
+
     def test_the_dry_run_deletes_nothing_and_the_stop_switch_holds_the_apply(self):
         branch, tree = self.branch(commits=0)
         git(tree, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")

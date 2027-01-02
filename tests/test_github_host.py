@@ -259,7 +259,9 @@ LITERAL = re.compile(r"github(?:\\)?\.com", re.I)
 CODE = (".py", ".sh", ".yml", ".yaml", ".js", ".ts", ".tsx", ".toml", ".cfg", ".ps1")
 SKIP = ("tests/", "docs/", "web/node_modules/")
 HELPER = "tasks/github_host.py"
-ALLOWED = (("llmorch/diff_input.py", re.compile(r"git-lfs\.github\.com|hawser\.github\.com")),)
+TOOLS_OWN_REPOSITORY = re.compile(r"https://github\.com/erickramer42/LLMOrc/")
+ALLOWED = (("llmorch/diff_input.py", re.compile(r"git-lfs\.github\.com|hawser\.github\.com")),
+           (".github/ISSUE_TEMPLATE/config.yml", TOOLS_OWN_REPOSITORY), ("pyproject.toml", TOOLS_OWN_REPOSITORY))
 
 
 def literals(path: str, text: str) -> list:
@@ -279,7 +281,9 @@ class LiteralGuardTests(unittest.TestCase):
                                   ("tasks/github_host.py", line, 0), ("tests/test_x.py", line, 0), ("docs/usage.md", line, 0),
                                   ("README.md", line, 0), ("tasks/new.py", "HOST = 'git.example.com'\n", 0),
                                   ("llmorch/diff_input.py", 'X = "version https://git-lfs.github.com/spec/"\n', 0),
-                                  ("llmorch/diff_input.py", line, 1)):
+                                  ("llmorch/diff_input.py", line, 1),
+                                  ("pyproject.toml", 'Issues = "https://github.com/erickramer42/LLMOrc/issues"\n', 0),
+                                  ("pyproject.toml", line, 1), ("tasks/new.py", "U = 'https://github.com/erickramer42/LLMOrc/'\n", 1)):
             with self.subTest(path=path, text=text):
                 self.assertEqual(len(literals(path, text)), count)
 

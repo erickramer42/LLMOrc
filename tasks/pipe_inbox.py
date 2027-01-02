@@ -15,11 +15,25 @@ STAMP = "%Y-%m-%dT%H:%M:%SZ"
 LANE_FILE = "agent_tools-lane"
 
 
-def notify_entry(projects_file: Path, project: str) -> Optional[dict]:
+def project_block(projects_file: Path, project: str, key: str):
+    """The project's `key` block in the projects file, read with no check; None when it or the file cannot be read."""
     try:
-        return json.loads(profile_pin.read_path(Path(projects_file)).read_text(encoding="utf-8"))["projects"][project].get("notify")
+        return json.loads(profile_pin.read_path(Path(projects_file)).read_text(encoding="utf-8"))["projects"][project].get(key)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def notify_entry(projects_file: Path, project: str) -> Optional[dict]:
+    return project_block(projects_file, project, "notify")
+
+
+def report_inbox(projects_file: Path, project: str, coordinator: str, home: Path) -> Optional[Path]:
+    """The coordinator's named inbox, where tasks.dispatch_notify sends the dispatcher's lines, when the project's
+    dispatch.report_to names the coordinator (unset names it too, as tasks.dispatch_config reads it); else None."""
+    entry = project_block(projects_file, project, "dispatch")
+    if not coordinator or not isinstance(entry, dict) or (entry.get("report_to") or coordinator) != coordinator:
+        return None
+    return session_inbox(project, coordinator, home)
 
 
 def inbox_path(projects_file: Path, project: str) -> Optional[Path]:

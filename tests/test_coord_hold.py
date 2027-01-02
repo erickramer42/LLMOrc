@@ -11,7 +11,8 @@ from unittest import mock
 from agent_tools import coord, coord_checks, coord_run, coord_save
 from plugin.hooks import common
 from plugin.hooks import coord_restart as hook
-from tasks import coord_hold, pipe_inbox, pr_notify
+from tasks import coord_hold, dispatch_notify, pipe_inbox, pr_notify
+from tasks.board import Board
 from tasks.coord_restart_config import RestartConfig, parse
 from tasks.projects import load_project
 from tests.coord_support import CoordCase
@@ -237,6 +238,79 @@ class HookHoldTests(CoordCase):
         self.assertEqual((saved_line["event"], saved_line["trigger"], saved_line["confirmed_utc"], saved_line["tokens"]),
                          ("saved", "hook", "T", 200_000))
         self.assertTrue(coord_hold.gate(self.box, ["l2"]))
+
+    def test_a_dispatcher_line_to_the_named_inbox_is_held_and_each_inbox_is_released_to_its_fresh_session(self):
+        """dispatch_notify sends to the coordinator's named inbox when report_to names it (unset names it too): the
+        hold covers it beside notify.inbox_file, each held line keeps its inbox, and each inbox is released once it
+        was written for the fresh session, a failed send keeping its lines. A window of the old shape holds its one."""
+        home = self.tmp / "home"
+        named = pipe_inbox.session_inbox("demo", "lane1", home)
+        named.parent.mkdir(parents=True)
+        sent, refuse = [], {}
+
+        def deliver(to, lines):
+            if refuse.get(Path(to)):
+                return refuse[Path(to)]
+            sent.append((Path(to), list(lines)))
+            return ""
+
+        def box(where, socket):
+            where.write_text(json.dumps({"socket": socket, "token": "k"}), encoding="utf-8")
+
+        def release():
+            return coord_hold.release("demo", "lane1", deliver, fresh=True)
+
+        for n, report in enumerate((None, "lane1", "other")):
+            draft = f"a #{n} draft"
+            with self.subTest(report_to=report):
+                self.configure({"lane_prefix": "lane", "coordinator": "lane1", "state_dir": "state", "restart": {}},
+                               notify={"inbox_file": str(self.box)},
+                               dispatch={} if report is None else {"report_to": report})
+                proj, rule = load_project("demo", self.projects), common.load(common.parse(self.argv()))
+                sent.clear()
+                box(self.box, "old"), box(named, "old-named")
+                coord_hold.notice_hold.write(coord_hold.path_of("demo", "lane1", "held.json"), [])
+                coord_hold.path_of("demo", "lane1", "window.json").unlink(missing_ok=True)
+                with mock.patch.object(Path, "home", return_value=home):
+                    self.assertEqual(coord.hold_lines(proj, rule, "s1", self.projects), "")
+                notify = dispatch_notify.notifier(SimpleNamespace(project="demo", report_to="lane1"),
+                                                  Board(projects_file=self.projects), home)
+                with mock.patch.object(pr_notify, "send") as wire:
+                    self.assertFalse(notify(f"dispatch:a:{n}:draft", draft).startswith("notify:"))
+                    self.assertEqual(pr_notify._deliver(self.box, ["p1"]), "")
+                if report == "other":
+                    self.assertEqual([c.args[0] for c in wire.call_args_list], ["old-named"],
+                                     "no hold for the named inbox of a project whose report_to names another")
+                    self.assertEqual(self.held_at("lane1"), [(str(self.box), "p1")])
+                    continue
+                self.assertEqual(wire.call_args_list, [])
+                self.assertEqual(self.held_at("lane1"), [(str(named), draft), (str(self.box), "p1")])
+                self.assertIn("has not written", release())
+                box(self.box, "new")
+                self.assertIn(f"has not written {named}", release())
+                self.assertEqual(sent, [(self.box, ["p1"])], "the written inbox goes on while the other waits")
+                box(named, "new-named")
+                refuse[named] = "pipe new-named closed"
+                self.assertEqual(release(), "pipe new-named closed")
+                self.assertEqual(self.held_at("lane1"), [(str(named), draft)], "a failed send keeps its line")
+                refuse.clear()
+                self.assertEqual(release(), "")
+                self.assertEqual(sent, [(self.box, ["p1"]), (named, [draft])])
+                self.assertEqual((self.held_at("lane1"), coord_hold.window("demo", "lane1")), ([], {}))
+
+        sent.clear()
+        box(self.box, "old")
+        coord_hold.notice_hold.write(coord_hold.path_of("demo", "lane1", "held.json"), [])
+        coord_hold.path_of("demo", "lane1", "window.json").write_text(json.dumps(
+            {"to": str(self.box), "socket": "old", "session_id": "s1", "since": "2027-01-15T09:20:00Z"}), encoding="utf-8")
+        self.assertEqual((coord_hold.gate(self.box, ["o1"]), coord_hold.gate(named, ["o2"])), (True, False))
+        self.assertIn("has not written", release())
+        box(self.box, "new")
+        self.assertEqual((release(), sent), ("", [(self.box, ["o1"])]))
+
+    def held_at(self, coordinator):
+        return [(e["to"], e["text"]) for e in coord_hold.notice_hold.read(
+            coord_hold.path_of("demo", coordinator, "held.json"))]
 
     def test_a_hold_that_cannot_open_is_logged_and_the_ask_still_goes_out(self):
         self.run_hook("SessionStart")
