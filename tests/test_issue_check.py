@@ -136,9 +136,9 @@ class WorkflowTests(unittest.TestCase):
         safe = "    steps:\n      - env:\n          T: ${{ github.event.issue.title }}\n        run: echo \"$T\"\n"
         self.assertEqual(issue_check.run_step_problems(safe), [])
 
-    def test_the_workflow_has_issues_write_only_and_reads_the_event_file(self):
+    def test_the_workflow_has_contents_read_and_issues_write_only_and_reads_the_event_file(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("on:\n  issues:\n    types: [opened]\npermissions:\n  issues: write\njobs:\n", text)
+        self.assertIn("on:\n  issues:\n    types: [opened]\npermissions:\n  contents: read\n  issues: write\njobs:\n", text)
         self.assertEqual(re.findall(r"^\s*permissions:", text, re.M), ["permissions:"])
         self.assertNotIn("github.event", text)
         self.assertIn('run: python3 -m tasks.issue_check "$GITHUB_EVENT_PATH"', text)

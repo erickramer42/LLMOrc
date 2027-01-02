@@ -1,6 +1,5 @@
 """An accepted outside issue as a roadmap item in the triager's words, its done comment and its close at release; the issue's text is compared, never printed, stored or handed on."""
 
-import contextlib
 import json
 import re
 import sys
@@ -84,7 +83,7 @@ def tell_done(item: dict, hub=None) -> None:
     try:
         (hub or hub_for(project)).comment_issue(number, f"The fix for this issue landed as {str(item['sha'])[:12]}. It ships in "
                                                         "the next release, and this issue closes then.")
-    except (HubError, roadmap.RoadmapError) as exc:
+    except (HubError, roadmap.RoadmapError, OSError) as exc:
         print(f"the done comment for {item['id']} was not posted on issue #{number}: {exc}", file=sys.stderr)
 
 
@@ -101,9 +100,10 @@ def closed(cfg: roadmap.Config) -> list[str]:
     return [k for k in data.get("closed", []) if isinstance(k, str)] if isinstance(data, dict) else []
 
 
-def _mark(cfg: roadmap.Config, key: str) -> None:
+def _mark(cfg: roadmap.Config, key: str, on: bool = True) -> None:
+    """Adds key to the ledger, or takes it out; raises RoadmapError or OSError when the ledger cannot be written."""
     with roadmap.locked(cfg.file):
-        keys = [*closed(cfg), key]
+        keys = [k for k in closed(cfg) if k != key] + ([key] if on else [])
         path = ledger(cfg)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent, delete=False,
                                          prefix=f".{path.name}.") as handle:
@@ -112,7 +112,9 @@ def _mark(cfg: roadmap.Config, key: str) -> None:
 
 
 def released(cfg: roadmap.Config, ref: str = RELEASE, hub=None, run=None) -> list[str]:
-    """Closes, once, the issue of each done item whose commit the release ref holds (the dev-to-main merge); a line per issue."""
+    """Closes, once, the issue of each done item whose commit the release ref holds (the dev-to-main merge); a line per issue.
+    The ledger mark goes in before the close and comes out when the close fails, so a close is never made twice; a ledger that
+    cannot be written stops the run before that close."""
     from tasks.dispatch_hub import HubError
     if lane_status._git(cfg.root, ["rev-parse", "--verify", "--quiet", ref], run)[0] != 0:
         raise roadmap.RoadmapError(f"no ref {ref}: fetch first, or pass --ref")
@@ -126,13 +128,23 @@ def released(cfg: roadmap.Config, ref: str = RELEASE, hub=None, run=None) -> lis
             continue
         project, number = found
         try:
+            _mark(cfg, item["id"])
+        except (roadmap.RoadmapError, OSError) as exc:
+            lines.append(f"issue #{number} ({item['id']}) not closed, and no issue after it: {ledger(cfg).name} cannot be "
+                         f"written, so a close would be made again at the next run: {exc}")
+            break
+        try:
             (hub or hub_for(project)).close_issue(number, f"Released: the fix ({str(item['sha'])[:12]}) is on "
                                                           f"{ref.removeprefix('origin/')}.")
-        except HubError as exc:
-            lines.append(f"issue #{number} ({item['id']}) not closed: {exc}")
+        except (HubError, roadmap.RoadmapError, OSError) as exc:
+            line = f"issue #{number} ({item['id']}) not closed: {exc}"
+            try:
+                _mark(cfg, item["id"], on=False)
+            except (roadmap.RoadmapError, OSError) as undo:
+                line += (f"; {ledger(cfg).name} still names {item['id']}, so no run closes it: take {item['id']} out of it "
+                         f"by hand ({undo})")
+            lines.append(line)
             continue
-        with contextlib.suppress(roadmap.RoadmapError):
-            _mark(cfg, item["id"])
         lines.append(f"issue #{number} ({item['id']}) closed")
     return lines or [f"no issue to close: no done item with an issue is newly on {ref}"]
 
