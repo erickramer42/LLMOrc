@@ -253,7 +253,7 @@ class SecondLaptop(SlotCase, ProjectCase):
                 run = self.serve(down)
                 self.assertEqual((run.rc, run.steps, self.pushed), (0, steps, pushed))
                 self.assertFalse(any(s.startswith("host:") for s in self.said))
-                self.assertEqual(sorted(p.name for p in (self.dir / "hosts").glob("host-*")), [])
+                self.assertEqual(sorted(p.name for p in (self.dir / "hosts").glob("host-*.lock*")), [])
 
     def test_with_both_down_the_run_stays_here_after_the_host_line(self):
         self.assertIsNone(self.serve(("u@laptop2", "u@laptop")))

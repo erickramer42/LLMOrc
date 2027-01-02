@@ -90,7 +90,8 @@ def _build(proj, repo: str, section: dict, regex: str, work: Path, locked: Optio
     if section["src_env"] not in plan.env:
         return Result(name, "warn", [f"turn.queues.{section['queue']}.env has no {section['src_env']}: the WSL tree's path"])
     report, log = work / "report.json", work / "build.log"
-    placement = host_place.rule_targets("parity", plan, env, build_slots.plan_remote(plan), plan.rule.name,
+    placement = host_place.rule_targets("parity", plan, env, build_slots.plan_remote(plan),
+                                        getattr(getattr(plan, "rule", None), "name", ""),
                                         getattr(proj, "name", ""))
     if placement.targets:
         got = _on_host(repo, section, regex, root, plan, env, where, placement, report, log, getattr(proj, "name", ""))
