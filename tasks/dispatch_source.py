@@ -2,7 +2,7 @@
 
 import subprocess
 from datetime import datetime, timezone
-from typing import Callable, List, NamedTuple, Optional
+from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from agent_tools import followups, lane_status, roadmap
 from tasks import dispatch_job, dispatch_queue, dispatch_state
@@ -50,7 +50,7 @@ def read(project: str) -> Queue:
                                                                                 f"give the tag a new slug=<word>")
         if item:
             seen.add(item.id)
-            items.append(item._replace(release=release_of(row)))
+            items.append(item._replace(release=release_of(row), inputs=inputs_of(row)))
         elif problem:
             problems.append(problem)
     return Queue(items, problems, frozenset(r["id"] for r in rows), frozenset(r["id"] for r in rows if r["state"] == "done"), True)
@@ -61,6 +61,13 @@ def release_of(row: dict) -> Optional[str]:
     tags = row.get("tags") if isinstance(row.get("tags"), list) else []
     return next((t[len(RELEASE_TAG):].strip() for t in tags
                  if isinstance(t, str) and t.startswith(RELEASE_TAG) and t[len(RELEASE_TAG):].strip()), None)
+
+
+def inputs_of(row: dict) -> Tuple[str, ...]:
+    """The local files and folders a roadmap item's `inputs` names, which a run_in job gets copied into its clone
+    (tasks/dispatch_clone_inputs.py); none without the field."""
+    got = row.get("inputs")
+    return tuple(x for x in got if isinstance(x, str) and x.strip()) if isinstance(got, list) else ()
 
 
 def _config(cfg: Config) -> roadmap.Config:

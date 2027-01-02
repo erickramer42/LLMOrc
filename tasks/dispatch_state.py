@@ -293,6 +293,8 @@ def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
         new["urgent"] = True
     if rec.get("release"):
         new["release"] = rec["release"]
+    if rec.get("inputs"):
+        new["inputs"] = list(rec["inputs"])
     if rec.get("docs_turned"):
         new["docs_turned"] = True
     if rec.get("trunk_base"):

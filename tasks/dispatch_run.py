@@ -18,6 +18,7 @@ from tasks import (
     dispatch_cause,
     dispatch_ci_note,
     dispatch_clone_aids,
+    dispatch_clone_inputs,
     dispatch_clone_precheck,
     dispatch_denials,
     dispatch_deny,
@@ -303,11 +304,13 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     pushes nothing). An armed dispatch.job_lookup task round ends in the files and symbols its item names, looked up at the
     tree's HEAD, and its record gains the pack's counts (ADR-0220). An armed dispatch.multi_read job's line names the
     command where the job runs it: the runner's checkout, or under run_in the copy in its clone (dispatch_clone_aids) run by the distro's python3.
+    Under run_in a roadmap item's inputs are named where the clone holds them (dispatch_clone_inputs).
     An armed dispatch.plan_check round 0 closes with the plan it writes before any code and the command that checks it (ADR-0241)."""
     if cfg.run_in:
         found = dispatch_multi_read.note(rec, dispatch_clone_aids.tools(cfg, tree), "python3") if rec.get(dispatch_multi_read.FIELD) else ""
         relay = "" if rec.get("report") else f"{RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, tree)}"
-        return "\n\n".join(x for x in (relay, found, dispatch_job_lookup.note(rec, tree)) if x)
+        given = dispatch_clone_inputs.note(cfg, rec, tree)
+        return "\n\n".join(x for x in (relay, given, found, dispatch_job_lookup.note(rec, tree)) if x)
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
     found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())

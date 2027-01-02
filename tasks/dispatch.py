@@ -415,6 +415,8 @@ def _new(cfg: Config, item: dispatch_queue.Item, records: List[dict], batch: Opt
         rec["urgent"] = True
     if item.release:
         rec["release"] = item.release
+    if item.inputs:
+        rec["inputs"] = list(item.inputs)
     rec["branch"] = dispatch_state.branch_for(item.id, records)
     return dispatch_batch.enter(rec, batch or "", records)
 

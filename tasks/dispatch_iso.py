@@ -22,13 +22,17 @@ SECRET = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 DISTRO = re.compile(r"[\w.-]+\Z")
 USER = re.compile(r"[a-z_][a-z0-9_-]*\Z")
 KEEP_ENV = ("SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "HOME", "LANG", "DOCKER_HOST")
-KEYS = {"docker": {"wsl", "image", "secrets", "root", "uid", "max_bundle_mb"}, "distro": {"wsl", "user", "secrets", "root", "max_bundle_mb"}}
+SHARED = {"wsl", "secrets", "root", "max_bundle_mb", "inputs", "max_inputs_mb"}
+KEYS = {"docker": {*SHARED, "image", "uid"}, "distro": {*SHARED, "user"}}
 BUNDLE_MB = 64
+INPUTS_MB = 16
 PROBLEM = ('dispatch.run_in takes {"docker": {"wsl": <distro> (left out off Windows), "image": <tag>, "secrets": {"<variable>": <file>, ...} '
-           '(optional), "root": <clone folder> (optional), "uid": <user id, not 0> (optional), "max_bundle_mb": <whole number> (optional)}} '
+           '(optional), "root": <clone folder> (optional), "uid": <user id, not 0> (optional), "max_bundle_mb": <whole number> (optional), '
+           '"inputs": [<folder>, ...] (optional), "max_inputs_mb": <whole number> (optional)}} '
            'or {"distro": {"wsl": <distro>, "user": <non-root user>, "secrets": {...} (optional), "root": <clone folder> (optional), '
-           '"max_bundle_mb": <whole number> (optional)}}: each secret an absolute file the runner reads; the job gets no GitHub '
-           "credential unless a secret names one (ADR-0184)")
+           '"max_bundle_mb": <whole number> (optional), "inputs": [...] (optional), "max_inputs_mb": <whole number> (optional)}}: '
+           "each secret an absolute file the runner reads; each inputs folder an absolute folder, no two of one name, under which "
+           "a roadmap item's inputs may be copied into the clone; the job gets no GitHub credential unless a secret names one (ADR-0184)")
 
 
 class IsoError(RuntimeError):
@@ -44,6 +48,8 @@ class RunIn(NamedTuple):
     user: Optional[str] = None
     uid: int = 1000
     max_bundle_mb: int = BUNDLE_MB
+    inputs: Tuple[str, ...] = ()
+    max_inputs_mb: int = INPUTS_MB
 
 
 class Job(NamedTuple):
@@ -67,9 +73,30 @@ def _secrets(value) -> Tuple[Tuple[str, str], ...]:
     if not isinstance(value, dict):
         raise ValueError(PROBLEM)
     for name, path in value.items():
-        if not (SECRET.match(name) and isinstance(path, str) and (Path(path).is_absolute() or PureWindowsPath(path).is_absolute())):
+        if not (SECRET.match(name) and _absolute(path)):
             raise ValueError(PROBLEM)
     return tuple(sorted(value.items()))
+
+
+def _absolute(path) -> bool:
+    return isinstance(path, str) and (Path(path).is_absolute() or PureWindowsPath(path).is_absolute())
+
+
+def _inputs(value) -> Tuple[str, ...]:
+    """The folders a roadmap item's inputs may come from (tasks/dispatch_clone_inputs.py), each absolute and of its own name,
+    since the clone keeps each under its folder's name."""
+    if value is None:
+        return ()
+    if not (isinstance(value, list) and all(_absolute(p) for p in value)):
+        raise ValueError(PROBLEM)
+    names = [PureWindowsPath(p).name.lower() for p in value]
+    if not all(names) or len(set(names)) != len(names):
+        raise ValueError(PROBLEM)
+    return tuple(value)
+
+
+def _whole(value) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 1
 
 
 def parse(value) -> Optional[RunIn]:
@@ -86,21 +113,22 @@ def parse(value) -> Optional[RunIn]:
         raise ValueError(PROBLEM)
     if root is not None and not (isinstance(root, str) and root.startswith("/") and ".." not in root.split("/")):
         raise ValueError(PROBLEM)
-    secrets = _secrets(inner.get("secrets"))
-    cap = inner.get("max_bundle_mb", BUNDLE_MB)
-    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+    secrets, inputs = _secrets(inner.get("secrets")), _inputs(inner.get("inputs"))
+    cap, inputs_cap = inner.get("max_bundle_mb", BUNDLE_MB), inner.get("max_inputs_mb", INPUTS_MB)
+    if not (_whole(cap) and _whole(inputs_cap)):
         raise ValueError(PROBLEM)
+    caps = {"max_bundle_mb": cap, "inputs": inputs, "max_inputs_mb": inputs_cap}
     if mode == "distro":
         user = inner.get("user")
         if not (isinstance(user, str) and USER.match(user) and user != "root"):
             raise ValueError(PROBLEM)
-        return RunIn(mode, wsl, secrets, root or CLONES, user=user, max_bundle_mb=cap)
+        return RunIn(mode, wsl, secrets, root or CLONES, user=user, **caps)
     image, uid = inner.get("image"), inner.get("uid", 1000)
     if not (isinstance(image, str) and image.strip() and not re.search(r"\s", image)):
         raise ValueError(PROBLEM)
-    if isinstance(uid, bool) or not isinstance(uid, int) or uid < 1:
+    if not _whole(uid):
         raise ValueError(PROBLEM)
-    return RunIn(mode, wsl, secrets, root or CLONES, image=image, uid=uid, max_bundle_mb=cap)
+    return RunIn(mode, wsl, secrets, root or CLONES, image=image, uid=uid, **caps)
 
 
 def clone_dir(run_in: RunIn, tree: Path) -> str:
@@ -248,7 +276,7 @@ def _held(run_in: RunIn, clone: str, name: str, shas: Tuple[str, ...], env: dict
 def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subprocess.run) -> Job:
     """The clone made or moved onto the job's branch at the host tree's head from a bundle of the host's repository (refused when
     it holds uncommitted work), with the host's origin/<trunk> set there each time, carrying the owner's git identity, the
-    job's aids written there (tasks/dispatch_clone_aids.py, whose settings file the client is started with), and the
+    item's inputs copied there (tasks/dispatch_clone_inputs.py, checked before the clone is touched), the job's aids written there (tasks/dispatch_clone_aids.py, whose settings file the client is started with), and the
     command line and environment that run the client in it."""
     run_in = cfg.run_in
     try:
@@ -267,6 +295,9 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
     if not trunk:
         raise IsoError(f"run_in: the host tree {tree} has no origin/{cfg.trunk} for the clone to merge: fetch it there")
     who = identity(tree, run)
+    from tasks import dispatch_clone_inputs
+    wanted = dispatch_clone_inputs.names(rec)
+    inputs = dispatch_clone_inputs.gather(run_in, wanted, dispatch_clone_inputs.known(cfg, values))[1] if wanted else {}
     keep = cfg.warm_pool.build_dirs if cfg.warm_pool else ()
     try:
         if run_in.mode == "docker":
@@ -279,6 +310,7 @@ def start(cfg, rec: dict, tree: Path, command: List[str], run: Callable = subpro
         raise IsoError(f"run_in: the clone {clone} could not be prepared: {exc}") from exc
     if out.returncode != 0:
         raise IsoError(f"run_in: the clone {clone} could not be prepared (exit {out.returncode}): {said(out)}")
+    dispatch_clone_inputs.write(cfg, clone, name, inputs, env, run)
     from tasks import dispatch_clone_aids
     aids = dispatch_clone_aids.write(cfg, rec, tree, clone, name, env, run)
     argv = entry(run_in, clone, name, "run", *inner(command, cfg.client, (cfg.settings_flag, cfg.mcp_flag)), *aids,

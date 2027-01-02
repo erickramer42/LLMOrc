@@ -70,7 +70,9 @@ class Parse(unittest.TestCase):
         self.assertEqual((got.mode, got.user, got.root), ("distro", "job", "/srv/llmorc/clones"))
         self.assertIsNone(dispatch_iso.parse({"docker": {"image": "llmorc-job:1", "secrets": self.secrets}}).wsl)
         self.assertIsNone(dispatch_iso.parse(None))
-        self.assertEqual(got.max_bundle_mb, dispatch_iso.BUNDLE_MB)
+        self.assertEqual((got.max_bundle_mb, got.inputs, got.max_inputs_mb), (dispatch_iso.BUNDLE_MB, (), dispatch_iso.INPUTS_MB))
+        listed = dispatch_iso.parse({"distro": {"wsl": "d", "user": "job", "inputs": ["X:/records", "Y:/data"], "max_inputs_mb": 2}})
+        self.assertEqual((listed.inputs, listed.max_inputs_mb), (("X:/records", "Y:/data"), 2))
 
     def test_no_secret_is_needed_and_a_project_may_still_name_one(self):
         for block in ({"docker": {"wsl": "d", "image": "i"}}, docker_block({}), {"distro": {"wsl": "d", "user": "job"}}):
@@ -88,6 +90,10 @@ class Parse(unittest.TestCase):
             docker_block(["GH_TOKEN"]),
             docker_block(self.secrets, max_bundle_mb=0),
             docker_block(self.secrets, max_bundle_mb=True),
+            docker_block(self.secrets, max_inputs_mb=0),
+            docker_block(self.secrets, inputs="X:/records"),
+            docker_block(self.secrets, inputs=["records"]),
+            docker_block(self.secrets, inputs=["X:/a/records", "Y:/Records"]),
             docker_block({"GH_TOKEN": "relative/token"}),
             docker_block({**self.secrets, "lower": self.secrets["GH_TOKEN"]}),
             docker_block(self.secrets, uid=0),
