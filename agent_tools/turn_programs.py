@@ -42,7 +42,7 @@ def _words(value) -> bool:
 
 def parse(value, queue: str) -> Config | None:
     """turn.queues.<q>.programs checked: `build`, the argv that builds one target (`{target}` its name), and `list`,
-    each entry's `tests` (a regex over case names), `target`, `sources` (the folders it is built from) and `files`
+    each entry's `tests` (a regex over case names), `target`, `sources` (the folders or files it is built from) and `files`
     (the paths or globs in the checkout it writes). None when the key is absent."""
     if value is None:
         return None
@@ -60,7 +60,7 @@ def parse(value, queue: str) -> Config | None:
         at = f"{key}.list[{i}]"
         if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) and entry[k] for k in FIELDS[:2]) \
                 or not all(_words(entry.get(k)) for k in FIELDS[2:]):
-            raise ProgramsError(f"{at} holds tests (a case-name regex), target, sources (folders) and files "
+            raise ProgramsError(f"{at} holds tests (a case-name regex), target, sources (folders or files) and files "
                                 f"(paths in the checkout)")
         try:
             re.compile(entry["tests"])
@@ -90,7 +90,7 @@ def _git(top: str, *args: str) -> str | None:
 
 
 def key(top: str, program: Program, build: tuple) -> str | None:
-    """A hash of the target, its build words and the committed tree of each source folder; None when a folder is
+    """A hash of the target, its build words and the committed tree or blob of each source; None when one is
     missing or has uncommitted changes, so the program is built and not kept."""
     trees = [_git(top, "rev-parse", f"HEAD:{folder}") for folder in program.sources]
     dirty = _git(top, "status", "--porcelain", "--", *program.sources)

@@ -453,7 +453,10 @@ class CommandTests(ConfigTests):
         root, plan = turn.load(_Proj(self.dir), "linux")
         self.assertEqual(plan.queue, "linux")
         self.assertTrue(str(root).endswith("verify-turn"))
-        env = turn.load(_Proj(self.dir), "verify")[1].env
+        verify = turn.load(_Proj(self.dir), "verify")[1]
+        env = verify.env
+        self.assertIn("bash scripts/msvc_env.sh x64", " ".join(verify.programs.build))
+        self.assertIn("CMakeLists.txt", verify.programs.programs[0].sources)
         where = turn.places("t", "m", "x")
         with mock.patch.dict(os.environ, {"HAVNE_VS_DIR": "", "HAVNE_WSL_SRC": "mine"}):
             self.assertEqual(turn.expand(env["HAVNE_VS_DIR"], where)[:2], "C:")
