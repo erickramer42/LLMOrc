@@ -1,6 +1,8 @@
 """dispatch.plan_check: which items draw, the arm's lineage, the brief's lines, the one read of the plan and what the record keeps of it."""
 
 import clean_env  # noqa: F401  # isort: skip
+import hashlib
+import itertools
 import json
 import subprocess
 import sys
@@ -17,7 +19,6 @@ from tasks import (  # noqa: E402
     dispatch,
     dispatch_config,
     dispatch_env,
-    dispatch_multi_read,
     dispatch_plan_check,
     dispatch_queue,
     dispatch_run,
@@ -83,13 +84,17 @@ class Draw(unittest.TestCase):
                  ("size M-L", on, record(yes, size="M-L"), None),
                  ("a report", on, record(yes, report=True), None),
                  ("a fix round", on, record(yes, rnd=1), None),
+                 ("a task's later round", on, {**record(yes), "round": 1}, None),
+                 ("drawn already", make_config(Path("."), plan_check=PlanCheck(1)), {**record(no), FIELD: False}, False),
                  ("key off", make_config(Path(".")), record(yes), None),
                  ("run_in", make_config(Path("."), plan_check=PlanCheck(1), run_in=object()), record(yes), None))
         for label, cfg, rec, want in cases:
             with self.subTest(label):
                 self.assertIs(dispatch_plan_check.arm(cfg, rec), want)
                 self.assertEqual(rec.get(FIELD, "absent"), "absent" if want is None else want)
-        self.assertTrue(any(dispatch_plan_check.drawn(f"i{n}", 2) != dispatch_multi_read.drawn(f"i{n}", 2) for n in range(50)))
+        for n in range(30):
+            self.assertIs(dispatch_plan_check.drawn(f"i{n}", 3),
+                          int(hashlib.sha256(f"plan-check:i{n}".encode()).hexdigest(), 16) % 3 == 0)
 
     def test_a_later_round_keeps_its_lineages_arm_whatever_the_key_says_now(self):
         yes, no = items(2, True)[0], items(2, False)[0]
@@ -127,7 +132,7 @@ class Brief(unittest.TestCase):
                          "-m tasks.dispatch_plan_check --project demo", "--item x --round 0", "86400000 ms", "not an approval"):
                 with self.subTest(part=part):
                     self.assertIn(part, armed)
-            for other in ({FIELD: False}, {}, {FIELD: True, "kind": "fix", "round": 1}):
+            for other in ({FIELD: False}, {}, {FIELD: True, "kind": "fix", "round": 1}, {FIELD: True, "round": 1}):
                 with self.subTest(other=other):
                     self.assertEqual(dispatch_run.job_notes(cfg, {**rec, **other}, tree), dispatch_run.job_notes(cfg, {**rec, **other, FIELD: False}, tree))
                     self.assertEqual(dispatch_plan_check.note(cfg, {**rec, **other}), "")
@@ -160,28 +165,30 @@ class Check(unittest.TestCase):
             with self.subTest(label):
                 dispatch_plan_check.path(self.cfg, "x").unlink(missing_ok=True)
                 client = FakeClient(obj)
-                self.assertIn(said, self.check(client))
+                with mock.patch.object(dispatch_plan_check.time, "monotonic", side_effect=itertools.count(0, 90).__next__):
+                    self.assertIn(said, self.check(client))
                 cmd, prompt, tree, timeout_s = client.calls[0]
                 self.assertEqual((tree, timeout_s), (self.tree, dispatch_plan_check.TIMEOUT_S))
                 self.assertIn(f"{dispatch_plan_check.MAX_COST_USD:g}", cmd)
                 for part in ("Report blockers\nonly", "add the key", "keep the old path", PLAN):
                     self.assertIn(part, prompt)
                 kept = dispatch_plan_check.load(self.cfg, "x")
-                self.assertEqual((kept["verdict"], kept["plan"], kept["cost"], kept["round"]), (state, PLAN, 0.21, 0))
-                self.assertIsInstance(kept["min"], float)
+                self.assertEqual((kept["verdict"], kept["plan"], kept["cost"], kept["round"], kept["min"]),
+                                 (state, PLAN, 0.21, 0, 1.5))
                 if state == BLOCKERS:
                     self.assertEqual((kept["blockers"], kept["dropped"]), ([{"problem": "misses the test", "fix": "add it"}], 2))
 
     def test_a_read_that_fails_times_out_or_is_refused_is_no_check_and_never_an_approval(self):
-        for label, obj, why in (
-                ("timed out", subprocess.TimeoutExpired("agent", 600), "ran past 600 s"),
-                ("crashed", OSError("gone"), "OSError: gone"),
-                ("client error", reply([], is_error=True, subtype="error_max_budget_usd", result="over budget"), "the client said"),
-                ("no answer", {**reply([]), "result": "I think the plan is fine."}, "no blockers object"),
-                ("another model", {**reply([]), "modelUsage": {"m-haiku-5": {}}}, "")):
+        for label, obj, why, change in (
+                ("timed out", subprocess.TimeoutExpired("agent", 600), "ran past 600 s", {}),
+                ("crashed", OSError("gone"), "OSError: gone", {}),
+                ("client error", reply([], is_error=True, subtype="error_max_budget_usd", result="over budget"), "the client said", {}),
+                ("no answer", {**reply([]), "result": "I think the plan is fine."}, "no blockers object", {}),
+                ("another model", {**reply([]), "modelUsage": {"m-haiku-5": {}}}, "", {}),
+                ("no settings flag", reply([]), "settings_flag is not set", {"settings_flag": ""})):
             with self.subTest(label):
                 dispatch_plan_check.path(self.cfg, "x").unlink(missing_ok=True)
-                said = self.check(FakeClient(obj))
+                said = dispatch_plan_check.check(self.cfg._replace(**change), "x", 0, self.plan, self.tree, client=FakeClient(obj))
                 kept = dispatch_plan_check.load(self.cfg, "x")
                 self.assertEqual(kept["verdict"], NO_CHECK)
                 self.assertIn(why, kept["why"])
