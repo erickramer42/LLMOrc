@@ -504,7 +504,7 @@ def ready(cfg: Config, key: str, tag: str | None, records: list[dict] | None = N
           guard=None, extra: dict | None = None, why: str = "", warn: list[str] | None = None) -> dict:
     """The coordinator queues an open item for the dispatcher with a ready tag, checked the way the dispatcher reads it; no
     tag clears it, which needs a reason (`why`). A tag with no model takes the pair dispatch_suggest.basis suggests for the
-    item's area and size; a hand tag that costs more than that gets the suggestion named beside it, in notes. `extra` sets the item's source and moves fields; `guard` is the intake rules, run on the item
+    item's area and size; a hand tag that costs more than that gets the suggestion named beside it, in notes. `extra` sets the item's source, moves and inputs fields; `guard` is the intake rules, run on the item
     with the tag applied before the lock is taken, so its git and GitHub reads never hold the roadmap file."""
     def apply(item, notes):
         if item["state"] != "open":
@@ -716,9 +716,16 @@ def _run_arg(text: str | None) -> dict:
         raise RoadmapError(f"--run is JSON: {RUN_FORM}") from None
 
 
+def _inputs_arg(paths: list | None) -> list:
+    """The `inputs` an add, intake or ready carries from each --inputs, in order and once each; a blank one is refused."""
+    if any(not (p or "").strip() for p in paths or []):
+        raise RoadmapError("--inputs names a file or folder: a blank one is refused")
+    return list(dict.fromkeys(p.strip() for p in paths or []))
+
+
 def _extra(args) -> dict:
     return {"source": (args.source or "").strip(), "moves": (args.moves or "").strip(), "gate": gate_text(args.gate or ""),
-            **_run_arg(getattr(args, "run", None))}
+            "inputs": _inputs_arg(getattr(args, "inputs", None)), **_run_arg(getattr(args, "run", None))}
 
 
 def _run(args, cfg: Config, project: str = "", warn: list[str] | None = None) -> tuple[object, list[str]]:

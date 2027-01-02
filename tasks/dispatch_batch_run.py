@@ -327,7 +327,7 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
               run: Callable = subprocess.run) -> Optional[int]:
     """The batch's one draft pull request, from the batch branch: opened, or the open one of that branch taken. Every member's
     record gets its number, and the newest member's becomes the pull request's record: `draft`, on the batch branch, which
-    starts from the trunk, so a later round of it compares against the trunk. A title or body the text check refuses is cleaned
+    starts from the trunk, so a later round of it compares against the trunk, and holding every member's inputs, in member order. A title or body the text check refuses is cleaned
     once (_create); a refusal that remains is a fill hold (dispatch_fill_holds), shown in status and told to the coordinator once."""
     target = dispatch_batch.branch(batch)
     lead = good[-1]
@@ -342,10 +342,13 @@ def open_pull(cfg: Config, hub: Hub, batch: str, good: List[dict], notify: Optio
     dispatch_fill_holds.clear(cfg, f"{dispatch_fill_holds.BATCH}{batch}")
     dispatch_hold_text.drop(cfg, batch)
     names = ", ".join(r["item"] for r in good)
+    inputs = list(dict.fromkeys(p for r in good for p in r.get("inputs") or ()))
     for rec in good:
         rec["pr"] = number
         if rec is lead:
             rec.update(state="draft", member_branch=rec["branch"], branch=target, base=None, note=None)
+            if inputs:
+                rec["inputs"] = inputs
             if notify:
                 notify(f"dispatch:batch:{batch}:draft", f"batch {batch} #{number} draft: {names}")
                 rec["reported"] = dispatch_state.stamp()

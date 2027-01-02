@@ -558,6 +558,8 @@ def _add_roadmap(sub) -> None:
                                      "refuse in a commit; the brief a job gets leaves it out")
     rp.add_argument("--moves", help="add, intake, ready: the Havne number a new feature item should move: time to merge, cost "
                                     "per item, defects or refusals, then ': how' (required for llmorch features until 2027-01-25)")
+    rp.add_argument("--inputs", action="append", help="add, intake, ready: a local file or folder a run_in job gets copied into "
+                                                      "its clone, once per path (the item's inputs; ready replaces them)")
     rp.add_argument("--lane", help="take: the lane taking the item")
     rp.add_argument("--sha", help="done: the landed commit, on the trunk")
     rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
