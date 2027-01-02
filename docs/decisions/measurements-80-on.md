@@ -219,7 +219,8 @@ The numbers are on corpus v2, tuned-on evidence; corpus v3 stays unopened.
 
 ## M-85: Sonnet Against Opus on Mid-Size LLMOrchestrator Dispatcher Items
 
-Status: Registered 2026-12-28, before any sample. No result yet.
+Status: Recorded 2027-01-02 on 20 items an arm; the ship rule fails on cost (the `sonnet` mean is 5 to 7% lower, 30% needed), so
+`opus` stays the default for these items. The findings were not labeled.
 Registered: 704a7f9a77be345754ae63a7dc10913166fb931d
 
 Question: dispatcher items of size S-M and M go to `opus high` by habit. In the job records at registration a finished `opus high` item
@@ -252,3 +253,47 @@ findings are 0.15 per item higher.
 Ship rule, with at least 15 items in each arm (fewer: undecided): Sonnet at effort high becomes the default for these items when its
 mean cost per item is at least 30% lower than Opus's and its serious findings per item exceed Opus's by at most 0.2. Else Opus stays.
 Twenty items an arm show only a large quality gap, so the result gives the interval on both differences beside the decision.
+
+Result: 40 items, 20 an arm (`sonnet` 20, `opus` 20), each counted until its pull request merged or closed. The roadmap source text
+of `fix-round-model-arm` calls it M-85's 40th item (an `opus` item) while the notes give `ui-copy-read-in-reviews`, so both 40ths
+are run: the table's first `opus` column takes `ui-copy-read-in-reviews`, the second `fix-round-model-arm`. The `sonnet` column is
+the same in both. Cost is the sum of `cost` over an item's job records, pre-reads included, and every sum was rechecked against the
+job records before this entry: all 41 items' round costs, pre-read costs and totals equal the records' sums.
+
+| Per item | `sonnet` high | `opus` high (ui-copy) | `opus` high (alternative 40th) |
+|---|---|---|---|
+| Total cost, USD | 142.26 | 149.70 | 153.52 |
+| Mean cost, USD | 7.11 | 7.49 | 7.68 |
+| Median cost, USD | 6.37 | 7.57 | 7.67 |
+| Mean cost lower than the `opus` mean | | 5.0% | 7.3% |
+| Fix rounds | 2.05 | 1.50 | 1.55 |
+| Rounds | 3.45 | 2.80 | 2.85 |
+
+Interval on the mean cost difference (`sonnet` minus `opus`, 95%, Welch with 33 degrees of freedom; a 20,000-draw bootstrap with
+seed 85 in brackets): with the ui-copy 40th -0.37 USD (-2.72 to +1.98; [-2.55 to +1.94]), which is -36% to +26% of the `opus` mean;
+with the alternative 40th -0.56 USD (-2.89 to +1.76; [-2.68 to +1.73]), -38% to +23%. Both intervals hold a 30% cut (2.25 and 2.30
+USD), so this sample cannot exclude it, and both hold no difference; the decision follows the observed means, as the rule reads. The
+prediction of a 50% lower mean (80% range 30% to 65%) is outside the result. Fix rounds per item are 0.55 higher on `sonnet` (0.50
+with the alternative), against 0.4 predicted; reported with no line.
+
+Findings: not labeled. The rule needs a mean cost at least 30% lower and the serious-findings line; the cost condition is missed by
+25 points, and no label of the findings could change the decision, so the shuffled list was not built. The serious-findings
+interval is not given.
+
+Decision: the cost line is missed with either 40th item, so `opus` at effort high stays the default for these items; `sonnet` is
+not proposed as the default.
+
+Deviations from the registration, each listed in the items' `eligibility_doubts` field:
+
+- Fix rounds did not keep the item's model or effort. Fix rounds ran on `opus` at effort xhigh for 12 `sonnet`-arm items (19
+  rounds), and 9 `opus`-arm items had fix rounds at xhigh (11 rounds) or medium (1); that is 21 items with a doubt of this kind, 22
+  with `ci-green-by-code`, whose first round ran at medium. Most sit in the cheaper arm, whose fix rounds ran on the stronger model at
+  a higher effort, so the cost of the cheaper model alone is not isolated: the `sonnet` mean above holds those `opus` rounds.
+- Items 26 to 38 are ordered by reconstruction (start order plus the hash digit), with low confidence, and 16 more items looked
+  eligible by the registration's rule. The 40th is given two ways (above).
+- The lost round's cost is missing: `stuck-pr-fix-start-0` ended unfinished with the fault `lost` and a cost of 0.00 in its record.
+  Seven more records (`check-skip-logged-0` and `-3`, `release-first-slots-0`, `coord-restart-run-0` and `-1`,
+  `one-list-per-head-1`, `blockers-only-fix-round-2`) carry an estimated cost; of the records' costs checked against their stream
+  logs, 119 equal the stream total and 9 have no total in the log.
+- No stored pre-read for `coord-restart-run`, `one-list-per-head` and `notes-until-tags`; `m89-replay-runner` is tagged
+  `measurement`, which the sample excludes, and stays in.
