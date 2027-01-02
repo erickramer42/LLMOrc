@@ -49,6 +49,12 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 - A Job That Searched the Web Sends Nothing Out by Shell Afterwards, and Its Pull Request Says So (0196)
 - A Job's Stream Is Scrubbed of Secrets Before It Is Written to Its Log, and a Secret Left Fails the Write (0222)
 
+## [Dispatch Hosts](dispatch-hosts.md)
+
+Where a project's steps run: one registry of machines, each with the roles it may run, that each remote use reads.
+
+- One Registry of Machines, Each With the Roles It May Run, Places a Project's Steps (0242)
+
 ## [Pull Request Reviews](pr-reviews.md)
 
 How pull request reads are ordered, flagged and withdrawn, how reviews are counted, what the reader's pack carries, the local tribunal as a board worker reading shadow copies, and the bounds on a pr-watch pass.
