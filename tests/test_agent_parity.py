@@ -64,7 +64,14 @@ class Config(unittest.TestCase):
                 ("an unknown CI check", {"ci_jobs": {"lint": "x"}}, "parity.ci_jobs maps"),
                 ("no build jobs", {"jobs": 0}, "parity.jobs is a whole number"),
                 ("a text for jobs", {"jobs": "4", "build": "make -j {jobs}"}, "parity.jobs is a whole number"),
-                ("jobs a build never takes", {"jobs": 4}, "parity.build has no {jobs}")):
+                ("jobs a build never takes", {"jobs": 4}, "parity.build has no {jobs}"),
+                ("a reuse with no no-code paths", {"mutate_reuse": {"comments": ["x"]}}, "parity.mutate_reuse is an object"),
+                ("a reuse with an unknown key", {"mutate_reuse": {"no_code": ["x"], "tests": ["y"]}},
+                 "parity.mutate_reuse is an object"),
+                ("empty reuse markers", {"mutate_reuse": {"no_code": ["x"], "markers": []}},
+                 "parity.mutate_reuse.markers is a non-empty list"),
+                ("a bad reuse regex", {"mutate_reuse": {"no_code": ["x"], "comments": ["("]}},
+                 "parity.mutate_reuse.comments has a bad regex")):
             with self.subTest(name):
                 bad = change if isinstance(change, list) else {**SECTION, **change}
                 if isinstance(change, dict) and change.get("mode", 1) is None:
@@ -340,13 +347,14 @@ class MutatePass(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", rel)
         return git(self.repo, "rev-parse", "HEAD")
 
-    def push(self, report, now=1_800_000_000.0, section=None, head="HEAD"):
+    def push(self, report, now=1_800_000_000.0, section=None, head="HEAD", run=None, base=None):
         plan = SimpleNamespace(min_free_gb=0.0)
         with mock.patch.object(parity.mutate_changed, "load_config", return_value=self.cfg), \
                 mock.patch.object(parity.turn, "load", return_value=(Path("/state"), plan)), \
                 mock.patch.object(parity.mutate_changed, "_run", return_value=report) as ran:
-            found = parity.mutate_check(SimpleNamespace(name="p"), str(self.repo), self.base, section or self.section,
-                                        head, precheck.run_process, lambda: 32.0, lambda: now)
+            found = parity.mutate_check(SimpleNamespace(name="p"), str(self.repo), base or self.base,
+                                        section or self.section, head, run or precheck.run_process, lambda: 32.0,
+                                        lambda: now)
         return found, ran.call_count
 
     def test_a_core_diffs_first_push_runs_the_gate_and_lists_every_survivor_in_one_result(self):
@@ -390,6 +398,105 @@ class MutatePass(unittest.TestCase):
                 report = mutate_changed.Report(2, ["incomplete"], [], "", rc, [])
                 self.push(report)
                 self.assertEqual(self.push(report)[1], 1)
+
+
+SOURCE = ("// Testing: FooTest,\n"
+          "//   BarTest\n"
+          "int f(int a) {\n"
+          "    return a < 2;  // small\n"
+          "}\n"
+          "/* block\n"
+          " * more\n"
+          " */\n"
+          "const char *s = \"// not a comment\";\n")
+REUSE = {"no_code": [r"^docs/", r"^changelog\.d/"], "comments": [r"^core/.+\.(cpp|h)$"],
+         "markers": ["Testing:", r"^\s*//\s{2,}\S"]}
+TREE = {"core/src/a.cpp": SOURCE, "tests/a_test.cpp": "// case\nTEST(A, B) {}\n", "CMakeLists.txt": "# build\n",
+        "scripts/mut_gate.py": "# gate\n", "scripts/mut_suite_map.json": "{}\n", "scripts/mut_equivalents.txt": "# none\n"}
+CLEAN = mutate_changed.Report(2, [], [], "", 0, [])
+NOW = 1_800_000_000.0
+
+
+class MutateReuse(unittest.TestCase):
+    commit, push = MutatePass.commit, MutatePass.push
+
+    def setUp(self):
+        MutatePass.setUp(self)
+        self.section = {**self.section, "mutate_reuse": REUSE}
+
+    def edit(self, files):
+        for rel, text in files.items():
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text(text, encoding="utf-8", newline="\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "edit")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def judged(self):
+        """A fresh repository: the base, a later docs commit, then the tree judged clean against the base."""
+        self.repo = Path(tempfile.mkdtemp(dir=self.dir.name)) / "repo"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        self.base = self.commit("docs/x.md")
+        self.later = self.commit("docs/n.md")
+        head = self.edit(TREE)
+        self.assertEqual(self.push(CLEAN), (Result("mutate", "pass", ["plan: 2 lines"]), 1))
+        return head
+
+    def test_a_push_whose_commits_since_the_judged_head_change_no_code_takes_its_pass_and_names_that_head(self):
+        for name, files in (
+                ("docs only", {"docs/y.md": "a link\n"}),
+                ("a changelog entry and comment lines in a safety-area source",
+                 {"changelog.d/x.txt": "x\n", "core/src/a.cpp": SOURCE.replace(" * more", " * more words").replace(
+                     "/* block", "// why it is so\n\n/* block")})):
+            with self.subTest(name):
+                head = self.judged()
+                self.edit(files)
+                got, ran = self.push(CLEAN, NOW + 60)
+                self.assertEqual((got.status, ran), ("pass", 0))
+                self.assertEqual(got.detail, [f"{head[:12]} was judged at this merge base in the last day and the "
+                                              "commits since change no code (parity.mutate_reuse): not run again"])
+
+    def test_any_other_change_or_a_kept_verdict_that_does_not_serve_runs_the_gate(self):
+        def failing(argv, cwd, env):
+            return (128, "fatal: bad object") if "--name-status" in argv else precheck.run_process(argv, cwd, env)
+        docs = {"docs/y.md": "a link\n"}
+        failed = mutate_changed.Report(2, ["survived"], [], "", 1, [])
+        torn = mutate_changed.Report(2, ["incomplete"], [], "", mutate_changed.INCOMPLETE, [])
+        for name, files, kwargs, between in (
+                ("code", {"core/src/a.cpp": SOURCE.replace("a < 2", "a < 3")}, {}, []),
+                ("a trailing comment on a code line", {"core/src/a.cpp": SOURCE.replace("small", "tiny")}, {}, []),
+                ("a comment in a test source", {"tests/a_test.cpp": "// a case\nTEST(A, B) {}\n"}, {}, []),
+                ("the equivalents list", {"scripts/mut_equivalents.txt": "# one\n"}, {}, []),
+                ("a mutation script and its suite map", {"scripts/mut_suite_map.json": "{\"a\": []}\n"}, {}, []),
+                ("a build file's comment", {"CMakeLists.txt": "# the build\n"}, {}, []),
+                ("a comment that holds a suppression", {"core/src/a.cpp": SOURCE + "// NOLINTNEXTLINE(x)\n"}, {}, []),
+                ("a comment that holds a marker", {"core/src/a.cpp": SOURCE.replace("}\n", "}\n//   QuxTest\n")}, {}, []),
+                ("a comment above a marker, which moves it", {"core/src/a.cpp": "// note\n" + SOURCE}, {}, []),
+                ("a prose line in a block comment", {"core/src/a.cpp": SOURCE.replace(" * more", "   more")}, {}, []),
+                ("a comment that does not close", {"core/src/a.cpp": SOURCE + "/* open\n"}, {}, []),
+                ("a change that cannot be read", docs, {"run": failing}, []),
+                ("a moved merge base", docs, {"base": "later"}, []),
+                ("other gate settings", docs, {"section": {"mutate_stop_after": 900}}, []),
+                ("other reuse settings", docs, {"section": {"mutate_reuse": {**REUSE, "markers": ["x"]}}}, []),
+                ("the setting off", docs, {"section": {"mutate_reuse": None}}, []),
+                ("a day later", docs, {"now": NOW + 2 * 86400}, []),
+                ("a failed verdict since, its code taken out again", {**docs, "core/src/a.cpp": SOURCE}, {},
+                 [({"core/src/a.cpp": SOURCE + "int g;\n"}, failed)]),
+                ("an incomplete verdict since, its code taken out again", {**docs, "core/src/a.cpp": SOURCE}, {},
+                 [({"core/src/a.cpp": SOURCE + "int g;\n"}, torn)]),
+                ("a head a day after the judged one, past a skipped push", docs, {"now": NOW + 86400 + 3600},
+                 [({"docs/z.md": "z\n"}, None)])):
+            with self.subTest(name):
+                self.judged()
+                for change, report in between:
+                    self.edit(change)
+                    got, ran = self.push(report or CLEAN, NOW + 86400 - 60 if report is None else NOW + 60)
+                    self.assertEqual(ran, 0 if report is None else 1)
+                self.edit(files)
+                section = {k: v for k, v in {**self.section, **kwargs.get("section", {})}.items() if v is not None}
+                base = self.later if kwargs.get("base") else self.base
+                got, ran = self.push(CLEAN, kwargs.get("now", NOW + 120), section, run=kwargs.get("run"), base=base)
+                self.assertEqual((got.status, ran), ("pass", 1))
 
 
 class Modes(unittest.TestCase):

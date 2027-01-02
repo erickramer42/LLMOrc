@@ -1,6 +1,8 @@
 """dispatch.run_in (ADR-0184) through a fake wsl and a fake docker, and the job-side script against a local origin."""
 
 import clean_env  # noqa: F401  # isort: skip
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -20,6 +22,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tasks import (  # noqa: E402
     dispatch_budget,
+    dispatch_clone_aids,
     dispatch_config,
     dispatch_env,
     dispatch_iso,
@@ -201,6 +204,26 @@ class Isolated(unittest.TestCase):
         self.assertEqual(job.env["WSLENV"], "CLIENT_TOKEN/u:GH_TOKEN/u")
         self.assertNotIn("LLMORCH_RECORDS_DIR", job.env)
         self.assertTrue(all(env == job.env for _, env, _ in self.non_git()))
+
+    def test_an_armed_jobs_aids_are_written_in_the_clone_with_no_mount_secret_or_network_more_and_a_failed_write_drops_them(self):
+        self.rec.update(multi_read=True, light_start=True)
+        for mode, top, code in (("docker", "/work", 0), ("distro", "/srv/llmorc/clones/dispatch-pool.0", 0), ("docker", "/work", 1)):
+            with self.subTest(mode=mode, code=code):
+                self.calls.clear()
+                cfg = self.cfg(mode)
+                plain, aid = self.run_fake(), self.run_fake(code, "no room")
+                run = lambda argv, *a, aid=aid, plain=plain, **kw: (aid if "inside" in argv else plain)(argv, *a, **kw)  # noqa: E731
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    job = dispatch_iso.start(cfg, self.rec, self.tree, self.command(cfg), run)
+                prepare, (aids, env, script) = self.non_git()[-2][0], self.non_git()[-1]
+                step = aids[aids.index("inside"):]
+                self.assertEqual(step[:3], ["inside", top, str(dispatch_clone_aids.WRITE_S)])
+                self.assertEqual(env, job.env)
+                self.assertIn(dispatch_clone_aids.FOLDER, script.decode("utf-8"))
+                self.assertEqual([w for w in aids[:aids.index("inside")] if w != f"{job.name}-aids"],
+                                 [w for w in prepare[:prepare.index("prepare")] if w != f"{job.name}-prepare"])
+                self.assertEqual(job.argv[-2:] == ["--settings", f"{top}/{dispatch_clone_aids.SETTINGS}"], code == 0)
+                self.assertEqual("were not written" in err.getvalue(), code != 0)
 
     def test_the_fallback_distro_runs_as_its_user_with_no_docker(self):
         cfg = self.cfg("distro", "llmorc-job")

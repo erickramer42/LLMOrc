@@ -65,12 +65,13 @@ class Draw(unittest.TestCase):
                 self.assertIs(rec[FIELD], want)
         self.assertTrue(any(dispatch_job_lookup.drawn(f"i{n}", 2) != dispatch_multi_read.drawn(f"i{n}", 2) for n in range(50)))
 
-    def test_a_later_round_keeps_its_lineages_arm_and_nothing_is_drawn_with_the_key_off_or_under_run_in(self):
+    def test_a_later_round_keeps_its_lineages_arm_and_nothing_is_drawn_with_the_key_off_and_run_in_draws_too(self):
         yes = items(2, True)[0]
         on, off = make_config(Path("."), job_lookup=JobLookup(2)), make_config(Path("."))
         cases = (("key turned off after an armed round 0", on, off, True),
                  ("key turned on after round 0", off, on, None),
-                 ("run_in", on._replace(run_in="host"), on, None))
+                 ("key off under run_in", off._replace(run_in="host"), on, None),
+                 ("run_in", on._replace(run_in="host"), on, True))
         for label, first, later, want in cases:
             with self.subTest(label):
                 rec = record(yes)
@@ -115,7 +116,10 @@ class Brief(unittest.TestCase):
                 self.assertEqual(dispatch_run.job_notes(self.cfg, rec, self.tree), dispatch_run.job_notes(self.cfg, {**rec, FIELD: False}, self.tree))
                 self.assertNotIn(dispatch_job_lookup.STATS, rec)
         sandbox = self.cfg._replace(run_in="host")
-        self.assertEqual(dispatch_run.job_notes(sandbox, {**self.rec, FIELD: True}, self.tree), dispatch_run.job_notes(sandbox, dict(self.rec), self.tree))
+        boxed = {**self.rec, FIELD: True}
+        unarmed = dispatch_run.job_notes(sandbox, dict(self.rec), self.tree)
+        self.assertEqual(dispatch_run.job_notes(sandbox, boxed, self.tree), f"{unarmed}\n\n{notes[len(plain) + 2:]}")
+        self.assertEqual(boxed[dispatch_job_lookup.STATS], armed[dispatch_job_lookup.STATS])
 
     def test_any_lookup_error_starts_the_job_with_its_notes_and_no_pack_and_records_why(self):
         cases = (("a tree git cannot read", self.root / "nowhere", None, "WhereError"),

@@ -17,6 +17,7 @@ from tasks import (
     dispatch_cap,
     dispatch_cause,
     dispatch_ci_note,
+    dispatch_clone_aids,
     dispatch_clone_precheck,
     dispatch_denials,
     dispatch_deny,
@@ -300,16 +301,18 @@ def job_notes(cfg: Config, rec: dict, tree: Path) -> str:
     """The brief's closing notes: how to wait on CI and where scripts go (a pull request text is the job's own only when it
     opens the pull request); for a job in a sandbox, the requests it makes of the runner instead (none for a report job, which
     pushes nothing). An armed dispatch.job_lookup task round ends in the files and symbols its item names, looked up at the
-    tree's HEAD, and its record gains the pack's counts (ADR-0220). An armed dispatch.plan_check round 0 closes with the
-    plan it writes before any code and the command that checks it (ADR-0241)."""
+    tree's HEAD, and its record gains the pack's counts (ADR-0220). An armed dispatch.multi_read job's line names the
+    command where the job runs it: the runner's checkout, or under run_in the copy in its clone (dispatch_clone_aids) run by the distro's python3.
+    An armed dispatch.plan_check round 0 closes with the plan it writes before any code and the command that checks it (ADR-0241)."""
     if cfg.run_in:
-        return "" if rec.get("report") else f"{RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, tree)}"
+        found = dispatch_multi_read.note(rec, dispatch_clone_aids.tools(cfg, tree), "python3") if rec.get(dispatch_multi_read.FIELD) else ""
+        relay = "" if rec.get("report") else f"{RELAY_NOTE}\n\n{dispatch_clone_precheck.note(cfg, tree)}"
+        return "\n\n".join(x for x in (relay, found, dispatch_job_lookup.note(rec, tree)) if x)
     opens = not (rec["safety"] or rec.get("batch") or rec["kind"] == "fix")
     scratch = "" if rec.get("report") else scratch_run.note(tree, opens, gated=dispatch_deny.pr_text_gated(cfg))
     found = dispatch_multi_read.note(rec, dispatch_env.REPO_ROOT.as_posix())
     looked = dispatch_job_lookup.note(rec, tree)
-    planned = dispatch_plan_check.note(cfg, rec)
-    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch, found, looked, planned) if x)
+    return "\n\n".join(x for x in (dispatch_ci_note.ci_note(cfg, rec), scratch, found, looked, dispatch_plan_check.note(cfg, rec)) if x)
 
 
 def _context_warn(proj: Optional[Project], log: Path) -> Optional[str]:
@@ -787,11 +790,9 @@ def _waiting(cfg: Config, rec: dict, found, notify: Notify) -> dict:
 
 def _ending(cfg: Config, hub: Hub, rec: dict, changes: dict, tree: Optional[Path], run: Callable) -> dict:
     """The round's last change: settled when its pull request was merged or closed meanwhile, else with the pre-read when
-    one is due (dispatch_preread), made before the record leaves running so the report has it; under dispatch.web_guard
-    with the round's web use and its diff's flags first (dispatch_web), which the pre-read's brief carries, and an armed
-    dispatch.plan_check round 0's check of its plan (dispatch_plan_check.fields)."""
-    changes = {**changes, **dispatch_web.fields(cfg, rec, tree, run), **dispatch_push_read.fields(cfg, rec),
-               **dispatch_plan_check.fields(cfg, rec)}
+    one is due (dispatch_preread), made before the record leaves running so the report has it; under dispatch.web_guard with the round's
+    web use and its diff's flags first (dispatch_web), which the pre-read's brief carries; an armed plan_check round 0's plan read (dispatch_plan_check)."""
+    changes = {**changes, **dispatch_web.fields(cfg, rec, tree, run), **dispatch_push_read.fields(cfg, rec), **dispatch_plan_check.fields(cfg, rec)}
     gone = _gone(hub, {**rec, "pr": changes.get("pr") or rec.get("pr")})
     return {**changes, **(gone or {**dispatch_preread.fields(cfg, rec, changes, tree, run),
                                    **dispatch_list_check.fields(cfg, rec, changes, tree, run)})}

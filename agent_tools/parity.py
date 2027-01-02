@@ -20,6 +20,7 @@ from agent_tools import (
     build_lock,
     build_slots,
     mutate_changed,
+    mutate_skip,
     precheck,
     precheck_hook,
     precheck_pass,
@@ -160,8 +161,9 @@ def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", 
                  clock: Callable[[], float] = time.time) -> Result:
     """The project's mutation gate on the range's changed safety-area files (ADR-0136, ADR-0142): skipped with one line
     when none changed or free memory is under the floor, bounded by mutate_stop_after, not run again when this tree and
-    merge base passed under the same settings in the last day; a survivor fails, with the test to add, and an unjudged
-    or skipped line warns."""
+    merge base passed under the same settings in the last day, nor, with parity.mutate_reuse, when the commits since the
+    head last judged at this merge base under the same settings change no code (mutate_skip); a survivor fails, with
+    the test to add, and an unjudged or skipped line warns."""
     try:
         cfg = mutate_changed.load_config(proj)
         files = judged_files(precheck.changed_files(run, repo, base, head), section.get("mutate_paths", section["paths"]))
@@ -169,9 +171,18 @@ def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", 
             return Result("mutate", "skipped", ["no changed file in the safety area (parity.mutate_paths)"])
         if "mutate_stop_after" in section:
             cfg = replace(cfg, stop_after=section["mutate_stop_after"])
-        kept = precheck_pass.mutation(repo, base, head, mutate_scope(proj, cfg, section), run)
+        checker = mutate_scope(proj, cfg, section)
+        kept = precheck_pass.mutation(repo, base, head, checker, run)
         if kept is not None and precheck_pass.fresh(kept, clock(), precheck_pass.KEEP):
             return Result("mutate", "pass", ["this tree and merge base passed in the last day: not run again"])
+        reuse = section.get("mutate_reuse")
+        line = precheck_pass.judged_line(repo, base, head, {**checker, "reuse": reuse}, run) if reuse else None
+        judged = precheck_pass.judged_head(line[0], clock()) if line else ""
+        if judged:
+            path, why = mutate_skip.code_change(run, repo, judged, line[1], reuse)
+            if not path:
+                return Result("mutate", "pass", [f"{judged[:12]} was judged at this merge base in the last day and the "
+                                                 "commits since change no code (parity.mutate_reuse): not run again"])
         _, plan = turn.load(proj, cfg.queue)
         free = free_gb()
         if plan.min_free_gb > 0 and free is not None and free < plan.min_free_gb:
@@ -184,9 +195,12 @@ def mutate_check(proj, repo: str, base: str, section: dict, head: str = "HEAD", 
             shutil.rmtree(work, ignore_errors=True)
     except (mutate_changed.MutateError, turn.TurnError, OSError) as exc:
         return Result("mutate", "warn", [f"cannot mutate: {exc}"])
+    precheck_pass.drop(line[0] if line and report.rc != 0 else None)
     if report.rc == 0:
         if kept is not None:
             precheck_pass.keep(kept, clock())
+        if line:
+            precheck_pass.keep(line[0], clock(), {"head": line[1]})
         return Result("mutate", "pass", [f"plan: {report.planned} lines"] if report.planned else ["plan: 0 lines"])
     others = [ln for ln in mutate_changed.show(report).splitlines() if not ln.startswith("survived ")]
     adds = [f"{s['file']}:{s['line']}: {s['mutant']} survived ({s['cases_run']} cases ran): add a test that "
