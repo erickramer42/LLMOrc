@@ -4,6 +4,7 @@ import json
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 
 from agent_tools import build_lock, build_slots, hosts_state, test_lock
@@ -193,6 +194,52 @@ def admit(host: Host, environ: dict, folder: Path, clock: Callable[[], float] = 
     if not (environ.get(host.address_env) or "").strip():
         return f"{host.address_env} is not set"
     return ""
+
+
+@dataclass(frozen=True)
+class Reached:
+    """The hosts.json host a step that sends to one machine by its address takes (None when none admits it), the
+    address its variable holds, and each host of the file that fits the step but was passed over, with why."""
+    host: Host | None
+    address: str = ""
+    tried: tuple = ()
+
+    def line(self, step: str, fallback: str) -> str:
+        """The step's `host:` line: the host it goes to, else the old key's address, and the hosts passed over."""
+        why = "; ".join(self.tried) or ("" if self.host else "no host fits it")
+        return f"host: {step} on {self.host.name if self.host else fallback}" + (f" ({why})" if why else "")
+
+
+def fits_address(host: Host, spec: Step) -> bool:
+    """Whether a hosts.json host may take a step that needs no copy of the tree: on, reached over ssh, holding the
+    role, the os and the tools."""
+    return (host.on and host.transport == "ssh" and bool(host.address_env) and spec.role in host.roles
+            and (not spec.os or host.os in spec.os) and all(t in host.tools for t in spec.tools))
+
+
+def reach(step: str, lanes: Path | None, environ: dict, say=build_lock.say_stderr, folder: Path | None = None,
+          clock: Callable[[], float] = time.time) -> Reached | None:
+    """The host of a step that sends to one machine by its address (mirror, backup; ADR-0242 step 5): the first
+    hosts.json host in file order that fits the step and that admit passes, its variable holding a user@host ssh can
+    take, with no place taken and no probe. None when lanes.json's hosts.steps leaves the step out (or the registry
+    cannot be read, said in one line), so the step reads its old key as before."""
+    from agent_tools.backup_remote import HOST
+    spec, filed = _config(step, SimpleNamespace(source=lanes), say)
+    if spec is None:
+        return None
+    folder = folder or places_dir()
+    tried = []
+    for host in filed:
+        if not fits_address(host, spec):
+            continue
+        why = admit(host, environ, folder, clock)
+        address = (environ.get(host.address_env) or "").strip()
+        if not why and not HOST.fullmatch(address):
+            why = f"{host.address_env} holds no user@host name ssh can take"
+        if not why:
+            return Reached(host, address, tuple(tried))
+        tried.append(f"{host.name}: {why}")
+    return Reached(None, "", tuple(tried))
 
 
 def place_lock(host: Host, folder: Path, top: str, environ: dict) -> build_lock.BuildLock:

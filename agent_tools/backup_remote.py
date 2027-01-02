@@ -1,6 +1,7 @@
 """Pairs a project with a backup git host: a mirroring bare repository there, a backup remote and two push URLs here."""
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -209,10 +210,28 @@ def validate(args) -> None:
         raise BackupError(f"--remote-name {args.remote_name!r} must be a plain name other than origin and github")
 
 
-def main(args, runner: Runner = run_process) -> int:
+def mirror_host(proj, environ: dict) -> tuple:
+    """(user@host, the remote's default name, the `host:` line) of the first hosts.json host lanes.json's
+    hosts.steps.mirror takes (ADR-0242 step 5); BackupError naming both fixes when none does."""
+    from agent_tools import host_place
+    lanes = proj.profile / "lanes.json" if getattr(proj, "profile", None) is not None else None
+    notes: List[str] = []
+    got = host_place.reach("mirror", lanes if lanes is not None and lanes.is_file() else None, environ, notes.append)
+    if got is None or got.host is None:
+        passed = "; ".join(notes + list(got.tried if got is not None else ()))
+        raise BackupError("no backup host: pass --host user@backup-host, or name the mirror step in lanes.json's "
+                          "hosts.steps and give a hosts.json host the mirror role" + (f" ({passed})" if passed else ""))
+    return got.address, short_name(got.host.name), notes + [got.line("mirror", "")]
+
+
+def main(args, runner: Runner = run_process, environ: Optional[dict] = None) -> int:
+    placed: List[str] = []
     try:
         proj = review.project(args.project)
         args.path = args.path or f"git/{proj.name}.git"
+        if not args.host:
+            args.host, name, placed = mirror_host(proj, os.environ if environ is None else environ)
+            args.remote_name = args.remote_name or name
         args.remote_name = args.remote_name or short_name(args.host)
         validate(args)
         if not (proj.root / ".git").exists():
@@ -231,6 +250,8 @@ def main(args, runner: Runner = run_process) -> int:
     else:
         mode = "applying" if args.apply else "dry run (pass --apply to change anything)"
         print(f"backup-remote {proj.name} -> {args.host}:{args.path}: {mode}")
+        for line in placed:
+            print(f"  {line}")
         for row in rows:
             print(f"  {row['state']:<8} {row['step']}" + (f": {row['error']}" if "error" in row else ""))
     return 1 if failed else 0

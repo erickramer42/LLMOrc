@@ -40,6 +40,7 @@ class Config(NamedTuple):
     min_free_bytes: int
     max_file_bytes: int
     transcripts: Optional[Transcripts]
+    lanes: Optional[Path] = None
 
 
 def _strings(block: dict, key: str, project: str, required: bool = False) -> Tuple[str, ...]:
@@ -79,9 +80,10 @@ def parse(entry: dict, project: str, root: Path) -> Config:
                                f"entry in projects.json")
     if set(block) - KEYS:
         raise StateBackupError(f"{project}'s state_backup block takes only {', '.join(sorted(KEYS))}")
-    host, folder = block.get("host"), block.get("folder")
-    if not isinstance(host, str) or not HOST.fullmatch(host):
-        raise StateBackupError(f"{project}'s state_backup.host is a user@host name ssh can take")
+    host, folder = block.get("host", ""), block.get("folder")
+    if not isinstance(host, str) or (host and not HOST.fullmatch(host)):
+        raise StateBackupError(f"{project}'s state_backup.host is a user@host name ssh can take (leave it out when "
+                               f"lanes.json's hosts.steps.backup places the backup on a hosts.json host)")
     if not isinstance(folder, str) or not PATH.fullmatch(folder) or ".." in folder.split("/"):
         raise StateBackupError(f"{project}'s state_backup.folder is a relative path of plain names under the host's home")
     base = Path(block["root"]) if isinstance(block.get("root"), str) else root
@@ -97,7 +99,7 @@ def check_unshared(cfg: Config, projects: dict) -> None:
     """Refuses a block whose host and folder another project's state_backup block already uses: they would share the cap and the transcript names."""
     for other, entry in projects.items():
         block = entry.get("state_backup") if isinstance(entry, dict) else None
-        if other != cfg.project and isinstance(block, dict) and (block.get("host"), block.get("folder")) == (cfg.host, cfg.folder):
+        if other != cfg.project and isinstance(block, dict) and (block.get("host") or "", block.get("folder")) == (cfg.host, cfg.folder):
             raise StateBackupError(f"{cfg.project}'s state_backup uses {cfg.host}:{cfg.folder}, which {other}'s block also uses: "
                                    f"give each project its own folder (they would share the size cap and the transcript names)")
 
@@ -112,4 +114,5 @@ def load(name: str) -> Config:
         raise StateBackupError(f"cannot read {name}'s entry in projects.json: {exc}") from None
     cfg = parse(entry, proj.name, proj.root)
     check_unshared(cfg, projects)
-    return cfg
+    lanes = proj.profile / "lanes.json" if proj.profile is not None else None
+    return cfg._replace(lanes=lanes if lanes is not None and lanes.is_file() else None)

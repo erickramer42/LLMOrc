@@ -197,7 +197,7 @@ def _add_range_commands(sub) -> None:
         each.add_argument("--project", required=True, help="the projects.json project with a sweeps block")
     br = sub.add_parser("backup-remote", help="Pair a project with a backup git host: a bare repository there mirroring GitHub on a cron line, a backup remote and two push URLs in the clone; a dry run unless --apply")
     br.add_argument("--project", required=True, help="the projects.json project (needs github)")
-    br.add_argument("--host", required=True, help="the backup host, such as user@backup-host")
+    br.add_argument("--host", help="the backup host, such as user@backup-host (default: the first hosts.json host lanes.json's hosts.steps.mirror takes)")
     br.add_argument("--path", help="the bare repository under the host's home (default: git/<project>.git)")
     br.add_argument("--remote-name", help="the clone's backup remote (default: the host's first name label, else backup)")
     br.add_argument("--mirror-hook", action="store_true", help="no backup push URL: set precheck.mirror, so the pre-push hook sends each pushed ref (deletes too) to the backup remote in the background once GitHub took it")
