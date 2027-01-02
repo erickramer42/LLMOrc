@@ -542,9 +542,15 @@ def _add_project_commands(sub) -> None:
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
                                         "or a duplicate id or rank); stale (exit 1 on an open line or board row a merge left behind); add, intake, rank, ready, gate and snapshot are the "
-                                        "coordinator's; list shows an item gated by a date, another item or a person's decision apart from open work")
-    rp.add_argument("action", choices=("list", "take", "done", "check", "stale", "add", "intake", "rank", "ready", "gate", "snapshot"))
-    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready, gate; intake: default from the title)")
+                                        "coordinator's; list shows an item gated by a date, another item or a person's decision apart from open work; "
+                                        "from-issue N (coordinator) adds an accepted issue as an unready item in your own --title and --detail, "
+                                        "refused when they copy 12 words in a row from the issue; released (coordinator) closes the issue of each "
+                                        "done item the release branch holds")
+    rp.add_argument("action", choices=("list", "take", "done", "check", "stale", "add", "intake", "rank", "ready", "gate", "snapshot",
+                                       "from-issue", "released"))
+    rp.add_argument("id", nargs="?", help="the item's id (take, done, add, rank, ready, gate; intake: default from the title; "
+                                          "from-issue: the issue's number)")
+    rp.add_argument("--ref", help="released: the release branch a done item's commit must be on (default origin/main)")
     rp.add_argument("--gate", help="add, intake, gate: hold the item back from open work until a date (date:YYYY-MM-DD), another item is done "
                                    "(item:<id>) or a person decides (person:<name>, opened by gate --clear)")
     rp.add_argument("tag", nargs="?", help="ready: the dispatcher's tag, <model> <effort> [safety] [report] [docs] [area=..] "
@@ -561,12 +567,12 @@ def _add_project_commands(sub) -> None:
     rp.add_argument("--lane", help="take: the lane taking the item")
     rp.add_argument("--sha", help="done: the landed commit, on the trunk")
     rp.add_argument("--state", choices=("open", "doing", "done", "all"), help="list: only items in this state")
-    rp.add_argument("--title", help="add, intake: the item's one-line title")
+    rp.add_argument("--title", help="add, intake, from-issue: the item's one-line title")
     rp.add_argument("--rank", type=int, help="add, rank, intake: the item's place; others at or after it move down one "
                                              "(intake: default last)")
-    rp.add_argument("--size", help="add, intake: S, S-M, M, M-L or L")
+    rp.add_argument("--size", help="add, intake: S, S-M, M, M-L or L (from-issue: default S-M)")
     rp.add_argument("--tags", default="", help="add, intake: comma-separated tags")
-    rp.add_argument("--detail", help="add, intake: the item's longer text")
+    rp.add_argument("--detail", help="add, intake, from-issue: the item's longer text")
     rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, ready, gate, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
     _add_report_bug(sub)

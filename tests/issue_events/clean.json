@@ -1,0 +1,15 @@
+{
+ "want": {"rules": []},
+ "open": [
+  {"number": 12, "user": {"login": "someone"}, "labels": [{"name": "accepted"}], "body": "### key\n\n0a0a0a0a0a0a\n"},
+  {"number": 13, "user": {"login": "other"}, "labels": [], "body": "### key\n\n0b0b0b0b0b0b\n"},
+  {"number": 14, "user": {"login": "someone"}, "labels": [], "body": "### key\n\n3f2a9c1b7d4e\n", "pull_request": {}}
+ ],
+ "issue": {
+  "number": 40,
+  "title": "bug: roadmap list stops with a traceback",
+  "user": {"login": "someone"},
+  "labels": [{"name": "bug"}, {"name": "reported"}],
+  "body": "### Export file\n\n_No response_\n\n### key\n\n3f2a9c1b7d4e\n\n### command\n\npython -m agent_tools roadmap list\n\n### expected\n\nthe ranked list of items\n\n### actual\n\na traceback from roadmap.py\n\n### record\n\n_No response_\n\n### sha\n\nabc1234\n\n### tools\n\n0.37.0\n\n### os\n\nLinux 6.1 (x86_64)\n\n### python\n\n3.13.1\n\n### Private data\n\n- [X] I read this text and it holds no private data."
+ }
+}

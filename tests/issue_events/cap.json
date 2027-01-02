@@ -1,0 +1,15 @@
+{
+ "want": {"rules": ["cap"], "labels": [], "lock": false, "close": true, "line": "the cap is 2"},
+ "open": [
+  {"number": 20, "user": {"login": "busy"}, "labels": [{"name": "bug"}], "body": ""},
+  {"number": 21, "user": {"login": "busy"}, "labels": [], "body": ""},
+  {"number": 22, "user": {"login": "busy"}, "labels": [{"name": "accepted"}], "body": ""}
+ ],
+ "issue": {
+  "number": 42,
+  "title": "bug: board list is empty",
+  "user": {"login": "busy"},
+  "labels": [{"name": "bug"}, {"name": "reported"}],
+  "body": "### key\n\n2d2d2d2d2d2d\n\n### command\n\npython -m tasks list\n\n### expected\n\nthe open tasks\n\n### actual\n\nno line at all\n"
+ }
+}

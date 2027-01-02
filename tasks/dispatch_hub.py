@@ -460,6 +460,28 @@ class Hub:
         self._gh("pr", "edit", str(number), "--repo", self.repo, "--base", base)
         self._note(number, dispatch_acts.EDIT)
 
+    def issue(self, number: int) -> dict:
+        """The issue's state (lower case), label names, title and body. The text is an outsider's: a caller compares it and
+        never prints, stores or passes it on (issue_intake)."""
+        try:
+            got = json.loads(self._gh("issue", "view", str(number), "--repo", self.repo, "--json", "state,labels,title,body"))
+            return {"state": str(got["state"]).lower(), "labels": [str(lb["name"]) for lb in got["labels"]],
+                    "title": str(got.get("title") or ""), "body": str(got.get("body") or "")}
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HubError(f"gh issue view {number}: unreadable answer ({type(exc).__name__})") from None
+
+    def comment_issue(self, number: int, text: str) -> None:
+        """One comment on the issue; a comment the rules hit raises TextHeld and posts nothing."""
+        _comment_text(f"the comment on issue #{number}", text)
+        stop_writes.check("issue comment", repo=self.repo)
+        self._with_body(text, "issue", "comment", str(number), "--repo", self.repo)
+
+    def close_issue(self, number: int, text: str) -> None:
+        """Closes the issue as done with the comment; a comment the rules hit raises TextHeld and leaves it open."""
+        _comment_text(f"the comment closing issue #{number}", text)
+        stop_writes.check("issue close", repo=self.repo)
+        self._gh("issue", "close", str(number), "--repo", self.repo, "--reason", "completed", "--comment", text)
+
     def edit_body(self, number: int, body: str) -> None:
         """Writes the pull request's body; a body the rules hit raises TextHeld and the old body stays."""
         _pull_text(f"the body of #{number}", None, body)
