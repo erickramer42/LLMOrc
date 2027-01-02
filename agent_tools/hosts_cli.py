@@ -13,7 +13,7 @@ def line(host: hosts.Host, folder: Path | None = None) -> str:
     text = (f"{host.name} {host.transport} {host.os or '?'} {'on' if host.on else 'off'} {','.join(host.roles) or '-'} "
             f"places {hosts.places(host.name, folder)}/{host.max_jobs}")
     text += f" hours {host.hours}" if host.hours else ""
-    return text + (f" (from {host.source})" if host.implied else "")
+    return text + (f" (implied by {host.source})" if host.implied else "")
 
 
 def read(projects_file: Path, hosts_file: Path, git=hosts_implied.run_git) -> tuple:

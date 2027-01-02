@@ -171,7 +171,7 @@ def _transport(at: str, entry: dict) -> str:
         raise HostsError(f"{at}.transport is one of {', '.join(TRANSPORTS)}")
     for key, only in ONLY.items():
         if key in entry and transport != only:
-            raise HostsError(f"{at}.{key} is for a {only} host only: drop it or set transport to {only}")
+            raise HostsError(f"{at}.{key} is for transport {only} only: drop it or set transport to {only}")
     need = {"ssh": ("address_env", "the name of the variable that holds user@host, like LINUX1_HOST"),
             "wsl": ("distro", "the WSL distro's name"), "docker": ("image", "the container image")}.get(transport)
     if need and need[0] not in entry:

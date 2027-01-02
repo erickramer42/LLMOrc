@@ -36,13 +36,13 @@ class HostsFileTest(unittest.TestCase):
             ({"hosts": {"a": {**SSH, "colour": "red"}}}, "hosts.a has colour; it takes transport"),
             ({"hosts": {"a": {**SSH, "transport": "provider"}}}, "provider is a later step of ADR-0242"),
             ({"hosts": {"a": {**SSH, "transport": "ftp"}}}, "hosts.a.transport is one of local, wsl, docker, ssh"),
-            ({"hosts": {"a": {k: v for k, v in SSH.items() if k != "address_env"}}}, "ssh host with no address_env: add the name"),
+            ({"hosts": {"a": {k: v for k, v in SSH.items() if k != "address_env"}}}, "has transport ssh and no address_env: add the name"),
             ({"hosts": {"a": {**SSH, "address_env": "user@linux1"}}}, "address_env holds an address: write the name of the variable"),
             ({"hosts": {"a": {**SSH, "address_env": "linux1_host"}}}, "address_env is the name of the variable that holds user@host"),
-            ({"hosts": {"a": {"transport": "local", "os": "linux", "address_env": "X"}}}, "address_env is for a ssh host only"),
-            ({"hosts": {"a": {"transport": "wsl", "os": "linux"}}}, "wsl host with no distro: add the WSL distro's name"),
-            ({"hosts": {"a": {"transport": "docker", "os": "linux"}}}, "docker host with no image"),
-            ({"hosts": {"a": {"transport": "local", "os": "linux", "image": "i"}}}, "image is for a docker host only"),
+            ({"hosts": {"a": {"transport": "local", "os": "linux", "address_env": "X"}}}, "address_env is for transport ssh only"),
+            ({"hosts": {"a": {"transport": "wsl", "os": "linux"}}}, "has transport wsl and no distro: add the WSL distro's name"),
+            ({"hosts": {"a": {"transport": "docker", "os": "linux"}}}, "has transport docker and no image"),
+            ({"hosts": {"a": {"transport": "local", "os": "linux", "image": "i"}}}, "image is for transport docker only"),
             ({"hosts": {"a": {**SSH, "os": "beos"}}}, "hosts.a.os is one of windows, linux, macos"),
             ({"hosts": {"a": {**SSH, "on": "yes"}}}, "hosts.a.on is true or false"),
             ({"hosts": {"a": {**SSH, "roles": ["build", "deploy"]}}}, "roles has 'deploy', which is no role: the roles are build"),
@@ -114,13 +114,13 @@ class ImpliedTest(unittest.TestCase):
         code, lines, notes = self.listed()
         self.assertEqual((code, notes), (0, []))
         self.assertEqual(lines, [
-            "remote ssh linux on build,mutation places 0/1 (from demo turn.slots.remote)",
-            "laptop ssh windows on test places 0/1 (from demo turn.queues.verify.overflow)",
-            "copies ssh linux on - places 0/1 (from demo copies.host_env)",
-            "backup ssh ? on backup places 0/1 (from demo state_backup.host)",
-            "mirror ssh ? on mirror places 0/1 (from demo precheck.mirror)",
-            "gpu local ? on gpu places 0/1 (from demo run.resource)",
-            "run-in wsl linux on agent places 0/1 (from demo dispatch.run_in)",
+            "remote ssh linux on build,mutation places 0/1 (implied by demo turn.slots.remote)",
+            "laptop ssh windows on test places 0/1 (implied by demo turn.queues.verify.overflow)",
+            "copies ssh linux on - places 0/1 (implied by demo copies.host_env)",
+            "backup ssh ? on backup places 0/1 (implied by demo state_backup.host)",
+            "mirror ssh ? on mirror places 0/1 (implied by demo precheck.mirror)",
+            "gpu local ? on gpu places 0/1 (implied by demo run.resource)",
+            "run-in wsl linux on agent places 0/1 (implied by demo dispatch.run_in)",
         ])
         self.assertNotIn("u@", "\n".join(lines))
 
