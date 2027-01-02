@@ -360,6 +360,31 @@
             "{ctest}"
           ]
         },
+        "programs": {
+          "build": [
+            "cmake",
+            "--build",
+            "build",
+            "--config",
+            "Release",
+            "--target",
+            "{target}"
+          ],
+          "list": [
+            {
+              "tests": "^DocsRefTest\\.",
+              "target": "havne-cli",
+              "sources": [
+                "core",
+                "cli"
+              ],
+              "files": [
+                "build/cli/Release/havne-cli.exe",
+                "build/cli/Release/*.dll"
+              ]
+            }
+          ]
+        },
         "tests": {
           "count": 2,
           "min_idle_pct": 25,

@@ -374,6 +374,13 @@ class ConfigTests(ProjectCase):
                  (good | {"per_build_gb": True}, "per_build_gb is a number of GB"),
                  (good | {"ramp_min": -5}, "ramp_min is a number of minutes"),
                  (good | {"ramp_min": "10"}, "ramp_min is a number of minutes")]
+        entry = {"tests": "^A[.]", "target": "cli", "sources": ["cli"], "files": ["build/cli.exe"]}
+        for programs, says in (({"build": ["cmake"], "list": [entry]}, r"naming \{target\}"),
+                               ({"build": ["{target}", "{tree}"], "list": [entry]}, r"naming \{target\}"),
+                               ({"build": ["{target}"], "list": []}, r"programs.list is a non-empty list"),
+                               ({"build": ["{target}"], "list": [entry | {"sources": []}]}, r"list\[0\] holds tests"),
+                               ({"build": ["{target}"], "list": [entry | {"tests": "("}]}, r"list\[0\].tests is not a regex")):
+            cases.append(({"queues": {"verify": {"test": ["t"], "programs": programs}}}, says))
         for section, says in cases:
             with self.subTest(says):
                 self.lanes(section)

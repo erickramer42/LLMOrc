@@ -28,6 +28,7 @@ from agent_tools import (
     test_lock,
     test_places,
     turn_locks,
+    turn_programs,
     turn_touched,
 )
 
@@ -69,6 +70,7 @@ class Plan:
     source: Path | None = None
     host: dict | None = None
     touched: turn_touched.Config | None = None
+    programs: turn_programs.Config | None = None
 
 
 def guard_paths(section: dict) -> tuple:
@@ -148,7 +150,9 @@ def parse(proj, queue: str | None) -> tuple[Path | None, Plan]:
         globs = build_paths.parse(section.get("build_paths"))
         test_places.rule_of(queues, name)
         touched = turn_touched.parse(entry.get("touched"), name)
-    except (build_slots.SlotError, build_paths.PathsError, turn_touched.TouchedError) as exc:
+        programs = turn_programs.parse(entry.get("programs"), name)
+    except (build_slots.SlotError, build_paths.PathsError, turn_touched.TouchedError,
+            turn_programs.ProgramsError) as exc:
         raise TurnError(str(exc)) from None
     kept = section.get("batch_pass_s", precheck_pass.WINDOW)
     if isinstance(kept, bool) or not isinstance(kept, (int, float)) or kept <= 0:
@@ -157,7 +161,7 @@ def parse(proj, queue: str | None) -> tuple[Path | None, Plan]:
     return root, Plan(name, commands, None if passes is None else tuple(passes), dict(env), float(stale), float(floor),
                       float(wait), float(per_build), float(ramp), rules[entry.get("slot", build_slots.DEFAULT)], rules,
                       entry.get("route"), globs, float(kept), guard_paths(section), entry.get("overflow"), path,
-                      entry.get("host"), touched)
+                      entry.get("host"), touched, programs)
 
 
 def slot_rules(proj) -> dict:
@@ -480,13 +484,27 @@ def project_build_lock(proj, tree: str, branch: str | None = None, environ: dict
 
 
 def unbuilt(q: test_lock.Queue, plan: Plan, mode: str, extra: list[str], cwd: str, branch: str, env: dict,
-            slot: build_lock.BuildLock, popen=proc_tree.popen, skip=None) -> Run:
+            slot: build_lock.BuildLock, popen=proc_tree.popen, skip=None, programs: list = (),
+            store: Path | None = None) -> Run:
     """A split or build-only turn whose diff needs no build (`build_paths.skip_line`): the build step and its slot left
-    out, and a split turn's test command run under the test lock alone."""
+    out, and a split turn's test command run under the test lock alone, after each program its cases need
+    (`turn_programs.provide`) is reused or built alone in the slot."""
+    pre = Run(mode)
+    if mode == "split" and programs and store is not None:
+        def built(argv: list[str]) -> int:
+            with slot.held(_priority(q, branch, env), _text(argv), build_lock.say_stderr):
+                return execute(slot.q, argv, cwd, slot.child_env(env), pre, popen, slot.pool_queues())
+
+        rc, lines = turn_programs.provide(plan.programs, programs, cwd, store, built, build_lock.say_stderr)
+        pre.steps += lines
+        if rc:
+            pre.rc = rc
+            pre.steps.insert(0, build_paths.STEP)
+            return pre
     run = turn(q, plan, "tests", extra, cwd, branch, env, popen, build_lock.say_stderr, slot, skip=skip) \
         if mode == "split" else Run(mode)
     run.mode = mode
-    run.steps.insert(0, build_paths.STEP)
+    run.steps[:0] = [build_paths.STEP] + pre.steps
     return run
 
 
@@ -558,11 +576,15 @@ def command(args, proj, route=None) -> int:
     run = Run(mode)
     skip = build_paths.skip_line(top, plan.build_paths) \
         if mode in SKIPPABLE and "build" in plan.commands and os.environ.get(ALWAYS_BUILD) != "1" else ""
+    programs = []
     if skip and mode == "split" and "list" in plan.commands:
-        again = build_paths.holds(top, plan.commands["list"], narrowed.test if narrowed else extra)
+        selected = narrowed.test if narrowed else extra
+        again = build_paths.holds(top, plan.commands["list"], selected)
         if again:
             build_lock.say_stderr(again)
             skip = ""
+        elif plan.programs is not None:
+            programs = turn_programs.needed(plan.programs, turn_programs.cases(top, plan.commands["list"], selected))
     try:
         found = batch() if batch else {}
         if narrowed is not None and not found:
@@ -572,7 +594,8 @@ def command(args, proj, route=None) -> int:
             run = Run(mode, steps=[f"not run: {found['text']}"], batch=found)
         elif skip:
             build_lock.say_stderr(skip)
-            run = unbuilt(q, plan, mode, extra, top, branch, env, slot, skip=batch)
+            run = unbuilt(q, plan, mode, extra, top, branch, env, slot, skip=batch, programs=programs,
+                          store=root / turn_programs.STORE)
         else:
             routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route and narrowed is None else None
             run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot,
