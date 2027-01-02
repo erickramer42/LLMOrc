@@ -179,6 +179,7 @@ The measurements from M-82: each prediction as registered, the result and the de
 The measurements from M-95: each prediction as registered, the result and the decision.
 
 - Sonnet on M-89's Non-Safety Reference Heads and Ten Controls, One Read Each (M-95)
+- A Plan and One Read of It Before Any Code, Against No Plan, on llmorch's Items of Size M or Tagged Safety (M-96)
 
 ## Measurements
 

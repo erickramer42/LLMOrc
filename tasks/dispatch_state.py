@@ -77,7 +77,9 @@ def cut_intent(intent: Optional[str]) -> Optional[str]:
 
 
 def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safety: bool, area: Optional[str],
-               rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False) -> dict:
+               rnd: int = 0, intent: Optional[str] = None, report: bool = False, docs: bool = False,
+               size: Optional[str] = None) -> dict:
+    """A new round's record; an item's size, when its tag gives one, is kept for dispatch.plan_check's draw."""
     intent = cut_intent(intent)
     return {"item": item_id, "kind": kind, "text": text, "hash": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12],
             "model": model, "effort": effort, "safety": safety, "area": area, "round": rnd,
@@ -86,7 +88,7 @@ def new_record(item_id: str, kind: str, text: str, model: str, effort: str, safe
             "pr": None, "head": None, "lane": None, "log": None, "reported": None, "note": None, "stop": None, "denials": 0, "first_denial": None, "denial_ids": [], "hook_timeouts": 0, "context_warn": None,
             "fault": None, "holder": None, "retry": None, "prev_worktree": None, "hand_armed": False, "rechecks": 0, "recheck_told": False,
             "waits": {}, "wait_min": 0.0, "intent": intent, "owner_armed": False, "question": None, "answer": None, "cold_wait_told": False, "cold_wait_since": None, "report": report,
-            "batch": None, "base": None, "docs": docs}
+            "batch": None, "base": None, "docs": docs, **({"size": size} if size else {})}
 
 
 def is_docs(rec: dict) -> bool:
@@ -273,9 +275,9 @@ def resumed(rec: dict) -> bool:
 def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     """A later round of the same job keeps its branch, its batch, the branch it was cut from, the trunk commit it was cut
     from (`trunk_base`, which its push guard holds, dispatch_env.guard), and the batch it left with the
-    head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read, dispatch.job_lookup and
-    dispatch.fix_model_arm arms, or an arm's absence, of `lineage` (the round before of the round's own item, `rec` unless a
-    fold member's round names it; only round 0 draws one, ADR-0216, ADR-0219, ADR-0220), with the sign that moved
+    head of the earlier members' commits, and the dispatch.light_start, dispatch.multi_read, dispatch.job_lookup,
+    dispatch.plan_check and dispatch.fix_model_arm arms, or an arm's absence, of `lineage` (the round before of the round's
+    own item, `rec` unless a fold member's round names it; only round 0 draws one, ADR-0216, ADR-0219, ADR-0220, ADR-0241), with the sign that moved
     a fix model arm's lineage up, and the heads the runner took and tried to push on that branch (PUSHED), so a later round's
     relay admits a head an earlier round pushed."""
     new.update(branch=rec["branch"], batch=rec.get("batch"), base=rec.get("base"), docs=bool(rec.get("docs")))
@@ -283,7 +285,7 @@ def carry(new: dict, rec: dict, lineage: Optional[dict] = None) -> dict:
     if rec.get(PUSHED) and new["branch"] == rec.get("branch"):
         new[PUSHED] = list(rec[PUSHED])
     arm = rec if lineage is None else lineage
-    for field in ("light_start", "multi_read", "job_lookup", "fix_model_arm", "fix_model_sign"):
+    for field in ("light_start", "multi_read", "job_lookup", "plan_check", "fix_model_arm", "fix_model_sign"):
         new.pop(field, None)
         if field in arm:
             new[field] = arm[field]
