@@ -19,6 +19,7 @@ OPEN = re.compile(r"\bopen\b", re.IGNORECASE)
 DONE = re.compile(r"\b(?:merged|closed|landed)\b", re.IGNORECASE)
 SEGMENT = re.compile(r";\s*|\.\s+")
 HEADING = re.compile(r"^(#+)\s+(.*)$")
+DISPATCH = "dispatch/"
 MAX_SHAS = 60
 PULLS = 200
 
@@ -173,7 +174,10 @@ def _worktrees(root: Path) -> list:
 
 
 def _named(text: str, name: str) -> bool:
-    return re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w-])", text.replace("\\", "/")) is not None
+    """Whether the text names it whole; a dispatch/<name> branch is also named by <name> alone."""
+    text = text.replace("\\", "/")
+    names = [name, *([name.removeprefix(DISPATCH)] if name.startswith(DISPATCH) else [])]
+    return any(re.search(rf"(?<![\w/.-]){re.escape(n)}(?![\w-])", text) for n in names)
 
 
 def unnamed(text: str, root: Path, trunk: str) -> list:

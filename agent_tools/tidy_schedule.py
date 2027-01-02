@@ -252,7 +252,7 @@ def _checked(item: prune.Item, ctx: dict) -> prune.Item:
         return dataclasses.replace(item, act=False, bundle=False, reason=f"{why or item.reason}; kept: {kept}", tag="", remote="")
     if why:
         return _bundled(item, why, ctx)
-    return dataclasses.replace(_remote(item, ctx), tag="", bundle=False)
+    return dataclasses.replace(_remote(item, ctx), tag="", bundle=item.bundle and bool(item.path))
 
 
 def _stranded(item: prune.Item, ctx: dict) -> str | None:
@@ -353,8 +353,8 @@ def apply(proj, answer: prune.Plan, run=None, now: float | None = None, client_d
     ctx = context(proj, run, now, found, client_dir, holds or gather(proj, run))
     again = [_checked(i, ctx) if i.act else i for i in answer.items]
     skipped = [f"skipped {i.kind} {i.name}: {j.reason}" for i, j in zip(answer.items, again) if i.act and not j.act]
-    done, failed = prune.apply(dataclasses.replace(answer, items=[i for i in again if i.act and not i.bundle]), run)
-    saved, bad = bundle_apply(proj.root, ctx["bundles"], [i for i in again if i.act and i.bundle], run)
+    done, failed = prune.apply(dataclasses.replace(answer, items=[i for i in again if i.act and not (i.bundle and not i.path)]), run)
+    saved, bad = bundle_apply(proj.root, ctx["bundles"], [i for i in again if i.act and i.bundle and not i.path], run)
     return skipped + done + saved, failed + bad
 
 

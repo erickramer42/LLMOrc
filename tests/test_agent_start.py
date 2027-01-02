@@ -210,12 +210,17 @@ class PauseTest(Repo):
         git(self.root.parent / "wt-one", "add", "b.txt")
         git(self.root.parent / "wt-one", "commit", "-qm", "b")
         git(self.root, "branch", "fix/landed", "main")
+        for name in ("dispatch/parked", "dispatch/parked-2", "feat/parked"):
+            git(self.root, "branch", name, "feat/open-one")
         self.notes("nothing here")
         lines = start.pause(self.root, fetch=False)
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 5)
         self.assertTrue(any(row.startswith("worktree ") and "wt-one" in row and "git worktree remove" in row for row in lines))
         self.assertTrue(any(row.startswith("branch feat/open-one") and "land/delete it" in row for row in lines))
         self.notes("worktree wt-one on feat/open-one; fix/stray is parked")
+        self.assertEqual([row.split(":")[0] for row in start.pause(self.root, fetch=False)],
+                         ["branch dispatch/parked-2", "branch feat/parked"])
+        self.notes("worktree wt-one on feat/open-one; fix/stray is parked, parked-2 and feat/parked too")
         self.assertEqual(start.pause(self.root, fetch=False), [])
 
     def test_the_cli_exits_one_with_lines_and_zero_silent_and_a_missing_config_exits_two(self):
