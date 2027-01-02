@@ -58,7 +58,9 @@ class CiTriggers(unittest.TestCase):
 
     def test_windows_runs_the_dispatcher_tests_nightly_and_on_dev_pushes_to_dispatcher_paths_only(self):
         ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        self.assertNotIn("windows", ci)
+        self.assertEqual(re.findall(r"^.*windows.*$", ci, re.M), ["        os: [ubuntu-latest, windows-latest]"])
+        self.assertIn("  package-install:\n    needs: package\n    strategy:\n      fail-fast: false\n      matrix:\n"
+                      "        os: [ubuntu-latest, windows-latest]\n", ci)
         text = (WORKFLOWS / "windows.yml").read_text(encoding="utf-8")
         self.assertTrue(text.startswith("name: Windows\n"))
         block = re.search(r"^on:\r?\n((?:[ \t]+.*\n|\r?\n)+)", text, re.M)
