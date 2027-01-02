@@ -9,8 +9,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from agent_tools import lane_status, roadmap
-from tasks import dispatch_config, dispatch_detach, dispatch_notify, hidden_console, pr_notify, pr_service
+from agent_tools import hosts, lane_status, roadmap
+from tasks import (
+    dispatch_config,
+    dispatch_detach,
+    dispatch_notify,
+    hidden_console,
+    pr_notify,
+    pr_service,
+    run_queue_host,
+)
 from tasks.board import Board
 from tasks.projects import ProjectError, load_project
 
@@ -20,6 +28,7 @@ STOP_EXIT = 75
 GRACE_S = 300.0
 STOP_VAR, RESUME_VAR, ITEM_VAR = "RUN_QUEUE_STOP_FILE", "RUN_QUEUE_RESUME", "RUN_QUEUE_ITEM"
 RUNNING, SUCCEEDED, FAILED, STOPPED, GONE = "running", "succeeded", "failed", "stopped", "gone"
+NOT_STARTED = "not started: "
 REPORTED = (SUCCEEDED, FAILED, GONE)
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NUMBERED = re.compile(r"^(?P<stem>.+)\.(?P<n>\d+)\.json$")
@@ -179,7 +188,8 @@ def report_text(project: str, att: dict, kind: str) -> str:
     if kind == SUCCEEDED:
         return f"{head} succeeded after {_minutes(att)} min; log {att['log']}"
     if kind == FAILED:
-        return f"{head} failed (exit {att['end'].get('exit')}) after {_minutes(att)} min; log {att['log']}{again}"
+        note = f"; {att['end']['note']}" if att["end"].get("note") else ""
+        return f"{head} failed (exit {att['end'].get('exit')}{note}) after {_minutes(att)} min; log {att['log']}{again}"
     return f"{head} ended with no end record, its process {att.get('pid')} is gone; log {att['log']}{again}"
 
 
@@ -221,28 +231,50 @@ def _settle_and_report(board: Board, project: str, cfg, items: list, where: Path
     return lines
 
 
+def _ran(att: dict) -> bool:
+    """Whether the attempt's command began: not one that ended before it (no free place, a host's lock held)."""
+    return not str((att["end"] or {}).get("note") or "").startswith(NOT_STARTED)
+
+
 def _start(board: Board, project: str, cfg, item: dict, mine: List[dict], now: datetime,
-           launch: Callable[[List[str], Path, str, dict], int]) -> str:
+           launch: Callable[[List[str], Path, str, dict], int], host: Optional[hosts.Host] = None) -> str:
+    """The item's next attempt recorded and started detached; on a hosts.json host, the record keeps the host and the
+    project root's head, the one an ssh host is sent."""
     run, where = spec(item), runs_dir(board, project)
     n = (mine[-1]["n"] + 1) if mine else 1
     path, log = where / f"{_stem(item['id'])}.{n}.json", where / f"{_stem(item['id'])}.{n}.log"
     cwd = str((cfg.root / run["cwd"]) if run["cwd"] else cfg.root)
+    head = _head(cfg.root) if host is not None else ""
+    if host is not None and not head:
+        return f"run-queue {project}: {item['id']} {NOT_STARTED}the head of {cfg.root} cannot be read to send to {host.name}"
     try:
         roadmap.settle_run(cfg, item["id"], "doing", LANE)
     except roadmap.RoadmapError as exc:
-        return f"run-queue {project}: {item['id']} not started: {exc}"
+        return f"run-queue {project}: {item['id']} {NOT_STARTED}{exc}"
     rec = {"item": item["id"], "resource": run["resource"], "cmd": run["cmd"], "cwd": cwd, "pid": None,
            "started_utc": stamp(now), "log": str(log), "stop_file": str(stop_path(board, project, run["resource"])),
-           "resume": bool(mine)}
+           "resume": any(map(_ran, mine))}
+    if host is not None:
+        rec.update(host=run_queue_host.snapshot(host, project, head), head=head, root=str(cfg.root),
+                   host_cwd=run["cwd"] or "")
     _write(path, rec)
     argv = [sys.executable, "-m", "tasks", "run-queue", "exec", "--project", project, "--record", str(path)]
     try:
         rec["pid"] = launch(argv, log, str(REPO_ROOT), dict(os.environ))
     except OSError as exc:
-        _write(end_path(path), {"kind": FAILED, "exit": None, "ended_utc": stamp(now), "note": f"not started: {exc}"})
+        _write(end_path(path), {"kind": FAILED, "exit": None, "ended_utc": stamp(now), "note": f"{NOT_STARTED}{exc}"})
         return f"run-queue {project}: {item['id']} did not start ({exc}); it is reported failed"
     _write(path, rec)
-    return f"run-queue {project}: started {item['id']} on {run['resource']} (pid {rec['pid']}{', resumed' if mine else ''})"
+    at = f" at {head[:7]}" if host is not None and host.transport == "ssh" else ""
+    return f"run-queue {project}: started {item['id']} on {run['resource']}{at} (pid {rec['pid']}{', resumed' if rec['resume'] else ''})"
+
+
+def filed_hosts() -> Tuple[list, str]:
+    """hosts.json's hosts, and why the file cannot be used (empty when it can or is not there)."""
+    try:
+        return hosts.load(hosts.hosts_path()), ""
+    except hosts.HostsError as exc:
+        return [], str(exc)
 
 
 def pass_lock(board: Board) -> Path:
@@ -252,10 +284,13 @@ def pass_lock(board: Board) -> Path:
 
 def pass_once(board: Board, project: str, now: Optional[datetime] = None, alive: Callable[[int], bool] = lane_status.alive,
               launch: Callable[[List[str], Path, str, dict], int] = _launch, notify: Optional[Notify] = None,
-              today: Optional[str] = None, denied: Callable[[int], bool] = lane_status.denied) -> List[str]:
+              today: Optional[str] = None, denied: Callable[[int], bool] = lane_status.denied,
+              probe: Callable = run_queue_host.probe) -> List[str]:
     """One pass over the project's queued runs: each end settled and told, then the next run of each free resource started. A
-    resource is busy while any project's run of the state folder holds it, read from the start records. A project that is not in
-    projects.json, has no roadmap block or no run item says nothing."""
+    resource is busy while any project's run of the state folder holds it, read from the start records. A resource that names
+    a hosts.json host starts its run there only when the host admits it now (run_queue_host.wait_reason) and, over ssh,
+    answers `probe`; else the run waits, with one line, and never comes to this machine. While hosts.json cannot be used no
+    run starts. A project that is not in projects.json, has no roadmap block or no run item says nothing."""
     try:
         cfg = roadmap.config(load_project(project))
     except (ProjectError, roadmap.RoadmapError):
@@ -272,13 +307,21 @@ def pass_once(board: Board, project: str, now: Optional[datetime] = None, alive:
             today = today or roadmap.local_day()
             mine = {i["id"]: attempts(where, i["id"]) for i in runs}
             busy = busy_resources(board, now, alive, denied)
+            filed, unread = filed_hosts()
             for resource in sorted({spec(i)["resource"] for i in runs} - busy):
                 if stop_path(board, project, resource).exists():
                     continue
                 first = next((i for i in runs if spec(i)["resource"] == resource
                               and wait_reason(i, items, mine[i["id"]], now, today, alive, denied) is None), None)
-                if first is not None:
-                    lines.append(_start(board, project, cfg, first, mine[first["id"]], now, launch))
+                if first is None:
+                    continue
+                if unread:
+                    return lines + [f"run-queue {project}: no run starts while hosts.json cannot be used: {unread}"]
+                host = run_queue_host.named(filed, resource)
+                why = (run_queue_host.wait_reason(host, spec(first)["cwd"], dict(os.environ))
+                       or probe(host, dict(os.environ))) if host is not None else ""
+                lines.append(f"run-queue {project}: {first['id']} waits: {why}" if why
+                             else _start(board, project, cfg, first, mine[first["id"]], now, launch, host))
             return lines
     except pr_service.Busy:
         return [f"run-queue {project}: another pass is running"]
@@ -338,30 +381,56 @@ def status(board: Board, project: str, now: Optional[datetime] = None, alive: Ca
     cfg = roadmap.config(load_project(project))
     items, now = roadmap.read(cfg.file), now or datetime.now(timezone.utc)
     where, out = runs_dir(board, project), []
+    filed, unread = filed_hosts()
     for item in sorted((i for i in items if spec(i)), key=lambda i: i["rank"]):
         mine, run = attempts(where, item["id"]), spec(item)
         last = outcome(mine[-1], now, alive, denied) if mine else None
         why = wait_reason(item, items, mine, now, today or roadmap.local_day(), alive, denied)
         held = " (stop asked)" if stop_path(board, project, run["resource"]).exists() else ""
+        if why is None and last != RUNNING:
+            host = run_queue_host.named(filed, run["resource"])
+            host_why = "hosts.json cannot be used" if unread else (
+                run_queue_host.wait_reason(host, run["cwd"], dict(os.environ)) if host is not None else "")
+            why = f"waits: {host_why}" if host_why else None
         state = last if last == RUNNING else ("next" if why is None else why)
         out.append(f"{item['rank']:>3} {item['id']}  {run['resource']}  {state}{held}")
     return out
 
 
-def execute(record: Path, run: Callable = subprocess.run, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> int:
+def execute(record: Path, run: Callable = subprocess.run, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+            take: Callable = run_queue_host.take, remote: Callable = run_queue_host.run_remote) -> int:
     """Runs the record's command to its end and writes the end record: succeeded on exit 0, stopped on STOP_EXIT while the stop
     file exists (the run asked to stop at a safe point), failed otherwise. The command sees the stop file's path, whether it
-    resumes an earlier attempt, and its item."""
+    resumes an earlier attempt, and its item. A run placed on a hosts.json host holds one of its places throughout, and runs
+    there over ssh for an ssh host (run_queue_host.run_remote); a place not free, or an ssh host that took nothing, ends it
+    stopped before it began, so the next pass starts it again."""
     rec = _read(record) or {}
     env = {**os.environ, STOP_VAR: rec.get("stop_file", ""), RESUME_VAR: "1" if rec.get("resume") else "0", ITEM_VAR: rec.get("item", "")}
+    placed = rec.get("host") if isinstance(rec.get("host"), dict) else None
+    place = take(placed, rec.get("cwd") or str(REPO_ROOT), env) if placed else None
+    if placed and place is None:
+        _write(end_path(record), {"kind": STOPPED, "exit": None, "ended_utc": stamp(now()),
+                                  "note": f"{NOT_STARTED}places {placed.get('max_jobs')}/{placed.get('max_jobs')} on {placed.get('name')} taken"})
+        return STOP_EXIT
     try:
-        code = run(rec["cmd"], shell=True, cwd=rec["cwd"], env=env).returncode
+        if placed and placed.get("transport") == "ssh":
+            ran = remote(rec, record, env)
+        else:
+            ran = run_queue_host.Ran(run(rec["cmd"], shell=True, cwd=rec["cwd"], env=env).returncode)
     except (OSError, KeyError) as exc:
         _write(end_path(record), {"kind": FAILED, "exit": None, "ended_utc": stamp(now()), "note": str(exc)})
         return 1
+    finally:
+        if place is not None:
+            place.drop()
+    code = ran.code
+    if code is None:
+        kind, note = (STOPPED, NOT_STARTED + ran.note) if ran.again else (FAILED, ran.note)
+        _write(end_path(record), {"kind": kind, "exit": None, "ended_utc": stamp(now()), "note": note})
+        return STOP_EXIT if ran.again else 1
     stopped = code == STOP_EXIT and Path(rec.get("stop_file", "")).is_file()
     kind = SUCCEEDED if code == 0 else STOPPED if stopped else FAILED
-    _write(end_path(record), {"kind": kind, "exit": code, "ended_utc": stamp(now())})
+    _write(end_path(record), {"kind": kind, "exit": code, "ended_utc": stamp(now()), **({"note": ran.note} if ran.note else {})})
     return code
 
 

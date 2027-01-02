@@ -1,8 +1,11 @@
 """The run queue: roadmap items that carry a `run`, started detached one at a time per resource and told by plain code."""
 
 import clean_env  # noqa: F401  # isort: skip
+import functools
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -10,8 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from agent_tools import roadmap
-from tasks import pipe_inbox, pr_notify, run_queue
+from agent_tools import host_place, hosts, hosts_state, roadmap
+from tasks import pipe_inbox, pr_notify, run_queue, run_queue_host
 from tasks.board import Board
 
 T0 = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
@@ -306,6 +309,223 @@ class StopAndResume(QueueCase):
         self.end("a", 0)
         self.go(6)
         self.assertIn("a succeeded", self.told[0])
+
+
+HEAD = "6d4ac2d" + "0" * 33
+RIG = {"transport": "ssh", "address_env": "RIG_HOST", "os": "linux", "gpu_gb": 24, "roles": ["gpu"],
+       "src": "$HOME/src/{project}", "lock": "$HOME/{project}-run.lock"}
+DESK = {"transport": "local", "os": "windows", "gpu_gb": 16, "roles": ["gpu"]}
+
+
+class OnAHost(QueueCase):
+    """A run whose resource names a hosts.json host (ADR-0242 step 4)."""
+
+    def setUp(self):
+        super().setUp()
+        self.places, self.held = self.dir / "hosts", []
+        for patch in (mock.patch.object(run_queue_host, "folder", return_value=self.places),
+                      mock.patch.object(run_queue, "_head", side_effect=lambda root: self.head)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.reset)
+        self.reset()
+
+    def reset(self):
+        """A fresh queue and fresh hosts for the next case: no runs, places, marks or probes."""
+        for place in self.held:
+            place.drop()
+        shutil.rmtree(run_queue.runs_dir(self.board, "p"), ignore_errors=True)
+        shutil.rmtree(self.places, ignore_errors=True)
+        self.head, self.probed, self.answer, self.held, self.launched, self.live = HEAD, [], "", [], [], set()
+        self.hosts({"rig": RIG, "desk": DESK})
+
+    def hosts(self, data):
+        (self.dir / "hosts.json").write_text(json.dumps({"hosts": data}) if isinstance(data, dict) else data, encoding="utf-8")
+
+    def probe(self, host, environ):
+        self.probed.append(host.name)
+        return self.answer
+
+    def go(self, minutes: float = 0.0, project: str = "p") -> list:
+        return run_queue.pass_once(self.board, project, now=T0 + timedelta(minutes=minutes), alive=lambda pid: pid in self.live,
+                                   launch=self.launch, today=TODAY, denied=lambda pid: False, probe=self.probe)
+
+    def hold(self, name: str):
+        self.places.mkdir(parents=True, exist_ok=True)
+        place = host_place.place_lock(hosts.Host(name, "ssh"), self.places, str(self.dir), dict(os.environ))
+        self.assertTrue(place.take_now(False, "q parity 1234567", lambda _: None))
+        self.held.append(place)
+
+    def test_the_pass_starts_a_run_on_its_host_only_when_the_host_admits_it_and_else_says_why_it_waits(self):
+        wsl = {"transport": "wsl", "distro": "u", "os": "linux", "gpu_gb": 8, "roles": ["gpu"]}
+        waits = "a waits: rig: "
+        cases = [
+            ("admitted", {}, lambda: None, "started a on rig at 6d4ac2d (pid 1001)", "running", True),
+            ("unset", {}, lambda: os.environ.pop("RIG_HOST"), waits + "RIG_HOST is not set", "", False),
+            ("drained", {}, lambda: hosts_state.drain("rig", self.places), waits + "drained", "", False),
+            ("down", {}, lambda: hosts_state.mark_down("rig", self.places), waits + "down since", "", False),
+            ("off", {}, lambda: self.hosts({"rig": {**RIG, "on": False}}), waits + "off", "", False),
+            ("full", {}, lambda: self.hold("rig"), waits + "places 1/1 taken", "", False),
+            ("no role", {}, lambda: self.hosts({"rig": {**RIG, "roles": ["build"]}}), waits + "has no gpu role", "", False),
+            ("a wsl host", {}, lambda: self.hosts({"rig": wsl}), waits + "is a wsl host", "", False),
+            ("windows", {}, lambda: self.hosts({"rig": {**RIG, "os": "windows"}}), waits + "runs windows", "", False),
+            ("cwd out", {"cwd": "../x"}, lambda: None, waits + "takes a run.cwd inside the tree, not ../x", "", False),
+            ("no answer", {}, lambda: setattr(self, "answer", "rig: did not answer"), waits + "did not answer", "next", True),
+            ("no head", {}, lambda: setattr(self, "head", ""), "a not started: the head of", "next", True),
+            ("bad file", {}, lambda: self.hosts("{"), "no run starts while hosts.json cannot be used: hosts.json is not JSON",
+             "waits: hosts.json cannot be used", False),
+        ]
+        for name, run, arrange, line, state, probed in cases:
+            with self.subTest(name), mock.patch.dict(os.environ, {"RIG_HOST": "me@rig"}):
+                self.reset()
+                self.save(run_item("a", 1, {"resource": "rig", **run}), run_item("b", 2, {"resource": "gpu"}))
+                arrange()
+                lines = self.go()
+                self.assertIn(line, "\n".join(lines))
+                self.assertEqual(self.started(), ["b.1.json", "a.1.json"] if name == "admitted" else
+                                 [] if name == "bad file" else ["b.1.json"])
+                self.assertEqual(self.probed, ["rig"] if probed else [])
+                shown = run_queue.status(self.board, "p", now=T0, alive=lambda pid: pid in self.live, today=TODAY)[0]
+                self.assertIn(state or line.removeprefix("a "), shown)
+                if name == "admitted":
+                    rec = run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[0]
+                    self.assertEqual((rec["head"], rec["root"], rec["host_cwd"], rec["resume"]),
+                                     (HEAD, str(self.dir / "repo"), "", False))
+                    self.assertEqual({k: rec["host"][k] for k in ("name", "src", "lock", "label")},
+                                     {"name": "rig", "src": "$HOME/src/p", "lock": "$HOME/p-run.lock", "label": "p gpu 6d4ac2d"})
+                    self.assertNotIn("me@rig", json.dumps(rec))
+                else:
+                    self.assertEqual(self.items()["a"]["state"], "open")
+
+    def test_a_run_on_a_local_host_holds_a_place_there_and_one_with_no_free_place_starts_again_not_resumed(self):
+        self.save(run_item("a", 1, {"resource": "desk"}))
+        self.assertIn("started a on desk (pid 1000)", self.go()[0])
+        seen = []
+
+        def fake(cmd, **kw):
+            seen.append([r.what for r in hosts_state.runs(self.places)])
+            return SimpleNamespace(returncode=0)
+        self.hold("desk")
+        att = run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[-1]
+        self.assertEqual(run_queue.execute(att["path"], run=fake), run_queue.STOP_EXIT)
+        self.live.clear()
+        end = run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[-1]["end"]
+        self.assertEqual((end["kind"], end["note"], seen), (run_queue.STOPPED, "not started: places 1/1 on desk taken", []))
+        self.assertEqual(self.go(1), ["run-queue p: a waits: desk: places 1/1 taken"])
+        self.assertEqual((self.items()["a"]["state"], self.told), ("open", []))
+        self.held.pop().drop()
+        self.assertEqual(self.go(2), ["run-queue p: started a on desk (pid 1001)"])
+        att = run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[-1]
+        self.assertEqual(run_queue.execute(att["path"], run=fake), 0)
+        self.assertEqual((seen, hosts_state.runs(self.places)), ([["p gpu 6d4ac2d"]], []))
+        self.assertFalse(att["resume"])
+
+    def test_a_run_on_an_ssh_host_is_sent_as_a_bundle_run_there_and_ended_by_what_the_host_did(self):
+        git, ssh, relayed = [], [], []
+
+        def run(argv, **kw):
+            git.append(argv[3:])
+            if argv[3:5] == ["bundle", "create"]:
+                Path(argv[6]).write_bytes(b"BUNDLE")
+            return SimpleNamespace(returncode=0, stderr="")
+
+        class Proc:
+            def __init__(self, code, polls):
+                self.code, self.polls = code, polls
+
+            def wait(self, timeout=None):
+                if self.polls:
+                    self.polls -= 1
+                    raise subprocess.TimeoutExpired("ssh", timeout)
+                return self.code
+
+        sent = f"{run_queue_host.MARK}{HEAD} to /home/me/src/p\n"
+        lock = run_queue_host.TREE_BUSY
+        cases = [
+            ("ran", sent, 0, 0, False, run_queue.SUCCEEDED, 0, None, False),
+            ("failed", sent, 3, 0, False, run_queue.FAILED, 3, None, False),
+            ("stopped", sent, run_queue.STOP_EXIT, 2, True, run_queue.STOPPED, run_queue.STOP_EXIT, None, False),
+            ("lost", sent, 255, 0, False, run_queue.FAILED, 255, "rig went quiet over ssh in mid-run", True),
+            ("tree held", "", lock, 0, False, run_queue.STOPPED, None, "not started: a run on rig holds $HOME/p-run.lock", False),
+            ("no answer", "", 255, 0, False, run_queue.STOPPED, None, "not started: rig did not answer over ssh", True),
+            ("send failed", "fatal: bad bundle\n", 97, 0, False, run_queue.FAILED, None, "the send to rig failed (exit 97)", False),
+        ]
+        for name, printed, code, polls, stop, kind, kept, note, down in cases:
+            with self.subTest(name), mock.patch.dict(os.environ, {"RIG_HOST": "me@rig"}):
+                self.reset()
+                git.clear(), ssh.clear(), relayed.clear()
+                self.save(run_item("a", 1, {"resource": "rig", "cwd": "train"}))
+                self.go()
+                if stop:
+                    run_queue.stop(self.board, "p", "rig")
+                att = run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[-1]
+
+                def popen(argv, stdin, code=code, polls=polls, log=att["log"], printed=printed):
+                    ssh.append((argv, stdin.read()))
+                    Path(log).write_text(printed, encoding="utf-8")
+                    return Proc(code, polls)
+                remote = functools.partial(run_queue_host.run_remote, run=run, popen=popen, say=lambda _: None,
+                                           ssh_run=lambda argv, out, timeout: relayed.append(argv[-1]) or 0)
+                run_queue.execute(att["path"], remote=remote)
+                end = run_queue.attempts(run_queue.runs_dir(self.board, "p"), "a")[-1]["end"]
+                self.assertEqual((end["kind"], end["exit"]), (kind, kept))
+                if note:
+                    self.assertIn(note, end["note"])
+                else:
+                    self.assertNotIn("note", end)
+                self.assertEqual(hosts_state.down_since("rig", self.places) is not None, down)
+                self.assertEqual((hosts_state.runs(self.places), list(Path(att["path"]).parent.glob("*.bundle"))), ([], []))
+                self.assertEqual(relayed, ['touch "$(git -C "$HOME/src/p" rev-parse --absolute-git-dir)/llmorch-run-stop"']
+                                 if stop else [])
+                argv, given = ssh[0]
+                ref = git[0][1]
+                self.assertEqual((git, given), ([["update-ref", ref, HEAD], ["bundle", "create", "-q", git[1][3], ref],
+                                                 ["update-ref", "-d", ref]], b"BUNDLE"))
+                self.assertTrue(ref.startswith(run_queue_host.REF))
+                self.assertEqual((argv[0], argv[-2], "-n" in argv, "BatchMode=yes" in argv), ("ssh", "me@rig", False, True))
+                self.assertTrue(argv[-1].startswith(f'flock -n -E {lock} "$HOME/p-run.lock" sh -c '), argv[-1])
+                self.assertTrue(argv[-1].endswith(f' run-queue "$HOME/src/p" {HEAD} {ref} train \'train a\' 0 a'), argv[-1])
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("bash") and shutil.which("git"), "needs sh, bash and git")
+class SendScript(unittest.TestCase):
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, text: str) -> str:
+        (self.repo / "train").mkdir(exist_ok=True)
+        (self.repo / "train" / "data.txt").write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", text)
+        return self.git("rev-parse", "HEAD")
+
+    def send(self, head: str, resume: str) -> subprocess.CompletedProcess:
+        target = self.dir / "send.bundle"
+        ref = run_queue_host.bundle(str(self.repo), head, target)
+        self.assertEqual(self.git("for-each-ref", run_queue_host.REF), "")
+        cmd = 'cat data.txt; printf "%s %s %s" "$RUN_QUEUE_ITEM" "$RUN_QUEUE_RESUME" "$RUN_QUEUE_STOP_FILE" > seen; ' \
+              'cat ckpt 2>/dev/null; echo kept > ckpt'
+        with target.open("rb") as given:
+            return subprocess.run([shutil.which("sh"), "-c", run_queue_host.SEND, "run-queue", str(self.src), head, ref,
+                                   "train", cmd, resume, "a"], stdin=given, capture_output=True, text=True, timeout=120)
+
+    def test_the_script_checks_out_the_sent_head_in_the_host_copy_and_runs_the_command_there(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.repo, self.src = self.dir / "repo", self.dir / "host" / "src"
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        for text, resume, out in (("one", "0", "one"), ("two", "1", "twokept")):
+            head = self.commit(text)
+            done = self.send(head, resume)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            lines = done.stdout.splitlines()
+            self.assertTrue(lines[0].startswith(f"{run_queue_host.MARK}{head} to "), lines)
+            self.assertEqual("".join(lines[1:]), out)
+            item, seen_resume, stop = (self.src / "train" / "seen").read_text(encoding="utf-8").split(" ", 2)
+            self.assertEqual((item, seen_resume, Path(stop).name, Path(stop).parent.name), ("a", resume, "llmorch-run-stop", ".git"))
+            self.assertEqual(subprocess.run(["git", "-C", str(self.src), "rev-parse", "HEAD"], capture_output=True,
+                                            text=True).stdout.strip(), head)
 
 
 class Spec(unittest.TestCase):
