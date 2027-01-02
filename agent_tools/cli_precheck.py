@@ -186,7 +186,7 @@ def plan(proj, section: dict, repo: str = "", gh=None, push: bool = False):
         def labels(branch):
             return precheck_quick.pr_labels(gh or _gh_for(proj), proj.github or "", branch)
         extra = precheck_quick.extra(section, repo, by_steps if parity_section else None, push=push, trunk=trunk,
-                                     safety=safety, label=label, labels=labels)
+                                     safety=safety, label=label, labels=labels, mode=mode)
         found, _ = precheck_quick.decide(section, repo, trunk=trunk, safety=safety, label=label, labels=labels)
         quick = [found.push, found.since] if found else None
     skip = precheck_skip.read_repo(repo) if repo else None
@@ -253,13 +253,15 @@ def with_adr(extra, trunk: str = ""):
 
 def _reuse(repo: str, scope: dict, remote: str = "", records: list | None = None, kept: bool = False,
            since: float = 0) -> int:
-    """0 when the pushed refs need no check: known (precheck_known) or a pass of them in the window, which `kept` widens
-    from 15 minutes to any pass still kept (a day), stamped at or after `since` (epoch seconds); else 1."""
+    """0 when the pushed refs need no check: known (precheck_known) or a pass of them in the window, which `kept` or a
+    quick push's check set (a non-safety job's, precheck_quick) widens from 15 minutes to any pass still kept (a day),
+    however long its slot wait took, stamped at or after `since` (epoch seconds); else 1."""
     lines = precheck_hook.main_stdin()
     shown = Path(repo).resolve().as_posix()
     why = precheck_known.known(repo, lines, remote, records or [])
     if why:
         return _print_unless_closed(f"repo: {shown}\nprecheck: not run, {why}", 0)
+    kept = kept or bool(((scope or {}).get("set") or {}).get("quick"))
     if not precheck_pass.reuse(repo, lines, scope=scope, window=precheck_pass.KEEP if kept else precheck_pass.WINDOW,
                                since=since):
         return 1
