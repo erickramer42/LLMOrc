@@ -181,6 +181,7 @@ The measurements from M-95, and M-84, moved here from measurements-82-on.md for 
 - Sonnet on M-89's Non-Safety Reference Heads and Ten Controls, One Read Each (M-95)
 - A Plan and One Read of It Before Any Code, Against No Plan, on llmorch's Items of Size M or Tagged Safety (M-96)
 - A Plain Agent, pstack and Takkel on Ten of amd/gaia's Public Fix Tasks (M-97)
+- The Pre-Read Before the Push on Havne's Next 20 Dispatch Pull Requests (M-98)
 
 ## Measurements
 
