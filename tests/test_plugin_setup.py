@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from plugin import exclude, install, setup_repo
 from tasks import projects
@@ -105,7 +106,8 @@ class SetupTests(unittest.TestCase):
         cwd = os.getcwd()
         os.chdir(sub)
         self.addCleanup(os.chdir, cwd)
-        self.assertEqual(projects.projects_path().resolve(), (self.repo / FIRST[0]).resolve())
+        with mock.patch.object(projects, "REPO_ROOT", self.repo):
+            self.assertEqual(projects.projects_path().resolve(), (self.repo / FIRST[0]).resolve())
         os.chdir(cwd)
         sub.rmdir()
 
@@ -115,6 +117,24 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.exclude.read_bytes() if self.exclude.is_file() else None, self.exclude_before)
         with self.assertRaises(install.UsageError):
             setup_repo.uninstall(str(self.repo), self.ask())
+
+    def test_a_file_there_before_setup_is_the_same_after_uninstall(self):
+        before = {FIRST[0]: '{"projects": {"other": {"root": "../../other"}}}\r\n',
+                  FIRST[2]: f"{install.SKILL_MARKER}\nan older skill\n"}
+        for rel, text in before.items():
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_bytes(text.encode("utf-8"))
+        status = self.status("--ignored")
+        self.assertEqual(setup_repo.setup(str(self.repo), self.ask())["written"], FIRST)
+        self.assertEqual(set(json.loads((self.repo / FIRST[0]).read_text(encoding="utf-8"))["projects"]),
+                         {"other", "fixture"})
+        gone = setup_repo.uninstall(str(self.repo), self.ask())
+        self.assertEqual({rel: (self.repo / rel).read_bytes().decode("utf-8") if (self.repo / rel).is_file() else None
+                          for rel in before}, before)
+        self.assertEqual((gone["result"], gone["removed"], gone["restored"]),
+                         ("removed", [f for f in FIRST if f not in before], list(before)))
+        self.assertEqual((self.status("--ignored"), self.exclude.read_bytes() if self.exclude.is_file() else None),
+                         (status, self.exclude_before))
 
     def test_a_declined_file_is_not_written_or_recorded_and_a_rerun_offers_it_again(self):
         answer = setup_repo.setup(str(self.repo), self.ask(no=[FIRST[1]]))

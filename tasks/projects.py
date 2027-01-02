@@ -168,16 +168,13 @@ def projects_path() -> Path:
     env = os.environ.get("LLMORCH_PROJECTS_FILE")
     if env:
         return Path(env)
-    local = projects_local.repo_local(Path.cwd())
-    if local is not None:
-        return local
     here = REPO_ROOT / "projects.json"
     if here.exists():
         return here
     main = _main_checkout(REPO_ROOT)
     if main is not None and (main / "projects.json").exists():
         return main / "projects.json"
-    return here
+    return projects_local.repo_local(Path.cwd()) or here
 
 
 def profile_dir(project: str) -> Path:

@@ -41,6 +41,26 @@ class ProjectsPathWorktreeTest(unittest.TestCase):
             (self.main / "projects.json").write_text("{}", encoding="utf-8")
             self.assertEqual(projects.projects_path(), self.lane / "projects.json")
 
+    def test_a_repository_local_file_is_read_only_when_no_checkout_file_exists(self):
+        local = self.lane.parent / "repo" / ".llmorch" / "projects.json"
+        local.parent.mkdir(parents=True)
+        local.write_text("{}", encoding="utf-8")
+        (local.parents[1] / "sub").mkdir()
+        cwd = os.getcwd()
+        os.chdir(local.parents[1] / "sub")
+        self.addCleanup(os.chdir, cwd)
+        env = self.lane.parent / "env.json"
+        cases = [((), None, local), (("main",), None, self.main / "projects.json"),
+                 (("lane", "main"), None, self.lane / "projects.json"), (("lane", "main"), str(env), env)]
+        for have, given, want in cases:
+            with self.subTest(have=have, env=given), mock.patch.object(projects, "REPO_ROOT", self.lane), \
+                    mock.patch.dict(os.environ, {"LLMORCH_PROJECTS_FILE": given} if given else {}):
+                for tree in (self.lane, self.main):
+                    (tree / "projects.json").unlink(missing_ok=True)
+                for name in have:
+                    (getattr(self, name) / "projects.json").write_text("{}", encoding="utf-8")
+                self.assertEqual(projects.projects_path().resolve(), want.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

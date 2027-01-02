@@ -228,11 +228,13 @@ def setup(repo: str, ask: Ask, name: Optional[str] = None, clients: Optional[Lis
     skill_steps, kept = _skill_steps(spec, root, project, names, enabled,
                                      state._replace(base=found.trunk or trunk.NAMES[0]))
     steps += skill_steps
-    written, declined = [], []
+    written, declined, had = [], [], dict(record.get("had", {}))
     for step in steps:
         if dry_run or not ask(f"write {step.path} ({step.what})?"):
             declined.append(step.path)
             continue
+        if (root / step.path).is_file() and step.path not in record.get("files", {}):
+            had[step.path] = _raw(root / step.path)
         install._write(root / step.path, step.text)
         written.append(step)
     hidden = []
@@ -241,6 +243,7 @@ def setup(repo: str, ask: Ask, name: Optional[str] = None, clients: Optional[Lis
         if not commit:
             hidden = _hide(root, [exclude_line(p) for p in files])
         install._write(root / RECORD, _json({"project": project, "clients": names, "enabled": enabled, "files": files,
+                                              **({"had": had} if had else {}),
                                               "exclude": list(dict.fromkeys([*record.get("exclude", []), *hidden]))}))
     return {"repo": root.as_posix(), "project": project, "language": found.language,
             "test": shlex.join(found.test) if found.test else None, "trunk": found.trunk, "notes": found.notes,
@@ -258,22 +261,50 @@ def _hide(root: Path, lines: List[str]) -> List[str]:
         raise install.InstallError(str(exc)) from None
 
 
+def _raw(path: Path) -> str:
+    return path.read_bytes().decode("utf-8", errors="replace")
+
+
+def _put_back(path: Path, text: str) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def _without_entry(text: str, before: str, project: Optional[str]) -> Optional[str]:
+    """The projects file with only this project's entry taken out: the text it had before setup when nothing else changed
+    since, else the rest rewritten; None when either is not a projects file."""
+    try:
+        data, was = json.loads(text), json.loads(before)
+        data["projects"].pop(project, None)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return before if data == was else _json(data)
+
+
 def uninstall(repo: str, ask: Ask, dry_run: bool = False) -> dict:
     """Removes each file setup wrote that still holds what it wrote (asking first), then its exclude lines and its
-    record; keeps a file changed since, and the record with it, so a second uninstall names it again."""
+    record; keeps a file changed since, and the record with it, so a second uninstall names it again. A file that was
+    there before setup gets its earlier text back instead, and a projects file loses only this project's entry."""
     root = install.git_root(repo)
     record = read_record(root)
     if not record:
         raise install.UsageError(f"no {RECORD} in {root}: setup wrote nothing here to remove")
-    removed, kept, declined = [], [], []
+    removed, restored, kept, declined = [], [], [], []
+    had = record.get("had", {})
     for rel, digest in record.get("files", {}).items():
         path = root / rel
         if not path.is_file():
             continue
-        if _digest(path.read_text(encoding="utf-8", errors="replace")) != digest:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        back = _without_entry(text, had[rel], record.get("project")) if rel == PROJECTS and rel in had else \
+            had.get(rel) if _digest(text) == digest else None
+        if rel in had and back is None or rel not in had and _digest(text) != digest:
             kept.append(rel)
-        elif dry_run or not ask(f"remove {rel}?"):
+        elif dry_run or not ask(f"restore {rel}?" if rel in had else f"remove {rel}?"):
             declined.append(rel)
+        elif rel in had:
+            _put_back(path, back)
+            restored.append(rel)
         else:
             path.unlink()
             install._prune(path.parent, root)
@@ -284,7 +315,7 @@ def uninstall(repo: str, ask: Ask, dry_run: bool = False) -> dict:
         (root / RECORD).unlink()
         install._prune((root / RECORD).parent, root)
     return {"repo": root.as_posix(), "result": "dry run" if dry_run else "removed" if done else "partly removed",
-            "removed": removed, ("planned" if dry_run else "declined"): declined,
+            "removed": removed, **({"restored": restored} if restored else {}), ("planned" if dry_run else "declined"): declined,
             **({"kept": kept, "note": "changed since setup wrote them: delete them yourself, then rerun --uninstall"}
                if kept else {})}
 

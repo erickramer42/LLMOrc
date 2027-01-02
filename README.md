@@ -122,8 +122,9 @@ models, anything that pushes) with the command that turns it on.
 As a plugin, in a client that reads plugin marketplaces (the mcp-json client
 in [plugin.json](plugin/plugin.json)) run `/plugin marketplace add erickramer42/LLMOrc`,
 then `/plugin install llmorch-setup@llmorch`; in Gemini CLI run
-`gemini extensions install https://github.com/erickramer42/LLMOrc`. Either
-one adds a skill that runs the commands above.
+`gemini extensions install https://github.com/erickramer42/LLMOrc`. The
+marketplace entry adds a skill that runs the commands above; the Gemini
+extension gives that client the same text as a context file, not a skill.
 
 ## Quick start
 
