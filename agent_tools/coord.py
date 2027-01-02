@@ -107,9 +107,10 @@ def saved(proj, questions: list, running: list, pause=None, environ=os.environ, 
                    questions=len(questions),
                    running=len(running))
     hold_lines(proj, rule, record.get("session_id"), projects_file)
+    wait = coord_checks.first_wait(rule.restart, record, readers or coord_checks.LIVE)
     return [f"{rule.coordinator}: save confirmed ({len(questions)} open questions, {len(running)} running items) in "
             f"{where}; end the turn with this one reply, word for word: "
-            f"{coord_save.closing_reply(rule.restart, bool(out.get('owner')))}"]
+            f"{coord_save.closing_reply(rule.restart, bool(out.get('owner')), wait)}"]
 
 
 def main(args, load=review.project) -> int:

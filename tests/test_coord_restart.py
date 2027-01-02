@@ -63,8 +63,9 @@ class RestartCase(unittest.TestCase):
         self.markers = self.tmp / "gpu-run"
         self.markers.mkdir()
         self.alive = {100, 101}
-        self.table = {1: (0, "init"), 100: (1, "node"), 101: (100, "mcp")}
+        self.table = {1: (0, "init"), 50: (1, "WindowsTerminal.exe"), 100: (50, "node"), 101: (100, "mcp")}
         self.idle, self.now = 10_000.0, T0 + timedelta(seconds=5_000)
+        self.fg = coord_checks.Unread("the focused window is not read on linux")
         self.record = {"pid": 100, "start": "t100", "session_id": "s1", "transcript_path": str(self.transcript),
                        "model": "m", "effort": "e", "cwd": str(self.tmp)}
         self.save = {"session_id": "s1", "confirmed_utc": STAMP, "after_uuid": "a4", "notes_hash": "n1",
@@ -81,10 +82,15 @@ class RestartCase(unittest.TestCase):
             raise self.idle
         return self.idle
 
+    def foreground(self):
+        if isinstance(self.fg, Exception):
+            raise self.fg
+        return self.fg
+
     def readers(self):
         return coord_checks.Readers(table=lambda: dict(self.table), start_of=lambda pid: f"t{pid}",
                                     is_alive=lambda pid: pid in self.alive, input_idle=self.input_idle,
-                                    markers=self.markers, clock=lambda: self.now.timestamp())
+                                    markers=self.markers, clock=lambda: self.now.timestamp(), foreground=self.foreground)
 
     def never(self, save=None, cfg=None):
         return coord_checks.never_while(cfg or RestartConfig(), self.record, save or self.save, self.readers())
@@ -145,7 +151,7 @@ class NeverWhileTests(RestartCase):
                                   "a user entry within 120 s"),
             "user entry, no time": ([*saved()[:-1], person("p", "hi", at="later"), saved()[-1]], {},
                                     "a person is typing cannot be read"),
-            "input idle under": (saved(), {"idle": 30.0}, "idle 30 s, under 120 s"),
+            "input idle under": (saved(), {"idle": 30.0}, "the machine's input has been idle 30 s, under 120 s"),
             "input idle unreadable": (saved(), {"idle": coord_checks.Unread("Wayland")}, "typing cannot be read: Wayland"),
             "last entry not a reply": (saved()[:-1], {}, "the session is busy"),
             "changed lately": (saved(), {"mtime": 30}, "changed within 60 s"),
@@ -210,6 +216,30 @@ class NeverWhileTests(RestartCase):
                 found = self.never(owner)
                 self.assertTrue(want in (found or "") if "busy" in want or "bx7" in want else found is None, found)
 
+    def test_the_focused_window_decides_the_typing_wait_and_the_log_names_the_rule(self):
+        """2027-01-02: refused with input 0, 30 and 9 s old while the owner worked in another window. The session's
+        terminal is pid 100's parent 50; a window that cannot be read keeps the machine-wide input_idle_s."""
+        focus_host = {60: (50, "C:\\Windows\\System32\\conhost.exe")}
+        other_host = {61: (62, "conhost.exe"), 62: (1, "cmd.exe")}
+        base = dict(self.table)
+        for name, fg, idle, table, want, rule in (
+                ("focused, typing", 50, 10.0, {}, "the coordinator's window has the focus and its input has been idle "
+                                                  "10 s, under 30 s", "focused"),
+                ("focused through its console host", 60, 10.0, focus_host, "has the focus and its input", "focused"),
+                ("focused, idle past focus_idle_s", 50, 40.0, {}, None, "focused"),
+                ("another window, fresh input", 999, 0.0, {999: (1, "code.exe")}, None, "not focused"),
+                ("another terminal's console host, fresh input", 61, 0.0, other_host, None, "not focused"),
+                ("unreadable window", coord_checks.Unread("no window has the focus"), 30.0, {},
+                 "the machine's input has been idle 30 s, under 120 s", "unread"),
+                ("the session not in the table", 50, 30.0, {100: None}, "the machine's input has been idle 30 s",
+                 "unread")):
+            with self.subTest(name):
+                self.fg, self.idle, seen = fg, idle, {}
+                self.table = {k: v for k, v in {**base, **table}.items() if v is not None}
+                found = coord_checks.never_while(RestartConfig(), self.record, self.save, self.readers(), seen)
+                self.assertTrue(found is None if want is None else want in (found or ""), found)
+                self.assertEqual(seen, {"window": rule, "input_idle": round(idle)})
+
     def test_the_tree_at_the_confirm_leaves_out_the_confirms_own_process(self):
         self.table.update({102: (101, "x"), 5: (102, "python")})
         self.assertEqual(coord_checks.tree_now(100, 5, self.readers()), [[101, "t101"], [102, "t102"]])
@@ -233,6 +263,11 @@ class NeverWhileTests(RestartCase):
                 idle(os_name, run, env, which)
         with mock.patch.object(coord_checks, "_windows_idle", return_value=7.0):
             self.assertEqual(idle("windows"), 7.0)
+        for os_name in ("macos", "linux"):
+            with self.subTest(os_name), self.assertRaises(coord_checks.Unread):
+                coord_checks.foreground_pid(os_name)
+        with mock.patch.object(coord_checks, "_windows_foreground", return_value=50):
+            self.assertEqual(coord_checks.foreground_pid("windows"), 50)
 
 
 class RunCase(RestartCase):
@@ -347,6 +382,13 @@ class HandoffAndRunTests(RunCase):
                 self.request()
                 self.restart()
                 self.assertEqual((self.killed, len(self.opened)), (killed, 1))
+        coord_run.path_of(self.proj, self.rule, "done").unlink()
+        self.fg, self.slept, self.alive, self.now = 999, [], {100, 101}, T0 + timedelta(seconds=40)
+        coord_save.write_json(self.where, self.record)
+        self.request()
+        with mock.patch.object(coord_checks, "never_while", return_value=None):
+            self.assertIn("restarted;", self.restart()[0])
+        self.assertEqual(self.slept[0], 20.0, "a window that can be read waits idle_s 60, not input_idle_s 120")
 
     def test_a_stop_that_does_not_take_holds_and_opens_nothing(self):
         self.stops = False
@@ -412,6 +454,54 @@ class HandoffAndRunTests(RunCase):
         with mock.patch.object(coord_checks, "never_while", return_value=None):
             self.assertIn("restarted", self.restart()[0])
 
+    def test_after_a_refusal_for_typing_the_run_reads_every_check_each_poll_until_a_pass_a_stale_save_or_its_end(self):
+        """2027-01-02: a save refused for typing at 02:16 was read again only by the sweep, at 02:17 and 02:27. Now the
+        detached run reads every check again each typing_poll_s for up to 10 minutes, counting no retry and logging
+        one line; a newer save's request ends it without a write, and a /clear by hand drops the request."""
+        newer = "2027-01-15T08:30:00Z"
+        for name, at, change, want, polls, events in (
+                ("a pass inside the polling window", 3, lambda: setattr(self, "idle", 10_000.0), "restarted;", 3,
+                 [("restarted", "focused", 10_000)]),
+                ("a stale save during the polling", 2, lambda: self.write([*saved(), person("u9", "wait")]),
+                 "does not hold", 2, [("refused", None, None)]),
+                ("a newer save's request during the polling", 2, lambda: self.request(confirmed_utc=newer),
+                 "a newer save's request", 2, []),
+                ("a /clear by hand during the polling", 2, lambda: coord_save.write_json(coord_save.session_path(
+                    self.where), {"session_id": "s2", "transcript_path": str(self.transcript)}), None, 2,
+                 [("cleared", None, None)]),
+                ("the polling's end", None, None, "has the focus and its input has been idle 5 s, under 30 s", 30,
+                 [("refused", "focused", 5)])):
+            with self.subTest(name):
+                self.fg, self.idle, self.alive, self.opened, slept = 50, 5.0, {100, 101}, [], []
+                self.write(saved())
+                coord_save.write_json(self.where, self.record)
+                coord_save.write_json(coord_save.session_path(self.where),
+                                      {"session_id": "s1", "transcript_path": str(self.transcript)})
+                coord_save.log_path("demo", "coord1").unlink(missing_ok=True)
+                coord_run.path_of(self.proj, self.rule, "done").unlink(missing_ok=True)
+                self.request()
+
+                def sleep(seconds, slept=slept, at=at, change=change):
+                    slept.append(seconds)
+                    if seconds == self.rule.restart.typing_poll_s and slept.count(seconds) == at:
+                        change()
+
+                lines = coord_run.run(self.proj, self.rule, self.env()._replace(sleep=sleep))
+                self.assertTrue(lines == [] if want is None else want in lines[0], lines)
+                self.assertEqual(slept.count(20), polls)
+                rows = [json.loads(x) for x in coord_save.log_path("demo", "coord1").read_text("utf-8").splitlines()] \
+                    if coord_save.log_path("demo", "coord1").exists() else []
+                self.assertEqual([(r["event"], r.get("window"), r.get("input_idle")) for r in rows], events)
+                self.assertEqual([r.get("polls") for r in rows if r["event"] != "cleared"],
+                                 [polls] * len([r for r in rows if r["event"] != "cleared"]))
+                left = self.read("restart")
+                if name.startswith("a /clear"):
+                    self.assertEqual(left, {})
+                elif name.startswith("a newer"):
+                    self.assertEqual((left["confirmed_utc"], "refused" in left), (newer, False))
+                elif events[0][0] == "refused":
+                    self.assertEqual((left["retries"], want in left["refused"]), (0, True), "no poll uses up a retry")
+
 
 class ClearedByHandTests(RunCase):
 
@@ -465,9 +555,9 @@ class SweepTests(RunCase):
             self.assertEqual((self.read("restart"), self.opened, self.started), ({}, [], []))
             coord_run.path_of(self.proj, self.rule, "done").unlink()
             self.now = T0 + timedelta(seconds=60)
-            self.assertIn("waits for its handoff", self.sweep()[0])
-            self.now = T0 + timedelta(seconds=5_000)
-            self.assertIn("restarted;", self.sweep()[0])
+            self.assertIn("waits for its handoff", self.sweep()[0], "the window unread: input_idle_s 120 applies")
+            self.fg = 999
+            self.assertIn("restarted;", self.sweep()[0], "the window read: idle_s 60 applies")
         self.assertEqual(len(self.opened), 1)
 
     def test_a_refused_request_is_retried_at_most_max_retries_times_then_dropped_and_a_dead_run_counts_none(self):
@@ -480,6 +570,7 @@ class SweepTests(RunCase):
             self.assertEqual(self.read("restart")["retries"], n)
         self.assertIn("dropped after 6 retries", self.sweep()[0])
         self.assertEqual((self.read("restart"), self.killed, len(self.told)), ({}, [], 2))
+        self.assertNotIn(self.rule.restart.typing_poll_s, self.slept, "the sweep's runs read once and do not poll")
         self.assertIn("refused twice", self.told[0])
         self.assertIn("refused 7 times", self.told[1])
 
