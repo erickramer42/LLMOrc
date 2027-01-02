@@ -537,8 +537,7 @@ def _add_report_bug(sub) -> None:
                          "and print it whole with the tracker's link; needs no key, login, coordinator or network")
 
 
-def _add_project_commands(sub) -> None:
-    """The roadmap to features: roadmap, measurements, docs and features."""
+def _add_roadmap(sub) -> None:
     rp = sub.add_parser("roadmap", help="The open-work list as data: list, take <id> --lane L, done <id> --sha S "
                                         "(a commit on the trunk), check (exit 1 on a vanished item, a reworded one "
                                         "or a duplicate id or rank); stale (exit 1 on an open line or board row a merge left behind); add, intake, rank, ready, gate and snapshot are the "
@@ -575,6 +574,11 @@ def _add_project_commands(sub) -> None:
     rp.add_argument("--detail", help="add, intake, from-issue: the item's longer text")
     rp.add_argument("--coordinator", action="store_true", help="the caller is the coordinator (add, intake, rank, ready, gate, snapshot)")
     rp.add_argument("--project", help="the projects.json project (default: the one with github)")
+
+
+def _add_project_commands(sub) -> None:
+    """The roadmap to features: roadmap, measurements, docs and features."""
+    _add_roadmap(sub)
     _add_report_bug(sub)
     ms = sub.add_parser("measure", help="The measurement playbook: next names the next M-NN, the file with room for its "
                                          "entry and the index section to add to; check M-NN verifies the registration "
