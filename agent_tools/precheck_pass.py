@@ -136,6 +136,26 @@ def mutation(repo: str, base: str, head: str, checker: dict, run: precheck.Runne
     return _file(found[1], {"mutate": checker, "tree": found[0], "base": merge})
 
 
+def judged_line(repo: str, base: str, head: str, checker: dict,
+                run: precheck.Runner = precheck.run_process) -> Optional[Tuple[Path, str]]:
+    """(the file naming the last head the mutation gate really judged at `head`'s merge base with `base` under a
+    checker, `head`'s commit); None when either cannot be read. A pass keeps {"head": sha} under its first line."""
+    try:
+        found = _git(run, repo, ["rev-parse", f"{head}^{{commit}}", "--path-format=absolute", "--git-common-dir"]).splitlines()
+        merge = _git(run, repo, ["merge-base", base, head])
+    except precheck.PrecheckError:
+        return None
+    if len(found) != 2 or not precheck.COMMIT_ID.fullmatch(found[0]) or not precheck.COMMIT_ID.fullmatch(merge):
+        return None
+    return _file(found[1], {"mutate": checker, "judged": "last", "base": merge}), found[0]
+
+
+def judged_head(path: Path, now: float) -> str:
+    """The head a kept judged line names when its pass is under a day old; empty otherwise."""
+    head = detail(path).get("head") if fresh(path, now, KEEP) else None
+    return head if isinstance(head, str) and precheck.COMMIT_ID.fullmatch(head) else ""
+
+
 def verify_scope(project: str, queue: str, mode: str, extra: List[str], config: dict, tool_root: str) -> dict:
     """What a batch verify ran: the project, the turn queue, its mode and arguments, a sha256 of the queue's commands
     and environment, and the tool's root."""
