@@ -199,10 +199,10 @@ def _off(spec: dict, project: str, enabled: List[str]) -> List[dict]:
             for o in spec["setup"]["off"] if o["name"] not in enabled]
 
 
-def _enabled(spec: dict, record: dict, enable: List[str]) -> List[str]:
+def _enabled(spec: dict, record: dict, enable: List[str], project: str) -> List[str]:
     skills = {s["name"] for s in spec["skills"]}
     for name in enable:
-        off = next((o for o in spec["setup"]["off"] if o["name"] == name), None)
+        off = next((o for o in _off(spec, project, []) if o["name"] == name), None)
         if off is None:
             raise install.UsageError(f"--enable {name!r} names nothing setup leaves off; those are "
                                      f"{', '.join(o['name'] for o in spec['setup']['off'])}")
@@ -220,10 +220,10 @@ def setup(repo: str, ask: Ask, name: Optional[str] = None, clients: Optional[Lis
     spec = install.manifest()
     record = read_record(root)
     names = install.chosen_clients(spec, clients or record.get("clients"))
-    enabled = _enabled(spec, record, enable or [])
+    project, entry = _entry_step(root, name)
+    enabled = _enabled(spec, record, enable or [], project)
     state = install.repo_state(root)
     found = detect(root, state.files, test)
-    project, entry = _entry_step(root, name)
     steps = [s for s in (entry, _lanes_step(root, found)) if s is not None]
     skill_steps, kept = _skill_steps(spec, root, project, names, enabled,
                                      state._replace(base=found.trunk or trunk.NAMES[0]))

@@ -95,8 +95,39 @@ is not scored yet. Details, misses included: [results](docs/results.md).
 | Current state and the backlog | [STATUS.md](STATUS.md) |
 | Every folder's purpose | [docs/file-map.md](docs/file-map.md) |
 
+## Install
+
+Puts the model-free tools into any git repository, with no checkout of this one.
+Needs Python 3.11+ and git. Install with one of pipx, uv or pip:
+
+```sh
+pipx install "git+https://github.com/erickramer42/LLMOrc"
+uv tool install "git+https://github.com/erickramer42/LLMOrc"
+pip install "git+https://github.com/erickramer42/LLMOrc"
+```
+
+Then, from the root of the repository to set up:
+
+```sh
+llmorch-plugin setup . --dry-run     # the files it would write, its language, test command and trunk
+llmorch-plugin setup . --yes         # without --yes it asks before each file
+llmorch-tools precheck --project <name> --repo .
+llmorch-plugin setup . --uninstall --yes
+```
+
+Setup turns on the precheck, the pre-land check and the review skill. Its
+`off` list names each part it leaves off (the dispatcher, services, local
+models, anything that pushes) with the command that turns it on.
+
+As a plugin, in a client that reads plugin marketplaces (the mcp-json client
+in [plugin.json](plugin/plugin.json)) run `/plugin marketplace add erickramer42/LLMOrc`,
+then `/plugin install llmorch-setup@llmorch`; in Gemini CLI run
+`gemini extensions install https://github.com/erickramer42/LLMOrc`. Either
+one adds a skill that runs the commands above.
+
 ## Quick start
 
+From a checkout, for the model-backed review and the dispatcher.
 Needs Python 3.11+ and git; [usage](docs/usage.md#setup) lists what each
 command adds (an authenticated `gh`, a coding client's CLI, Ollama).
 

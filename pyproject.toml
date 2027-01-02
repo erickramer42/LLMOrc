@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["requests>=2.34.2"]
 
 [project.urls]
+Repository = "https://github.com/erickramer42/LLMOrc"
 Issues = "https://github.com/erickramer42/LLMOrc/issues/new?template=bug.yml"
 
 [project.optional-dependencies]
