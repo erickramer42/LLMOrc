@@ -9,6 +9,10 @@
     "Each test pins behavior nothing else pins: fold near-duplicates into table-driven cases, and see a fix's test fail with the fix reverted.",
     "Extend an existing case or table first: kill a mutant with an assertion in an existing case, and add a new case only where none fits."
   ],
+  "launch": {
+    "client": ["claude", "-n", "{lane}", "--model", "{model}", "--effort", "{effort}", "--remote-control", "{lane}"],
+    "windows": ["wt.exe", "-w", "{project}-lanes", "new-tab", "--title", "{lane}", "-d", "{cwd}", "cmd", "/c", "set", "LLMORC_ROLE={lane}&&", "{command}"]
+  },
   "context_size_warn": [100000, 160000],
   "board": {
     "file": "../llmorc-state/coordination.md",
