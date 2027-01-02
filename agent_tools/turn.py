@@ -573,7 +573,7 @@ def command(args, proj, route=None) -> int:
             build_lock.say_stderr(skip)
             run = unbuilt(q, plan, mode, extra, top, branch, env, slot, skip=batch)
         else:
-            routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route else None
+            routed = route(proj, q, plan, mode, extra, top, branch, env, slot) if route and narrowed is None else None
             run = routed or turn(q, plan, mode, extra, top, branch, env, say=build_lock.say_stderr, build=slot,
                                  skip=batch)
     except KeyboardInterrupt:

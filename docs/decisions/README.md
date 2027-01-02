@@ -51,9 +51,10 @@ How a dispatcher runs queued roadmap items as headless jobs, each ending merge-r
 
 ## [Dispatch Hosts](dispatch-hosts.md)
 
-Where a project's steps run: one registry of machines, each with the roles it may run, that each remote use reads.
+Where a project's steps run: one registry of machines, each with the roles it may run, that each remote use reads, and how much of its verify a dispatcher job runs here before CI.
 
 - One Registry of Machines, Each With the Roles It May Run, Places a Project's Steps (0242)
+- A Non-Safety Job's --changed Turn Builds and Runs Only Its Touched Targets and Cases (0243)
 
 ## [Pull Request Reviews](pr-reviews.md)
 

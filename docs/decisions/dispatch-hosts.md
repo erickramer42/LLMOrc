@@ -1,6 +1,6 @@
 # Dispatch Hosts
 
-Where a project's steps run: one registry of machines, each with the roles it may run, that each remote use reads.
+Where a project's steps run: one registry of machines, each with the roles it may run, that each remote use reads, and how much of its verify a dispatcher job runs here before CI.
 
 ## ADR-0242: One Registry of Machines, Each With the Roles It May Run, Places a Project's Steps
 
@@ -50,4 +50,19 @@ Each remote use has its own config today. A `turn.slots` entry of `kind` ssh nam
 | Capacity and status | `capacity.py`, `dispatch status` | hosts, places, runs | have: places and runs of hosts.json's hosts |
 | List, check, drain, resume | `agent_tools hosts`, `hosts_state.py` | `agent_tools hosts` | have: drain and resume of hosts.json's hosts |
 | CI or cloud provider | none | the adapter's provider transport | gap |
+
+## ADR-0243: A Non-Safety Job's --changed Turn Builds and Runs Only Its Touched Targets and Cases
+
+Status: Accepted
+Date: 2027-01-02
+
+A dispatcher job's verify run with `--changed` builds what the project's own script picks for the diff and runs every case that script maps to it; most of that is run again by the pull request's CI minutes later. The counts are in verify-full-count. A job that is not safety now builds and runs only what its changed files reach, and leaves the rest to CI by name.
+
+- **Which run.** A split, build or tests turn of a queue with `turn.queues.<q>.touched`, whose arguments after `--` are exactly `--changed`, under a dispatcher job: the dispatcher sets `AGENT_TOOLS_TURN_JOB` in each job's client to `safety` or `plain` (an inherited value never stands). A run outside the dispatcher, a whole turn or a run naming its own arguments is untouched and says nothing.
+- **What it narrows to.** The changed files since the trunk's merge base are mapped to the cases that cite them (the `affected` registry, the same map precheck reads); the registered ctest cases among them become one `-R` regex put into `test`'s `{ctest}`. With `build`, the targets whose objects compile a changed build input (`turn.build_paths`) or include it (the tree's recorded headers), read from the Ninja tree at `build_dir`, plus the targets of the test binaries that hold the cited cases, each put into `build`'s `{target}`. Without `build` the queue's own build runs, as for Havne until its script takes a target.
+- **A safety job keeps its plan.** A safety job's change is where a missed case costs most, so its run is the script's own `--changed` plan, with one line saying so. The plan is also kept, with its reason, for a diff git cannot give, a diff no registered case cites, or a build input no target of the tree compiles (a new file, a CMakeLists.txt): narrowing there would build nothing that tests the change.
+- **No route, host or overflow.** A narrowed run stays on this machine's slot: a route, host or overflow section ([ADR-0168](agent-tools-github.md#adr-0168-build-slots-have-places-and-names-and-a-scoped-turn-takes-the-first-free-slot-that-can-serve-it)) runs the queue's own commands with the run's arguments elsewhere, and the narrowed words are not those arguments.
+- **The left line.** The run prints its plan (`turn: a non-safety job's run narrowed to its N changed files: build ..., ctest -R '...'`) and `turn: left to the pull request's CI: ...`, naming the suite outside the regex, every other target when it built targets, the pytest cases cited, and the changed files no test cites. The left line is printed again after the run, so it is the last thing a job reads before it pushes.
+
+Tests pin that a plain job's one-file change builds only the owning target and the cited case's test binary and runs only that case, with the left line twice and no route; that a safety job, a run outside the dispatcher and a run with its own arguments keep the plan; each reason the plan is kept; a header owned through the recorded deps; each refused `touched` value; and that the dispatcher sets the job kind over an inherited one.
 
