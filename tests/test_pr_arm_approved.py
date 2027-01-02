@@ -213,6 +213,26 @@ class NeverArmedTests(ArmCase):
         with mock.patch.object(pr_github.GitHub, "pull", autospec=True, side_effect=pull):
             self.never("; not armed: the pull request moved while it was checked")
 
+    def test_a_refused_arm_reads_the_state_again_and_only_an_open_or_unread_one_is_merge_ready(self):
+        self.approved_not_armed()
+        real = pr_github.GitHub.pull
+
+        def gone(**now):
+            return lambda gh, number: {**real(gh, number), **now}
+
+        def unread(gh, number):
+            raise pr_github.TaskError("gh: HTTP 502")
+        for what, read, ready in [("merged", gone(state="closed", merged=True), False),
+                                  ("closed", gone(state="closed", merged=False), False),
+                                  ("open", gone(state="open", merged=False), True),
+                                  ("unreadable", unread, True)]:
+            with self.subTest(what), mock.patch.object(pr_github.GitHub, "pull", autospec=True, side_effect=read) as pull, \
+                    mock.patch.object(dispatch_hold, "arm_held", return_value="held by the project: setup"):
+                line = self.watch()
+                self.assertIn("; not armed: arming held by the project: setup", line)
+                self.assertEqual(pr_watch.READY in line, ready)
+                self.assertEqual([c.args[1] for c in pull.call_args_list], [5])
+
 
 CLEAN_REFUSAL = b"gh: Pull request Pull request is in clean status"
 

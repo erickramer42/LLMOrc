@@ -215,6 +215,7 @@ The model-free `agent_tools` package: its rules, the log digests, the usage log,
 - The Base Context Drops Text a Role Never Uses (0146)
 - Five Process Skills Are Plugin Skills, Filled From a Project's Config Block (0160)
 - The Prose Rules Also Read the Strings a Project's User-Facing Sources Hold (0162)
+- A Cause Three Pull Requests' Findings Share Is Listed Weekly as a Check Candidate, With No Model (0240)
 
 ## [Agent Tools: Pull Requests and CI](agent-tools-github.md)
 

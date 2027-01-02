@@ -9,7 +9,7 @@ from datetime import datetime
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, List, Mapping, Optional, Tuple
+from typing import Callable, List, Mapping, NamedTuple, Optional, Tuple
 
 from tasks import (
     ci_line,
@@ -174,12 +174,16 @@ def _merged_at(board: Board, project: str, number: int, sha: str, branch: str) -
     return [x for x in got if x]
 
 
-def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, arg) -> List[str]:
+def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, arg,
+          defer: Optional[Callable[[str], None]] = None) -> List[str]:
     if name == MAIN_CI:
-        return main_ci.poll(board, project, github)
+        return main_ci.poll(board, project, github, precheck=defer)
     if name == PR_CI:
         return pr_ci.poll(board, project, github)
     if name == PRECHECK:
+        if defer is not None:
+            defer(arg)
+            return []
         return main_ci.precheck(board, project, github, arg)
     if name == REGISTER:
         return _register(board, project, github, *arg)
@@ -197,14 +201,16 @@ def _hook(board: Board, project: str, github: Callable[[], GitHub], name: str, a
     return _watch(board, project, arg, github)
 
 
-def dispatch(board: Board, project: str, actions: List[Action], github: Callable[[], GitHub]) -> List[str]:
+def dispatch(board: Board, project: str, actions: List[Action], github: Callable[[], GitHub],
+             defer: Optional[Callable[[str], None]] = None) -> List[str]:
     """Runs each hook in order; a hook another pass holds, or one that cannot
-    read GitHub or the clone, is one line and the rest still run."""
+    read GitHub or the clone, is one line and the rest still run. With defer, a
+    precheck of main (asked for by the event or by main's poll) goes to defer(main) instead of running here."""
     lines = []
     for name, arg in actions:
         label = name if arg is None else f"{name} {arg if not isinstance(arg, tuple) else arg[0]}"
         try:
-            lines += _hook(board, project, github, name, arg)
+            lines += _hook(board, project, github, name, arg, defer)
         except pr_service.Busy as exc:
             lines.append(f"skipped: {label}, {exc}")
         except (TaskError, ProjectError, OSError, json.JSONDecodeError) as exc:
@@ -212,9 +218,21 @@ def dispatch(board: Board, project: str, actions: List[Action], github: Callable
     return lines
 
 
+class Ask(NamedTuple):
+    """A precheck of main a delivery asked for, with whether a line of the delivery's own work was unsent."""
+    main: str
+    event: str
+    delivery: str
+    unsent: bool
+
+
 class Receiver:
     """Accepts deliveries (accept) and works their hooks one at a time (work); a delivery
-    id seen before, in this run or the saved last DELIVERIES_KEPT, is answered and not run."""
+    id seen before, in this run or the saved last DELIVERIES_KEPT, is answered and not run.
+    A precheck of main a delivery asks for runs in a thread of its own, one at a time, so the
+    deliveries behind it are worked meanwhile: one asked for while another runs waits, and a newer
+    one asked for before it starts takes its place, so the next run checks the newest main. The
+    delivery stays pending, and its id unkept, until its precheck has run or been replaced."""
 
     def __init__(self, board: Board, project: str, github: Callable[[], GitHub], secret: str = "",
                  redact: str = ""):
@@ -226,6 +244,11 @@ class Receiver:
         self.pending: dict = {}
         self.lock = threading.Lock()
         self.jobs: "queue.Queue[Tuple[str, str, List[Action]]]" = queue.Queue()
+        self.asked: Optional[Ask] = None
+        self.checking: Optional[Ask] = None
+        self.checker = False
+        self.settled = threading.Condition(self.lock)
+        self.kept: Optional[List[str]] = None
         self._mark()
 
     def _mark(self) -> None:
@@ -273,30 +296,89 @@ class Receiver:
             delivery, event, actions = self.jobs.get(timeout=timeout) if timeout else self.jobs.get_nowait()
         except queue.Empty:
             return None
-        lines = dispatch(self.board, self.project, actions, self.github)
+        asked: List[str] = []
+        lines = dispatch(self.board, self.project, actions, self.github, defer=asked.append)
         unsent = any(pr_notify.unsent(x) for x in lines)
+        dropped = None
         with self.lock:
-            self.pending.pop(delivery, None)
-            if not unsent:
-                self.done = (self.done + [delivery])[-DELIVERIES_KEPT:]
-                where = state_path(self.board, self.project)
-                where.parent.mkdir(parents=True, exist_ok=True)
-                pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
-            self._mark()
+            if asked:
+                dropped = self._ask(Ask(asked[-1], event, delivery, unsent))
+            else:
+                self._finish(delivery, unsent)
+        self._log(event, delivery, lines, unsent, asked[-1] if asked else "")
+        if dropped:
+            self._log(dropped.event, dropped.delivery, [f"precheck of main {dropped.main[:12]} dropped for the newer "
+                                                        f"{asked[-1][:12]}"], False)
+        return lines
+
+    def _finish(self, delivery: str, unsent: bool) -> None:
+        """Ends a delivery's work, keeping its id unless a line it sent was unsent; call with the lock held."""
+        self.pending.pop(delivery, None)
+        if not unsent:
+            self.done = (self.done + [delivery])[-DELIVERIES_KEPT:]
+            where = state_path(self.board, self.project)
+            where.parent.mkdir(parents=True, exist_ok=True)
+            pr_ci.write_file(where, json.dumps({"delivered": self.done}, indent=2))
+        self._mark()
+
+    def _ask(self, ask: "Ask") -> Optional["Ask"]:
+        """Puts the precheck in line, in place of one still waiting (returned, its delivery ended), and starts the
+        precheck thread when none runs; call with the lock held."""
+        dropped, self.asked = self.asked, ask
+        if dropped is not None:
+            self._finish(dropped.delivery, dropped.unsent)
+        if not self.checker:
+            self.checker = True
+            threading.Thread(target=self._checks, name="webhook-precheck", daemon=True).start()
+        return dropped
+
+    def _checks(self) -> None:
+        """The precheck thread: runs each precheck put in line until none waits. A run that raises is one error line,
+        and the thread goes on to the next."""
+        while True:
+            with self.lock:
+                if self.asked is None:
+                    self.checker = False
+                    self.settled.notify_all()
+                    return
+                self.checking, self.asked = self.asked, None
+            ask = self.checking
+            try:
+                lines = dispatch(self.board, self.project, [(PRECHECK, ask.main)], self.github)
+            except Exception as exc:  # noqa: BLE001 - the thread outlives any one run
+                lines = [f"error: webhook {PRECHECK} {ask.main}: {type(exc).__name__}: {exc}"]
+            unsent = any(pr_notify.unsent(x) for x in lines)
+            self._log(ask.event, ask.delivery, lines, unsent)
+            with self.lock:
+                self.checking = None
+                self._finish(ask.delivery, ask.unsent or unsent)
+                if self.kept is not None:
+                    self.kept += lines
+                self.settled.notify_all()
+
+    def _log(self, event: str, delivery: str, lines: List[str], unsent: bool, asked: str = "") -> None:
         stamp = datetime.now().astimezone().isoformat(timespec="seconds")
-        out = [f"{stamp} webhook {event} {delivery[:8]}: {pr_service.redact(x, self.redact)}"
-               for x in lines or ["no lines"]]
+        said = lines or ([] if asked else ["no lines"])
+        if asked:
+            said = said + [f"precheck of main {asked[:12]} runs beside the next deliveries"]
+        out = [f"{stamp} webhook {event} {delivery[:8]}: {pr_service.redact(x, self.redact)}" for x in said]
         if unsent:
             out.append(f"{stamp} webhook {event} {delivery[:8]}: a line is unsent, so a redelivery of "
                        "this delivery runs its hooks again")
         pr_service.append_log(pr_ci.log_path(self.board, self.project), out)
-        return lines
 
     def drain(self) -> List[str]:
-        """Works every queued delivery."""
+        """Works every queued delivery, then waits for their prechecks; the lines of both."""
+        with self.lock:
+            self.kept = []
         lines = []
         while (got := self.work()) is not None:
             lines += got
+        with self.lock:
+            while self.checker:
+                self.settled.wait()
+            lines += self.kept
+            self.kept = None
         return lines
 
 
@@ -339,7 +421,7 @@ def server(receiver: Receiver, port: int) -> ThreadingHTTPServer:
 
 
 def serve(board: Board, project: str, port: int, secret_var: str = SECRET_VAR) -> int:
-    """Listens until interrupted: accepts in the server's threads, works deliveries in this one."""
+    """Listens until interrupted: accepts in the server's threads, works deliveries in this one and main's prechecks in one of their own."""
     secret = os.environ.get(secret_var, "").strip()
     proj = pr_review.github_project(board, project)
     token = pr_service.token(proj.github_host)

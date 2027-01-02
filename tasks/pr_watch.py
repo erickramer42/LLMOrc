@@ -56,6 +56,7 @@ SHADOW_BY_PR = re.compile(r"shadow-pr-(\d+)")
 SHADOW_CALLER = board_records.SHADOW_CALLER
 NAMES_PR = re.compile(r"(?<![\w])pr-(\d+)(?!\d)")
 READY = "; " + pr_actions.READY
+REFUSED = ("; not armed:", "; not merged:")
 
 
 def holds_path(board: Board) -> Path:
@@ -379,6 +380,8 @@ def _step_after(board: Board, proj: Project, gh: GitHub, pull: dict, held: Dict[
         c for c in pr_check_pass.PASSABLE if pr_check_pass.taken(records, proj, gh, pull, c)])
     arm = _arm_approved(board, proj, gh, pull)
     ready = "" if any(mark in arm for mark in ("; armed:", "; merged:", "; merge unread:")) else _ready(board, proj, gh, pull)
+    if ready and arm.startswith(REFUSED) and _ended(gh, number):
+        ready = ""
     return (line + ready + after + pr_lane.step(board, proj, pull)
             + _signed(board, proj, gh, pull) + _armed(board, proj, gh, pull)
             + arm + dispatch_event.step(board, proj.name, number))
@@ -403,6 +406,17 @@ def _arm_approved(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:
         return pr_arm_approved.step(board, proj, gh, pull)
     except TaskError as exc:
         return f"; not armed: {exc}"
+
+
+def _ended(gh: GitHub, number: int) -> bool:
+    """Whether GitHub reads the pull request merged or closed now; False when it cannot be read. Asked after a refused arm,
+    before the merge-ready suffix: the pass's list may be older than a merge the arm ran into, and a merged pull request
+    gets no merge-ready line, while one whose state cannot be read still does."""
+    try:
+        now = gh.pull(number)
+    except TaskError:
+        return False
+    return bool(now.get("merged")) or now.get("state") == "closed"
 
 
 def _ready(board: Board, proj: Project, gh: GitHub, pull: dict) -> str:

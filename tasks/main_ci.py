@@ -31,6 +31,7 @@ CANCELED_TWICE = "jobs_cancelled_twice"
 UNSTARTED = "unstarted"
 MARKS_KEPT = 200
 GREEN, RED = pr_ci.GREEN, pr_ci.RED
+PRECHECK_LOCK = "main_precheck.lock"
 
 
 def _file(board: Board, project: str, suffix: str) -> Path:
@@ -339,36 +340,66 @@ def step(gh: GitHub, state: dict, runs: List[dict], inbox: Optional[Path]) -> Li
     return lines
 
 
+def _checks(board: Board, project: str, github: Callable[[], GitHub], main: str,
+            inbox: Callable[[], Optional[Path]]) -> Tuple[List[str], bool]:
+    """main_precheck.run under the precheck lock, its lines and whether it ran; one that cannot run is one error line.
+    Raises pr_service.Busy when another pass holds the precheck lock."""
+    with pr_service.lock(_file(board, project, PRECHECK_LOCK)):
+        try:
+            return main_precheck.run(board, project, main, github, inbox(), conflict=main_conflicts.handle,
+                                     branch=BRANCH, merge=lane_merge.step), True
+        except (TaskError, ProjectError, OSError) as exc:
+            return [f"error: main precheck: {exc}"], False
+
+
 def _precheck(board: Board, project: str, github: Callable[[], GitHub], state: dict,
-              runs: List[dict], inbox: Optional[Path]) -> List[str]:
-    """Runs the open pull requests' cheap checks once for each new main commit (ADR-0078)."""
+              runs: List[dict], inbox: Optional[Path], defer: Optional[Callable[[str], None]]) -> List[str]:
+    """Runs the open pull requests' cheap checks once for each new main commit (ADR-0078), or hands the commit to defer."""
     newest = commits(runs)
     if not newest or state.get("prechecked") == newest[0][0]:
         return []
     sha = newest[0][0]
+    if defer is not None:
+        defer(sha)
+        return []
     try:
-        lines = main_precheck.run(board, project, sha, github, inbox, conflict=main_conflicts.handle, branch=BRANCH,
-                                  merge=lane_merge.step)
-    except (TaskError, ProjectError, OSError) as exc:
-        return [f"error: main precheck: {exc}"]
-    state["prechecked"] = sha
+        lines, ran = _checks(board, project, github, sha, lambda: inbox)
+    except pr_service.Busy as exc:
+        return [f"skipped: main precheck, {exc}"]
+    if ran:
+        state["prechecked"] = sha
     return lines
 
 
+def _prechecked(board: Board, project: str, main: str) -> None:
+    """Keeps main as the commit the poll prechecked, so its next pass does not hand it on again; left unkept while a pass
+    holds the main lock, when the next pass's precheck finds every pull request checked at that main already."""
+    try:
+        with pr_service.lock(_file(board, project, "main_ci.lock")):
+            where = state_path(board, project)
+            state = pr_ci.read_json(where)
+            state["prechecked"] = main
+            pr_ci.write_file(where, json.dumps(state, indent=2, ensure_ascii=False))
+    except pr_service.Busy:
+        pass
+
+
 def precheck(board: Board, project: str, github: Callable[[], GitHub], main: str) -> List[str]:
-    """Runs the open pull requests' cheap checks against main under the main lock the pass poll runs them in (ADR-0085); raises pr_service.Busy when another pass runs."""
-    with pr_service.lock(_file(board, project, "main_ci.lock")):
-        try:
-            return main_precheck.run(board, project, main, github, pr_notify.inbox_file(board, project),
-                                     conflict=main_conflicts.handle, branch=BRANCH, merge=lane_merge.step)
-        except (TaskError, ProjectError, OSError) as exc:
-            return [f"error: main precheck: {exc}"]
+    """Runs the open pull requests' cheap checks against main under the precheck lock the pass poll also runs them in
+    (ADR-0085), apart from the main lock, so main's pass goes on while a precheck runs; one that ran keeps main as
+    prechecked. Raises pr_service.Busy when another precheck runs."""
+    lines, ran = _checks(board, project, github, main, lambda: pr_notify.inbox_file(board, project))
+    if ran:
+        _prechecked(board, project, main)
+    return lines
 
 
-def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
+def poll(board: Board, project: str, github: Callable[[], GitHub],
+         precheck: Optional[Callable[[str], None]] = None) -> List[str]:
     """One pass under the project's main lock: one conditional request for
     main's push runs, more only when the latest decided commit changes;
-    raises pr_service.Busy when another pass runs."""
+    raises pr_service.Busy when another pass runs. With precheck, a new main commit
+    goes to it instead of being prechecked in the pass."""
     with pr_service.lock(_file(board, project, "main_ci.lock")):
         where = state_path(board, project)
         state = pr_ci.read_json(where)
@@ -381,7 +412,7 @@ def poll(board: Board, project: str, github: Callable[[], GitHub]) -> List[str]:
         try:
             runs = _runs(gh, state)
             lines = step(gh, state, runs, inbox)
-            lines += _precheck(board, project, github, state, runs, inbox)
+            lines += _precheck(board, project, github, state, runs, inbox, precheck)
         except TaskError as exc:
             lines = [f"error: main: {exc}"]
         pr_ci.write_file(where, json.dumps({k: v for k, v in state.items() if k not in ("reran", "flake")},
