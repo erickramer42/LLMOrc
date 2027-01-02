@@ -29,23 +29,30 @@ class HookEventTests(saves.SaveCase):
         confirmed = {"session_id": "s1", "asks": 1, "crossing_asked": True, "asked_utc": "T", "confirmed_utc": "U",
                      "after_uuid": "a4", "notes_hash": "n1", "board_hash": "b1"}
         after = [saves.result("r1", "t1"), saves.said("z1", "mz", saves.text("saved"), size=200_000)]
+        acted = [AGENT, saves.said("z2", "my", saves.call("t2", "gh pr view 3"), size=200_000), saves.result("r2", "t2")]
+        again = coord_save.AGAIN + " and the session acted on it: ask for the save again"
         cases = (
             ("the ask past the size", saves.talk(25, 200_000), {}, dict(
                 confirmed_utc=None, event="asked", reason="context 200,000 tokens, past 150,000", again=False, asks=1,
                 reasks=0)),
-            ("an agent's line after the save", saves.saved_rows(*after, AGENT), confirmed, dict(
-                confirmed_utc="U", event="asked", reason=coord_save.AGAIN + ": ask for the save again", again=True, asks=1, reasks=1)),
+            ("an agent's line after the save", saves.saved_rows(*after, *acted), confirmed, dict(
+                confirmed_utc="U", event="asked", reason=again, again=True, asks=1, reasks=1)),
             ("the owner's line after the save", saves.saved_rows(*after, OWNER), confirmed, dict(
                 confirmed_utc="U", event="stale", reasks=0,
                 reason="a message from the owner, or one whose origin cannot be read, came after the save")),
-            ("an agent's line past max_reasks", saves.saved_rows(*after, AGENT), {**confirmed, "reasks": 3}, dict(
-                confirmed_utc="U", event="stale", reason=coord_save.AGAIN + ": ask for the save again", reasks=3)),
+            ("an agent's line past max_reasks", saves.saved_rows(*after, *acted), {**confirmed, "reasks": 3}, dict(
+                confirmed_utc="U", event="stale", reason=again, reasks=3)),
+            ("the ask held back, once", [*saves.talk(25, 200_000), *saves.background(),
+                                         saves.said("z3", "m3", saves.text("ok"), size=200_000)], {}, dict(
+                confirmed_utc=None, event="held back", reason="a background command runs: bx7 has no completion notice")),
         )
         for name, rows, save, want in cases:
             with self.subTest(name):
                 coord_save.log_path("demo", "coord1").unlink(missing_ok=True)
                 self.write(rows)
-                self.stop(self.rule(min_turns=1), save)
+                _, fresh = self.stop(self.rule(min_turns=1), save)
+                if want["event"] == "held back":
+                    self.stop(self.rule(min_turns=1), fresh)
                 got = lines()
                 self.assertEqual(len(got), 1, got)
                 expected = {"utc": "T", "trigger": "hook", "tokens": 200_000, **want}

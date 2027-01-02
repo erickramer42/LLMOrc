@@ -76,8 +76,8 @@ class SaveCase(unittest.TestCase):
         self.sent = True
         self.hashes = ("n1", "b1")
 
-    def rule(self, **knobs):
-        return SimpleNamespace(restart=RestartConfig(**knobs), coordinator="coord1")
+    def rule(self, coordinator="coord1", **knobs):
+        return SimpleNamespace(restart=RestartConfig(**knobs), coordinator=coordinator)
 
     def write(self, rows, raw=""):
         self.transcript.write_text("".join(json.dumps(r) + "\n" for r in rows) + raw, encoding="utf-8")
@@ -113,10 +113,11 @@ class ConfigTests(unittest.TestCase):
 class AskTests(SaveCase):
 
     def test_the_size_is_read_against_the_projects_context_tokens_and_its_default(self):
-        for knobs, size, asks in (({}, 150_000, True), ({}, 149_999, False), ({"context_tokens": 5_000}, 5_000, True),
-                                  ({"context_tokens": 5_000}, 4_999, False)):
-            with self.subTest(knobs=knobs, size=size):
-                self.write(talk(25, size))
+        for knobs, size, asks, torn in (({}, 150_000, True, ""), ({}, 149_999, False, ""),
+                                        ({"context_tokens": 5_000}, 5_000, True, ""),
+                                        ({"context_tokens": 5_000}, 4_999, False, ""), ({}, 150_000, True, "{torn\n")):
+            with self.subTest(knobs=knobs, size=size, torn=bool(torn)):
+                self.write(talk(25, size), torn)
                 reason, _ = self.stop(self.rule(**knobs))
                 self.assertEqual(reason is not None, asks)
 
@@ -253,6 +254,13 @@ class AskTests(SaveCase):
                 ("the same message again", [ask], seen, {}, None),
                 ("a newer message", [ask, person("o2", "prepare to clear")], seen, {}, "o2"),
                 ("a later message that does not ask", [ask, person("o2", "never mind")], {}, {}, None),
+                ("the request with a stop", [person("o1", "Prepare for a restart.")], {}, {}, "o1"),
+                ("after the coordinator's name", [person("o1", "lead7, prepare to restart now")], {},
+                 {"coordinator": "lead7"}, "o1"),
+                ("a start text that names the phrase", [person("o1", 'You coordinate demo. When a message says "prepare '
+                                                                     'to clear", do only the save it asks for.')], {}, {}, None),
+                ("a quoted phrase", [person("o1", '"prepare to restart" is what the hook says')], {}, {}, None),
+                ("a denied phrase", [person("o1", "don't prepare to restart yet")], {}, {}, None),
                 ("an agent's line", [person("o1", "prepare to restart", origin={"kind": "peer"})], {}, {}, None),
                 ("a tag row", [person("o1", "<command-name>prepare to restart</command-name>")], {}, {}, None),
                 ("a meta row", [person("o1", "prepare to restart", isMeta=True)], {}, {}, None),
