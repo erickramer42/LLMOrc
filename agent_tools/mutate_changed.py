@@ -16,10 +16,12 @@ from agent_tools import (
     build_home,
     build_lock,
     build_slots,
+    host_place,
     lane_config,
     mutate_host,
     precheck,
     quiet_hold,
+    remote_slot,
     test_lock,
     turn,
 )
@@ -268,22 +270,32 @@ def _state(top: str) -> str:
 
 
 def _on_host(cfg: Config, root: Path, tplan, top: str, where: dict, env: dict, plan: Path, out: Path, log: Path,
-             planned: str) -> bool:
-    """Whether the ssh slot that falls back to the queue's slot ran the plan (ADR-0168), its verdicts in `out`; False,
-    with one line on stderr when the project has such a slot, so WSL runs it as before."""
-    rule = build_slots.plan_remote(tplan)
-    if rule is None:
+             planned: str, project: str = "") -> bool:
+    """Whether a host ran the plan, its verdicts in `out`: hosts.json's for the step, then the ssh slot that falls back
+    to the queue's slot (ADR-0168, ADR-0242); False, with one line on stderr when the project has such a host, so WSL
+    runs it as before. MutateError when two hosts lost the run in mid-run."""
+    placement = host_place.rule_targets("mutation", tplan, env, build_slots.plan_remote(tplan), tplan.rule.name, project)
+    if not placement.targets:
         return False
+
+    def attempt(target) -> host_place.Outcome:
+        rule = target.rule
+        try:
+            why = mutate_host.serve(cfg, rule, root, tplan, top, [turn.expand(w, where) for w in cfg.sync], target.env,
+                                    plan, out, log, planned, lambda: _state(top))
+        except (turn.TurnError, OSError) as exc:
+            out.unlink(missing_ok=True)
+            why = f"the {rule.label()} cannot run ({exc})"
+        return host_place.Outcome(rule, why, isinstance(why, remote_slot.Lost))
+
     try:
-        why = mutate_host.serve(cfg, rule, root, tplan, top, [turn.expand(w, where) for w in cfg.sync], env, plan, out,
-                                log, planned, lambda: _state(top))
-    except (turn.TurnError, OSError) as exc:
-        out.unlink(missing_ok=True)
-        why = f"the {rule.label()} cannot run ({exc})"
-    if why:
-        build_lock.say_stderr(f"mutate: {why}: the run goes to WSL on the {tplan.rule.label()} instead")
+        got = host_place.serve(placement, attempt, build_lock.say_stderr, project, top)
+    except host_place.Red as exc:
+        raise MutateError(str(exc)) from None
+    if got.why:
+        build_lock.say_stderr(f"mutate: {got.why}: the run goes to WSL on the {tplan.rule.label()} instead")
         return False
-    build_lock.say_stderr(f"mutate: ran on the {rule.label()}")
+    build_lock.say_stderr(f"mutate: ran on the {got.value.label()}")
     return True
 
 
@@ -300,7 +312,7 @@ def _run(args, proj, cfg: Config, top: str, work: Path) -> Report:
     env = {**os.environ, **{k: turn.expand(v, where) for k, v in tplan.env.items()}}
     if cfg.src_env not in tplan.env:
         raise MutateError(f"turn.queues.{cfg.queue}.env has no {cfg.src_env}: the WSL tree's path")
-    if _on_host(cfg, root, tplan, top, where, env, plan, out, log, planned):
+    if _on_host(cfg, root, tplan, top, where, env, plan, out, log, planned, getattr(proj, "name", "")):
         return _judge(cfg, top, plan, out, count, over)
     env = {**env, **build_slots.local_env(tplan)}
     skipped = [] if _vcan(cfg, top, where, env) else without_device(cfg, plan)

@@ -30,7 +30,7 @@ class Host:
         self.run_ssh, self.sync_run = run or remote_slot.run_ssh, sync_run or preland.run_step
         self.say, self.clock = say, clock
         self.where = remote_slot.host(rule, environ)
-        self.off, self.held, self.opened = "", False, False
+        self.off, self.held, self.opened, self.lost = "", False, False, False
 
     def label(self) -> str:
         return self.rule.label()
@@ -97,6 +97,7 @@ class Host:
             self._stop(f"the {rule.label()} cannot run {name} ({exc})")
             return None
         if code == remote_slot.LOST:
+            self.lost = not self.off
             self._stop(f"{where} went quiet over ssh during {name}")
             return None
         if code == remote_slot.BUSY:

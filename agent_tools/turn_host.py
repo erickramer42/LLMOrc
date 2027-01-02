@@ -6,7 +6,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 
-from agent_tools import build_lock, build_slots, turn
+from agent_tools import build_lock, build_slots, host_place, turn
 from tasks import pr_ready_host
 
 REQUIRED = ("sync", "src_env", "build", "test")
@@ -104,10 +104,13 @@ def serve(proj, q, plan: turn.Plan, mode: str, extra: list, top: str, branch: st
         return None
     cfg = parse(plan.host, plan.queue)
     rule = build_slots.remote_for(plan.rules, plan.rule.name)
-    if rule is None:
+    project = getattr(proj, "name", "") or ""
+    placement = host_place.rule_targets("verify", plan, env, rule, plan.rule.name, project, say)
+    if rule is None and not placement.filed:
         raise turn.TurnError(f"turn.queues.{plan.queue}.host needs an ssh slot whose fallback is "
                              f"{plan.rule.name}, the queue's slot")
-    if slot.q.held is not None or slot.passes_through() or not _busy(slot):
+    remote_first = placement.spec is not None and placement.spec.prefer == "remote"
+    if not placement.targets or slot.q.held is not None or slot.passes_through() or not (remote_first or _busy(slot)):
         return None
     back = f": this run goes back to the {slot.rule.label()}"
     if cfg.local_tests and not any(a in SELECTS or a.startswith(("-R", "--tests-regex=")) for a in extra):
@@ -115,18 +118,30 @@ def serve(proj, q, plan: turn.Plan, mode: str, extra: list, top: str, branch: st
             f"here{back}")
         return None
     where = turn.places(top, turn.main_tree(top), tempfile.gettempdir())
-    lock = lock or build_lock.BuildLock.of(q, 0.0, env, rule)
-    host = pr_ready_host.Host(rule, lock, env, env, [turn.expand(w, where) for w in cfg.sync], cfg.src_env,
-                              cfg.check, top, run=run, sync_run=sync_run, say=say)
+
+    def attempt(target) -> host_place.Outcome:
+        held = (lock if target.host is None else None) or build_lock.BuildLock.of(q, 0.0, target.env, target.rule)
+        host = pr_ready_host.Host(target.rule, held, target.env, target.env, [turn.expand(w, where) for w in cfg.sync],
+                                  cfg.src_env, cfg.check, top, run=run, sync_run=sync_run, say=say)
+        try:
+            got = _on_host(cfg, plan, host, extra, show)
+        finally:
+            host.drop()
+        if isinstance(got, str):
+            return host_place.Outcome(None, got, host.lost)
+        return host_place.Outcome((got, target.rule.label()))
+
     try:
-        got = _on_host(cfg, plan, host, extra, show)
-    finally:
-        host.drop()
-    if isinstance(got, str):
-        say(f"turn: {got}{back}")
+        got = host_place.serve(placement, attempt, say, project, top)
+    except host_place.Red as exc:
+        say(f"turn: {exc}")
+        return turn.Run("split", [str(exc)], rc=1)
+    if got.why:
+        say(f"turn: {got.why}{back}")
         return None
-    say(f"turn: the {slot.rule.label()} had no free place: this run was built and tested on the {rule.label()}'s host")
-    return got
+    run_, label = got.value
+    say(f"turn: the {slot.rule.label()} had no free place: this run was built and tested on the {label}'s host")
+    return run_
 
 
 def _on_host(cfg: Section, plan: turn.Plan, host, extra: list, show) -> turn.Run | str:
