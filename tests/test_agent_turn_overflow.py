@@ -199,14 +199,19 @@ class Overflowed(SlotCase, ProjectCase):
 
 
 class Composed(unittest.TestCase):
-    def test_the_turn_command_asks_the_laptop_first_then_the_route(self):
-        for label, overflow, route, answer in (("the laptop serves", "ran", "never", "ran"), ("the route serves", None, "routed", "routed")):
+    def test_the_turn_command_asks_the_host_then_the_laptop_then_the_route(self):
+        for label, host, overflow, route, answer in (("the host serves", "hosted", "never", "never", "hosted"),
+                                                     ("the laptop serves", None, "ran", "never", "ran"),
+                                                     ("the route serves", None, None, "routed", "routed")):
             with self.subTest(label), \
+                    mock.patch("agent_tools.turn_route.turn_host.serve", return_value=host) as hosted, \
                     mock.patch("agent_tools.turn_route.turn_overflow.serve", return_value=overflow) as first, \
                     mock.patch("agent_tools.turn_route.serve", return_value=route) as second, \
                     mock.patch("agent_tools.turn_route.turn.command", side_effect=lambda a, p, serve: serve(1, 2)) as command:
                 self.assertEqual(turn_route.command("args", "proj"), answer)
-                self.assertEqual((command.call_count, first.call_count, second.call_count), (1, 1, 0 if overflow else 1))
+                self.assertEqual((command.call_count, hosted.call_count, first.call_count, second.call_count),
+                                 (1, 1, 0 if host else 1, 0 if host or overflow else 1))
+                hosted.assert_called_once_with(1, 2)
 
     def test_the_default_slot_has_no_memory_floor_so_a_plain_run_never_overflows(self):
         self.assertEqual(build_lock.BuildLock(mock.Mock(), 0.0, {}, free_gb=lambda: 0.1).memory_low(), "")

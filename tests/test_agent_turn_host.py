@@ -120,7 +120,7 @@ class Served(SlotCase, ProjectCase):
         return got
 
     def remote_held(self):
-        return sorted(p.name for p in self.root.glob("build-remote*.lock"))
+        return sorted(p.name for p in self.root.glob("build-remote*.lock") if p.is_dir() and any(p.iterdir()))
 
     def test_a_free_host_builds_and_tests_the_run_there_and_it_reads_as_a_local_run(self):
         run = self.serve()
@@ -201,7 +201,8 @@ class Served(SlotCase, ProjectCase):
                 self.lanes(how.get("section", SECTION))
                 self.assertIsNone(self.serve(mode=how.get("mode", "split")))
                 self.assertEqual((self.ssh.calls, self.synced, self.said), ([], [], []))
-                self.wsl = self.place(name="build-wsl.lock", winpid=LIVE)
+                if how.get("free"):
+                    self.wsl = self.place(name="build-wsl.lock", winpid=LIVE)
 
     def test_a_host_section_with_no_ssh_slot_for_the_queues_slot_is_refused(self):
         self.lanes(SECTION, slots={})
