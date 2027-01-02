@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["requests>=2.34.2"]
 
 [project.urls]
+Repository = "https://github.com/erickramer42/LLMOrc"
 Issues = "https://github.com/erickramer42/LLMOrc/issues/new?template=bug.yml"
 
 [project.optional-dependencies]
@@ -23,8 +24,23 @@ otel = [
 web = ["mcp==2.3.0", "fastapi==0.165.0"]
 dev = ["ruff==0.17.7", "pyright==1.1.414"]
 
-[tool.setuptools]
-packages = []
+[project.scripts]
+llmorch-plugin = "plugin.__main__:main"
+llmorch-tools = "agent_tools.__main__:main"
+llmorch-tasks = "tasks.__main__:main"
+llmorch-mcp = "mcp_server.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["agent_tools*", "eval_harness*", "llmorch*", "mcp_server*", "plugin*", "profiles.toy", "scripts*", "tasks*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+agent_tools = ["*.json"]
+llmorch = ["*.json"]
+plugin = ["*.json", "skills/*/SKILL.md", "output-styles/*.md"]
+"plugin.hooks" = ["*.json"]
+"profiles.toy" = ["*.json", "*.txt"]
+tasks = ["*.json"]
 
 [tool.ruff]
 line-length = 120

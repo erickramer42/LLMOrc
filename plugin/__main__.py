@@ -54,6 +54,21 @@ def parser() -> argparse.ArgumentParser:
                    "skill this plugin wrote (default: both skills)")
     k.add_argument("--client", action="append", metavar="NAME", help="write the skills only into this client's skill folders "
                    "(repeat or comma-separate; default: the block's coordination.clients, else every client's)")
+    s = sub.add_parser("setup", help="Detect the repository's language, test command and trunk, then write its project "
+                                     "entry, precheck check and first skills under it, asking before each file")
+    s.add_argument("repo", nargs="?", default=".", help="the target git repository (default: here)")
+    s.add_argument("--name", help="the project name (default: the repository folder's name)")
+    s.add_argument("--client", action="append", help="a client whose skill folders get the skills; repeat or separate "
+                   "with commas (default: mcp-json, or the clients the last setup chose)")
+    s.add_argument("--test-command", help="the command line that runs the tests, in place of the detected one")
+    s.add_argument("--enable", action="append", metavar="NAME", help="also write this skill setup leaves off (repeat); "
+                   "the answer's off list names each part left off and its command")
+    s.add_argument("--commit", action="store_true", help="leave the written files for the repository to commit "
+                   "(default: add them to .git/info/exclude so nothing shows in git status)")
+    s.add_argument("--dry-run", action="store_true", help="list the files it would write or remove, and write nothing")
+    s.add_argument("--yes", action="store_true", help="answer yes to every question (no terminal needed)")
+    s.add_argument("--uninstall", action="store_true", help="remove the files setup wrote and its exclude lines, "
+                   "keeping any file changed since")
     c = sub.add_parser("check", help="Run the installed skills' commands and the installed MCP entry on a "
                                      "fixture, no model")
     c.add_argument("repo", help="the target git repository")
@@ -70,6 +85,12 @@ def main(argv=None) -> int:
                                     commit=args.commit, local_review=not args.no_local_review,
                                     apply=args.apply, user_attribution_off=args.user_attribution_off,
                                     adopt=args.adopt)
+        elif args.command == "setup":
+            from plugin import setup_repo
+            ask = (lambda _q: False) if args.dry_run else setup_repo.terminal_ask(args.yes)
+            answer = (setup_repo.uninstall(args.repo, ask, args.dry_run) if args.uninstall else
+                      setup_repo.setup(args.repo, ask, args.name, [c for a in args.client or [] for c in a.split(",") if c],
+                                       args.enable, args.test_command, args.commit, args.dry_run))
         elif args.command == "hooks":
             answer = install.hooks(args.repo, args.project, args.projects_file, args.apply, args.uninstall, args.replace)
         elif args.command == "coord":

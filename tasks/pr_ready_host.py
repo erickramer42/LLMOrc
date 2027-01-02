@@ -66,7 +66,7 @@ class Host:
         self.held = True
         if self.check and self.run_ssh(remote_slot.ssh(rule, where, "bash -lc " + shlex.quote(self.check)), None,
                                        rule.connect_timeout_s + CHECK_S):
-            return f"the ready check's host check failed on {where}"
+            return f"the host check failed on {where}"
         why = remote_slot.tree_free(rule, where, self.run_ssh)
         if why:
             return why

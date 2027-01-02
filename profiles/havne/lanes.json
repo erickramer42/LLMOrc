@@ -426,6 +426,22 @@
         ],
         "env": {
           "HAVNE_WSL_SRC": "$HOME/src/{tree}"
+        },
+        "host": {
+          "sync": [
+            "bash",
+            "{main}/.claude/skills/linux/linux.sh",
+            "sync"
+          ],
+          "src_env": "HAVNE_WSL_SRC",
+          "check": "test -d ${HAVNE_WSL_QT:-$HOME/Qt/6.12.0/gcc_64} && command -v cmake ninja ctest > /dev/null",
+          "build": "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=${HAVNE_WSL_QT:-$HOME/Qt/6.12.0/gcc_64} > /dev/null && cmake --build build -j {jobs}",
+          "test": "ctest --test-dir build --output-on-failure --no-tests=error -j {jobs}",
+          "list": "ctest --test-dir build -N",
+          "local_tests": [
+            "^(SocketCan(Bus|Conversation|Fault|Operation|Request|Talk|Turns)|Sim(Car|Gateway|Memory)?Bus|IsoTpConformance)Test(\\.|$)",
+            "J2534|FakeFixture|Surrogate|Vcan"
+          ]
         }
       }
     }
